@@ -671,6 +671,27 @@ body {
   color: #999;
 }
 
+.guild-card.guild-card-member {
+  cursor: default;
+}
+
+.guild-card.guild-card-member:hover {
+  background: #2a2a2a;
+  transform: none;
+  box-shadow: none;
+}
+
+.guild-role {
+  color: #b9bbbe;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.guild-member-note {
+  color: #999;
+  font-size: 0.8rem;
+}
+
 /* Guild Panels Panel */
 .guild-panels-panel {
   min-height: 100vh;

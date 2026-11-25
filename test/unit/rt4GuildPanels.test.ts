@@ -70,17 +70,21 @@ describe('GET /list filters the panels by scope', () => {
     expect(out.body).toEqual({ success: true, panels: [{ id: 'gld', scope: 'guild' }, { id: 'none' }], guildId: GUILD });
   });
 
-  it('a system list holds the system-scoped panels only, with guild id null', async () => {
+  it('S4: a list with no server (the old system list) is refused 400 for a DEVS user and sends nothing', async () => {
     const out = await call({ success: true, panels: MIXED }, 'get', '/list', { query: { guildId: 'null' }, user: dev });
-    expect(out.status).toBe(200);
-    expect(out.body).toEqual({ success: true, panels: [{ id: 'sys', scope: 'system' }], guildId: null });
+    expect(out.status).toBe(400);
+    expect(out.sent).toEqual([]);
   });
 
-  it('a reply without panels gives an empty list for a guild and for the system', async () => {
+  it('S4: a server list for a user who is not its admin is refused 403 and sends nothing (D3)', async () => {
+    const out = await call({ success: true, panels: MIXED }, 'get', '/list', { query: { guildId: GUILD }, user: dev });
+    expect(out.status).toBe(403);
+    expect(out.sent).toEqual([]);
+  });
+
+  it('a reply without panels gives an empty list for a guild', async () => {
     const guild = await call({ success: true }, 'get', '/list', { query: { guildId: GUILD }, user: admin });
     expect(guild.body).toEqual({ success: true, panels: [], guildId: GUILD });
-    const system = await call({ success: true }, 'get', '/list', { query: { guildId: 'null' }, user: dev });
-    expect(system.body).toEqual({ success: true, panels: [], guildId: null });
   });
 
   it('a failed reply with no text says "Failed to get panel list"', async () => {

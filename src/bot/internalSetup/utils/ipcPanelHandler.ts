@@ -423,7 +423,8 @@ async function handleIPCMessage(type: string, data: any, panelManager: any, from
           id: guild.id,
           name: guild.name,
           icon: guild.icon,
-          memberCount: guild.memberCount
+          memberCount: guild.memberCount,
+          ownerId: guild.ownerId
         }));
 
         const answer: Record<string, unknown> = { success: true, guilds };

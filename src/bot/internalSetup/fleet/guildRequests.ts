@@ -822,7 +822,7 @@ export function membershipOf(ids: string[], shardCount: number): Record<string, 
     if (!leased.has(shard)) continue;
     touched.add(shard);
     const guild = client?.guilds?.cache?.get(id);
-    if (guild && guild.available !== false) guilds.push({ id: guild.id, name: guild.name, icon: guild.icon, memberCount: guild.memberCount });
+    if (guild && guild.available !== false) guilds.push({ id: guild.id, name: guild.name, icon: guild.icon, memberCount: guild.memberCount, ownerId: guild.ownerId });
   }
   const answer: Record<string, unknown> = { success: true, guilds };
   if (touched.size > 0 && cacheIncomplete(client, [...touched])) answer.incomplete = true;

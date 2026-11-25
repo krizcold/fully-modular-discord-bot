@@ -64,7 +64,7 @@ describe('the web submit of an entity select', () => {
     };
     const client = { guilds: { cache: new Map(), fetch: async () => undefined }, users: { fetch: async () => undefined } } as unknown as Client;
     const adapter = new PanelWebUIAdapter(client, new Map([['c023', panel]]) as never, {} as never);
-    await adapter.handleWebUIModal('c023', 'multirole_k_m_c', fields as never, 'u');
+    await adapter.handleWebUIModal('c023', 'multirole_k_m_c', fields as never, 'web-ui-owner');
     return seen;
   }
 

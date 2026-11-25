@@ -2,6 +2,9 @@
 
 var { useState, useEffect } = React;
 
+const GUILD_ROLE_LABELS = { owner: 'Owner', admin: 'Admin', member: 'Member' };
+const guildOpensPanel = (guild) => guild.role === 'owner' || guild.role === 'admin';
+
 function GuildSelector({ user, onGuildSelected, onLogout }) {
   const [guilds, setGuilds] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -27,7 +30,7 @@ function GuildSelector({ user, onGuildSelected, onLogout }) {
     }
     if (!wantedGuildId) return;
     const match = guilds.find(g => g.id === wantedGuildId);
-    if (match) onGuildSelected(match);
+    if (match && guildOpensPanel(match)) onGuildSelected(match);
   }, [loading, guilds]);
 
   const loadGuilds = async () => {
@@ -67,24 +70,13 @@ function GuildSelector({ user, onGuildSelected, onLogout }) {
   };
 
   const getGuildIcon = (guild) => {
-    // Special handling for System Panels pseudo-guild
-    if (guild.id === 'system') {
-      return null;
-    }
-
     if (guild.icon) {
       return `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png`;
     }
     return null;
   };
 
-  const getGuildPlaceholder = (guild) => {
-    // Special icon for System Panels
-    if (guild.id === 'system') {
-      return '⚙️';
-    }
-    return guild.name.charAt(0).toUpperCase();
-  };
+  const getGuildPlaceholder = (guild) => guild.name.charAt(0).toUpperCase();
 
   if (loading) {
     return (
@@ -112,12 +104,8 @@ function GuildSelector({ user, onGuildSelected, onLogout }) {
       <div className="guild-selector-empty">
         <h2>No Guilds Available</h2>
         {notice && <p className="guild-selector-notice">{notice}</p>}
-        <p>You don't have administrator access to any guilds where this bot is present.</p>
-        <p>To use this panel, you must:</p>
-        <ul>
-          <li>Be an administrator in a Discord server</li>
-          <li>Ensure the bot is added to that server</li>
-        </ul>
+        <p>None of your servers has this bot in it.</p>
+        <p>Once the bot is added to a server you are in, it is listed here with your role there.</p>
         <button onClick={handleLogout}>Logout</button>
         {logoutError && <p className="error-message">{logoutError}</p>}
       </div>
@@ -150,15 +138,15 @@ function GuildSelector({ user, onGuildSelected, onLogout }) {
       </div>
 
       <div className="guild-selector-content">
-        <h2>Select a Guild to Manage</h2>
-        <p>Choose which server you want to configure:</p>
+        <h2>Your servers</h2>
+        <p>The servers you share with this bot, with your role in each. Its admins and its owner open a server's control panel.</p>
 
         <div className="guild-list">
           {guilds.map(guild => (
             <div
               key={guild.id}
-              className="guild-card"
-              onClick={() => onGuildSelected(guild)}
+              className={guildOpensPanel(guild) ? 'guild-card' : 'guild-card guild-card-member'}
+              onClick={guildOpensPanel(guild) ? () => onGuildSelected(guild) : undefined}
             >
               {getGuildIcon(guild) ? (
                 <img
@@ -167,18 +155,17 @@ function GuildSelector({ user, onGuildSelected, onLogout }) {
                   className="guild-icon"
                 />
               ) : (
-                <div className="guild-icon-placeholder" style={guild.id === 'system' ? {
-                  background: 'linear-gradient(135deg, #5865F2, #4752C4)',
-                  fontSize: '2rem'
-                } : {}}>
+                <div className="guild-icon-placeholder">
                   {getGuildPlaceholder(guild)}
                 </div>
               )}
               <div className="guild-info">
                 <strong>{guild.name}</strong>
+                <span className="guild-role">{GUILD_ROLE_LABELS[guild.role] || 'Member'}</span>
                 <span className="guild-id">ID: {guild.id}</span>
+                {!guildOpensPanel(guild) && <span className="guild-member-note">Only this server's admins and its owner open its control panel.</span>}
               </div>
-              <div className="guild-arrow">→</div>
+              {guildOpensPanel(guild) && <div className="guild-arrow">→</div>}
             </div>
           ))}
         </div>

@@ -15,6 +15,7 @@ import { loadCredentials } from '../../../../utils/envLoader';
 import { createV2Response, V2Colors } from './v2/v2Builders';
 import { PAGINATION_DEFAULTS } from './paginationUtils';
 import { categoryRequiresWarning } from './categoryWarning';
+import { isDevUser } from './panelPermissions';
 
 // Constants
 const MAX_ITEMS_PREVIEW = 3; // Show up to 3 items per category (+ "..." if more)
@@ -23,13 +24,14 @@ const CATEGORIES_PER_PAGE = 6; // Categories per page
 /**
  * Get list of panels suitable for admin panel display.
  * System-scope panels are only listed in the main guild (operational security).
- * Optionally filters by panel scope (system/guild).
+ * Optionally filters by panel scope (system/guild). With a viewer (Discord's list), dev-only panels only for DEVS.
  */
 export function getAdminPanelList(
   panels: Map<string, PanelOptions>,
   config: PanelManagerConfig,
   guildId?: string | null,
-  scope?: 'system' | 'guild'
+  scope?: 'system' | 'guild',
+  viewerId?: string
 ): PanelListItem[] {
   const items: PanelListItem[] = [];
 
@@ -47,6 +49,8 @@ export function getAdminPanelList(
     // Filter by scope if specified
     if (scope && panelScope !== scope) continue;
 
+    if (panel.devOnly && viewerId !== undefined && !isDevUser(viewerId)) continue;
+
     items.push({
       id,
       name: panel.name,
@@ -55,7 +59,8 @@ export function getAdminPanelList(
       icon: panel.adminPanelIcon || '📋',
       order: panel.adminPanelOrder || 999,
       scope: panelScope,
-      requiresChannel: panel.requiresChannel
+      requiresChannel: panel.requiresChannel,
+      ...(panel.devOnly ? { devOnly: true } : {})
     });
   }
 
@@ -90,9 +95,10 @@ export function generateAdminPanel(
   page: number = 0,
   category?: string,
   guildId?: string | null,
-  scope?: 'system' | 'guild'
+  scope?: 'system' | 'guild',
+  viewerId?: string
 ): PanelResponse {
-  const allItems = getAdminPanelList(panels, config, guildId, scope);
+  const allItems = getAdminPanelList(panels, config, guildId, scope, viewerId);
 
   // If viewing a specific category, show category detail view
   if (category) {

@@ -7,7 +7,7 @@ import { getAdminPanelList } from './adminPanelUI';
 import { PanelManagerConfig, PanelListItem } from '../../../types/panelTypes';
 import { loadCredentials } from '../../../../utils/envLoader';
 import { parseButtonCustomId } from './panelCustomIds';
-import { checkPanelPermissions, isFromRequest } from './panelPermissions';
+import { checkPanelPermissions, isFromRequest, webMemberRefusal } from './panelPermissions';
 import { noteLiveChange } from '../../fleet/panelLive';
 import type { RegisteredButtonInfo } from '../../../types/commandTypes';
 import { withModule } from '../dataBackends/writeLedger';
@@ -297,6 +297,8 @@ export class PanelWebUIAdapter {
     const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, undefined, channelId);
 
     // Check permissions using the proper permission checker
+    const refusal = await webMemberRefusal(panel, context);
+    if (refusal) return { success: false, error: refusal };
     if (!checkPanelPermissions(panel, context)) {
       return {
         success: false,
@@ -347,6 +349,8 @@ export class PanelWebUIAdapter {
     const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, modalCapture, channelId);
 
     // Check permissions
+    const refusal = await webMemberRefusal(panel, context);
+    if (refusal) return { success: false, error: refusal };
     if (!checkPanelPermissions(panel, context)) {
       return {
         success: false,
@@ -476,6 +480,8 @@ export class PanelWebUIAdapter {
     const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, undefined, channelId);
 
     // Check permissions
+    const refusal = await webMemberRefusal(panel, context);
+    if (refusal) return { success: false, error: refusal };
     if (!checkPanelPermissions(panel, context)) {
       return {
         success: false,
@@ -531,6 +537,8 @@ export class PanelWebUIAdapter {
     const context = createWebUIContext(this.client, panelId, userId, guildId, fields, navigationStack, undefined, channelId);
 
     // Check permissions
+    const refusal = await webMemberRefusal(panel, context);
+    if (refusal) return { success: false, error: refusal };
     if (!checkPanelPermissions(panel, context)) {
       return {
         success: false,

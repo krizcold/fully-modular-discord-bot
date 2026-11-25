@@ -42,7 +42,7 @@ const systemPanelCommand: CommandOptions = {
     }
 
     const panelManager = getPanelManager(client);
-    const systemPanel = panelManager.generateAdminPanel(0, undefined, interaction.guildId, 'system');
+    const systemPanel = panelManager.generateAdminPanel(0, undefined, interaction.guildId, 'system', interaction.user.id);
     await interaction.reply(systemPanel);
   },
 };

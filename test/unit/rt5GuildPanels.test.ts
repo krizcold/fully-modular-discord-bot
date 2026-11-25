@@ -148,7 +148,7 @@ describe('GET /guilds on a JSON bot', () => {
   it('a child answer with no guild list lists no server, even a session guild with no id', async () => {
     const { b } = bot(null, { getBotGuilds: async () => ({ success: true }) });
     const out = await call(createGuildPanelRoutes(b), 'get', '/guilds', { user: member([{ name: 'No id', icon: null, owner: true, permissions: '8' }, adminOf(S1)]) });
-    expect(out).toEqual({ status: 200, body: { success: true, guilds: [], isDev: false } });
+    expect(out).toEqual({ status: 200, body: { success: true, guilds: [] } });
   });
 });
 
@@ -182,7 +182,7 @@ describe('GET /guilds on a Postgres bot (NB15 decision 14)', () => {
     const holderMapCalls = pgDeps();
     const { b, routeArgs } = pgBot([S1], true);
     const out = await call(createGuildPanelRoutes(b), 'get', '/guilds', { user: member([adminOf(S1, 'One'), adminOf(S2, 'Two')]) });
-    expect(out).toEqual({ status: 200, body: { success: true, guilds: [{ id: S1, name: 'One', icon: null }], isDev: false, notice: MEMBER_NOTICES.noHolder } });
+    expect(out).toEqual({ status: 200, body: { success: true, guilds: [{ id: S1, name: 'One', icon: null, role: 'admin' }], notice: MEMBER_NOTICES.noHolder } });
     expect(routeArgs).toEqual([['guild', { postgresGuild: true }]]);
     expect(holderMapCalls).toHaveLength(1);
   });
@@ -191,16 +191,18 @@ describe('GET /guilds on a Postgres bot (NB15 decision 14)', () => {
     pgDeps();
     const { b, getBotGuilds } = pgBot([S1], false);
     const out = await call(createGuildPanelRoutes(b), 'get', '/guilds', { user: member([adminOf(S1, 'One')]) });
-    expect(out).toEqual({ status: 200, body: { success: true, guilds: [], isDev: false, notice: MEMBER_NOTICES.noHolder } });
+    expect(out).toEqual({ status: 200, body: { success: true, guilds: [], notice: MEMBER_NOTICES.noHolder } });
     expect(getBotGuilds).not.toHaveBeenCalled();
   });
 
-  it('asks other machines only about the servers the member administers', async () => {
+  it('S4: asks other machines about every server the member is in, admin or not; the owner comes from the bot', async () => {
     const holderMapCalls = pgDeps();
     const { b } = pgBot([S1], true);
-    const stranger = { id: S3, name: 'Three', icon: null, owner: false, permissions: '0' };
-    const out = await call(createGuildPanelRoutes(b), 'get', '/guilds', { user: member([adminOf(S1, 'One'), stranger]) });
-    expect(out).toEqual({ status: 200, body: { success: true, guilds: [{ id: S1, name: 'One', icon: null }], isDev: false } });
-    expect(holderMapCalls).toHaveLength(0);
+    const plain = { id: S3, name: 'Three', icon: null, owner: false, permissions: '0' };
+    const user = member([adminOf(S1, 'One'), plain]);
+    b.getBotGuilds = async () => ({ success: true, guilds: [{ id: S1, ownerId: user.id }] });
+    const out = await call(createGuildPanelRoutes(b), 'get', '/guilds', { user });
+    expect(out).toEqual({ status: 200, body: { success: true, guilds: [{ id: S1, name: 'One', icon: null, role: 'owner' }], notice: MEMBER_NOTICES.noHolder } });
+    expect(holderMapCalls).toHaveLength(1);
   });
 });

@@ -95,8 +95,8 @@ export function createCategoryWarning(
 export async function handleCategoryWarningCancel(
   interaction: ButtonInteraction,
   scope: 'guild' | 'system',
-  generateAdminPanel: (page: number, category?: string, guildId?: string | null, scope?: 'guild' | 'system') => PanelResponse
+  generateAdminPanel: (page: number, category?: string, guildId?: string | null, scope?: 'guild' | 'system', viewerId?: string) => PanelResponse
 ): Promise<void> {
-  const response = generateAdminPanel(0, undefined, interaction.guildId, scope);
+  const response = generateAdminPanel(0, undefined, interaction.guildId, scope, interaction.user.id);
   await interaction.update(response);
 }

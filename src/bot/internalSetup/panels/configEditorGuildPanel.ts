@@ -41,6 +41,7 @@ const configEditorGuildPanel: PanelOptions = {
   adminPanelOrder: 100,
   adminPanelIcon: '⚙️',
 
+  devOnly: true,
   requiredPermissions: [PermissionFlagsBits.Administrator],
   requiredIntents: [GatewayIntentBits.Guilds],
 

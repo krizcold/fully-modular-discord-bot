@@ -12,7 +12,7 @@ vi.mock('../../src/bot/internalSetup/utils/panelManager', async importOriginal =
   return { ...real, getPanelManager: () => pm.manager };
 });
 
-import { Status } from 'discord.js';
+import { PermissionFlagsBits, PermissionsBitField, Status } from 'discord.js';
 import { GuildRequestSweep, type SweepDb } from '../../src/bot/internalSetup/fleet/guildRequests';
 import { ANSWER_SQL, READ_ANSWERS_SQL, REQUEST_CLAIM_SQL } from '../../src/bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { _resetPanelHandler, answerPanelMessage, noteGuildWebUi } from '../../src/bot/internalSetup/utils/ipcPanelHandler';
@@ -173,7 +173,8 @@ describe('the start through answerPanelMessage(..., "request")', () => {
   it("allowedUsers through rows and the real adapter: a row's 'web-ui-owner' is refused with the local text and runs nothing, a listed user id runs; locally the owner passes", async () => {
     const r = readinessRig();
     const g = await readyGuild(r);
-    const c = client([{ id: g, shardId: 0 }], [[0, { status: Status.Ready }]]);
+    const admin = { permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]), roles: { cache: new Map() } };
+    const c = client([{ id: g, shardId: 0, members: { fetch: async (id: string) => (id === MEMBER ? admin : null) } }], [[0, { status: Status.Ready }]]);
     const callback = vi.fn(async () => ({ content: 'View' }));
     const panel = { id: 'p', name: 'p', panelScope: 'guild', allowedUsers: [MEMBER], callback };
     const adapter = new PanelWebUIAdapter(c as any, new Map([['p', panel]]) as never, {} as never);

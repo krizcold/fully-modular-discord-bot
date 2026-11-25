@@ -32,7 +32,7 @@ export function registerAdminPanelHandlers(client: Client, scope: 'guild' | 'sys
     if (page < 0) return;
 
     const panelManager = getPanelManager(client);
-    const response = panelManager.generateAdminPanel(page, undefined, interaction.guildId, scope);
+    const response = panelManager.generateAdminPanel(page, undefined, interaction.guildId, scope, interaction.user.id);
     await interaction.update(response);
   }, { timeoutMs: null });
 
@@ -55,7 +55,7 @@ export function registerAdminPanelHandlers(client: Client, scope: 'guild' | 'sys
     }
 
     const panelManager = getPanelManager(client);
-    const response = panelManager.generateAdminPanel(page, categoryName, interaction.guildId, scope);
+    const response = panelManager.generateAdminPanel(page, categoryName, interaction.guildId, scope, interaction.user.id);
     await interaction.update(response);
   }, { timeoutMs: null });
 
@@ -99,11 +99,11 @@ export function registerAdminPanelHandlers(client: Client, scope: 'guild' | 'sys
 
     // If we have a source category, go back to that category
     if (navContext?.sourceCategory) {
-      const response = panelManager.generateAdminPanel(0, navContext.sourceCategory, interaction.guildId, scope);
+      const response = panelManager.generateAdminPanel(0, navContext.sourceCategory, interaction.guildId, scope, interaction.user.id);
       await interaction.update(response);
     } else {
       // Otherwise go to main menu
-      const response = panelManager.generateAdminPanel(0, undefined, interaction.guildId, scope);
+      const response = panelManager.generateAdminPanel(0, undefined, interaction.guildId, scope, interaction.user.id);
       await interaction.update(response);
     }
   }, { timeoutMs: null });
@@ -111,7 +111,7 @@ export function registerAdminPanelHandlers(client: Client, scope: 'guild' | 'sys
   // Menu button from category view: admin_panel_{scope}_menu - always goes to main menu
   registerButtonHandler(client, `admin_panel_${scope}_menu`, async (client, interaction) => {
     const panelManager = getPanelManager(client);
-    const response = panelManager.generateAdminPanel(0, undefined, interaction.guildId, scope);
+    const response = panelManager.generateAdminPanel(0, undefined, interaction.guildId, scope, interaction.user.id);
     await interaction.update(response);
   }, { timeoutMs: null });
 }
@@ -156,7 +156,7 @@ export function registerCategoryWarningHandlers(client: Client) {
       const categoryName = decodeURIComponent(catMatch[1]);
       const page = parseInt(catMatch[2], 10);
       const panelManager = getPanelManager(client);
-      const response = panelManager.generateAdminPanel(page, categoryName, interaction.guildId, scope);
+      const response = panelManager.generateAdminPanel(page, categoryName, interaction.guildId, scope, interaction.user.id);
       await interaction.update(response);
       return;
     }
@@ -173,7 +173,7 @@ export function registerCategoryWarningHandlers(client: Client) {
     await handleCategoryWarningCancel(
       interaction,
       scope,
-      (page, category, guildId, scope) => panelManager.generateAdminPanel(page, category, guildId, scope)
+      (page, category, guildId, scope, viewerId) => panelManager.generateAdminPanel(page, category, guildId, scope, viewerId)
     );
   }, { timeoutMs: null });
 }

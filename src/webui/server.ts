@@ -28,6 +28,7 @@ import { createGraveyardRoutes } from './routes/graveyard';
 import { createBackupRoutes } from './routes/backups';
 import { requireAuth } from './middleware/auth';
 import { adminPageFallback, pathGuard, pathMiss } from './middleware/pathGuard';
+import { accessControl, accessTableFor } from './middleware/accessTable';
 import { configureOAuth, isGuildWebUIEnabled } from './auth/oauthConfig';
 import { requireGuildWebUIEnabled } from './auth/oauthMiddleware';
 import { getSessionMiddleware } from './auth/sessionManager';
@@ -89,6 +90,11 @@ export async function createServer(botManager: BotManager): Promise<Express> {
     credentials: false
   }));
 
+  mountRateLimits(app);
+
+  const publicDir = path.join(__dirname, 'public');
+  app.use(accessControl(accessTableFor(publicDir, BUILT_DIR)));
+
   // Payment provider webhooks. MUST be mounted before express.json() so the
   // raw body bytes survive intact - HMAC signature verification (Stripe,
   // PayPal) checks against the exact transmitted payload, and
@@ -146,8 +152,6 @@ export async function createServer(botManager: BotManager): Promise<Express> {
   // Request body size limits to prevent DoS
   app.use(express.json({ limit: '10kb' })); // Strict limit for most requests
   app.use(express.urlencoded({ extended: true, limit: '10kb' }));
-
-  mountRateLimits(app);
 
   // Cache control for API responses
   app.use('/api/', (req, res, next) => {
@@ -207,7 +211,6 @@ export async function createServer(botManager: BotManager): Promise<Express> {
 
   // Serve static frontend files. The admin page's files need the gateway's login; the member page's own files
   // under /assets/ are reachable without it (requireAuth passes; auth lives at the deployment boundary).
-  const publicDir = path.join(__dirname, 'public');
   app.use(express.static(publicDir, {
     setHeaders: (res) => {
       // Add security headers to static files

@@ -1,5 +1,6 @@
 // Panel Permissions - Handles permission checking for panels
 
+import { PermissionFlagsBits, PermissionsBitField, type PermissionResolvable } from 'discord.js';
 import { PanelOptions, PanelContext } from '../../../types/panelTypes';
 import { loadCredentials } from '../../../../utils/envLoader';
 import { getConfigProperty } from '../configManager';
@@ -13,6 +14,11 @@ export function runFromRequest<T>(fn: () => T): T {
 }
 
 export const isFromRequest = (): boolean => requestScope.getStore() === true;
+
+export function isDevUser(userId: string): boolean {
+  const devs = getConfigProperty<(string | number)[]>('DEVS') || [];
+  return devs.some(dev => String(dev) === String(userId));
+}
 
 /**
  * Check if a user has permission to access a panel
@@ -30,7 +36,8 @@ export function checkPanelPermissions(panel: PanelOptions, context: PanelContext
 
 /**
  * Check Web-UI specific permissions (no Discord interaction).
- * System-scope panels pass the owner page and DEVS users only.
+ * The owner page's 'web-ui-owner' passes; any other user is the member site's, which opens no system-scope or dev-only
+ * panel (webui-rework PLAN.md section 1); webMemberRefusal reads the member's own permissions and roles.
  */
 function checkWebUIPermissions(panel: PanelOptions, userId: string, fromRequest: boolean): boolean {
   // Main Web-UI uses 'web-ui-owner' - it's already authenticated at the deployment boundary (AppShield / localhost)
@@ -39,9 +46,10 @@ function checkWebUIPermissions(panel: PanelOptions, userId: string, fromRequest:
     return true;
   }
 
-  // Guild Web-UI uses actual Discord user IDs from OAuth - check permissions normally
+  if (userId !== 'web-ui-owner' && (panel.devOnly || panel.panelScope === 'system')) {
+    return false;
+  }
 
-  // A system-scope panel changes the setting for every server, so only DEVS reach it here.
   if (panel.devOnly || panel.panelScope === 'system') {
     const devs = getConfigProperty<(string | number)[]>('DEVS') || [];
     const userIdStr = String(userId);
@@ -116,5 +124,79 @@ function checkDiscordPermissions(panel: PanelOptions, context: PanelContext): bo
     return false;
   }
 
+  if (panel.allowedRoles && panel.allowedRoles.length > 0 && !holdsOneRole(interaction.member, panel.allowedRoles)) {
+    return false;
+  }
+
   return true;
+}
+
+/** A cached GuildMember keeps its roles in roles.cache; an interaction's raw member lists role ids. */
+function holdsOneRole(member: unknown, roleIds: string[]): boolean {
+  const roles = (member as { roles?: unknown } | null | undefined)?.roles;
+  if (Array.isArray(roles)) return roleIds.some(id => roles.includes(id));
+  const cache = (roles as { cache?: { has(id: string): boolean } } | undefined)?.cache;
+  return !!cache && roleIds.some(id => cache.has(id));
+}
+
+export const MEMBER_PANEL_TEXTS = {
+  system: "This panel changes the bot for every server, so the member site does not open it; the bot's developers open it in the main server in Discord or on the bot's owner page. Nothing was run.",
+  devOnly: "This panel is for the bot's developers and opens only in Discord or on the bot's owner page; nothing was run.",
+  noServer: 'This panel needs a server to run in; nothing was run.',
+  notMember: 'Your Discord account is not a member of this server; nothing was run.',
+  notAdmin: "Only this server's administrators and its owner open its panels on the web, and the bot does not see Administrator on your account there; nothing was run.",
+  missing: (names: string) => `This panel needs the ${names} permission in this server, which your account does not have there; nothing was run.`,
+  roles: 'This panel is open only to members who hold one of its roles in this server, and your account holds none of them; nothing was run.',
+  cantConfirm: (why: string) => `Can't confirm your permissions in this server: the bot could not read your membership there (${why}). Nothing was run; try again in a moment.`,
+};
+
+const MEMBER_FETCH_MS = 5000;
+const UNKNOWN_MEMBER = 10007;
+
+function permissionNames(permission: PermissionResolvable): string {
+  try {
+    return new PermissionsBitField(permission).toArray().join(', ') || String(permission);
+  } catch {
+    return String(permission);
+  }
+}
+
+function fetchMember(guild: any, userId: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no answer from Discord within ${MEMBER_FETCH_MS / 1000} s`)), MEMBER_FETCH_MS);
+    (timer as any).unref?.();
+    Promise.resolve(guild.members.fetch(userId)).then(
+      value => { clearTimeout(timer); resolve(value); },
+      error => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
+/**
+ * The member site's checks of a panel for the acting user, as Discord makes them (webui-rework PLAN.md section 1, D6):
+ * no system-scope or dev-only panel; the member read from the bot's own connection, with Administrator (the member
+ * site's admin test), every requiredPermissions entry and one of allowedRoles when the panel names any. The refusal
+ * text, or null when the panel may run; the owner page's 'web-ui-owner' is not checked here.
+ */
+export async function webMemberRefusal(panel: PanelOptions, context: PanelContext): Promise<string | null> {
+  if (context.accessMethod !== 'web_ui' || context.userId === 'web-ui-owner') return null;
+  if (panel.panelScope === 'system') return MEMBER_PANEL_TEXTS.system;
+  if (panel.devOnly) return MEMBER_PANEL_TEXTS.devOnly;
+  if (!context.guildId) return MEMBER_PANEL_TEXTS.noServer;
+  const guild = (context.client as any)?.guilds?.cache?.get(context.guildId);
+  if (!guild) return MEMBER_PANEL_TEXTS.cantConfirm('the bot does not see this server right now');
+  let member: any;
+  try {
+    member = await fetchMember(guild, context.userId);
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === UNKNOWN_MEMBER) return MEMBER_PANEL_TEXTS.notMember;
+    return MEMBER_PANEL_TEXTS.cantConfirm(error instanceof Error ? error.message : String(error));
+  }
+  if (!member) return MEMBER_PANEL_TEXTS.notMember;
+  const has = (permission: PermissionResolvable) => member.permissions?.has?.(permission) === true;
+  const missing = (panel.requiredPermissions ?? []).filter(p => !has(p));
+  if (missing.length > 0) return MEMBER_PANEL_TEXTS.missing(missing.map(permissionNames).join(', '));
+  if (!has(PermissionFlagsBits.Administrator)) return MEMBER_PANEL_TEXTS.notAdmin;
+  if (panel.allowedRoles && panel.allowedRoles.length > 0 && !holdsOneRole(member, panel.allowedRoles)) return MEMBER_PANEL_TEXTS.roles;
+  return null;
 }
