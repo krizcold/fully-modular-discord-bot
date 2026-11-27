@@ -748,7 +748,7 @@ function readManifestVersion(moduleDir: string): string {
  * Validate a repository URL to prevent command injection.
  * Only allows HTTPS URLs from known git hosting providers.
  */
-function validateRepoUrl(url: string): { valid: boolean; error?: string } {
+export function validateRepoUrl(url: string): { valid: boolean; error?: string } {
   try {
     const parsed = new URL(url);
 
@@ -792,7 +792,7 @@ function validateRepoUrl(url: string): { valid: boolean; error?: string } {
  * Validate a branch name to prevent command injection.
  * Only allows safe characters in branch names.
  */
-function validateBranchName(branch: string): { valid: boolean; error?: string } {
+export function validateBranchName(branch: string): { valid: boolean; error?: string } {
   // Branch names should only contain alphanumeric, hyphen, underscore, slash, dot
   // Must not start with - or contain ..
   const validBranchPattern = /^[a-zA-Z0-9][a-zA-Z0-9_\-./]*$/;
@@ -816,6 +816,19 @@ function validateBranchName(branch: string): { valid: boolean; error?: string } 
   return { valid: true };
 }
 
+const CACHE_OWN_FOLDERS = new Set(['unreadable', 'backups']);
+
+/** A repository id names its clone's folder under the cache: one plain path segment that is not a folder the store keeps there. */
+export function validateRepoId(id: unknown): { valid: boolean; error?: string } {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+    return { valid: false, error: 'Repository id must be 1 to 64 letters, digits, _ or -' };
+  }
+  if (CACHE_OWN_FOLDERS.has(id.toLowerCase())) {
+    return { valid: false, error: `Repository id ${id} is the name of a folder the App Store keeps for itself` };
+  }
+  return { valid: true };
+}
+
 /**
  * Validate repository configuration before git operations
  */
@@ -831,6 +844,46 @@ function validateRepoConfig(repo: AppStoreRepository): { valid: boolean; error?:
   }
 
   return { valid: true };
+}
+
+/** A module's credentials file as read: no file, a flat object of text values, or the cause it cannot be used. */
+export type CredentialsRead =
+  | { state: 'none' }
+  | { state: 'read'; values: Record<string, string>; sha: string }
+  | { state: 'unreadable'; error: string };
+
+/** A credentials patch: stored, with the key names the file now holds, or refused with nothing written. */
+export type CredentialsPatched =
+  | { ok: true; keys: string[] }
+  | { ok: false; status: 400 | 409; error: string };
+
+/** The cause of a JSON file that is not usable, never quoting its text (it may hold keys). */
+export function jsonTextProblem(bytes: Buffer): { value: unknown } | { error: string } {
+  try {
+    return { value: JSON.parse(bytes.toString('utf-8')) };
+  } catch (error) {
+    const where = /at position (\d+)(?: \(line (\d+) column (\d+)\))?/.exec(error instanceof Error ? error.message : '');
+    if (!where) return { error: 'it is not valid JSON' };
+    return { error: where[2] ? `it is not valid JSON (line ${where[2]}, column ${where[3]})` : `it is not valid JSON (at character ${where[1]})` };
+  }
+}
+
+function readCredentialsFile(file: string): CredentialsRead {
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(file);
+  } catch (error: any) {
+    if (error?.code === 'ENOENT') return { state: 'none' };
+    return { state: 'unreadable', error: `it cannot be read (${error?.code ?? (error instanceof Error ? error.message : String(error))})` };
+  }
+  const parsed = jsonTextProblem(bytes);
+  if ('error' in parsed) return { state: 'unreadable', error: parsed.error };
+  const value = parsed.value;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { state: 'unreadable', error: 'it does not hold a JSON object' };
+  for (const [key, v] of Object.entries(value)) {
+    if (typeof v !== 'string') return { state: 'unreadable', error: `the value of ${key} is not text` };
+  }
+  return { state: 'read', values: value as Record<string, string>, sha: shaOf(bytes) };
 }
 
 // ============================================================================
@@ -1343,11 +1396,14 @@ export class AppStoreManager {
       this.moduleCache.delete(id);
 
       // Clean up cached repo files
-      const cacheDir = path.join(CACHE_DIR, id);
-      try {
-        fs.rmSync(cacheDir, { recursive: true, force: true });
-      } catch (error) {
-        console.error(`[AppStoreManager] Removed repository ${id} but could not delete its cached clone:`, error);
+      if (!validateRepoId(id).valid) {
+        console.error(`[AppStoreManager] Removed repository ${JSON.stringify(id)}; its id is not a folder name, so no cached clone was deleted.`);
+      } else {
+        try {
+          fs.rmSync(path.join(CACHE_DIR, id), { recursive: true, force: true });
+        } catch (error) {
+          console.error(`[AppStoreManager] Removed repository ${id} but could not delete its cached clone:`, error);
+        }
       }
       if (unconfirmed) throw unconfirmed;
       return true;
@@ -1406,6 +1462,8 @@ export class AppStoreManager {
     if (!repo) {
       throw new Error(`Repository ${repoId} not found`);
     }
+    const idCheck = validateRepoId(repoId);
+    if (!idCheck.valid) throw new Error(`Repository ${JSON.stringify(repoId)} cannot be refreshed: ${idCheck.error}`);
 
     const cacheDir = path.join(CACHE_DIR, repoId);
     ensureDir(cacheDir);
@@ -2166,6 +2224,85 @@ export class AppStoreManager {
   hasCredentials(moduleName: string): boolean {
     const credPath = path.join(CREDENTIALS_DIR, `${moduleName}.json`);
     return fs.existsSync(credPath);
+  }
+
+  /** A module's credentials file as it is now; a damaged file reads as unreadable with the cause, never as none. */
+  readCredentials(moduleName: string): CredentialsRead {
+    return readCredentialsFile(path.join(CREDENTIALS_DIR, `${moduleName}.json`));
+  }
+
+  /**
+   * JSON Merge Patch (RFC 7396) on a module's flat credentials: a string sets a key, null removes it. The merge reads
+   * the file under the store lock and writes through the store path (the shared doc on a Postgres bot); a file left
+   * with no key is removed. check refuses the merged keys with its text (400). An unreadable file is refused (409).
+   */
+  async patchCredentialsAwaited(
+    moduleName: string,
+    patch: Record<string, string | null>,
+    check: (merged: Record<string, string>) => string | null,
+  ): Promise<CredentialsPatched> {
+    const file = path.join(CREDENTIALS_DIR, `${moduleName}.json`);
+    const section = (): CredentialsPatched => {
+      const read = readCredentialsFile(file);
+      if (read.state === 'unreadable') {
+        return { ok: false, status: 409, error: `The keys of ${moduleName} were not changed: its credentials file ${read.error}. Correct the file, or remove all of the module's keys.` };
+      }
+      const merged: Record<string, string> = read.state === 'read' ? { ...read.values } : {};
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null) delete merged[key];
+        else merged[key] = value;
+      }
+      const refused = check(merged);
+      if (refused) return { ok: false, status: 400, error: refused };
+      const keys = Object.keys(merged);
+      const base = read.state === 'read' ? read.sha : 'absent';
+      if (isSharedStoreDoc(file)) {
+        this.queueShared(file, keys.length > 0 ? JSON.stringify(merged, null, 2) : null, base);
+        return { ok: true, keys };
+      }
+      if (keys.length > 0) {
+        writeJsonAtomic(file, merged);
+      } else if (read.state === 'read') {
+        fs.unlinkSync(file);
+        const chain = syncFolderChainSync(CREDENTIALS_DIR);
+        if (chain.failed) throw new FolderSyncError(file, chain);
+      }
+      return { ok: true, keys };
+    };
+    if (!isSharedStoreDoc(file)) return this.lockedAsync(section);
+    return this.awaited(`credentials of ${moduleName}`, () => this.locked(section));
+  }
+
+  /** A file that holds keys, as text with the sha of its bytes; 'absent' and null text when there is none. */
+  readKeyFile(file: string): { text: string | null; sha: string } {
+    let bytes: Buffer;
+    try {
+      bytes = fs.readFileSync(file);
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') return { text: null, sha: 'absent' };
+      throw new Error(`${storeFileName(file)} cannot be read (${error?.code ?? (error instanceof Error ? error.message : String(error))}).`);
+    }
+    return { text: bytes.toString('utf-8'), sha: shaOf(bytes) };
+  }
+
+  /**
+   * Writes a file that holds keys (already checked by its kind) through the store path under the store lock. sha is
+   * the one readKeyFile gave when the text was opened; a file that changed since is refused (409) and nothing is written.
+   */
+  async writeKeyFileAwaited(file: string, value: unknown, sha: string): Promise<void> {
+    const section = (): void => {
+      const current = storeFileSha(file);
+      if (current !== sha) {
+        throw new StoreWriteError(409, `${storeFileName(file)} changed after it was opened, so nothing was saved. Open it again to see the current text.`);
+      }
+      if (isSharedStoreDoc(file)) {
+        this.queueShared(file, JSON.stringify(value, null, 2), current);
+        return;
+      }
+      writeJsonAtomic(file, value);
+    };
+    if (!isSharedStoreDoc(file)) return this.lockedAsync(section);
+    return this.awaited(storeFileName(file), () => this.locked(section));
   }
 
   // ============================================================================

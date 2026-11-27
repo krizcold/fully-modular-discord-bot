@@ -26,6 +26,7 @@ import { createMigrateRoutes } from './routes/migrate';
 import { MigrationService } from '../bot/internalSetup/utils/dataMigration';
 import { createGraveyardRoutes } from './routes/graveyard';
 import { createBackupRoutes } from './routes/backups';
+import { createKeyFileRoutes } from './routes/keyfiles';
 import { requireAuth } from './middleware/auth';
 import { adminPageFallback, pathGuard, pathMiss } from './middleware/pathGuard';
 import { accessControl, accessTableFor } from './middleware/accessTable';
@@ -150,6 +151,8 @@ export async function createServer(botManager: BotManager): Promise<Express> {
   );
 
   // Request body size limits to prevent DoS
+  // A file that holds keys and a module's keys take the 64 KiB a body sent through smdb on stdin may have.
+  app.use(['/api/keyfiles', '/api/appstore/credentials'], express.json({ limit: '64kb' }));
   app.use(express.json({ limit: '10kb' })); // Strict limit for most requests
   app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 
@@ -202,6 +205,7 @@ export async function createServer(botManager: BotManager): Promise<Express> {
   app.use('/api/data/graveyard', requireAuth, createGraveyardRoutes(botManager));
   app.use('/api/data/migrate', requireAuth, createMigrateRoutes(botManager, migration));
   app.use('/api/backups', requireAuth, createBackupRoutes(botManager));
+  app.use('/api/keyfiles', requireAuth, createKeyFileRoutes(botManager));
 
   // Manager-facing surface. NOT requireAuth:
   // this one carries its own per-instance token check, because it is reached

@@ -51,7 +51,7 @@ export function compareSnapshotNames(a: string, b: string): number {
 
 export type WorkName =
   | { work: 'taking'; time: number; pid: number }
-  | { work: 'restore' | 'pre-restore'; time: number }
+  | { work: 'restore' | 'pre-restore' | 'import'; time: number }
   | { work: 'test' | 'delete'; name: string };
 
 export function takingFolderName(ms: number, pid: number): string {
@@ -66,6 +66,10 @@ export function preRestoreFolderName(ms: number): string {
   return `.pre-restore-${formatTime(ms)}`;
 }
 
+export function importFolderName(ms: number): string {
+  return `.import-${formatTime(ms)}`;
+}
+
 export function testFolderName(name: string): string {
   return `.test-${name}`;
 }
@@ -74,8 +78,12 @@ export function deleteFolderName(name: string): string {
   return `.delete-${name}`;
 }
 
-/** Reads a work folder's name at the top of _snapshots; null when it is none of the five forms. */
+/** Reads a work folder's name at the top of _snapshots; null when it is none of the six forms. */
 export function parseWorkName(folder: string): WorkName | null {
+  if (folder.startsWith('.import-')) {
+    const time = parseTime(folder.slice('.import-'.length));
+    return time === null ? null : { work: 'import', time };
+  }
   if (folder.startsWith('.taking-')) {
     const m = /^(.+)-(\d+)$/.exec(folder.slice('.taking-'.length));
     if (!m) return null;

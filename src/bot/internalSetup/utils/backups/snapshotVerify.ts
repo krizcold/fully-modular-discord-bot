@@ -21,7 +21,7 @@ const badPath = (p: unknown): boolean =>
   typeof p !== 'string' || p === '' || path.posix.isAbsolute(p) || path.win32.isAbsolute(p) || p.split(/[\\/]/).some(s => s === '' || s === '.' || s === '..');
 
 /** A complete snapshot's manifest; anything else throws with decision 15's can't-read text. */
-function manifestFor(name: string, root: string): Manifest {
+export function manifestFor(name: string, root: string): Manifest {
   const entry = readSnapshot(name, root);
   if (entry.state !== 'complete') throw new Error(`The backup's record (manifest.json) cannot be read: ${entry.cause}.`);
   const m = entry.manifest;

@@ -7,8 +7,9 @@
  */
 
 import * as path from 'path';
-import { Client, CliResponse, MIN_REQUEST_MS } from './client';
-import { emit, printJson, fail, table, jsonMode, EXIT_OK, EXIT_ERR, EXIT_TIMEOUT, EXIT_USAGE } from './output';
+import type { Readable, Writable } from 'stream';
+import { Client, CliResponse, MIN_REQUEST_MS, RequestTimeoutError, StreamCutError } from './client';
+import { emit, envelope, printJson, fail, table, jsonMode, EXIT_OK, EXIT_ERR, EXIT_TIMEOUT, EXIT_USAGE } from './output';
 import { flagStr, flagInt } from './args';
 import { waitForEvent, pollUntil } from './waiter';
 import { DATA_ROOT } from '../utils/dataRoot';
@@ -18,10 +19,16 @@ import { restoreNoAnswerEnding } from '../bot/internalSetup/utils/dataManager';
 import { provisionEmptyStore } from '../bot/internalSetup/utils/storeProvision';
 import { loadCredentials } from '../utils/envLoader';
 
+export interface CliIo {
+  stdin: Readable;
+  stdout: Writable;
+}
+
 interface Ctx {
   client: Client;
   args: string[];
   flags: Record<string, string | boolean>;
+  io: CliIo;
 }
 
 const DEFAULT_WAIT_MS = 120_000;
@@ -68,10 +75,50 @@ function timeoutMs(ctx: Ctx, fallback: number): number {
   return secs > 0 ? secs * 1000 : fallback;
 }
 
-function parseBody(ctx: Ctx, required: boolean): unknown {
+/** The most a body read with --stdin may hold. */
+export const STDIN_BODY_MAX = 64 * 1024;
+
+/** All of stdin as text, refused past `max` bytes. */
+export function readStdinText(stream: Readable, max: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    stream.on('data', (chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      size += buf.length;
+      if (size > max) {
+        stream.removeAllListeners('data');
+        stream.pause();
+        reject(new Error(`the body on stdin is larger than ${Math.round(max / 1024)} KiB`));
+        return;
+      }
+      chunks.push(buf);
+    });
+    stream.on('error', reject);
+    stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+  });
+}
+
+/** The request body: `--body '<json>'`, or with `--stdin` one JSON body read from stdin, which keeps it out of argv. */
+async function parseBody(ctx: Ctx, required: boolean): Promise<unknown> {
   const raw = flagStr(ctx.flags, 'body');
+  if (ctx.flags.stdin === true) {
+    if (raw !== undefined) fail('give the body with --body or with --stdin, not both', EXIT_USAGE);
+    let text: string;
+    try {
+      text = await readStdinText(ctx.io.stdin, STDIN_BODY_MAX);
+    } catch (error) {
+      return fail(`--stdin: ${error instanceof Error ? error.message : String(error)}`, EXIT_USAGE);
+    }
+    if (text.trim() === '') return fail('--stdin: no body came on stdin', EXIT_USAGE);
+    try {
+      return JSON.parse(text);
+    } catch {
+      return fail('--stdin: the body must be valid JSON', EXIT_USAGE);
+    }
+  }
   if (raw === undefined) {
-    if (required) fail('--body <json> is required', EXIT_USAGE);
+    if (required) fail('--body <json> or --stdin is required', EXIT_USAGE);
     return undefined;
   }
   try {
@@ -79,6 +126,29 @@ function parseBody(ctx: Ctx, required: boolean): unknown {
   } catch {
     return fail('--body must be valid JSON', EXIT_USAGE);
   }
+}
+
+const READ_MS = 30_000;
+const WRITE_MS = 60_000;
+/** A repository add or refresh runs git steps of up to 45 s each in the bot. */
+const REPO_GIT_MS = 150_000;
+/** An archive's first byte waits for the bot to check every file of the snapshot. */
+const ARCHIVE_IDLE_MS = 10 * 60_000;
+
+/** One request printed as the envelope; no whole answer is status null, a passed limit exits with the timeout code. */
+async function enveloped(ctx: Ctx, method: string, path: string, fallbackMs: number, body?: unknown): Promise<void> {
+  let res: CliResponse;
+  try {
+    res = await ctx.client.request(method, path, { body, timeoutMs: timeoutMs(ctx, fallbackMs) });
+  } catch (error) {
+    return noAnswer(error);
+  }
+  envelope(res);
+}
+
+function noAnswer(error: unknown): never {
+  const why = `no whole answer came (${error instanceof Error ? error.message : String(error)}); can't confirm what the bot did`;
+  return envelope(null, { why, code: error instanceof RequestTimeoutError ? EXIT_TIMEOUT : EXIT_ERR });
 }
 
 function parseJsonFlag(ctx: Ctx, name: string): unknown {
@@ -137,19 +207,19 @@ const HANDLERS: Record<string, Handler> = {
 
   // --- setup ---
   'setup status': (c) => simple(c, 'GET', '/api/setup/status'),
-  'credentials set': (c) => simple(c, 'POST', '/api/setup/credentials', parseBody(c, true)),
+  'credentials set': async (c) => simple(c, 'POST', '/api/setup/credentials', await parseBody(c, true)),
   'deployment-mode': (c) => simple(c, 'GET', '/api/setup/deployment-mode'),
 
   // --- config + data (mounted at /api/config) ---
   'config list': (c) => simple(c, 'GET', `/api/config/list${qs({ guildId: flagStr(c.flags, 'guild') })}`),
   'config get': (c) => simple(c, 'GET', `/api/config/get${qs({ file: flagStr(c.flags, 'file'), guildId: flagStr(c.flags, 'guild') })}`),
-  'config update': (c) => simple(c, 'POST', '/api/config/update', parseBody(c, true)),
+  'config update': async (c) => simple(c, 'POST', '/api/config/update', await parseBody(c, true)),
   'config backups': (c) => simple(c, 'GET', `/api/config/backups${qs({ file: flagStr(c.flags, 'file'), guildId: flagStr(c.flags, 'guild'), category: flagStr(c.flags, 'category') })}`),
-  'config restore': (c) => simple(c, 'POST', '/api/config/restore', parseBody(c, true)),
+  'config restore': async (c) => simple(c, 'POST', '/api/config/restore', await parseBody(c, true)),
   'data get': (c) => simple(c, 'GET', `/api/config/data/get${qs({ file: need(c, 0, 'file'), guildId: flagStr(c.flags, 'guild') })}`),
   'data migrate': (c) => dataMigrate(c),
   'data provision': (c) => dataProvision(c),
-  'data update': (c) => simple(c, 'POST', '/api/config/data/update', parseBody(c, true)),
+  'data update': async (c) => simple(c, 'POST', '/api/config/data/update', await parseBody(c, true)),
 
   // --- appstore ---
   'appstore bundle': (c) => simple(c, 'GET', '/api/appstore/bundle'),
@@ -173,7 +243,25 @@ const HANDLERS: Record<string, Handler> = {
     const path = `/api/appstore/modules/${encodeURIComponent(name)}`;
     return installLifecycle(c, name, () => c.client.request('DELETE', path));
   },
+  'appstore repo-add': async (c) => enveloped(c, 'POST', '/api/appstore/repos', REPO_GIT_MS, await parseBody(c, true)),
+  'appstore repo-set': async (c) => {
+    const id = need(c, 0, 'repoId');
+    return enveloped(c, 'PUT', `/api/appstore/repos/${encodeURIComponent(id)}`, WRITE_MS, await parseBody(c, true));
+  },
+  'appstore repo-remove': (c) => enveloped(c, 'DELETE', `/api/appstore/repos/${encodeURIComponent(need(c, 0, 'repoId'))}`, WRITE_MS),
+  'appstore repo-refresh': (c) => enveloped(c, 'POST', `/api/appstore/repos/${encodeURIComponent(need(c, 0, 'repoId'))}/refresh`, REPO_GIT_MS),
+  'appstore credentials': (c) => enveloped(c, 'GET', '/api/appstore/credentials', READ_MS),
+  'appstore credentials-set': async (c) => {
+    const name = need(c, 0, 'module');
+    return enveloped(c, 'PATCH', `/api/appstore/credentials/${encodeURIComponent(name)}`, WRITE_MS, await parseBody(c, true));
+  },
+  'appstore credentials-clear': (c) => enveloped(c, 'DELETE', `/api/appstore/credentials/${encodeURIComponent(need(c, 0, 'module'))}`, WRITE_MS),
   'premium tiers': (c) => simple(c, 'GET', '/api/appstore/premium/tiers'),
+
+  // --- files that hold keys ---
+  'keyfiles list': (c) => enveloped(c, 'GET', '/api/keyfiles', READ_MS),
+  'keyfiles get': (c) => enveloped(c, 'GET', `/api/keyfiles/file${qs({ path: need(c, 0, 'path') })}`, READ_MS),
+  'keyfiles put': async (c) => enveloped(c, 'PUT', '/api/keyfiles/file', WRITE_MS, await parseBody(c, true)),
 
   // --- panels (headless interaction surface) ---
   'panels list': (c) => {
@@ -280,14 +368,16 @@ const HANDLERS: Record<string, Handler> = {
       table(((b as { snapshots?: Record<string, unknown>[] }).snapshots) || [], ['name', 'kind', 'takenAt', 'files', 'bytes', 'test']),
     ),
   'backups restore': (c) => backupsRestore(c),
-  'backups settings': (c) => simple(c, 'PUT', '/api/backups/settings', parseBody(c, true)),
+  'backups export': (c) => backupsExport(c),
+  'backups restore-file': (c) => backupsRestoreFile(c),
+  'backups settings': async (c) => simple(c, 'PUT', '/api/backups/settings', await parseBody(c, true)),
 
   // --- misc + cross-cutting ---
   health: (c) => simple(c, 'GET', '/api/health'),
   api: async (c) => {
     const method = need(c, 0, 'METHOD').toUpperCase();
     const p = need(c, 1, 'path');
-    const res: CliResponse = await c.client.request(method, p, { body: parseBody(c, false) });
+    const res: CliResponse = await c.client.request(method, p, { body: await parseBody(c, false) });
     emit(res, c.flags);
   },
   events: async (c) => {
@@ -579,6 +669,7 @@ function waitWords(ms: number): string {
  */
 async function backupsRestore(ctx: Ctx): Promise<void> {
   const name = need(ctx, 0, 'name');
+  if (ctx.flags['no-wait'] === true) return backupsRestoreNoWait(ctx, name);
   const waitMs = timeoutMs(ctx, RESTORE_WAIT_MS);
   const deadline = Date.now() + waitMs;
   let posted: CliResponse;
@@ -617,11 +708,72 @@ async function backupsRestore(ctx: Ctx): Promise<void> {
   process.exit(!restore.latch && restore.result === 'done' ? EXIT_OK : EXIT_ERR);
 }
 
-export async function dispatch(client: Client, positionals: string[], flags: Record<string, string | boolean>): Promise<void> {
+/** `backups restore <name> --no-wait`: the POST's own answer as the envelope; a restore of another backup is not done. */
+async function backupsRestoreNoWait(ctx: Ctx, name: string): Promise<void> {
+  let posted: CliResponse;
+  try {
+    posted = await ctx.client.request('POST', '/api/backups/restore', { body: { name }, timeoutMs: timeoutMs(ctx, RESTORE_POST_MS) });
+  } catch (error) {
+    return noAnswer(error);
+  }
+  const answer = (posted.body && typeof posted.body === 'object' ? posted.body : {}) as { state?: unknown; name?: unknown; note?: unknown };
+  if (answer.state === 'running' && answer.name !== name) {
+    return envelope(posted, { why: typeof answer.note === 'string' ? answer.note : `a restore of ${String(answer.name)} is already running`, code: EXIT_ERR });
+  }
+  envelope(posted);
+}
+
+/**
+ * `backups export <name>`: the snapshot's archive on stdout; at the end one JSON line on stderr, `{"sha256","bytes"}`
+ * of the bytes written. A refusal writes nothing to stdout and its envelope on stderr; a cut archive exits 1.
+ */
+async function backupsExport(ctx: Ctx): Promise<void> {
+  const name = need(ctx, 0, 'name');
+  let got;
+  try {
+    got = await ctx.client.download(`/api/backups/${encodeURIComponent(name)}/archive`, ctx.io.stdout, { timeoutMs: timeoutMs(ctx, ARCHIVE_IDLE_MS) });
+  } catch (error) {
+    if (error instanceof StreamCutError) {
+      process.stderr.write(`smdb: ${error.message} after ${error.bytes} bytes; what was written is not a whole archive\n`);
+      process.stderr.write(JSON.stringify({ status: null, body: null, bytes: error.bytes }) + '\n');
+      process.exit(error.timedOut ? EXIT_TIMEOUT : EXIT_ERR);
+    }
+    process.stderr.write(`smdb: no answer came (${error instanceof Error ? error.message : String(error)}); nothing was written\n`);
+    process.stderr.write(JSON.stringify({ status: null, body: null, bytes: 0 }) + '\n');
+    process.exit(error instanceof RequestTimeoutError ? EXIT_TIMEOUT : EXIT_ERR);
+  }
+  if (got.kind === 'answer') {
+    const error = (got.body as { error?: unknown } | null)?.error;
+    process.stderr.write(`smdb: the backup ${name} was not sent: ${typeof error === 'string' ? error : `HTTP ${got.status}`}\n`);
+    process.stderr.write(JSON.stringify({ status: got.status, body: got.body }) + '\n');
+    process.exit(EXIT_ERR);
+  }
+  process.stderr.write(JSON.stringify({ sha256: got.sha256, bytes: got.bytes }) + '\n');
+  process.exit(EXIT_OK);
+}
+
+/** `backups restore-file`: posts the archive read raw from stdin; the bot checks it, adds it and starts its restore. */
+async function backupsRestoreFile(ctx: Ctx): Promise<void> {
+  if ((ctx.io.stdin as { isTTY?: boolean }).isTTY) fail('backups restore-file reads the archive from stdin: smdb backups restore-file < <name>.tar.gz', EXIT_USAGE);
+  let res: CliResponse;
+  try {
+    res = await ctx.client.request('POST', '/api/backups/restore-file', { stream: ctx.io.stdin, contentType: 'application/gzip', timeoutMs: timeoutMs(ctx, ARCHIVE_IDLE_MS) });
+  } catch (error) {
+    return noAnswer(error);
+  }
+  envelope(res);
+}
+
+export async function dispatch(
+  client: Client,
+  positionals: string[],
+  flags: Record<string, string | boolean>,
+  io: CliIo = { stdin: process.stdin, stdout: process.stdout },
+): Promise<void> {
   const two = positionals.slice(0, 2).join(' ');
   const one = positionals[0] || '';
   const handler = HANDLERS[two] || HANDLERS[one];
   if (!handler) fail(`unknown command: ${positionals.join(' ') || '(none)'} (try 'smdb --help')`, EXIT_USAGE);
   const consumed = HANDLERS[two] ? 2 : 1;
-  await handler({ client, args: positionals.slice(consumed), flags });
+  await handler({ client, args: positionals.slice(consumed), flags, io });
 }

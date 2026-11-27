@@ -6,6 +6,8 @@
  */
 
 import http from 'http';
+import { createHash } from 'crypto';
+import type { Readable, Writable } from 'stream';
 import { WebSocket } from 'ws';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost', '::ffff:127.0.0.1']);
@@ -24,6 +26,18 @@ export interface CliResponse {
 export class LoopbackError extends Error {}
 
 export class RequestTimeoutError extends Error {}
+
+/** A download whose bytes stopped before the answer's end; `bytes` were written. */
+export class StreamCutError extends Error {
+  constructor(message: string, public bytes: number, public timedOut = false) {
+    super(message);
+  }
+}
+
+/** A 200 answer written out whole with the sha256 of its bytes, or any other answer read as JSON. */
+export type DownloadResult =
+  | { kind: 'file'; status: number; bytes: number; sha256: string }
+  | { kind: 'answer'; status: number; body: unknown };
 
 /** The shortest wait for an answer any verb gives a request. */
 export const MIN_REQUEST_MS = 3000;
@@ -101,10 +115,10 @@ export class Client {
   request(
     method: string,
     path: string,
-    opts: { body?: unknown; headers?: Record<string, string>; timeoutMs?: number } = {},
+    opts: { body?: unknown; stream?: Readable; contentType?: string; headers?: Record<string, string>; timeoutMs?: number } = {},
   ): Promise<CliResponse> {
     return new Promise((resolve, reject) => {
-      const payload = opts.body === undefined ? undefined : JSON.stringify(opts.body);
+      const payload = opts.body === undefined || opts.stream ? undefined : JSON.stringify(opts.body);
       const req = http.request(
         {
           host: this.target.host,
@@ -114,6 +128,7 @@ export class Client {
           headers: {
             Accept: 'application/json',
             ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+            ...(opts.stream ? { 'Content-Type': opts.contentType ?? 'application/octet-stream' } : {}),
             ...opts.headers,
           },
         },
@@ -141,7 +156,72 @@ export class Client {
       );
       req.on('error', reject);
       if (opts.timeoutMs) req.setTimeout(opts.timeoutMs, () => req.destroy(new RequestTimeoutError(`no answer within ${Math.round(opts.timeoutMs! / 1000)}s`)));
+      if (opts.stream) {
+        opts.stream.on('error', (error) => req.destroy(error));
+        opts.stream.pipe(req);
+        return;
+      }
       if (payload) req.write(payload);
+      req.end();
+    });
+  }
+
+  /**
+   * GET a file: a 200 answer goes to `out` as it comes, hashed on the way, with backpressure; any other status is read
+   * as JSON. Rejects with StreamCutError when the 200 answer stops before its end, and with the request's error when
+   * nothing came.
+   */
+  download(path: string, out: Writable, opts: { timeoutMs?: number } = {}): Promise<DownloadResult> {
+    return new Promise((resolve, reject) => {
+      let bytes = 0;
+      let settled = false;
+      const settle = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        fn();
+      };
+      const req = http.request({ host: this.target.host, port: this.target.port, method: 'GET', path, headers: { Accept: 'application/gzip, application/json' } }, (res) => {
+        const status = res.statusCode || 0;
+        if (status !== 200) {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('error', (error) => settle(() => reject(error)));
+          res.on('close', () => { if (!res.complete) settle(() => reject(new Error('the answer was cut off'))); });
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            let body: unknown = text;
+            try { body = text ? JSON.parse(text) : text; } catch { /* keep raw text */ }
+            settle(() => resolve({ kind: 'answer', status, body }));
+          });
+          return;
+        }
+        const hash = createHash('sha256');
+        const cut = (why: string, timedOut = false) => settle(() => reject(new StreamCutError(why, bytes, timedOut)));
+        out.on('error', (error) => {
+          res.destroy();
+          cut(`the output could not be written: ${error.message}`);
+        });
+        res.on('data', (chunk: Buffer) => {
+          hash.update(chunk);
+          bytes += chunk.length;
+          if (!out.write(chunk)) {
+            res.pause();
+            out.once('drain', () => res.resume());
+          }
+        });
+        res.on('aborted', () => cut('the archive was cut off'));
+        res.on('error', () => cut('the archive was cut off'));
+        res.on('close', () => { if (!res.complete) cut('the archive was cut off'); });
+        res.on('end', () => {
+          if (!res.complete) return cut('the archive was cut off');
+          out.write('', () => settle(() => resolve({ kind: 'file', status, bytes, sha256: hash.digest('hex') })));
+        });
+      });
+      req.on('error', (error) => {
+        if (error instanceof RequestTimeoutError && bytes > 0) settle(() => reject(new StreamCutError(error.message, bytes, true)));
+        else settle(() => reject(error));
+      });
+      if (opts.timeoutMs) req.setTimeout(opts.timeoutMs, () => req.destroy(new RequestTimeoutError(`nothing came for ${Math.round(opts.timeoutMs! / 1000)}s`)));
       req.end();
     });
   }

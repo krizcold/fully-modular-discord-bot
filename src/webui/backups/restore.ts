@@ -141,7 +141,7 @@ export function diskRefusalText(d: DiskError): string {
 }
 
 const RUNNING_NOTE = (name: string) => `A restore of ${name} is already running.`;
-const POSTGRES_TEXT = 'This bot keeps its data in Postgres; restore its database in the Bot Manager.';
+export const POSTGRES_TEXT ='This bot keeps its data in Postgres; restore its database in the Bot Manager.';
 const MIGRATION_TEXT = 'A data migration is running or unfinished; restore once it has finished.';
 const migrationUnknownText = (cause: string) => `can't confirm whether a data migration is running or unfinished (${cause}); restore once that can be read.`;
 const RUNNING_BOT_TEXT = 'Stop the bot, or put it in maintenance, before a restore: a running bot would keep writing the data the restore replaces.';

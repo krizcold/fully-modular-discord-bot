@@ -10,7 +10,7 @@ import { validGuildId } from '../../bot/internalSetup/utils/panelRequestShape';
 
 // gate: the owner page behind the deployment gate, which the bot does not check itself (S5 replaces it).
 export type AccessKind = 'public' | 'gate' | 'manager' | 'signed-in' | 'admin';
-export type AccessMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'WS';
+export type AccessMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'WS';
 
 export interface AccessRow {
   method: AccessMethod;
@@ -90,7 +90,7 @@ export const ROUTE_ROWS: AccessRow[] = [
     ['GET', '/bundle'], ['GET', '/repos'], ['POST', '/repos'], ['PUT', '/repos/:id'], ['DELETE', '/repos/:id'], ['POST', '/repos/:id/refresh'],
     ['GET', '/modules'], ['GET', '/modules/:name'], ['POST', '/modules/:name/install'], ['DELETE', '/modules/:name/install'],
     ['DELETE', '/modules/:name/uninstall'], ['GET', '/install-queue'], ['DELETE', '/modules/:name'], ['GET', '/installed'],
-    ['GET', '/credentials/:name'], ['PUT', '/credentials/:name'], ['DELETE', '/credentials/:name'],
+    ['GET', '/credentials'], ['GET', '/credentials/:name'], ['PATCH', '/credentials/:name'], ['DELETE', '/credentials/:name'],
     ['GET', '/premium/tiers'], ['PUT', '/premium/tiers/:id'], ['DELETE', '/premium/tiers/:id'],
     ['GET', '/premium/messages'], ['PUT', '/premium/messages'], ['POST', '/premium/messages/reset'],
     ['GET', '/global-config/:moduleName'], ['PUT', '/global-config/:moduleName'],
@@ -135,7 +135,8 @@ export const ROUTE_ROWS: AccessRow[] = [
   ...under('/api/fleet', 'gate', [['GET', '/state']]),
   ...under('/api/data/graveyard', 'gate', [['GET', '/'], ['POST', '/restore']]),
   ...under('/api/data/migrate', 'gate', [['POST', '/'], ['GET', '/']]),
-  ...under('/api/backups', 'gate', [['GET', '/'], ['POST', '/restore'], ['PUT', '/settings']]),
+  ...under('/api/backups', 'gate', [['GET', '/'], ['POST', '/restore'], ['PUT', '/settings'], ['GET', '/:name/archive'], ['POST', '/restore-file']]),
+  ...under('/api/keyfiles', 'gate', [['GET', '/'], ['GET', '/file'], ['PUT', '/file']]),
   { method: 'GET', path: '/', who: 'gate' },
   { method: 'GET', path: '/guild', who: 'public' },
   { method: 'GET', path: '/guild/*', who: 'public', except: '/guild/api' },

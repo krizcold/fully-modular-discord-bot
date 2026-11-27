@@ -162,21 +162,21 @@ describe('rt2 GET /credentials/:name', () => {
   });
 });
 
-describe('rt2 PUT /credentials/:name', () => {
-  it('rt2 saves the credentials and answers Credentials saved', async () => {
+describe('rt2 PATCH /credentials/:name', () => {
+  it('rt2 passes the patch on and answers the key names the file holds', async () => {
     setBackendKind('file');
     const saves: Array<[string, unknown]> = [];
-    h.store = { saveCredentialsAwaited: async (name: string, c: unknown) => { saves.push([name, c]); return true; } };
-    const sent = await run('put', '/credentials/:name', { name: 'rt2mod' }, { credentials: { API_KEY: 'made-up' } });
-    expect(saves).toEqual([['rt2mod', { API_KEY: 'made-up' }]]);
-    expect(sent).toEqual([{ status: 200, body: { success: true, message: 'Credentials saved' } }]);
+    h.store = { patchCredentialsAwaited: async (name: string, c: unknown) => { saves.push([name, c]); return { ok: true, keys: ['API_KEY'] }; } };
+    const sent = await run('patch', '/credentials/:name', { name: 'rt2mod' }, { credentials: { API_KEY: 'made-up', OLD: null } });
+    expect(saves).toEqual([['rt2mod', { API_KEY: 'made-up', OLD: null }]]);
+    expect(sent).toEqual([{ status: 200, body: { success: true, module: 'rt2mod', keys: ['API_KEY'], message: 'The keys of rt2mod were saved.' } }]);
   });
 
   it('rt2 refuses a body with no credentials object', async () => {
     setBackendKind('file');
-    h.store = { saveCredentialsAwaited: async () => true };
-    expect(await run('put', '/credentials/:name', { name: 'rt2mod' }, {})).toEqual([
-      { status: 400, body: { success: false, error: 'Credentials object is required' } },
+    h.store = { patchCredentialsAwaited: async () => ({ ok: true, keys: [] }) };
+    expect(await run('patch', '/credentials/:name', { name: 'rt2mod' }, {})).toEqual([
+      { status: 400, body: { success: false, error: 'The keys must be a JSON object of key names and text values. Nothing was saved.' } },
     ]);
   });
 
@@ -184,17 +184,25 @@ describe('rt2 PUT /credentials/:name', () => {
     setBackendKind('postgres');
     refusal = REFUSED;
     let saves = 0;
-    h.store = { saveCredentialsAwaited: async () => { saves++; return true; } };
-    const sent = await run('put', '/credentials/:name', { name: 'rt2mod' }, { credentials: { API_KEY: 'made-up' } });
+    h.store = { patchCredentialsAwaited: async () => { saves++; return { ok: true, keys: [] }; } };
+    const sent = await run('patch', '/credentials/:name', { name: 'rt2mod' }, { credentials: { API_KEY: 'made-up' } });
     expect(sent).toEqual([{ status: 503, body: { success: false, error: REFUSED.error } }]);
     expect(saves).toBe(0);
   });
 
   it('rt2 a StoreWriteError from the save is answered with its status and words', async () => {
     setBackendKind('file');
-    h.store = { saveCredentialsAwaited: async () => { throw new StoreWriteError(409, 'BRAVO saved another version first; nothing was saved', 'BRAVO'); } };
-    expect(await run('put', '/credentials/:name', { name: 'rt2mod' }, { credentials: { a: 'b' } })).toEqual([
+    h.store = { patchCredentialsAwaited: async () => { throw new StoreWriteError(409, 'BRAVO saved another version first; nothing was saved', 'BRAVO'); } };
+    expect(await run('patch', '/credentials/:name', { name: 'rt2mod' }, { credentials: { a: 'b' } })).toEqual([
       { status: 409, body: { success: false, error: 'BRAVO saved another version first; nothing was saved' } },
+    ]);
+  });
+
+  it('rt2 a refusal from the merge is answered with its status and words', async () => {
+    setBackendKind('file');
+    h.store = { patchCredentialsAwaited: async () => ({ ok: false, status: 409, error: 'rt2 the file cannot be read' }) };
+    expect(await run('patch', '/credentials/:name', { name: 'rt2mod' }, { credentials: { a: 'b' } })).toEqual([
+      { status: 409, body: { success: false, error: 'rt2 the file cannot be read' } },
     ]);
   });
 });
