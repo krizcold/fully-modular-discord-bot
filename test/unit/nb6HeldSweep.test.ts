@@ -36,7 +36,7 @@ import { writeStoreRecord, type ModuleEntry } from '../../src/bot/internalSetup/
 
 const CRASH_FILE = dataPath('global', 'appstore', 'cache', 'module-crashes.json');
 const T24_BOOT = (module: string, version: string) =>
-  `[ModuleLoader] ${module} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)`;
+  `[ModuleLoader] ${module} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)`;
 
 let tmp: string;
 let errors: string[];

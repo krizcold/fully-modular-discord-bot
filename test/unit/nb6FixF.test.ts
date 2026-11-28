@@ -58,6 +58,6 @@ describe("lane C finding 8: an uninstall whose unload fails", () => {
 describe("lane C finding 6: T30", () => {
   it("names what the App Store tab lists", () => {
     const answer = publisherAnswer('update', 'm', '2.0.0', { outcome: 'loaded', reason: null, error: null, loaded: true });
-    expect(answer.text).toBe('m 2.0.0 was updated and loaded on this machine, and its start-up code is still running. The App Store tab lists this machine if that code fails within 10 minutes; this machine then keeps no copy of m.');
+    expect(answer.text).toBe('m 2.0.0 was updated and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then keeps no copy of m.');
   });
 });

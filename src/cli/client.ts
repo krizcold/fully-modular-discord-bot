@@ -1,21 +1,15 @@
 /**
- * Loopback-only HTTP/SSE/WS client for the smdb CLI.
- * Refuses any non-loopback target by construction: the console system talks only
- * to a bot running on this same host (direct in standalone, via docker exec on a
- * server, or a published host port). Nothing here reaches across a network.
+ * HTTP/SSE/WS client for the smdb CLI. smdb reaches the bot's web process over its local socket (socketPath.ts), so
+ * it runs in the bot's own container; a host and port target exists for test servers.
  */
 
 import http from 'http';
 import { createHash } from 'crypto';
 import type { Readable, Writable } from 'stream';
 import { WebSocket } from 'ws';
+import { socketPath } from '../webui/socketPath';
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost', '::ffff:127.0.0.1']);
-
-export interface Target {
-  host: string;
-  port: number;
-}
+export type Target = { socketPath: string } | { host: string; port: number };
 
 export interface CliResponse {
   status: number;
@@ -23,9 +17,14 @@ export interface CliResponse {
   body: unknown;
 }
 
-export class LoopbackError extends Error {}
-
 export class RequestTimeoutError extends Error {}
+
+/** Nothing listens at the socket (no file, or a file nobody answers): the request never reached the bot. */
+export class UnreachableError extends Error {
+  constructor(public socket: string, public code: string) {
+    super(`can't reach the bot at ${socket}: the bot is not running in this container, or its web process has not started`);
+  }
+}
 
 /** A download whose bytes stopped before the answer's end; `bytes` were written. */
 export class StreamCutError extends Error {
@@ -42,29 +41,19 @@ export type DownloadResult =
 /** The shortest wait for an answer any verb gives a request. */
 export const MIN_REQUEST_MS = 3000;
 
-export function resolveTarget(opts: { url?: string; port?: string; defaultPort?: number }): Target {
-  if (opts.url) {
-    let parsed: URL;
-    try {
-      parsed = new URL(opts.url);
-    } catch {
-      throw new LoopbackError(`invalid --url: ${opts.url}`);
-    }
-    if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
-      throw new LoopbackError(`--url must be loopback (127.0.0.1/::1/localhost), got ${parsed.hostname}`);
-    }
-    return { host: parsed.hostname, port: parseInt(parsed.port || '8080', 10) };
-  }
-  const fallback = opts.defaultPort ?? parseInt(process.env.WEBUI_PORT || '8080', 10);
-  const port = opts.port ? parseInt(opts.port, 10) : fallback;
-  return { host: '127.0.0.1', port };
+/** The bot's socket, the same path the web process listens on. */
+export function resolveTarget(opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {}): Target {
+  return { socketPath: socketPath(opts.env, opts.platform) };
 }
 
 export class Client {
   constructor(private target: Target) {}
 
-  get port(): number {
-    return this.target.port;
+  /** A connect that found no listener at the socket becomes an UnreachableError that keeps the error's code. */
+  private reached(error: Error): Error {
+    const code = (error as NodeJS.ErrnoException).code;
+    if ('socketPath' in this.target && (code === 'ENOENT' || code === 'ECONNREFUSED')) return new UnreachableError(this.target.socketPath, code);
+    return error;
   }
 
   /** Whether the bot child runs, from the panel's /api/bot/status: running true is yes, running false is no, anything else (no answer, an error status, a timeout, an unreadable body) is unknown. */
@@ -80,7 +69,7 @@ export class Client {
     const unknown = { bot: 'unknown' as const, migration: 'unknown' as const, restoring: 'unknown' as const };
     return new Promise((resolve) => {
       const req = http.request(
-        { host: this.target.host, port: this.target.port, method: 'GET', path: '/api/bot/status', headers: { Accept: 'application/json' } },
+        { ...this.target, method: 'GET', path: '/api/bot/status', headers: { Accept: 'application/json' } },
         (res) => {
           const chunks: Buffer[] = [];
           res.on('data', (c: Buffer) => chunks.push(c));
@@ -121,8 +110,7 @@ export class Client {
       const payload = opts.body === undefined || opts.stream ? undefined : JSON.stringify(opts.body);
       const req = http.request(
         {
-          host: this.target.host,
-          port: this.target.port,
+          ...this.target,
           method,
           path,
           headers: {
@@ -154,7 +142,7 @@ export class Client {
           });
         },
       );
-      req.on('error', reject);
+      req.on('error', (error) => reject(this.reached(error)));
       if (opts.timeoutMs) req.setTimeout(opts.timeoutMs, () => req.destroy(new RequestTimeoutError(`no answer within ${Math.round(opts.timeoutMs! / 1000)}s`)));
       if (opts.stream) {
         opts.stream.on('error', (error) => req.destroy(error));
@@ -180,7 +168,7 @@ export class Client {
         settled = true;
         fn();
       };
-      const req = http.request({ host: this.target.host, port: this.target.port, method: 'GET', path, headers: { Accept: 'application/gzip, application/json' } }, (res) => {
+      const req = http.request({ ...this.target, method: 'GET', path, headers: { Accept: 'application/gzip, application/json' } }, (res) => {
         const status = res.statusCode || 0;
         if (status !== 200) {
           const chunks: Buffer[] = [];
@@ -219,7 +207,7 @@ export class Client {
       });
       req.on('error', (error) => {
         if (error instanceof RequestTimeoutError && bytes > 0) settle(() => reject(new StreamCutError(error.message, bytes, true)));
-        else settle(() => reject(error));
+        else settle(() => reject(this.reached(error)));
       });
       if (opts.timeoutMs) req.setTimeout(opts.timeoutMs, () => req.destroy(new RequestTimeoutError(`nothing came for ${Math.round(opts.timeoutMs! / 1000)}s`)));
       req.end();
@@ -234,7 +222,7 @@ export class Client {
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       const req = http.request(
-        { host: this.target.host, port: this.target.port, method: 'GET', path, headers: { Accept: 'text/event-stream' } },
+        { ...this.target, method: 'GET', path, headers: { Accept: 'text/event-stream' } },
         (res) => {
           if ((res.statusCode || 0) >= 400) {
             reject(new Error(`SSE ${path} returned ${res.statusCode}`));
@@ -269,7 +257,7 @@ export class Client {
           res.on('end', () => resolve());
         },
       );
-      req.on('error', reject);
+      req.on('error', (error) => reject(this.reached(error)));
       if (opts.timeoutMs) {
         req.setTimeout(opts.timeoutMs, () => {
           req.destroy();
@@ -280,9 +268,14 @@ export class Client {
     });
   }
 
-  /** Open the /ws broadcast channel; onMessage fires per decoded frame. Returns a closer. */
-  openWs(onMessage: (msg: { type: string; data: unknown }) => void, onOpen?: () => void): { close: () => void } {
-    const ws = new WebSocket(`ws://${this.target.host}:${this.target.port}/ws`);
+  /** Open the /ws broadcast channel; onMessage fires per decoded frame, onError when it cannot open or fails. Returns a closer. */
+  openWs(
+    onMessage: (msg: { type: string; data: unknown }) => void,
+    onOpen?: () => void,
+    onError?: (error: Error) => void,
+  ): { close: () => void } {
+    const ws = new WebSocket('socketPath' in this.target ? `ws+unix:${this.target.socketPath}:/ws` : `ws://${this.target.host}:${this.target.port}/ws`);
+    ws.on('error', (error) => onError?.(this.reached(error)));
     ws.on('open', () => onOpen?.());
     ws.on('message', (raw) => {
       try {

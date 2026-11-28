@@ -21,8 +21,6 @@ export function createControlRoutes(botManager: BotManager): Router {
     return true;
   };
 
-  // Auth is applied in server.ts via requireAuth middleware
-
   /**
    * GET /api/bot/status
    * Get bot status

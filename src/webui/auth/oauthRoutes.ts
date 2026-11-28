@@ -29,7 +29,6 @@ router.get(
     // Successful guild OAuth login -> access-log event (carries the Discord user).
     const u = req.user as DiscordUser | undefined;
     fireAccessLog({
-      uiKind: 'guild',
       ip: req.ip || '',
       userAgent: String(req.headers['user-agent'] || ''),
       when: Date.now(),

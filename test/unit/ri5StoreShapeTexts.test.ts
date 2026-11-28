@@ -20,7 +20,7 @@ import {
 } from '../../src/bot/internalSetup/utils/dataBackends/storeShape';
 
 const KEPT = 'Gates stay closed and nothing in the database was changed; ';
-const LOGIN_TAIL = ', or point DATA_BACKEND_URL, in the web UI env editor, at a login that holds these privileges, then restart the bot';
+const LOGIN_TAIL = ', or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a login that holds these privileges, then restart the bot';
 const MAKE_SCHEMA = 'make a schema in database smdb (smdb_data, or the copy of its schema it compares with at every boot)';
 
 function found(over: Partial<FoundList> = {}): FoundList {
@@ -156,7 +156,7 @@ describe('ri5: the GRANT statements of a privileges-only shape refusal', () => {
 });
 
 describe('ri5: the shape refusal for shape differences', () => {
-  const BASE = `${KEPT}point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the web UI env editor, or correct the differences above in the database and restart the bot`;
+  const BASE = `${KEPT}point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the env editor of the bot manager (or /data/.env on a bot without a manager), or correct the differences above in the database and restart the bot`;
 
   it('an empty list of differences is a shape refusal in 0 places', () => {
     const r = shapeRefusal([]);

@@ -40,8 +40,7 @@ export function checkPanelPermissions(panel: PanelOptions, context: PanelContext
  * panel (webui-rework PLAN.md section 1); webMemberRefusal reads the member's own permissions and roles.
  */
 function checkWebUIPermissions(panel: PanelOptions, userId: string, fromRequest: boolean): boolean {
-  // Main Web-UI uses 'web-ui-owner' - it's already authenticated at the deployment boundary (AppShield / localhost)
-  // No permission checks needed - owner has full access. A request row from another machine gets no such pass.
+  // 'web-ui-owner' comes only over the bot's local socket (smdb, the manager's Bot settings): full access. A request row from another machine gets no such pass.
   if (userId === 'web-ui-owner' && !fromRequest) {
     return true;
   }
@@ -99,7 +98,6 @@ function checkDiscordPermissions(panel: PanelOptions, context: PanelContext): bo
     }
   }
 
-  // Dev only check - uses getConfigProperty with correct priority (config.json > env > schema)
   if (panel.devOnly) {
     const devs = getConfigProperty<(string | number)[]>('DEVS') || [];
     const userIdStr = String(userId);

@@ -1,9 +1,10 @@
-# Public self-hosted deployment (Linux VPS, no Bot Manager): the bot's Web-UI on
+# Public self-hosted deployment (Linux VPS, no Bot Manager): the bot's address on
 # the public internet, behind TLS (caddy-docker-proxy) + an MFA auth gateway
 # (Authelia) - the same stack the Bot Manager uses for its remote install.
 #
-# The admin Web-UI is reachable ONLY through Caddy + a completed Authelia login.
-# Public without that login: the member page /guild (it carries its own Discord
+# The bot's address has no owner page: past a completed Authelia login it shows a
+# one-line notice. Settings change through ./data/.env and smdb (README, "Running
+# the bot without the bot manager"). Public without that login: the member page /guild (it carries its own Discord
 # OAuth login, at /auth) and its files under /assets/. The bot publishes no host
 # port; only Caddy listens on 80/443.
 #
@@ -41,8 +42,8 @@ services:
       caddy.forward_auth.uri: /api/authz/forward-auth
       caddy.forward_auth.copy_headers: Remote-User Remote-Groups Remote-Email Remote-Name
     environment:
-      # Optional prefill. The supported flow is to leave these unset and enter
-      # the credentials in the Web-UI Credentials tab after first boot.
+      # A value set here (from the shell or the .env beside this file) wins over
+      # ./data/.env. Leave these unset and keep them in ./data/.env instead.
       DISCORD_TOKEN: ${DISCORD_TOKEN:-}
       CLIENT_ID: ${CLIENT_ID:-}
       GUILD_ID: ${GUILD_ID:-}

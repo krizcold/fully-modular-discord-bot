@@ -9,7 +9,8 @@ import { freshJsonBot } from '../helpers/migrationRig';
 // refuses that process's guild writes while a data migration runs.
 
 vi.mock('../../src/webui/server', () => ({
-  createServer: async () => { throw new Error('nb3L5s15: no server in this test'); },
+  createNetworkApp: async () => { throw new Error('nb3L5s15: no server in this test'); },
+  createSocketApp: () => { throw new Error('nb3L5s15: no server in this test'); },
 }));
 
 const G = '343434343434343434';

@@ -71,7 +71,7 @@ describe('applyModule while the child never reaches the guild stage', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(answer).toEqual({
       outcome: 'no-answer', loaded: false, error: null,
-      text: "m 1.0.0 was installed, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The App Store tab lists this machine if the module fails to load here.",
+      text: "m 1.0.0 was installed, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The list from smdb appstore installed names this machine if the module fails to load here.",
     });
     expect(bot.sent).toEqual([]);
   });

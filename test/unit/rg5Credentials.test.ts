@@ -167,7 +167,7 @@ describe('a Postgres bot: a credentials path that is no shared key is written as
 });
 
 describe("a Postgres bot: no settle within 40 s answers 202 naming the module's credentials", () => {
-  const text = "Can't confirm that the credentials of mod change was saved: the database has not answered yet (no answer within 40 s). Reload the App Store tab in a minute to see whether it was.";
+  const text = "Can't confirm that the credentials of mod change was saved: the database has not answered yet (no answer within 40 s). Check again in a minute to see whether it was.";
 
   it('saveCredentialsAwaited', async () => {
     const m = await landedStore();

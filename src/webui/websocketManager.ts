@@ -139,7 +139,7 @@ export interface WSMessage {
  * WebSocket Manager - Manages WebSocket connections and broadcasts
  *
  * Features:
- * - Rate limiting (5 connections per IP per minute, 100 max total)
+ * - At most 100 clients at once
  * - Heartbeat mechanism to detect stale connections
  * - Automatic cleanup of dead clients
  * - Sequence numbers for gap detection
@@ -149,39 +149,32 @@ export class WebSocketManager {
   private wss: WebSocketServer;
   private clients: Set<WebSocket> = new Set();
   private clientHeartbeats: Map<WebSocket, NodeJS.Timeout> = new Map();
-  private connectionAttempts: Map<string, number[]> = new Map();
   private sequenceNumber: number = 0;
 
-  // Security constants
   private readonly MAX_CLIENTS = 100;
-  private readonly MAX_CONNECTIONS_PER_IP = 5;
-  private readonly RATE_LIMIT_WINDOW_MS = 60000; // 1 minute
   private readonly HEARTBEAT_INTERVAL_MS = 30000; // 30 seconds
-  private readonly CLEANUP_INTERVAL_MS = 300000; // 5 minutes
 
   /**
    * Creates a new WebSocket manager
-   * @param server - HTTP server instance for WebSocket upgrade
+   * @param server - the socket listener's HTTP server; the network listener has no /ws
    */
   constructor(server: HTTPServer) {
     this.wss = new WebSocketServer({
       server,
       path: '/ws'
     });
+    // ws re-emits the HTTP server's listen errors here; startWebUI logs them.
+    this.wss.on('error', () => undefined);
 
     this.setupServer();
-
-    // Start periodic cleanup of old rate limit attempts
-    setInterval(() => this.cleanupOldAttempts(), this.CLEANUP_INTERVAL_MS);
   }
 
   /**
    * Set up WebSocket server event handlers
    */
   private setupServer(): void {
-    this.wss.on('connection', (ws: WebSocket, req) => {
-      const ip = req.socket.remoteAddress || 'unknown';
-      console.log(`[WebSocket] New connection from ${ip}`);
+    this.wss.on('connection', (ws: WebSocket) => {
+      console.log('[WebSocket] New connection');
 
       // Check max clients limit
       if (this.clients.size >= this.MAX_CLIENTS) {
@@ -190,15 +183,6 @@ export class WebSocketManager {
         return;
       }
 
-      // Check rate limit
-      if (!this.checkRateLimit(ip)) {
-        console.warn(`[WebSocket] Rate limit exceeded for ${ip}`);
-        ws.close(1008, 'Rate limit exceeded');
-        return;
-      }
-
-      // Web-UI access is authenticated at the deployment boundary (a gateway when
-      // managed, or the localhost bind when standalone), not by this app. See auth.ts.
       this.clients.add(ws);
       console.log(`[WebSocket] Client connected. Total clients: ${this.clients.size}`);
 
@@ -230,28 +214,6 @@ export class WebSocketManager {
     console.log('[WebSocket] Server initialized on /ws');
   }
 
-
-  /**
-   * Check if IP address has exceeded rate limit
-   * @param ip - The IP address to check
-   * @returns true if within rate limit, false if exceeded
-   */
-  private checkRateLimit(ip: string): boolean {
-    const now = Date.now();
-    const attempts = this.connectionAttempts.get(ip) || [];
-
-    // Filter attempts within the rate limit window
-    const recentAttempts = attempts.filter(time => now - time < this.RATE_LIMIT_WINDOW_MS);
-
-    if (recentAttempts.length >= this.MAX_CONNECTIONS_PER_IP) {
-      return false;
-    }
-
-    // Add current attempt
-    recentAttempts.push(now);
-    this.connectionAttempts.set(ip, recentAttempts);
-    return true;
-  }
 
   /**
    * Set up heartbeat mechanism for a client
@@ -303,29 +265,6 @@ export class WebSocketManager {
     }
 
     console.log(`[WebSocket] Client cleaned up. Total clients: ${this.clients.size}`);
-  }
-
-  /**
-   * Clean up old rate limit attempts
-   */
-  private cleanupOldAttempts(): void {
-    const now = Date.now();
-    let cleanedCount = 0;
-
-    for (const [ip, attempts] of this.connectionAttempts.entries()) {
-      const recentAttempts = attempts.filter(time => now - time < this.RATE_LIMIT_WINDOW_MS);
-
-      if (recentAttempts.length === 0) {
-        this.connectionAttempts.delete(ip);
-        cleanedCount++;
-      } else {
-        this.connectionAttempts.set(ip, recentAttempts);
-      }
-    }
-
-    if (cleanedCount > 0) {
-      console.log(`[WebSocket] Cleaned up ${cleanedCount} old rate limit entries`);
-    }
   }
 
   /**

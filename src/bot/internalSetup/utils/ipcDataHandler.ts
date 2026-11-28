@@ -117,7 +117,7 @@ export interface GuildDataWriteRequest {
   answerByMono?: string;
 }
 
-/** One global file the Config tab reads: the root config, or a .json path under /data/global as 'module/file.json'. */
+/** One global file the Config routes read: the root config, or a .json path under /data/global as 'module/file.json'. */
 export interface GlobalDataReadRequest {
   root?: 'config';
   rel?: string;

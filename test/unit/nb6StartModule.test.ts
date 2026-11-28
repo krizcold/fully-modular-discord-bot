@@ -491,7 +491,7 @@ describe('reloads and their starts', () => {
 });
 
 describe('reloads of a held version (92, 87)', () => {
-  const T24_LOG = '[Reloader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)';
+  const T24_LOG = '[Reloader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)';
   const T24_ANSWER = 'm 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it. Update m, or uninstall and install it again, to load it on this machine.';
 
   /** The version in place, counted at two stops while it started, then held by the real boot rule. */

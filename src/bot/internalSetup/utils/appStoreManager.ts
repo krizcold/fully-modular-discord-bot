@@ -416,12 +416,12 @@ export async function awaitStoreDoc(queued: StoreQueued, what: string, boundMs: 
   if (outcome === 'open' || outcome === 'unconfirmed') {
     const op = queued.ticket.op;
     const cause = op.lostCause ?? op.cause ?? `no answer within ${Math.round(boundMs / 1000)} s`;
-    throw new StoreWriteError(202, `Can't confirm that the ${what} change was saved: the database has not answered yet (${cause}). Reload the App Store tab in a minute to see whether it was.`);
+    throw new StoreWriteError(202, `Can't confirm that the ${what} change was saved: the database has not answered yet (${cause}). Check again in a minute to see whether it was.`);
   }
   const refusal = outcome.refused;
   if (refusal.cause !== 'changed-elsewhere') throw new StoreWriteError(500, truthText(refusal.cause, false));
   if (refusal.by === undefined || refusal.at === undefined) throw new StoreWriteError(409, truthText('changed-elsewhere', false, 'deleted'));
-  throw new StoreWriteError(409, `${name} was changed on ${refusal.by} at ${refusal.at.toISOString()} while this change was being made; nothing was saved. Reload the App Store tab to see the current values.`, refusal.by);
+  throw new StoreWriteError(409, `${name} was changed on ${refusal.by} at ${refusal.at.toISOString()} while this change was being made; nothing was saved. Read it again to see the current values.`, refusal.by);
 }
 
 // ============================================================================
@@ -613,7 +613,7 @@ function notStored(operation: ModuleOperation, module: string, answer: Exclude<M
     case 'failed':
       return new StoreWriteError(500, `${module} was not ${done}: ${answer.cause}`);
     case 'unknown':
-      return new StoreWriteError(202, `Can't confirm whether ${module} was ${done}: the database did not answer the save (${answer.cause}). The App Store tab shows the result once it does.`);
+      return new StoreWriteError(202, `Can't confirm whether ${module} was ${done}: the database did not answer the save (${answer.cause}). The list from smdb appstore installed shows the result once it does.`);
   }
 }
 

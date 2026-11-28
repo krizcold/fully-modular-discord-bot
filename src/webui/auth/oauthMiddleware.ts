@@ -42,7 +42,7 @@ export function requireGuildWebUIEnabled(req: Request, res: Response, next: Next
     res.status(503).json({
       success: false,
       code: 'guild-webui-disabled',
-      error: 'Guild Web-UI is currently disabled. Configure credentials in the Main Web-UI to enable it.'
+      error: "The member page is off: ENABLE_GUILD_WEBUI is not true. Set it to true, and the Discord sign-in settings in the bot manager's Bot settings, or in /data/.env on a bot without a manager."
     });
     return;
   }

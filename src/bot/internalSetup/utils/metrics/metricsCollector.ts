@@ -123,7 +123,7 @@ export class MetricsCollector {
     return this.enabled;
   }
 
-  // Re-reads config so the Config tab's live save takes effect without a
+  // Re-reads config so a live save through the Config routes takes effect without a
   // restart. Called once per sampler tick - the hot paths only ever see the
   // cached in-memory boolean.
   refreshEnabled(): boolean {

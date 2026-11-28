@@ -12,7 +12,7 @@ describe('a config read never writes over a config.json that cannot be read', ()
     // A directory where the file should be: it exists, and every read of it fails, as EBUSY or EACCES would.
     fs.mkdirSync(ROOT_CONFIG_PATH, { recursive: true });
     fs.writeFileSync(path.join(ROOT_CONFIG_PATH, 'kept.txt'), 'operator settings stand-in');
-    expect(() => getConfigProperty('DEVS')).not.toThrow();
+    expect(getConfigProperty('testMode')).toBe(false);
     expect(getPending(ROOT_CONFIG_PATH)).toBeUndefined();
     expect(fs.statSync(ROOT_CONFIG_PATH).isDirectory()).toBe(true);
   });

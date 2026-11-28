@@ -1,10 +1,11 @@
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { PassThrough, Readable } from 'stream';
 import type { AddressInfo } from 'net';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Client } from '../../src/cli/client';
 import { dispatch } from '../../src/cli/commands';
 import { parseArgs } from '../../src/cli/args';
@@ -85,8 +86,12 @@ describe('test 16: --stdin keeps a key out of argv', () => {
 
   it('a spawned `smdb appstore credentials-set x --stdin` sends the body it read from stdin', async () => {
     answer(200, { success: true, module: 'x' });
-    const argv = ['-r', 'ts-node/register/transpile-only', path.join(ROOT, 'src', 'cli', 'smdb.ts'), '--port', String(port), 'appstore', 'credentials-set', 'x', '--stdin'];
-    const child = spawn(process.execPath, argv, { cwd: ROOT, env: { ...process.env, TS_NODE_PROJECT: path.join(ROOT, 'tsconfig.json') }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const sock = process.platform === 'win32' ? `\\\\.\\pipe\\m7b3-${process.pid}` : path.join(os.tmpdir(), `m7b3-${process.pid}.sock`);
+    const viaSocket = http.createServer((req, res) => server.emit('request', req, res));
+    await new Promise<void>(done => viaSocket.listen(sock, () => done()));
+    const argv = ['-r', 'ts-node/register/transpile-only', path.join(ROOT, 'src', 'cli', 'smdb.ts'), 'appstore', 'credentials-set', 'x', '--stdin'];
+    const child = spawn(process.execPath, argv, { cwd: ROOT, env: { ...process.env, SMDB_SOCKET: sock, TS_NODE_PROJECT: path.join(ROOT, 'tsconfig.json') }, stdio: ['pipe', 'pipe', 'pipe'] });
+    onTestFinished(() => new Promise<void>(done => { viaSocket.closeAllConnections(); viaSocket.close(() => done()); }));
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on('data', (c: Buffer) => stdout.push(c));

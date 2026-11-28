@@ -363,7 +363,7 @@ describe('a provisioned store with a difference', () => {
     expect(await backend.provisionVerdict()).toEqual({
       state: 'shape',
       reason: `the database's smdb_data differs from this bot's schema (version ${pg.SCHEMA_VERSION}): smdb_data.x (table) is not part of this bot's schema`,
-      fix: "Gates stay closed and nothing in the database was changed; point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the web UI env editor, or correct the differences above in the database and restart the bot",
+      fix: "Gates stay closed and nothing in the database was changed; point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the env editor of the bot manager (or /data/.env on a bot without a manager), or correct the differences above in the database and restart the bot",
     });
     expect(backend.servesData()).toBe(false);
   });

@@ -18,12 +18,14 @@ services:
       # Localhost only by default. To expose on the LAN use "8080:8080".
       - "127.0.0.1:8080:8080"
     environment:
-      # The Web-UI binds to 127.0.0.1 (see ports above), so only this machine can
-      # reach it and there is no in-app auth. For a public Linux server use
+      # Port 8080 serves the member page (/guild, off until its Discord sign-in
+      # settings are set) and the payment webhooks; the bot has no owner page.
+      # Settings are env values in ./data/.env and are changed with smdb
+      # (./smdb.sh <container> --help). For a public Linux server use
       # `sudo ./setup.sh` (docker-compose.remote.yml: Caddy TLS + Authelia login)
-      # instead - do not publish 8080 directly.
-      # Optional prefill. The supported flow is to leave these unset and enter
-      # the credentials in the Web-UI Credentials tab after first boot.
+      # instead of publishing 8080 directly.
+      # A value set here (from the shell or the .env beside this file) wins over
+      # ./data/.env. Leave these unset and keep them in ./data/.env instead.
       DISCORD_TOKEN: ${DISCORD_TOKEN:-}
       CLIENT_ID: ${CLIENT_ID:-}
       GUILD_ID: ${GUILD_ID:-}

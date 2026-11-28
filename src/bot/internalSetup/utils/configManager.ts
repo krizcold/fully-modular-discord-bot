@@ -18,7 +18,6 @@ export const ROOT_CONFIG_PATH = rootConfigPath;
  */
 const MAIN_CONFIG_SCHEMA: Record<string, any> = {
   'testMode': false,
-  'DEVS': [],  // Array of developer Discord user IDs with special permissions
   'adminPanel.itemsPerPage': 10,
   'adminPanel.enablePagination': true,
   'adminPanel.defaultCategory': 'General',
@@ -168,10 +167,13 @@ function readConfigFile<T>(filePath: string, defaultValue: T): T {
  * 1. config.json (highest - user's explicit configuration)
  * 2. Environment variable (fallback - docker-compose defaults)
  * 3. Schema default (lowest - code defaults)
+ * 'DEVS' is the env value alone: only the owner sets who is a dev (webui-rework S1 decision 11).
  *
  * It only reads: a missing config.json answers 2 or 3, and the file is created by the boot's populate or a save.
  */
 export function getConfigProperty<T>(property: string): T {
+  if (property === 'DEVS') return envDevs() as T;
+
   // Get default from schema
   const defaultValue = MAIN_CONFIG_SCHEMA[property] as T;
 
@@ -198,31 +200,32 @@ export function getConfigProperty<T>(property: string): T {
   }
 
   // Priority 2: Check environment variable (for OPTIONAL env vars)
-  const envValue = process.env[property];
-  if (envValue !== undefined && envValue !== '') {
-    // Filter out placeholder values from docker-compose.yml
-    const isPlaceholder = typeof envValue === 'string' &&
-                         (envValue.startsWith('OPTIONAL') ||
-                          envValue.startsWith('REPLACE'));
-
-    if (!isPlaceholder) {
-      // Special handling for DEVS: convert comma-separated string to array
-      if (property === 'DEVS') {
-        const devArray = envValue.split(',').filter(id => id.trim());
-        return devArray as T;
-      }
-      // For other properties, try to parse as JSON, fallback to string
-      try {
-        return JSON.parse(envValue) as T;
-      } catch {
-        return envValue as T;
-      }
+  const envValue = usableEnv(property);
+  if (envValue !== null) {
+    // Try to parse as JSON, fallback to string
+    try {
+      return JSON.parse(envValue) as T;
+    } catch {
+      return envValue as T;
     }
   }
 
   // Priority 3: Use schema default (fallback only - config should already be populated)
   // If property is missing, user manually deleted it or config not yet populated
   return defaultValue;
+}
+
+/** An env value that is set and is not one of docker-compose.yml's OPTIONAL or REPLACE placeholders; else null. */
+function usableEnv(name: string): string | null {
+  const value = process.env[name];
+  if (value === undefined || value === '' || value.startsWith('OPTIONAL') || value.startsWith('REPLACE')) return null;
+  return value;
+}
+
+/** The dev list: env DEVS split on commas, each id trimmed; [] when it is unset. */
+function envDevs(): string[] {
+  const value = usableEnv('DEVS');
+  return value === null ? [] : value.split(',').map(id => id.trim()).filter(id => id !== '');
 }
 
 /**

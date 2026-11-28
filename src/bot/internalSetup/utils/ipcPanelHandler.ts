@@ -389,7 +389,6 @@ async function handleIPCMessage(type: string, data: any, panelManager: any, from
         };
       }
       try {
-        // Get DEVS with correct priority (config.json > env > schema)
         const devs = getConfigProperty<(string | number)[]>('DEVS') || [];
 
         // Normalize both the userId and devs array to strings for comparison

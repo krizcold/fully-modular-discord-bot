@@ -211,8 +211,8 @@ describe('a throw while the event waits', () => {
       getStatus: () => ({}),
       runSharedOp: (op: string, args: unknown) => applySharedOp({ op, args } as any),
     };
-    const { createServer } = await import('../../src/webui/server');
-    const server = http.createServer(await createServer(manager));
+    const { createNetworkApp } = await import('../../src/webui/server');
+    const server = http.createServer(await createNetworkApp(manager, new (await import('../../src/bot/internalSetup/utils/dataMigration')).MigrationService(manager)));
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

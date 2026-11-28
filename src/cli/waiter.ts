@@ -52,6 +52,7 @@ export function waitForEvent(
       () => {
         trigger().catch((err) => finish(err instanceof Error ? err : new Error(String(err))));
       },
+      (error) => finish(error),
     );
   });
 }

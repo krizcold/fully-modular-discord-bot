@@ -1,4 +1,4 @@
-// Config tab backups (routes/config.ts). One exact name grammar per target, so a
+// Config route backups (routes/config.ts). One exact name grammar per target, so a
 // prune, a listing and a restore only ever touch their own file and guild:
 //
 //   <stem>_[before_restore_]<stamp>_<seq>.json             a global target

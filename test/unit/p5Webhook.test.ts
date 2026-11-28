@@ -41,7 +41,7 @@ const route = { ops: 0, answers: [] as any[] };
 
 /** The web UI's server over the world's executor, its payment.webhook op counted. */
 async function mount(): Promise<Poster> {
-  const { createServer } = await import('../../src/webui/server');
+  const { createNetworkApp } = await import('../../src/webui/server');
   const manager: any = new Proxy(w.botManager, {
     get(target, key) {
       if (key === 'runSharedOp') {
@@ -57,7 +57,7 @@ async function mount(): Promise<Poster> {
       return () => undefined;
     },
   });
-  const app = http.createServer(await createServer(manager));
+  const app = http.createServer(await createNetworkApp(manager, new (await import('../../src/bot/internalSetup/utils/dataMigration')).MigrationService(manager)));
   await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
   server = { url, close: () => new Promise<void>(resolve => app.close(() => resolve())) };

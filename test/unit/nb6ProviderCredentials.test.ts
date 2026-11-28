@@ -135,7 +135,7 @@ describe('row 197: a built-in provider\'s keys go to the credentials doc', () =>
     };
     const answer = await call('put', 'stripe', { values: { STRIPE_SECRET_KEY: 'made-up-secret' } });
     expect(answer.status).toBe(409);
-    expect(answer.body.error).toMatch(/^payment-providers\/credentials\.json was changed on BRAVO at .+ while this change was being made; nothing was saved\. Reload the App Store tab to see the current values\.$/);
+    expect(answer.body.error).toMatch(/^payment-providers\/credentials\.json was changed on BRAVO at .+ while this change was being made; nothing was saved\. Read it again to see the current values\.$/);
     expect(stored()).toEqual({ stripe: { STRIPE_SECRET_KEY: 'other' } });
   });
 });

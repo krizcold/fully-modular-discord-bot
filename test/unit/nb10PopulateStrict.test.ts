@@ -56,6 +56,6 @@ describe('the populate of the root config', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     ensureConfigPopulated();
     await flushAll();
-    expect(JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'))).toHaveProperty('DEVS');
+    expect(JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'))).toHaveProperty('testMode');
   });
 });

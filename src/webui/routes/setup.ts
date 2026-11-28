@@ -59,8 +59,6 @@ function computeReloadActions(
 export function createSetupRoutes(botManager?: Pick<BotManager, 'migrationRunning' | 'ownerChannelWriteStart' | 'sendGuildWebUiSetting'>): Router {
   const router = Router();
 
-  // Auth is applied in server.ts via requireAuth middleware
-
   /**
    * GET /api/setup/status
    * Get credential status for optional settings only.
@@ -370,7 +368,7 @@ export function createSetupRoutes(botManager?: Pick<BotManager, 'migrationRunnin
       managedByBotManager: {
         notice: 'The following credentials are managed by Bot Manager and cannot be changed here:',
         credentials: ['DISCORD_TOKEN', 'CLIENT_ID', 'GUILD_ID'],
-        instructions: 'To modify these credentials, use the Bot Manager Web-UI.'
+        instructions: 'To change these credentials, use the env editor of the bot manager.'
       },
       // Instructions for optional settings only
       instructions: {

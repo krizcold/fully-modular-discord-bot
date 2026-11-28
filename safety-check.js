@@ -3,7 +3,7 @@
 /**
  * Safety Check Script
  * Crash-loop guard. Counts crashes in a rolling window; on threshold trip,
- * enters safe mode (Web-UI only, bot disabled). Auto-restore is deliberately
+ * enters safe mode (web process only, bot disabled). Auto-restore is deliberately
  * NOT done here - the user decides whether to restore from a backup.
  */
 
@@ -111,10 +111,10 @@ function performSafetyCheck() {
   if (config.safeMode) {
     console.log(`\n${colors.yellow}${colors.bright}⚠️  SAFE MODE ACTIVE${colors.reset}`);
     console.log('Bot auto-start is disabled to prevent crash loops.');
-    console.log('Access the Web-UI to:');
-    console.log('  • Manually start the bot');
-    console.log('  • Trigger a rollback');
-    console.log('  • Clear safe mode after fixing issues\n');
+    console.log('Run smdb (./smdb.sh <container> on the host, or node /app/dist/cli/smdb.js in this container) to:');
+    console.log('  • Start the bot by hand: smdb start');
+    console.log('  • Roll back: smdb update backups, then smdb api POST /api/update/rollback/<timestamp>');
+    console.log('  • Clear safe mode after fixing the cause: smdb api POST /api/update/clear-crash-history\n');
 
     // Exit with code 2 to signal safe mode to start.sh
     process.exit(2);
@@ -124,7 +124,7 @@ function performSafetyCheck() {
   if (recentCrashCount >= config.maxConsecutiveCrashes) {
     console.log(`\n${colors.red}${colors.bright}🚨 CRASH THRESHOLD EXCEEDED${colors.reset}`);
     console.log(`Bot has crashed ${recentCrashCount} times in the last ${config.crashWindowMs / 60000} minutes.`);
-    console.log('Entering safe mode. Use the Web-UI to inspect crash logs and, if needed, manually restore a backup.');
+    console.log('Entering safe mode. Read the crash logs with smdb logs (./smdb.sh <container> logs on the host) and, if needed, roll back with smdb update backups and smdb api POST /api/update/rollback/<timestamp>.');
 
     // Enable safe mode
     config.safeMode = true;

@@ -297,7 +297,7 @@ function repoUpdates(body: unknown, stored: AppStoreRepository): { updates: Part
   return { updates };
 }
 
-/** The premium tab's status for a built-in provider's keys while the credentials doc cannot be read; null when it can. */
+/** The provider keys route's status for a built-in provider's keys while the credentials doc cannot be read; null when it can. */
 function docUnread(providerId: string): string | null {
   const unread = providerCredentialsUnread(providerId);
   return unread === null ? null : `can't confirm: ${unread}`;
@@ -349,6 +349,14 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     return false;
   };
 
+  /** Each installed module with whether this machine's bot has it loaded; loaded is null when the bot does not answer. */
+  const withLoaded = async <T extends { name: string }>(installed: T[]): Promise<Array<T & { loaded: boolean | null }>> => {
+    if (installed.length === 0) return [];
+    const loadedNames = await botManager.listLoadedModules();
+    const loadedSet = loadedNames ? new Set(loadedNames) : null;
+    return installed.map(m => ({ ...m, loaded: loadedSet ? loadedSet.has(m.name) : null }));
+  };
+
   // ============================================================================
   // BUNDLED DATA (single request for all AppStore data)
   // ============================================================================
@@ -396,12 +404,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
           ...(Object.keys(baselineUnavailable).length > 0 ? { baselineUnavailable } : {}),
         } as typeof tiers.free;
       }
-      const loadedNames = await botManager.listLoadedModules();
-      const loadedSet = loadedNames ? new Set(loadedNames) : null;
-      const installed = installedRaw.map(m => ({
-        ...m,
-        loaded: loadedSet ? loadedSet.has(m.name) : null
-      }));
+      const installed = await withLoaded(installedRaw);
       const failures = await moduleFailures();
 
       res.json({
@@ -729,12 +732,19 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
   /**
    * POST /api/appstore/modules/:name/install
    * Enqueue a module for installation. Installs run strictly serially.
-   * Body: { repoId, credentials? }
+   * Body: { repoId }. Keys are set only through PATCH /credentials/:name (webui-rework S1 decision 12).
    */
   router.post('/modules/:name/install', (req: Request, res: Response) => {
     try {
       const { name } = req.params;
-      const { repoId, credentials } = req.body;
+      const { repoId } = req.body ?? {};
+
+      if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'credentials')) {
+        return res.status(400).json({
+          success: false,
+          error: `Set a module's keys with smdb appstore credentials-set ${name} first; nothing was installed.`
+        });
+      }
 
       if (!repoId) {
         return res.status(400).json({
@@ -743,7 +753,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
         });
       }
 
-      const job = installQueue.enqueueInstall(name, repoId, credentials);
+      const job = installQueue.enqueueInstall(name, repoId);
       res.status(202).json({
         success: true,
         jobId: job.id,
@@ -835,7 +845,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     try {
       if (!(await storeFirst(res))) return;
       const manager = getAppStoreManager();
-      const installed = manager.getInstalledModules();
+      const installed = await withLoaded(manager.getInstalledModules());
       const failures = await moduleFailures();
 
       res.json({
@@ -1916,7 +1926,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
 
   /**
    * GET /api/appstore/premium/subscriptions
-   * List all guilds with any subscription (Main Web-UI table).
+   * List all guilds with any subscription.
    */
   router.get('/premium/subscriptions', (_req: Request, res: Response) => {
     try {
@@ -2163,7 +2173,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
         return res.status(400).json({ success: false, error: `Provider '${providerId}' does not support variant lookup.` });
       }
       if (!provider.isConfigured()) {
-        return res.status(400).json({ success: false, error: `Provider '${providerId}' is not configured. Set its credentials in the Credentials tab first.` });
+        return res.status(400).json({ success: false, error: `Provider '${providerId}' is not configured. Set its keys first with smdb api PUT /api/appstore/premium/providers/${providerId}/credentials.` });
       }
       try {
         const variant = await provider.fetchVariant(variantId);
@@ -2204,7 +2214,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
         return res.status(400).json({ success: false, error: `Provider '${providerId}' does not support Product mode.` });
       }
       if (!provider.isConfigured()) {
-        return res.status(400).json({ success: false, error: `Provider '${providerId}' is not configured. Set its credentials in the Credentials tab first.` });
+        return res.status(400).json({ success: false, error: `Provider '${providerId}' is not configured. Set its keys first with smdb api PUT /api/appstore/premium/providers/${providerId}/credentials.` });
       }
       try {
         const variants = await provider.listVariants(productId);

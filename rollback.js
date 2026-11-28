@@ -28,7 +28,7 @@ const DIST_PATH = '/app/dist';
 const APPLIED_VERSION_PATH = path.join(DATA_ROOT, 'applied-version.json');
 const BACKUPS_PATH = path.join(DATA_ROOT, 'backups');
 
-const MODULES_SKIPPED_TEXT = "[Rollback] The App Store modules in this backup were not restored: this bot keeps its modules in its database, or its data backend could not be read. The App Store tab installs only the version each module's repository holds now.";
+const MODULES_SKIPPED_TEXT = "[Rollback] The App Store modules in this backup were not restored: this bot keeps its modules in its database, or its data backend could not be read. An install from the App Store takes only the version each module's repository holds now.";
 const NOTHING_RESTORED_TEXT = '[Rollback] Nothing was restored: this backup holds only App Store modules, and this bot keeps its modules in its database, or its data backend could not be read.';
 
 /**

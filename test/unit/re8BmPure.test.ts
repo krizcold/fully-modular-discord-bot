@@ -55,7 +55,7 @@ describe('the texts of a module change the bot has not applied', () => {
 
   it('an unanswered update says the module was updated', () => {
     expect(unansweredApplyText('update', 'polls', '2.0.0', 'no-answer'))
-      .toBe("polls 2.0.0 was updated, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The App Store tab lists this machine if the module fails to load here.");
+      .toBe("polls 2.0.0 was updated, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The list from smdb appstore installed names this machine if the module fails to load here.");
     expect(unansweredApplyText('update', 'polls', '2.0.0', 'stopped'))
       .toBe("polls 2.0.0 was updated, but can't confirm whether this machine applied it: the bot stopped before it answered. If it did not, it tries the version again when it next starts normally.");
   });

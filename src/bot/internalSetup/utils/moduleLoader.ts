@@ -150,7 +150,7 @@ export class ModuleLoader {
         const sha = startShaOf(moduleName);
         if (sha !== null && isHeld(moduleName, sha)) {
           recordHeldBack(moduleName);
-          console.error(`[ModuleLoader] ${moduleName} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)`);
+          console.error(`[ModuleLoader] ${moduleName} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)`);
         }
         continue;
       }

@@ -6,12 +6,12 @@
 
 ## Overview
 
-A Discord bot framework designed with modularity at its core. Features are organized as self-contained modules that can be independently developed, distributed, and managed. The framework includes a built-in Web-UI for bot management, multi-server support with per-guild configuration, and an integrated update system for cloud deployments.
+A Discord bot framework designed with modularity at its core. Features are organized as self-contained modules that can be independently developed, distributed, and managed. The framework includes the `smdb` console for running the bot from the machine it runs on, a member page where server admins sign in with Discord, multi-server support with per-guild configuration, and an integrated update system for cloud deployments.
 
 ### Key Features
 
 - 🧩 **Modular Architecture** - Self-contained modules with manifest-based configuration
-- 🌐 **Web-UI Management** - Browser-based dashboard for bot control and monitoring
+- 🌐 **Console control** - `smdb` inside the bot's container, over a local socket that no network reaches
 - 🔄 **Automatic Updates** - Integrated update system with multiple update strategies
 - 🏢 **Multi-Server Support** - Per-guild configuration with fallback to global defaults
 - 🔒 **Security First** - Permission-based access control and guild-restricted admin panels
@@ -36,32 +36,13 @@ A Discord bot framework designed with modularity at its core. Features are organ
    cd fully-modular-discord-bot
    ```
 
-2. **Prepare the data directory (Linux only):**
-   Discord credentials do NOT need to be set up front; you will enter them in
-   the Web-UI after first boot. On Linux, create the data directory so the
-   container user (uid 1000) can write to it:
-   ```bash
-   mkdir -p data && sudo chown 1000:1000 data
-   ```
+2. **Write the settings, start the bot and check it:** follow
+   [First start](#first-start) below. The bot's settings are env values in
+   `./data/.env`; the bot has no settings page in the browser.
 
-3. **Build and start the bot:**
-   ```bash
-   docker compose -f docker-compose.standalone.yml up -d --build
-   ```
-   The bot boots into standby (credentials missing) with the Web-UI running.
-   The Web-UI binds to `127.0.0.1:8080`, so it is reachable only from the local
-   machine and needs no authentication of its own. To host it on a public
-   Linux server instead, run `sudo ./setup.sh` - it deploys
-   `docker-compose.remote.yml` with HTTPS and an Authelia login in front (see
-   **Accessing Web-UI**).
-
-4. **Open the Web-UI:**
-   Open `http://localhost:8080/` in your browser.
-
-5. **Enter your Discord credentials:**
-   Go to the **Credentials** tab, fill in Bot Token, Application (Client) ID,
-   and Guild ID, then click **Save & Start Bot**. The bot comes online without
-   restarting the container.
+3. **To host it on a public Linux server**, run `sudo ./setup.sh` instead: it
+   deploys `docker-compose.remote.yml` with HTTPS and an Authelia login in front
+   of the bot's address (see [The bot's address and the console](#the-bots-address-and-the-console)).
 
 Note: the committed `docker-compose.yml` is the manager-processed compose used
 by Bot Manager / Yundera (CasaOS) deployments. It depends on manager-injected
@@ -81,6 +62,143 @@ use `docker-compose.standalone.yml` for self-hosting.
    ```bash
    npm run dev
    ```
+
+---
+
+## Running the bot without the bot manager
+
+A bot started from `docker-compose.standalone.yml` or `docker-compose.remote.yml`
+has no manager and no settings page. Its settings are text files on the machine
+it runs on, and `smdb` (see [The bot's address and the console](#the-bots-address-and-the-console))
+reads and changes them while it runs. The commands below use the standalone
+compose file; for the remote one, use `-f docker-compose.remote.yml`.
+`<container>` is the bot's container name, as
+`docker compose -f docker-compose.standalone.yml ps` shows it.
+
+### Where each setting lives
+
+- Env values: `/data/.env` in the container, which is `./data/.env` on the host
+  with both compose files. On Yundera they are the app's environment variables
+  in its CasaOS settings. A value set in the compose file's `environment:` wins
+  over `/data/.env`.
+- The root config: `/data/dist/bot/config.json`.
+- A module's config and data: `/data/global/<module>/`.
+- A server's overrides: `/data/<server id>/<module>/`, and
+  `/data/<server id>/_guildConfig/config.json` for the root config.
+- On a Postgres bot (`DATA_BACKEND=postgres`) the config files and the module
+  data are in the database. Change them with `smdb` (below), not on disk.
+
+### First start
+
+```bash
+mkdir -p data
+cat > data/.env <<'EOF'
+DISCORD_TOKEN=<the bot token>
+CLIENT_ID=<the application id>
+GUILD_ID=<your test server's id>
+DEVS=<your Discord user id>
+EOF
+sudo chown -R 1000:1000 data      # Linux: the container user is uid 1000
+docker compose -f docker-compose.standalone.yml up -d --build
+./smdb.sh <container> status
+```
+
+[Registering the Bot Account](#registering-the-bot-account) says where each id
+comes from. A bot started without the three Discord values waits in standby;
+add them to `./data/.env` and restart the container.
+
+### The env values
+
+Each change takes effect when the container restarts
+(`docker compose -f docker-compose.standalone.yml restart`).
+
+| Name | What it does | Example |
+|------|--------------|---------|
+| `DISCORD_TOKEN`, `CLIENT_ID`, `GUILD_ID` | The bot's token, its application id and the test server where `testOnly` commands register | |
+| `DEVS` | Discord user ids, separated by commas, who may use dev-only commands and the System panels. Only this env value counts; each machine of a bot reads its own | `123456789012345678,234567890123456789` |
+| `MAIN_GUILD_ID` | The server whose members see the main-guild-only panels; `GUILD_ID` when unset | `987654321098765432` |
+| `DATA_BACKEND` | `file` (the default) or `postgres`. To move a bot's data from one to the other, use `smdb data migrate` ([DATABASE.md](DATABASE.md)) | `postgres` |
+| `DATA_BACKEND_URL` | The Postgres connection string | `postgres://smdb:secret@db:5432/smdb` |
+| `NODE_NAME` | This machine's name in the logs and in `smdb fleet state` | `node-a` |
+| `FLEET_SHARD_COUNT` | The shard count; Discord's recommendation when unset | `4` |
+| `FLEET_SHARD_CAPACITY` | On a database bot, how many shards this machine takes before another machine does (default 1) | `2` |
+| `FLEET_TAKEOVER_SECONDS` | Seconds before another machine takes over this machine's shards, 15 to 3600 (default 30) | `60` |
+| `FLEET_SHARD_RETURN` | `false` stops this machine from giving shards back to their home machine (default `true`) | `false` |
+| `FLEET_RESHARD_OVERLAP` | `false` stops a reshard from running beside the running shards (default `true`) | `false` |
+| `ENABLE_GUILD_WEBUI` | `true` turns the member page at `/guild` on | `true` |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | The member page's Discord OAuth application | |
+| `OAUTH_CALLBACK_URL` | The member page's redirect URI, as set in Discord | `https://bot.example.com/auth/discord/callback` |
+| Payment provider keys | The keys each provider names (`STRIPE_*`, `LEMONSQUEEZY_*`, `PAYPAL_*`, `PATREON_*`); on a Postgres bot the built-in providers keep theirs in the database (below) | |
+
+The bot writes `SESSION_SECRET` into `/data/.env` itself on its first start.
+
+### Changing a config file as text
+
+On a JSON bot, stop the bot, edit the file, start it again:
+
+```bash
+docker compose -f docker-compose.standalone.yml stop
+# edit ./data/dist/bot/config.json, or a file under ./data/global/<module>/
+docker compose -f docker-compose.standalone.yml start
+```
+
+On a Postgres bot, or on a running JSON bot, read the file with `smdb`, then
+send the whole file back:
+
+```bash
+./smdb.sh <container> config list                       # the file ids
+./smdb.sh <container> config get --file <file id>        # add --guild <server id> for a server's copy
+./smdb.sh <container> config update --stdin < change.json
+```
+
+`change.json` holds `{"file": "<file id>", "config": { ...every key of the file... }, "version": <the version config get printed>}`,
+plus `"guildId": "<server id>"` for a server's copy. With `version`, the update
+saves nothing when the file changed after the `config get`.
+
+### Keys and repositories
+
+On a JSON bot these are files, edited with the bot stopped:
+`/data/global/appstore/repos.json`, `/data/global/appstore/credentials/<module>.json`
+and the provider keys in `/data/.env`. On either backend, `smdb` changes them
+while the bot runs; each body is read from a file, so no key shows in the
+process list:
+
+```bash
+./smdb.sh <container> appstore repos
+./smdb.sh <container> appstore repo-add --stdin < repo.json       # {"name":"...","url":"https://github.com/<owner>/<repo>","branch":"main","githubToken":"<optional>"}
+./smdb.sh <container> appstore credentials
+./smdb.sh <container> appstore credentials-set <module> --stdin < keys.json   # {"credentials":{"KEY":"value","OLD_KEY":null}}
+./smdb.sh <container> api PUT /api/appstore/premium/providers/<provider id>/credentials --stdin < provider.json   # {"values":{"KEY":"value"},"clear":["OLD_KEY"]}
+```
+
+### The bot's own backups
+
+A JSON bot keeps backups of its data:
+
+```bash
+./smdb.sh <container> backups list
+./smdb.sh <container> backups restore <name>
+./smdb.sh <container> backups export <name> > <name>.tar.gz      # a copy off the machine
+```
+
+On a Postgres bot these verbs refuse; back up its database with the database
+server's own tools (`pg_dump`).
+
+### Day to day
+
+`./smdb.sh <container> --help` lists every command: status, logs
+(`logs --follow`), updates (`update check`, `update trigger`), and modules
+(`appstore installed`, `appstore install <name> --repo <id> --wait`). The devs
+in `DEVS` use the System panels in Discord.
+
+### Yundera without the bot manager
+
+Env values are the app's environment variables in its CasaOS settings; the
+files are in the app's data folder (`AppData/fullymodulardiscordbot/data` under
+the data root). Whether CasaOS opens a terminal inside the app's container,
+where `node /app/dist/cli/smdb.js <command>` runs `smdb`, is not confirmed. A
+JSON bot needs no `smdb` for any setting: every setting is an env value or a
+file. A Postgres bot needs `smdb` for its config files and keys.
 
 ---
 
@@ -202,38 +320,36 @@ src/bot/modules/{module-name}/   # one level deep; the name is lowercase kebab-c
 
 ---
 
-## Web-UI Management
+## The bot's address and the console
 
-The bot includes a browser-based management interface for monitoring and controlling the bot without Discord access.
+The bot's network port (8080 in the container) serves the member page at
+`/guild` with its Discord sign-in and its files, the payment webhooks, and the
+bot manager's token-checked hooks. It serves no owner page: opening the address
+shows one line saying the bot has no page there.
 
-### Features
+Everything else the bot can do is reached through `smdb`, the console inside the
+bot's container. It speaks to the bot over a Unix socket in the container
+(`/app/run/smdb.sock`, or the path in `SMDB_SOCKET`), which no network reaches.
+From the host:
 
-- **Dashboard** - Bot status, uptime, and quick controls
-- **Credentials** - Update bot token and server IDs
-- **Logs** - Real-time log viewing (last 50 lines)
-- **Panels** - Execute Discord panels from the browser
-- **Bot Control** - Start, stop, restart the bot process
-- **`smdb` console** - Loopback CLI with full panel-API parity, plus synthetic slash-command execution (run `./smdb.sh <container> --help` for its commands)
-
-### Accessing Web-UI
-
-**Local Development (`npm run dev`):**
-```
-http://localhost:8080
+```bash
+./smdb.sh <container> --help      # the commands
+./smdb.sh <container> status
 ```
 
-**Docker Deployment (standalone, local):**
-```
-http://localhost:8080/
-```
-The standalone Web-UI binds to `127.0.0.1:8080` and has no built-in
-authentication; access is gated by the localhost bind.
+`smdb.ps1` does the same on Windows. The bot manager's Bot settings screen runs
+`smdb` the same way. The bot's devs (env `DEVS`) use the System panels in
+Discord for updates, the config editors and the data browsers. `/webui stop` in
+Discord stops the network listener; `smdb` keeps working.
+
+**Docker Deployment (standalone, local):** the port is published on
+`127.0.0.1:8080`, so only this machine reaches the member page.
 
 **Docker Deployment (standalone, public Linux server):**
 ```bash
 sudo ./setup.sh
 ```
-Stands up the Web-UI on the public internet behind Caddy (automatic HTTPS) +
+Puts the bot's address on the public internet behind Caddy (automatic HTTPS) +
 Authelia (login + optional MFA, default on) from `docker-compose.remote.yml` -
 the same stack the Bot Manager's remote install uses. The script asks for a
 domain (or derives sslip.io hosts from your server IP), sets the admin
@@ -242,14 +358,12 @@ page stays public with its own Discord OAuth login: `/guild`, `/auth`, and its
 files under `/assets/`.
 Re-run it any time to reconfigure (`--reset-password`, `--reset-mfa`).
 
-**Bot Manager / Yundera deployments** are reached through the AppShield
-gateway URL that the manager provides. On Yundera the gateway serves its own
-login form (user `admin`, your platform default app password) and keeps you
-signed in with a session cookie. On a Linux server managed by the Bot Manager,
-the manager's bundled Caddy and Authelia provide SSO (with optional MFA) in
-front of the bot.
-
-The Web-UI operates in the main guild context (`MAIN_GUILD_ID`) and has full access to all admin panels.
+**Bot Manager / Yundera deployments:** the bot manager's Bot settings screen
+and env editor change the bot's settings. The bot's address sits behind the
+AppShield gateway URL that the manager provides; on Yundera the gateway serves
+its own login form (user `admin`, your platform default app password). On a
+Linux server managed by the Bot Manager, the manager's bundled Caddy and
+Authelia provide SSO (with optional MFA) in front of the bot.
 
 ### Guild Web-UI (OAuth-Based Multi-Guild Access)
 
@@ -266,7 +380,7 @@ Guild Web-UI provides a separate interface at `/guild` where Discord server admi
 **When to use:**
 - ✅ Multi-guild bots where each guild admin should manage their own settings
 - ✅ Community bots where you want to empower guild admins
-- ❌ Single-guild bots (owner Web-UI is sufficient)
+- ❌ Single-guild bots (the Discord panels are enough)
 - ❌ Owner-only management (no need for OAuth overhead)
 
 #### Setup Instructions
@@ -286,17 +400,21 @@ Guild Web-UI provides a separate interface at `/guild` where Discord server admi
 - Select scopes: `identify`, `guilds`, `guilds.members.read`
 - Save changes
 
-**3. Configure via Web-UI Credentials Tab:**
+**3. Set the env values:**
 
-Access the owner Web-UI (`http://localhost:8080/`) and go to **Credentials** tab:
+In the bot manager's env editor, or in `/data/.env` on a bot without a manager
+(see [The env values](#the-env-values)):
 
-1. In the **Guild Web-UI Authentication** card, tick **Enable Guild Web-UI**
-2. Fill in the OAuth credentials:
-   - **Discord OAuth Client ID**: From OAuth2 application (General tab)
-   - **Discord OAuth Client Secret**: Click "Reset Secret" button, copy immediately
-   - **Session Secret**: Click "Generate" button or provide your own (min 16 chars)
-3. Copy the shown **OAuth Callback URL** (auto-generated, read-only) into the Discord redirect URIs
-4. Click **"Save Changes"** (Guild Web-UI changes apply live, without a restart)
+```env
+ENABLE_GUILD_WEBUI=true
+DISCORD_CLIENT_ID=<the OAuth application's id, from its General Information page>
+DISCORD_CLIENT_SECRET=<from "Reset Secret" on its OAuth2 page>
+OAUTH_CALLBACK_URL=https://your-domain/auth/discord/callback
+```
+
+`OAUTH_CALLBACK_URL` is the same address you added to the Discord redirect
+URIs. The bot writes `SESSION_SECRET` into `/data/.env` itself. Restart the
+container so the values take effect.
 
 **4. Test OAuth Login:**
 ```bash
@@ -309,15 +427,15 @@ http://localhost:8080/guild
 
 #### OAuth Configuration Options
 
-| Field | Required | Description | Example |
-|-------|----------|-------------|---------|
-| **Enable Guild Web-UI** | Yes | Toggle to enable OAuth feature | `true` or `false` |
-| **Discord OAuth Client ID** | Yes* | OAuth application ID (not bot CLIENT_ID) | `987654321098765432` |
-| **Discord OAuth Client Secret** | Yes* | OAuth application secret (keep secure!) | `AbCdEf123456_XXX` |
-| **OAuth Callback URL** | Read-only | Auto-generated; copy it into the Discord redirect URIs | `http://localhost:8080/auth/discord/callback` |
-| **Session Secret** | Yes* | Random string for session encryption | Click "Generate" button |
+| Env value | Required | Description | Example |
+|-----------|----------|-------------|---------|
+| `ENABLE_GUILD_WEBUI` | Yes | `true` turns the member page on | `true` or `false` |
+| `DISCORD_CLIENT_ID` | Yes* | OAuth application ID (not the bot's `CLIENT_ID`) | `987654321098765432` |
+| `DISCORD_CLIENT_SECRET` | Yes* | OAuth application secret | `AbCdEf123456_XXX` |
+| `OAUTH_CALLBACK_URL` | Yes* | The redirect URI set in Discord | `http://localhost:8080/auth/discord/callback` |
+| `SESSION_SECRET` | No | Encrypts the member page's sessions; the bot writes one when it is unset | |
 
-*Required only when **Enable Guild Web-UI** is enabled
+*Required only when `ENABLE_GUILD_WEBUI` is `true`
 
 #### Security Considerations
 
@@ -327,7 +445,7 @@ http://localhost:8080/guild
 - Regenerate if compromised
 
 ⚠️ **Session Secret:**
-- Use the "Generate" button for secure random value
+- The bot generates a random one on first start when none is set
 - Changing it logs out all guild admin users
 - Keep it secure - used for encrypting sessions
 
@@ -341,7 +459,7 @@ Guild Web-UI validates user permissions:
 #### Troubleshooting
 
 **"Authentication required" error:**
-- Ensure `ENABLE_GUILD_WEBUI=true` in credentials
+- Ensure `ENABLE_GUILD_WEBUI=true` is set (the bot manager's env editor, or `/data/.env`) and the container was restarted since
 - Verify OAuth Client ID and Secret are correct
 - Check OAuth Callback URL matches Discord settings exactly
 
@@ -365,7 +483,7 @@ MAIN_GUILD_ID=987654321098765432   # Production/main server (optional)
 ```
 
 - **GUILD_ID** - Test server where `testOnly: true` commands are registered
-- **MAIN_GUILD_ID** - Production server for Web-UI and restricted admin panels (defaults to GUILD_ID)
+- **MAIN_GUILD_ID** - Production server for the restricted admin panels (defaults to GUILD_ID)
 
 ### Per-Guild Configuration
 
@@ -393,9 +511,7 @@ Some admin panels are restricted to the main guild for security:
 - **🔄 Bot Update Manager** - System updates and deployments
 - **📊 System Information** - System-wide statistics and diagnostics
 
-These panels are only accessible:
-- In Discord: From the `MAIN_GUILD_ID` server
-- In Web-UI: Always accessible (operates in main guild context)
+In Discord these panels open only in the `MAIN_GUILD_ID` server.
 
 ---
 
@@ -451,7 +567,7 @@ Access via `/system-panel` command → Bot Update Manager
 │   │   │       ├── dataManager.ts
 │   │   │       └── configManager.ts
 │   │   └── types/           # TypeScript types
-│   ├── webui/               # Web-UI code
+│   ├── webui/               # The web process: member page, webhooks, smdb socket
 │   │   ├── index.ts
 │   │   ├── server.ts
 │   │   ├── botManager.ts    # Bot process manager
@@ -658,9 +774,10 @@ Three compose files ship with the repository:
 
 ### docker-compose.standalone.yml (self-hosting, local)
 
-A single service built from the local Dockerfile. The Web-UI listens on port
-8080 inside the container and is published on `127.0.0.1:8080` (localhost
-only; change the mapping to `8080:8080` to expose it on your LAN).
+A single service built from the local Dockerfile. The bot's network port
+(the member page and the payment webhooks) is 8080 inside the container and is
+published on `127.0.0.1:8080` (localhost only; change the mapping to
+`8080:8080` to expose it on your LAN).
 
 **Volume:**
 ```yaml
@@ -672,18 +789,17 @@ volumes:
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `DISCORD_TOKEN` | No | Optional prefill; the Web-UI Credentials tab is the supported way to set it. |
-| `CLIENT_ID` | No | Optional prefill. |
-| `GUILD_ID` | No | Optional prefill. |
+| `DISCORD_TOKEN` | No | A value set here wins over `./data/.env`; leave it unset and keep it in `./data/.env`. |
+| `CLIENT_ID` | No | The same. |
+| `GUILD_ID` | No | The same. |
 
-Credentials entered in the Web-UI are stored in `/data/.env` (the `./data`
-bind mount) and survive container rebuilds.
+`/data/.env` is in the `./data` bind mount and survives container rebuilds.
 
 ### docker-compose.remote.yml (self-hosting, public Linux server)
 
 The bot, Caddy (automatic Let's Encrypt TLS), and Authelia (login +
-TOTP/WebAuthn MFA enforced via `forward_auth`). The admin Web-UI is reachable only through Caddy after an
-Authelia login; `/guild`, `/auth` and the member page's files under `/assets/`
+TOTP/WebAuthn MFA enforced via `forward_auth`). The bot's address is reachable only through Caddy after an
+Authelia login, and there it shows the one-line notice; `/guild`, `/auth` and the member page's files under `/assets/`
 bypass the gate (the member page carries the bot's own Discord OAuth). Deployed
 and reconfigured by `sudo ./setup.sh`, which rebuilds the bot and restarts Authelia so its rules load; the compose
 header documents the equivalent manual steps, updates included.

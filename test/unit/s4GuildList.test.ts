@@ -42,7 +42,8 @@ vi.mock('../../src/webui/auth/oauthConfig', async orig => ({
 // older than 10 minutes, or there is none, the answer is "can't confirm". Today the bot answers from the last list
 // whatever its age, or from the list saved in the session at sign-in, up to the session's 7 days.
 import { clearAllCache, refreshUserGuilds } from '../../src/webui/auth/guildPermissionRefresher';
-import { createServer } from '../../src/webui/server';
+import { createNetworkApp } from '../../src/webui/server';
+import { MigrationService } from '../../src/bot/internalSetup/utils/dataMigration';
 
 const G = '700000000000000011';
 const realNow = Date.now.bind(Date);
@@ -145,7 +146,7 @@ describe('the member routes refuse when Discord cannot confirm the account', () 
   beforeAll(async () => {
     passport.serializeUser((u: any, done) => done(null, u));
     passport.deserializeUser((u: any, done) => done(null, u));
-    server = http.createServer(await createServer(manager));
+    server = http.createServer(await createNetworkApp(manager, new MigrationService(manager)));
     await new Promise<void>(done => server.listen(0, '127.0.0.1', () => done()));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });

@@ -272,7 +272,7 @@ describe('rows 8 and 9: to JSON, a doc or an entry that cannot be read', () => {
     const before = fs.readFileSync(ENV);
     const { job } = await run(db, 'job-nb6f-08-01', 'file');
     expect(job, why(job)).toMatchObject({ state: 'done' });
-    expect(job.notes).toContain('The payment provider keys in the database could not be read (payment-providers/credentials.json: it is not valid JSON), so none was copied; after the move the built-in providers read none of their keys until they are set in the premium tab');
+    expect(job.notes).toContain('The payment provider keys in the database could not be read (payment-providers/credentials.json: it is not valid JSON), so none was copied; after the move the built-in providers read none of their keys until they are set with smdb api PUT /api/appstore/premium/providers/<provider>/credentials');
     const after = envRead();
     for (const key of [K, K2, PK]) expect(key in after, key).toBe(false);
     expect(fs.readFileSync(path.join(supersededOf('job-nb6f-08-01'), '.env')).equals(before)).toBe(true);
@@ -285,7 +285,7 @@ describe('rows 8 and 9: to JSON, a doc or an entry that cannot be read', () => {
     pgDoc(db, opDoc({ stripe: 'x', paypal: { [PK]: NEW } }));
     const { job } = await run(db, 'job-nb6f-09-01', 'file');
     expect(job, why(job)).toMatchObject({ state: 'done' });
-    expect(job.notes).toEqual(['The payment provider keys of stripe in the database could not be read (payment-providers/credentials.json: the entry of stripe is not an object), so none was copied; after the move stripe reads none of its keys until they are set in the premium tab']);
+    expect(job.notes).toEqual(['The payment provider keys of stripe in the database could not be read (payment-providers/credentials.json: the entry of stripe is not an object), so none was copied; after the move stripe reads none of its keys until they are set with smdb api PUT /api/appstore/premium/providers/stripe/credentials']);
     expect(envRead()[PK] === NEW).toBe(true);
     expect(K in envRead()).toBe(false);
   });

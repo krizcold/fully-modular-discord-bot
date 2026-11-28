@@ -127,7 +127,7 @@ const SCHEMA_PRIVILEGES = ['USAGE', 'CREATE'] as const;
 const REASON_MAX = 5;
 const LOG_MAX = 50;
 const KEPT = 'Gates stay closed and nothing in the database was changed; ';
-const LOGIN_TAIL = ', or point DATA_BACKEND_URL, in the web UI env editor, at a login that holds these privileges, then restart the bot';
+const LOGIN_TAIL = ', or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a login that holds these privileges, then restart the bot';
 
 const kindName = (kind: string) => KIND_NAMES[kind] ?? `relation of kind ${kind}`;
 const article = (word: string) => (/^[aeiou]/.test(word) ? `an ${word}` : `a ${word}`);
@@ -701,7 +701,7 @@ export function shapeRefusal(differences: Difference[]): Refusal {
       fix: `${KEPT}${grantGroups(privileges).join('; ')}${LOGIN_TAIL}`,
     };
   }
-  let fix = `${KEPT}point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the web UI env editor, or correct the differences above in the database and restart the bot`;
+  let fix = `${KEPT}point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the env editor of the bot manager (or /data/.env on a bot without a manager), or correct the differences above in the database and restart the bot`;
   if (privileges.length) fix += `; and, ${grantGroups(privileges, true).join('; ')}`;
   if (sorted.some(d => d.missingTable)) {
     fix += "; a table or partition reported missing may have held data that is not in this database: restore a backup (the manager's Database window) rather than creating it empty";
@@ -730,7 +730,7 @@ export function unversionedRefusal(found: FoundList, result: ShapeResult, cause?
       header: `schema-mismatch: smdb_data holds ${n} object(s) but no schema_version, ${confirm} (a provisioning or restore that did not finish, or another program); refusing to serve`,
       lines,
       reason: `the database's smdb_data holds objects but no schema_version, ${confirm}: ${shown}${more}${tail}`,
-      fix: `${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the web UI env editor, or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`,
+      fix: `${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the env editor of the bot manager (or /data/.env on a bot without a manager), or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`,
     };
   }
   return {
@@ -794,7 +794,7 @@ export function encodingRefusal(encoding: string): Refusal {
     header: `schema-mismatch: ${reason}; refusing to serve`,
     lines: [],
     reason,
-    fix: `${KEPT}point DATA_BACKEND_URL, in the web UI env editor, at a database whose encoding is UTF8 (CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' makes one on any server), then restart the bot`,
+    fix: `${KEPT}point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a database whose encoding is UTF8 (CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' makes one on any server), then restart the bot`,
   };
 }
 
@@ -812,7 +812,7 @@ export function serverVersionRefusal(release: string): Refusal {
     header: `schema-mismatch: ${reason}; refusing to serve`,
     lines: [],
     reason,
-    fix: `${KEPT}upgrade the server to PostgreSQL 13 or later, or point DATA_BACKEND_URL, in the web UI env editor, at a database on such a server, then restart the bot`,
+    fix: `${KEPT}upgrade the server to PostgreSQL 13 or later, or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a database on such a server, then restart the bot`,
   };
 }
 
@@ -837,7 +837,7 @@ export function storeIdRefusal(markerStoreId: string): Refusal {
     header: `schema-mismatch: ${reason}; refusing to serve`,
     lines: [],
     reason,
-    fix: `${KEPT}if this is the database this deployment was set up with, add its store id (INSERT INTO smdb_data.meta (key, value) VALUES ('store_id', '${literal}')) and restart the bot; otherwise point DATA_BACKEND_URL, in the web UI env editor, at this deployment's database and restart the bot; do not rename smdb_data aside while its tables hold this bot's data, since the next boot would then find no store there and leave every row in the renamed schema`,
+    fix: `${KEPT}if this is the database this deployment was set up with, add its store id (INSERT INTO smdb_data.meta (key, value) VALUES ('store_id', '${literal}')) and restart the bot; otherwise point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at this deployment's database and restart the bot; do not rename smdb_data aside while its tables hold this bot's data, since the next boot would then find no store there and leave every row in the renamed schema`,
   };
 }
 
@@ -852,7 +852,7 @@ export function noStoreRefusal(markerStoreId: string, found: FoundList): Refusal
     header: `schema-mismatch: ${reason}; refusing to serve`,
     lines: [],
     reason,
-    fix: `${KEPT}point DATA_BACKEND_URL, in the web UI env editor, at the database that holds store ${markerStoreId}, or restore that store's backup into this database, then restart the bot; or, to start a new, empty store in this database, set storeId to null in /data/.backend.json and restart the bot (the old store's data is not in this database)`,
+    fix: `${KEPT}point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at the database that holds store ${markerStoreId}, or restore that store's backup into this database, then restart the bot; or, to start a new, empty store in this database, set storeId to null in /data/.backend.json and restart the bot (the old store's data is not in this database)`,
   };
 }
 

@@ -1,12 +1,11 @@
 /**
- * Access-log dispatcher (web-UI parent side). Decouples the request/OAuth hooks
- * from the BotManager: server.ts wires the dispatcher to botManager.postAccessLog,
- * and the hooks (GET '/', OAuth callback) just call fireAccessLog. No-op until wired
+ * Access-log dispatcher (web process side). Decouples the OAuth hook from the
+ * BotManager: server.ts wires the dispatcher to botManager.postAccessLog, and the
+ * member page's Discord sign-in callback calls fireAccessLog. No-op until wired
  * and inert unless the bot's security.accessLog setting is enabled.
  */
 
 export interface AccessLogInfo {
-  uiKind: 'admin' | 'guild';
   ip: string;
   userAgent: string;
   when: number;

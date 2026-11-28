@@ -1,9 +1,9 @@
 // src/webui/server.ts
 
-import express, { Express, Request, Response } from 'express';
+import express, { Express, NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import { securityHeaders } from './securityHeaders';
-import { BUILT_DIR, MISSING_BUILD_LOG, missingBuiltFiles, mountFrontendBuild } from './frontendBuild';
+import { BUILT_DIR, MISSING_BUILD_LOG, missingMemberFiles, mountFrontendBuild } from './frontendBuild';
 import { mountRateLimits, TRUST_PROXY } from './middleware/tokenLimiter';
 import session from 'express-session';
 import passport from 'passport';
@@ -27,32 +27,85 @@ import { MigrationService } from '../bot/internalSetup/utils/dataMigration';
 import { createGraveyardRoutes } from './routes/graveyard';
 import { createBackupRoutes } from './routes/backups';
 import { createKeyFileRoutes } from './routes/keyfiles';
-import { requireAuth } from './middleware/auth';
-import { adminPageFallback, pathGuard, pathMiss } from './middleware/pathGuard';
+import { pathGuard, pathMiss } from './middleware/pathGuard';
 import { accessControl, accessTableFor } from './middleware/accessTable';
 import { configureOAuth, isGuildWebUIEnabled } from './auth/oauthConfig';
 import { requireGuildWebUIEnabled } from './auth/oauthMiddleware';
 import { getSessionMiddleware } from './auth/sessionManager';
 import oauthRoutes from './auth/oauthRoutes';
 import { getPaymentRegistry } from '../bot/internalSetup/utils/payment/paymentRegistry';
-import { setAccessLogDispatcher, fireAccessLog } from './utils/accessLog';
+import { setAccessLogDispatcher } from './utils/accessLog';
 import { webhookAnswer } from './routes/hopFailure';
 import { recordWebhookDelivery, webhookDeliveryAnswered } from './webhookDeliveries';
 
-export async function createServer(botManager: BotManager): Promise<Express> {
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+export const NO_PAGE_NOTICE =
+  'This bot has no page at this address. Its settings are changed on the machine it runs on, and its devs use its panels in Discord.';
+
+const NO_PAGE_HTML =
+  `<!DOCTYPE html><html><head><meta charset="utf-8"><title>No page here</title></head><body><p>${NO_PAGE_NOTICE}</p></body></html>`;
+
+const MEMBER_PAGE_OFF_HTML =
+  '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Member page off</title>' +
+  '<style>body{font-family:system-ui;max-width:600px;margin:100px auto;padding:20px;text-align:center;}' +
+  'h1{color:#FAA61A;}p{color:#999;line-height:1.6;}</style></head><body>' +
+  '<h1>Member page off</h1>' +
+  '<p>The member page is not turned on for this bot.</p>' +
+  "<p>Its Discord sign-in settings are set in the bot manager's Bot settings, or in /data/.env on a bot without a manager.</p>" +
+  '</body></html>';
+
+function noStoreForApi(app: Express): void {
+  app.use('/api/', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
+}
+
+function logRequests(app: Express): void {
+  app.use((req: Request, _res: Response, next) => {
+    console.log(`[WebUI] ${req.method} ${req.path.slice(0, 200)}`);
+    next();
+  });
+}
+
+// Sanitized so a client learns nothing of the failure; the log has the context.
+function answerErrors(app: Express): void {
+  app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+    console.error('[WebUI] Error:', {
+      message: err.message,
+      stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
+      path: req.path,
+      method: req.method,
+      ip: req.ip
+    });
+    const isProduction = process.env.NODE_ENV === 'production';
+    res.status(500).json({
+      error: 'An error occurred',
+      ...(isProduction ? {} : { message: err.message })
+    });
+  });
+}
+
+/**
+ * The bot's network port: the member page and its API, the payment webhooks and the manager's token-checked hooks.
+ * `migration` is the one service the manager's hook shares with the socket app's migrate route.
+ */
+export async function createNetworkApp(botManager: BotManager, migration: MigrationService): Promise<Express> {
   const app = express();
 
-  // Wire the access-log dispatcher so the request/OAuth hooks can report new
-  // sessions to the bot child (no-op unless security.accessLog is enabled).
+  // Wire the access-log dispatcher so the member page's sign-in can report to the
+  // bot child (no-op unless security.accessLog is enabled).
   setAccessLogDispatcher((info) => botManager.postAccessLog(info));
 
   // Trust only private and loopback hops, so the rate limits key on the client's own address.
   app.set('trust proxy', TRUST_PROXY);
 
-  // Session middleware + Passport are ALWAYS installed so that Guild Web-UI
-  // credentials can be added / removed at runtime via the Credentials panel
-  // without restarting the bot. Routes that depend on OAuth use
-  // requireGuildWebUIEnabled to gate per-request.
+  // Session middleware + Passport are always installed so that the member page's
+  // OAuth settings can be added or removed at runtime without restarting the bot.
+  // Routes that depend on OAuth use requireGuildWebUIEnabled to gate per-request.
   const sessionConfig = await getSessionMiddleware();
   app.use(session(sessionConfig));
   app.use(passport.initialize());
@@ -68,10 +121,8 @@ export async function createServer(botManager: BotManager): Promise<Express> {
     console.log('[Server] Guild Web-UI disabled at boot; routes are mounted but gated and will 503 until enabled');
   }
 
-  // Security headers
   app.use(securityHeaders());
 
-  // Additional security headers
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -83,18 +134,15 @@ export async function createServer(botManager: BotManager): Promise<Express> {
   // another segment, prefix or extension.
   app.use(pathGuard);
 
-  // CORS configuration - Disable CORS entirely. The web UI is not authenticated by the
-  // bot itself (auth lives at the deployment boundary), so no cross-origin requests are
-  // expected; this also blocks CSRF from malicious origins.
+  // No cross-origin requests are expected; this also blocks CSRF from other origins.
   app.use(cors({
-    origin: false, // Disable CORS entirely
+    origin: false,
     credentials: false
   }));
 
   mountRateLimits(app);
 
-  const publicDir = path.join(__dirname, 'public');
-  app.use(accessControl(accessTableFor(publicDir, BUILT_DIR)));
+  app.use(accessControl(accessTableFor('network', PUBLIC_DIR, BUILT_DIR)));
 
   // Payment provider webhooks. MUST be mounted before express.json() so the
   // raw body bytes survive intact - HMAC signature verification (Stripe,
@@ -151,27 +199,77 @@ export async function createServer(botManager: BotManager): Promise<Express> {
   );
 
   // Request body size limits to prevent DoS
-  // A file that holds keys and a module's keys take the 64 KiB a body sent through smdb on stdin may have.
-  app.use(['/api/keyfiles', '/api/appstore/credentials'], express.json({ limit: '64kb' }));
-  app.use(express.json({ limit: '10kb' })); // Strict limit for most requests
+  app.use(express.json({ limit: '10kb' }));
   app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 
-  // Cache control for API responses
-  app.use('/api/', (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    next();
+  noStoreForApi(app);
+  logRequests(app);
+
+  // OAuth + Guild API routes are mounted UNCONDITIONALLY. Each router is
+  // gated by requireGuildWebUIEnabled, which checks state at request time,
+  // so the member page turns on and off without a bot restart.
+  app.use('/auth', requireGuildWebUIEnabled, oauthRoutes);
+  app.use('/guild/api/panels', requireGuildWebUIEnabled, createGuildPanelRoutes(botManager));
+  app.use('/guild/api/subscriptions', requireGuildWebUIEnabled, createGuildSubscriptionRoutes(botManager));
+  console.log('[Server] Auth + Guild API routes mounted (request-time gated by ENABLE_GUILD_WEBUI)');
+
+  // The manager's hooks carry their own per-instance token check: the manager reaches them container-to-container
+  // over the shared docker network, past no gateway.
+  app.use('/api/managed', createManagedRoutes(botManager, migration));
+
+  // The member page's own files, from the assets/ folders only.
+  app.use('/assets', express.static(path.join(PUBLIC_DIR, 'assets'), {
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+  }));
+
+  // The member page's scripts "npm run build:webui" wrote.
+  if (missingMemberFiles(BUILT_DIR).length > 0) console.error(MISSING_BUILD_LOG);
+  mountFrontendBuild(app, BUILT_DIR);
+
+  app.get('/', (_req: Request, res: Response) => {
+    res.status(404).type('html').send(NO_PAGE_HTML);
   });
 
-  // Request logging
-  app.use((req: Request, res: Response, next) => {
-    console.log(`[WebUI] ${req.method} ${req.path.slice(0, 200)}`);
-    next();
-  });
+  // The wildcard `/guild/*` serves the same SPA shell so deep links like /guild/{id}/subscription work after a full
+  // page reload (used by Stripe return URLs and refresh-restores-state browser behaviour).
+  const guildHtmlHandler = (_req: Request, res: Response) => {
+    if (!isGuildWebUIEnabled()) {
+      res.status(503).send(MEMBER_PAGE_OFF_HTML);
+      return;
+    }
+    res.sendFile(path.join(PUBLIC_DIR, 'guild.html'));
+  };
+  app.get('/guild', guildHtmlHandler);
+  app.get('/guild/*', guildHtmlHandler);
 
-  // Health check (authenticated to prevent information disclosure)
-  app.get('/api/health', requireAuth, (req: Request, res: Response) => {
+  // The gateway lets /auth and /assets/ through without a login: a path there that nothing answered gets 404.
+  app.use(['/auth', '/assets'], pathMiss);
+
+  answerErrors(app);
+
+  return app;
+}
+
+/**
+ * The bot's Unix socket (a named pipe on Windows): the owner API that smdb and the manager's Bot settings use, from
+ * inside the bot's container. No browser and no gateway reach it, so it has no session, CORS, path guard or rate
+ * limit; every client has no address, so a limit keyed on one would hold them all in one bucket.
+ */
+export function createSocketApp(botManager: BotManager, migration: MigrationService): Express {
+  const app = express();
+
+  // A file that holds keys and a module's keys take the 64 KiB a body sent through smdb on stdin may have.
+  app.use(['/api/keyfiles', '/api/appstore/credentials'], express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '10kb' }));
+
+  noStoreForApi(app);
+  logRequests(app);
+
+  app.use(accessControl(accessTableFor('socket', PUBLIC_DIR, BUILT_DIR)));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
       timestamp: new Date().toISOString(),
@@ -179,116 +277,22 @@ export async function createServer(botManager: BotManager): Promise<Express> {
     });
   });
 
-  // OAuth + Guild API routes are mounted UNCONDITIONALLY. Each router is
-  // gated by requireGuildWebUIEnabled, which checks state at request time.
-  // This lets the Credentials panel enable / disable Guild Web-UI without
-  // requiring a bot restart.
-  app.use('/auth', requireGuildWebUIEnabled, oauthRoutes);
-  app.use('/guild/api/panels', requireGuildWebUIEnabled, createGuildPanelRoutes(botManager));
-  app.use('/guild/api/subscriptions', requireGuildWebUIEnabled, createGuildSubscriptionRoutes(botManager));
-  console.log('[Server] Auth + Guild API routes mounted (request-time gated by ENABLE_GUILD_WEBUI)');
+  app.use('/api/bot', createControlRoutes(botManager));
+  app.use('/api/setup', createSetupRoutes(botManager));
+  app.use('/api/config', createConfigRoutes(botManager));
+  app.use('/api/appstore', createAppStoreRoutes(botManager));
+  app.use('/api/panels', createPanelRoutes(botManager));
+  app.use('/api/commands', createCommandRoutes(botManager));
+  app.use('/api/update', createUpdateRouter(botManager));
+  app.use('/api/devmodules', createDevModulesRoutes(botManager));
+  app.use('/api/usage', createUsageRoutes(botManager));
+  app.use('/api/fleet', createFleetRoutes(botManager));
+  app.use('/api/data/graveyard', createGraveyardRoutes(botManager));
+  app.use('/api/data/migrate', createMigrateRoutes(botManager, migration));
+  app.use('/api/backups', createBackupRoutes(botManager));
+  app.use('/api/keyfiles', createKeyFileRoutes(botManager));
 
-  // Owner API Routes. Auth is enforced at the deployment boundary (AppShield /
-  // Authelia when managed, or the localhost bind when standalone); requireAuth passes.
-  // One migration service serves the manager's hook and the panel route, so a POST of either sees the running job.
-  const migration = new MigrationService(botManager);
-  app.use('/api/bot', requireAuth, createControlRoutes(botManager));
-  app.use('/api/setup', requireAuth, createSetupRoutes(botManager));
-  app.use('/api/config', requireAuth, createConfigRoutes(botManager));
-  app.use('/api/appstore', requireAuth, createAppStoreRoutes(botManager));
-  app.use('/api/panels', requireAuth, createPanelRoutes(botManager));
-  app.use('/api/commands', requireAuth, createCommandRoutes(botManager));
-  app.use('/api/update', requireAuth, createUpdateRouter(botManager));
-  app.use('/api/devmodules', requireAuth, createDevModulesRoutes(botManager));
-  app.use('/api/usage', requireAuth, createUsageRoutes(botManager));
-  app.use('/api/fleet', requireAuth, createFleetRoutes(botManager));
-  app.use('/api/data/graveyard', requireAuth, createGraveyardRoutes(botManager));
-  app.use('/api/data/migrate', requireAuth, createMigrateRoutes(botManager, migration));
-  app.use('/api/backups', requireAuth, createBackupRoutes(botManager));
-  app.use('/api/keyfiles', requireAuth, createKeyFileRoutes(botManager));
-
-  // Manager-facing surface. NOT requireAuth:
-  // this one carries its own per-instance token check, because it is reached
-  // container-to-container over the shared docker network and so never passes
-  // the boundary gateway that authenticates every route above.
-  app.use('/api/managed', createManagedRoutes(botManager, migration));
-
-  // Serve static frontend files. The admin page's files need the gateway's login; the member page's own files
-  // under /assets/ are reachable without it (requireAuth passes; auth lives at the deployment boundary).
-  app.use(express.static(publicDir, {
-    setHeaders: (res) => {
-      // Add security headers to static files
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-    }
-  }));
-
-  // The scripts "npm run build:webui" wrote: /admin.js behind the gateway's login, the member page's two under /assets/.
-  if (missingBuiltFiles(BUILT_DIR).length > 0) console.error(MISSING_BUILD_LOG);
-  mountFrontendBuild(app, BUILT_DIR);
-
-  // Root route (requireAuth passes; auth enforced at the deployment boundary)
-  app.get('/', requireAuth, (req: Request, res: Response) => {
-    // First page load of a new admin session -> access-log event (once per session).
-    const sess = req.session as (typeof req.session & { accessLogged?: boolean }) | undefined;
-    if (sess && !sess.accessLogged) {
-      sess.accessLogged = true;
-      fireAccessLog({ uiKind: 'admin', ip: req.ip || '', userAgent: String(req.headers['user-agent'] || ''), when: Date.now() });
-    }
-    res.sendFile(path.join(publicDir, 'index.html'));
-  });
-
-  // Guild Web-UI routes (NO requireAuth: the gateway lets /guild, /auth and the
-  // member page's files under /assets/ through without the admin login). The wildcard `/guild/*` serves the same SPA
-  // shell so deep links like /guild/{id}/subscription work after a full
-  // page reload (used by Stripe return URLs and refresh-restores-state
-  // browser behaviour). Both must be registered before the auth-gated
-  // catch-all below.
-  const guildHtmlHandler = (req: Request, res: Response) => {
-    if (!isGuildWebUIEnabled()) {
-      res.status(503).send(
-        '<!DOCTYPE html><html><head><title>Guild Web-UI Disabled</title>' +
-        '<style>body{font-family:system-ui;max-width:600px;margin:100px auto;padding:20px;text-align:center;}' +
-        'h1{color:#FAA61A;}p{color:#999;line-height:1.6;}</style></head><body>' +
-        '<h1>🔒 Guild Web-UI Disabled</h1>' +
-        '<p>Guild Web-UI is not currently enabled on this bot.</p>' +
-        '<p>To enable it, go to the <strong>Credentials</strong> tab in the main Web-UI and configure OAuth settings.</p>' +
-        '<p><a href="/" style="color:#5865F2;text-decoration:none;">← Back to Main Web-UI</a></p>' +
-        '</body></html>'
-      );
-      return;
-    }
-    res.sendFile(path.join(publicDir, 'guild.html'));
-  };
-  app.get('/guild', guildHtmlHandler);
-  app.get('/guild/*', guildHtmlHandler);
-
-  // The gateway lets /auth and /assets/ through without the admin login: a path there that nothing answered gets 404.
-  app.use(['/auth', '/assets'], pathMiss);
-
-  // Catch-all for SPA routing (requireAuth passes; auth at the boundary). The admin page's tabs are plain paths, so
-  // only a plain path gets it: any other form, which a gateway may have read as a public path, gets 404.
-  // MUST be last to not interfere with specific routes
-  app.get('*', requireAuth, adminPageFallback(publicDir));
-
-  // Error handling - Sanitized to prevent information disclosure
-  app.use((err: Error, req: Request, res: Response, next: any) => {
-    // Log full error server-side with context
-    console.error('[WebUI] Error:', {
-      message: err.message,
-      stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
-      path: req.path,
-      method: req.method,
-      ip: req.ip
-    });
-
-    // Return minimal info to client
-    const isProduction = process.env.NODE_ENV === 'production';
-    res.status(500).json({
-      error: 'An error occurred',
-      // Only show error details in development
-      ...(isProduction ? {} : { message: err.message })
-    });
-  });
+  answerErrors(app);
 
   return app;
 }

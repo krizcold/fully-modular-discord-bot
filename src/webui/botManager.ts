@@ -274,7 +274,7 @@ export function unansweredApplyText(operation: ModuleOperation, module: string, 
       : `${module} was uninstalled, but can't confirm whether this machine removed its files: the bot stopped before it answered. If it did not, it removes them when it next starts normally.`;
   }
   return why === 'no-answer'
-    ? `${module} ${version} was ${done}, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The App Store tab lists this machine if the module fails to load here.`
+    ? `${module} ${version} was ${done}, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The list from smdb appstore installed names this machine if the module fails to load here.`
     : `${module} ${version} was ${done}, but can't confirm whether this machine applied it: the bot stopped before it answered. If it did not, it tries the version again when it next starts normally.`;
 }
 
@@ -3028,8 +3028,8 @@ export class BotManager {
   }
 
   /**
-   * Fire-and-forget access-log event to the bot child (new web-UI session / OAuth
-   * login). The child posts to the configured channel when the feature is enabled.
+   * Fire-and-forget access-log event to the bot child (a member page Discord
+   * sign-in). The child posts to the configured channel when the feature is enabled.
    */
   postAccessLog(info: Record<string, any>): void {
     if (!this.isRunning() || !this.botProcess) return;

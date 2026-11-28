@@ -232,7 +232,7 @@ describe("awaitStoreDoc's answers for a refused store doc", () => {
     const error = await awaitStoreDoc(refusedTicket({ cause: 'changed-elsewhere', by: 'BRAVO', at: new Date('2026-11-07T10:00:00.000Z') }), 'App Store settings', 1000, 'x.json').catch(e => e);
     expect(error.status).toBe(409);
     expect(error.by).toBe('BRAVO');
-    expect(error.message).toBe('x.json was changed on BRAVO at 2026-11-07T10:00:00.000Z while this change was being made; nothing was saved. Reload the App Store tab to see the current values.');
+    expect(error.message).toBe('x.json was changed on BRAVO at 2026-11-07T10:00:00.000Z while this change was being made; nothing was saved. Read it again to see the current values.');
   });
 });
 

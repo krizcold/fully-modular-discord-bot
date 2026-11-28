@@ -115,7 +115,7 @@ describe('the data boot refusals', () => {
     h.url = '';
     const mod = await boot();
     expect(mod.getDataBootStatus().state).toBe('refused');
-    expect(errors).toHaveBeenCalledWith('[Data] Gates stay closed; fix DATA_BACKEND/DATA_BACKEND_URL in the web UI env editor');
+    expect(errors).toHaveBeenCalledWith('[Data] Gates stay closed; fix DATA_BACKEND/DATA_BACKEND_URL in the env editor of the bot manager (or /data/.env on a bot without a manager)');
   });
 
   it('tells the operator to point the URL at a database of this schema version', async () => {
@@ -123,7 +123,7 @@ describe('the data boot refusals', () => {
     h.verify = () => new Promise(() => {});
     const mod = await boot();
     expect(mod.getDataBootStatus().state).toBe('refused');
-    expect(errors).toHaveBeenCalledWith("[Data] Gates stay closed; point DATA_BACKEND_URL at a database of this bot's schema version in the web UI env editor");
+    expect(errors).toHaveBeenCalledWith("[Data] Gates stay closed; point DATA_BACKEND_URL at a database of this bot's schema version in the env editor of the bot manager (or /data/.env on a bot without a manager)");
   });
 
   it('keeps the identity refusal when a schema mismatch arrives after it', async () => {

@@ -1,12 +1,12 @@
 import http from 'http';
 import type { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createServer } from '../../src/webui/server';
+import { createSocketApp } from '../../src/webui/server';
 import { MigrationService } from '../../src/bot/internalSetup/utils/dataMigration';
 import { freshJsonBot } from '../helpers/migrationRig';
 
-// NB3: createServer mounts the setup routes at /api/setup and the panel's migration route at /api/data/migrate, so
-// the panel and smdb reach them there.
+// NB3: createSocketApp mounts the setup routes at /api/setup and the panel's migration route at /api/data/migrate, so
+// smdb reaches them there.
 
 const lock = { running: null as null | { jobId: string; to: string } };
 const manager = {
@@ -22,7 +22,7 @@ beforeAll(async () => {
   freshJsonBot();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  const app = await createServer(manager);
+  const app = createSocketApp(manager, new MigrationService(manager));
   server = http.createServer(app);
   await new Promise<void>(done => server.listen(0, '127.0.0.1', () => done()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -32,7 +32,7 @@ afterAll(async () => {
   await new Promise<void>(done => server.close(() => done()));
 });
 
-describe('createServer', () => {
+describe('createSocketApp', () => {
   it('POST /api/setup/credentials reaches the setup routes, which refuse during a job', async () => {
     lock.running = { jobId: 'job-s15-v001', to: 'postgres' };
     try {

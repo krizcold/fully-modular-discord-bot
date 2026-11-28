@@ -13,7 +13,10 @@ vi.mock('child_process', async orig => {
 });
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/utils/envLoader', async orig => ({ ...(await orig<any>()), ensureDurableSessionSecret: () => undefined }));
-vi.mock('../../src/webui/server', () => ({ createServer: async () => (_req: any, res: any) => { res.statusCode = 404; res.end(); } }));
+vi.mock('../../src/webui/server', () => {
+  const answer404 = (_req: any, res: any) => { res.statusCode = 404; res.end(); };
+  return { createNetworkApp: async () => answer404, createSocketApp: () => answer404 };
+});
 vi.mock('../../src/webui/auth/sessionManager', async orig => ({ ...(await orig<any>()), stopSessionStore: () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => ({
   ...(await orig<any>()),
@@ -26,12 +29,14 @@ import { startWebUI } from '../../src/webui';
 import { useDeposedWrites } from '../../src/bot/internalSetup/utils/dataManager';
 import { call, startApp } from '../helpers/configRig';
 import { freshWriterLock } from '../helpers/nb10Rig';
+import { testSocketPath } from '../helpers/testSocket';
 
 const port = process.env.WEBUI_PORT;
 const exitOf = (code: number) => ctl.order.slice(0, ctl.order.indexOf(`exit ${code}`) + 1).slice(-2);
 
 beforeAll(() => {
   process.env.WEBUI_PORT = '0';
+  process.env.SMDB_SOCKET = testSocketPath('nb32');
 });
 
 beforeEach(() => {
@@ -68,6 +73,7 @@ afterEach(() => {
 afterAll(() => {
   if (port === undefined) delete process.env.WEBUI_PORT;
   else process.env.WEBUI_PORT = port;
+  delete process.env.SMDB_SOCKET;
 });
 
 describe.each([

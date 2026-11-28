@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The web UI server: a payment webhook is sent to the process that writes premium with its raw body (empty when the
 // body was not JSON), a webhook that was not applied is logged with why, an applied one is not; the guild subscription
-// routes sit under /guild/api/subscriptions behind the guild gate, which does not cover the owner API.
+// routes sit under /guild/api/subscriptions behind the guild gate, which does not cover the owner API on the socket app;
+// the network app answers no owner route.
 
 const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
 vi.mock('child_process', async orig => {
@@ -23,7 +24,8 @@ vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig 
 });
 
 import { BotManager } from '../../src/webui/botManager';
-import { createServer } from '../../src/webui/server';
+import { createNetworkApp, createSocketApp } from '../../src/webui/server';
+import { MigrationService } from '../../src/bot/internalSetup/utils/dataMigration';
 import { isGuildWebUIEnabled } from '../../src/webui/auth/oauthConfig';
 
 const DISK = 'The disk did not take the write, so your change was not saved. Check the disk, then try again.';
@@ -35,7 +37,7 @@ async function serve(reply: unknown): Promise<{ url: string; ops: Array<{ op: st
   const manager = new BotManager();
   const ops: Array<{ op: string; args: any }> = [];
   (manager as any).runSharedOp = async (op: string, args: any) => { ops.push({ op, args }); return reply; };
-  const server = http.createServer(await createServer(manager));
+  const server = http.createServer(await createNetworkApp(manager, new MigrationService(manager)));
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   app = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>(resolve => server.close(() => resolve())) };
   return { url: app.url, ops };
@@ -83,9 +85,17 @@ describe('the guild subscription routes', () => {
     const { url } = await serve({ ok: true });
     const gated = await fetch(`${url}/guild/api/subscriptions/123456789012345678`);
     expect(gated.status).toBe(503);
-    expect((await gated.json()).error).toMatch(/^Guild Web-UI is currently disabled/);
-    const health = await fetch(`${url}/api/health`);
-    expect(health.status).toBe(200);
-    expect((await health.json()).status).toBe('ok');
+    expect((await gated.json()).error).toMatch(/^The member page is off: ENABLE_GUILD_WEBUI is not true/);
+    expect((await fetch(`${url}/api/health`)).status).toBe(404);
+    const manager = new BotManager();
+    const socketApp = http.createServer(createSocketApp(manager, new MigrationService(manager)));
+    await new Promise<void>(resolve => socketApp.listen(0, '127.0.0.1', resolve));
+    try {
+      const health = await fetch(`http://127.0.0.1:${(socketApp.address() as AddressInfo).port}/api/health`);
+      expect(health.status).toBe(200);
+      expect((await health.json()).status).toBe('ok');
+    } finally {
+      await new Promise<void>(resolve => socketApp.close(() => resolve()));
+    }
   });
 });

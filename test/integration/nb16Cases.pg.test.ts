@@ -31,10 +31,10 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const KEPT = 'Gates stay closed and nothing in the database was changed; ';
 const DIFFERS = `the database's smdb_data differs from this bot's schema (version ${SCHEMA_VERSION}): `;
-const SHAPE_FIX = `${KEPT}point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the web UI env editor, or correct the differences above in the database and restart the bot`;
+const SHAPE_FIX = `${KEPT}point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the env editor of the bot manager (or /data/.env on a bot without a manager), or correct the differences above in the database and restart the bot`;
 const RESTORE = "; a table or partition reported missing may have held data that is not in this database: restore a backup (the manager's Database window) rather than creating it empty";
 const UNREADABLE_FIX = `${KEPT}smdb_data.meta is this bot's version table: correct it to the shape the difference lines give (key text, value text NOT NULL, its primary key meta_pkey, row level security off) and restart the bot; do not rename smdb_data aside while its tables hold this bot's data, since every row would then stay in the renamed schema and the next boot would make a new, empty store beside it, or refuse the database on a machine whose /data/.backend.json records a store id`;
-const LOGIN_TAIL = ', or point DATA_BACKEND_URL, in the web UI env editor, at a login that holds these privileges, then restart the bot';
+const LOGIN_TAIL = ', or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a login that holds these privileges, then restart the bot';
 const CONFIRM = "so this bot can't confirm what made them or that they are complete";
 const FIRST_FIVE = 'smdb_data.claim_clock (table), smdb_data.claim_seq (sequence), smdb_data.guild_append (partitioned table), smdb_data.guild_append_p00 (table), smdb_data.guild_append_p01 (table) and 79 more';
 
@@ -73,7 +73,7 @@ const logLines = (header: string, sentences: string[]) => [
   ...(sentences.length > 50 ? [`[PostgresBackend] schema difference: and ${sentences.length - 50} more not listed`] : []),
 ];
 const differsHeader = (n: number) => `schema-mismatch: smdb_data differs from this bot's schema (version ${SCHEMA_VERSION}) in ${n} place(s); refusing to serve`;
-const RENAME_FIX = `${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the web UI env editor, or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`;
+const RENAME_FIX = `${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the env editor of the bot manager (or /data/.env on a bot without a manager), or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`;
 const partitionsOf = (table: string) => Array.from({ length: 32 }, (_, i) => `${table}_p${String(i).padStart(2, '0')}`);
 const familyOf = (table: string) => [table, ...partitionsOf(table)];
 
@@ -93,7 +93,7 @@ describe('decision 5: no version row, relations present', () => {
     expect(run.verdict).toEqual({
       state: 'shape',
       reason: `the database's smdb_data holds objects but no schema_version, ${CONFIRM}: smdb_data.guild_data_graveyard (table); compared with this bot's schema: smdb_data.guild_data_graveyard column reason allows NULL, where this bot's schema has NOT NULL`,
-      fix: `${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the web UI env editor, or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`,
+      fix: `${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the env editor of the bot manager (or /data/.env on a bot without a manager), or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`,
     });
     expect(run.lines).toEqual([
       `[PostgresBackend] schema-mismatch: smdb_data holds 3 object(s) but no schema_version, ${CONFIRM} (a provisioning or restore that did not finish, or another program); refusing to serve`,
@@ -658,7 +658,7 @@ describe('the encoding (row 71, decision 16)', () => {
   const verdict = {
     state: 'shape',
     reason: "the database's server_encoding is LATIN1, and this bot needs a UTF8 database; smdb_data was not read",
-    fix: `${KEPT}point DATA_BACKEND_URL, in the web UI env editor, at a database whose encoding is UTF8 (CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' makes one on any server), then restart the bot`,
+    fix: `${KEPT}point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a database whose encoding is UTF8 (CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' makes one on any server), then restart the bot`,
   };
 
   async function latin(name: string): Promise<Pool> {
@@ -727,7 +727,7 @@ describe("item 7: the BUILD.md row's own case through the full boot path", () =>
         `[PostgresBackend] schema-mismatch: smdb_data holds 3 object(s) but no schema_version, ${CONFIRM} (a provisioning or restore that did not finish, or another program); refusing to serve`,
         "[PostgresBackend] schema difference: smdb_data.guild_data_graveyard column reason allows NULL, where this bot's schema has NOT NULL",
         `[Data] REFUSING to serve: ${reason}`,
-        `[Data] ${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the web UI env editor, or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`,
+        `[Data] ${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the env editor of the bot manager (or /data/.env on a bot without a manager), or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`,
       ]));
       expect(fs.readFileSync(MARKER, 'utf8')).toBe(marker);
       await pool.query('ALTER SCHEMA smdb_data RENAME TO smdb_aside');

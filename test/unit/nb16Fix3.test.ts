@@ -100,7 +100,7 @@ describe("NB16-R3-RUN-1: a store of this bot's version whose scratch can not be 
     await internals(backend).provision();
     const refusal = scratchRefusal('42501', 'permission denied for tablespace fast', 'smdb_bot', 'smdb');
     expect(refusal.reason).toBe('the bot could not build its copy of its schema to compare with (SQLSTATE 42501: permission denied for tablespace fast), so smdb_data was not compared; smdb_data was not changed');
-    expect(refusal.fix).toBe("Gates stay closed and nothing in the database was changed; the server refused this bot's database role smdb_bot a privilege (the message above names it): grant that privilege to smdb_bot, or correct the event trigger that raises the error (listed by SELECT evtname FROM pg_event_trigger), or point DATA_BACKEND_URL, in the web UI env editor, at a login that holds these privileges, then restart the bot");
+    expect(refusal.fix).toBe("Gates stay closed and nothing in the database was changed; the server refused this bot's database role smdb_bot a privilege (the message above names it): grant that privilege to smdb_bot, or correct the event trigger that raises the error (listed by SELECT evtname FROM pg_event_trigger), or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a login that holds these privileges, then restart the bot");
     expect(refusal.header).toBe(`schema-mismatch: ${refusal.reason}; refusing to serve`);
     expect(await backend.provisionVerdict()).toEqual({ state: 'shape', reason: refusal.reason, fix: refusal.fix });
     expect(error.mock.calls.map(c => String(c[0]))).toEqual(refusalLogLines(refusal));
@@ -116,7 +116,7 @@ describe("NB16-R3-RUN-1: a store of this bot's version whose scratch can not be 
     const { backend } = scripted(store({ scratchError: serverError('42501', 'permission denied for schema public') }));
     await internals(backend).provision();
     const refusal = scratchRefusal('42501', 'permission denied for schema public', 'smdb_bot', 'smdb');
-    expect(refusal.fix).toBe("Gates stay closed and nothing in the database was changed; the server refused this bot's database role smdb_bot a privilege (the message above names it): grant that privilege to smdb_bot, or correct the event trigger that raises the error (listed by SELECT evtname FROM pg_event_trigger), or point DATA_BACKEND_URL, in the web UI env editor, at a login that holds these privileges, then restart the bot");
+    expect(refusal.fix).toBe("Gates stay closed and nothing in the database was changed; the server refused this bot's database role smdb_bot a privilege (the message above names it): grant that privilege to smdb_bot, or correct the event trigger that raises the error (listed by SELECT evtname FROM pg_event_trigger), or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a login that holds these privileges, then restart the bot");
     expect(refusal.fix).not.toContain('GRANT CREATE ON DATABASE');
     expect(await backend.provisionVerdict()).toEqual({ state: 'shape', reason: refusal.reason, fix: refusal.fix });
   });
@@ -164,7 +164,7 @@ describe('NB16-R4-RUN-1: an error making the schema of a fresh smdb_data', () =>
     await internals(backend).provision();
     const refusal = schemaDdlRefusal('42501', 'permission denied for tablespace fast', 'smdb_bot', 'smdb');
     expect(refusal.reason).toBe('the bot could not make its schema in the database (SQLSTATE 42501: permission denied for tablespace fast); nothing was committed');
-    expect(refusal.fix).toBe("Gates stay closed and nothing in the database was changed; the server refused this bot's database role smdb_bot a privilege (the message above names it): grant that privilege to smdb_bot, or correct the event trigger that raises the error (listed by SELECT evtname FROM pg_event_trigger), or point DATA_BACKEND_URL, in the web UI env editor, at a login that holds these privileges, then restart the bot");
+    expect(refusal.fix).toBe("Gates stay closed and nothing in the database was changed; the server refused this bot's database role smdb_bot a privilege (the message above names it): grant that privilege to smdb_bot, or correct the event trigger that raises the error (listed by SELECT evtname FROM pg_event_trigger), or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a login that holds these privileges, then restart the bot");
     expect(refusal.header).toBe(`schema-mismatch: ${refusal.reason}; refusing to serve`);
     expect(await backend.provisionVerdict()).toEqual({ state: 'shape', reason: refusal.reason, fix: refusal.fix });
     expect(error.mock.calls.map(c => String(c[0]))).toEqual(refusalLogLines(refusal));

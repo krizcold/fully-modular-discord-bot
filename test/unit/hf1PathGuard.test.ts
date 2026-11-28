@@ -1,8 +1,7 @@
 import fc from 'fast-check';
-import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 
-import { adminPageFallback, isAdminPagePath, isRefusedPath, pathGuard, pathMiss } from '../../src/webui/middleware/pathGuard';
+import { isRefusedPath, pathGuard, pathMiss } from '../../src/webui/middleware/pathGuard';
 
 // HF1 (notes/HF1.md): the gateways judge a request on the decoded, normalized path and pass the raw one on, so the
 // bot refuses, before any route sees it, the raw forms the two could read as another segment, prefix or extension.
@@ -214,7 +213,7 @@ describe('pathGuard', () => {
     expect(res.json).not.toHaveBeenCalled();
   });
 
-  it('answers a path no route matched with 404, never the admin page', () => {
+  it('answers a path no route matched with 404', () => {
     const res = { status: vi.fn(), json: vi.fn() };
     res.status.mockReturnValue(res);
     pathMiss({ originalUrl: '/assets/zzz' } as never, res as never);
@@ -228,63 +227,10 @@ describe('pathGuard', () => {
   });
 });
 
-// Delta round 2 (notes/HF1.md): the admin page's tabs are plain paths, so the catch-all serves it only at one; every
-// other form, which a gateway may read as a public path, gets 404 there.
-describe('isAdminPagePath', () => {
-  it.each(['/', '/dashboard', '/credentials', '/credentials/', '/devmodules', '/dev-modules', '/a/b_c/1', '/X9'])('serves the admin page at %s', p => {
-    expect(isAdminPagePath(p)).toBe(true);
-  });
-
-  it.each(['', '//', '//guild/x', '//auth/discord', '//assets/zz', '/a//b', '/x.y', '/.', '/a%20b', '/guild%3Fx', '/a b', '/a~b',
-    '/a@b', '/:x', '/a\\b', '/a#b', 'credentials'])('never at %s', p => {
-    expect(isAdminPagePath(p)).toBe(false);
-  });
-
-  const plainChar = fc.constantFrom(...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_'.split(''));
-  const plain = fc.array(fc.string({ unit: plainChar, minLength: 1, maxLength: 8 }), { maxLength: 4 });
-
-  it('serves it at every plain path, with or without a trailing slash', () => {
-    fc.assert(fc.property(plain, fc.boolean(), (segs, slash) => isAdminPagePath(`/${segs.join('/')}${slash && segs.length ? '/' : ''}`)));
-  });
-
-  it('never serves it once any other character is in the path', () => {
-    const other = fc.constantFrom('.', '~', '%', '!', '$', '&', "'", '(', ')', '*', '+', ',', ';', '=', ':', '@', ' ', '\\', '#', '?', '\u00e9');
-    fc.assert(fc.property(plain.filter(s => s.length > 0), other, fc.nat(), (segs, ch, at) => {
-      const p = `/${segs.join('/')}`;
-      const i = 1 + (at % (p.length - 1));
-      return !isAdminPagePath(`${p.slice(0, i)}${ch}${p.slice(i)}`);
-    }));
-  });
-});
-
-// Delta round 3 (notes/HF1.md): the catch-all's body, as a handler with its own rows instead of a source-text pin.
-describe('adminPageFallback', () => {
-  const PUBLIC_DIR = path.join('srv', 'public');
-  const run = (req: { path: string; url?: string; originalUrl?: string }) => {
-    const res = { status: vi.fn(), json: vi.fn(), sendFile: vi.fn() };
-    res.status.mockReturnValue(res);
-    adminPageFallback(PUBLIC_DIR)(req as never, res as never);
-    return res;
-  };
-
-  it.each(['/', '/credentials', '/credentials/', '/zz'])('sends the admin page once at %s', p => {
-    const res = run({ path: p });
-    expect(res.sendFile).toHaveBeenCalledTimes(1);
-    expect(res.sendFile).toHaveBeenCalledWith(path.join(PUBLIC_DIR, 'index.html'));
-    expect(res.status).not.toHaveBeenCalled();
-    expect(res.json).not.toHaveBeenCalled();
-  });
-
-  it.each(['/x.y', '/a%20b', '/guild%3Fx', '/a@b', '/index.html'])('answers 404 at %s, never the admin page', p => {
-    const res = run({ path: p });
-    expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Not found' });
-    expect(res.sendFile).not.toHaveBeenCalled();
-  });
-
-  it('judges the path, not the url with its query', () => {
-    const res = run({ path: '/credentials', url: '/credentials?tab=a.b', originalUrl: '/credentials?tab=a.b' });
-    expect(res.sendFile).toHaveBeenCalledTimes(1);
-    expect(res.status).not.toHaveBeenCalled();
+// S1 decision 18: no listener serves the admin page, so the module has no catch-all for it.
+describe('the admin page catch-all is gone', () => {
+  it('pathGuard exports no admin page handler', async () => {
+    const mod: Record<string, unknown> = await import('../../src/webui/middleware/pathGuard');
+    expect(Object.keys(mod).sort()).toEqual(['isRefusedPath', 'pathGuard', 'pathMiss']);
   });
 });

@@ -30,8 +30,16 @@ vi.mock('../../src/webui/auth/guildPermissionRefresher', () => ({ refreshUserGui
 // S4 (webui-rework PLAN.md sections 1 and 3): one table, route to role, read by one middleware that refuses a route
 // with no row; a test fails when a mounted route has no row. Member roles, the server list for every member, D3 (any
 // signed-in user lists any server's panels), `DEVS` the one dev list (`DEV_USER_IDS` passed every admin check), D9.
-import { createServer } from '../../src/webui/server';
+// S1 (webui-rework/S1.md decision 6): the table holds both listeners' rows; the network app serves the member rows,
+// the manager's hooks and the notice at /, and the socket app the 'operator' and 'dev' rows.
+import { createNetworkApp } from '../../src/webui/server';
+import { MigrationService } from '../../src/bot/internalSetup/utils/dataMigration';
 import { BUILT_DIR, BUILT_FILES } from '../../src/webui/frontendBuild';
+import { ROUTE_ROWS, accessTableFor, accessControl } from '../../src/webui/middleware/accessTable';
+
+const PUBLIC_DIR = path.join(__dirname, '../../src/webui/public');
+const networkTable = () => accessTableFor('network', PUBLIC_DIR, BUILT_DIR);
+const socketTable = () => accessTableFor('socket', PUBLIC_DIR, BUILT_DIR);
 
 const G = '700000000000000001';
 const G2 = '700000000000000002';
@@ -104,7 +112,7 @@ beforeAll(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   passport.serializeUser((user: any, done) => done(null, user));
   passport.deserializeUser((user: any, done) => done(null, user));
-  app = await createServer(manager);
+  app = await createNetworkApp(manager, new MigrationService(manager));
   server = http.createServer(app);
   await new Promise<void>(done => server.listen(0, '127.0.0.1', () => done()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -122,7 +130,7 @@ beforeEach(() => {
 });
 
 describe('a route with no row is refused before any route runs', () => {
-  it('GET /api/no-such answers 404 with the no-row text, not the admin page', async () => {
+  it('GET /api/no-such answers 404 with the no-row text', async () => {
     const out = await req('signedOut', 'GET', '/api/no-such');
     expect(out.status).toBe(404);
     expect(out.json).toMatchObject({ success: false, error: 'This address is not part of the web panel, so nothing was done.' });
@@ -287,50 +295,49 @@ function filesUnder(dir: string, rel = ''): string[] {
   return out;
 }
 
-describe('every route the server mounts has its row, and every row a route', () => {
-  it('each route on the real app finds a row with exactly its path', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
+describe('every route the network app mounts has its row, and every row a route', () => {
+  it('each route on the real network app finds a row with exactly its path', () => {
+    const table = networkTable();
     const routes = routesOf((app as any)._router.stack);
-    expect(routes.length).toBeGreaterThan(150);
+    expect(routes.length).toBeGreaterThan(35);
     const missing = routes.filter(r => table.find(r.method, sample(r.path))?.path !== r.path).map(r => `${r.method} ${r.path}`);
     expect(missing).toEqual([]);
   });
 
-  it('each route row names a real route (no stale rows)', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
+  it('each network route row names a real route (no stale rows)', () => {
     const routes = new Set(routesOf((app as any)._router.stack).map(r => `${r.method} ${r.path}`));
-    const stale = table.rows.filter((r: Row) => !r.served && !routes.has(`${r.method} ${r.path}`)).map((r: Row) => `${r.method} ${r.path}`);
+    const stale = networkTable().rows.filter((r: Row) => !r.served && !routes.has(`${r.method} ${r.path}`)).map((r: Row) => `${r.method} ${r.path}`);
     expect(stale).toEqual([]);
   });
 
-  it('no two rows name the same method and path, so no row hides behind another', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
+  it('no two rows of either listener name the same method and path, so no row hides behind another', () => {
     const seen = new Set<string>();
-    const twice = table.rows.map((r: Row) => `${r.method} ${r.path.toLowerCase()}`).filter((k: string) => (seen.has(k) ? true : (seen.add(k), false)));
+    const rows = [...networkTable().rows, ...socketTable().rows];
+    expect(rows.length).toBe(new Set(rows).size);
+    const twice = rows.map((r: Row) => `${r.method} ${r.path.toLowerCase()}`).filter((k: string) => (seen.has(k) ? true : (seen.add(k), false)));
     expect(twice).toEqual([]);
   });
 
-  it('each static file has a GET row: public under assets/, the gate elsewhere; the built files always', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const publicDir = path.join(__dirname, '../../src/webui/public');
-    const table = accessTableFor(publicDir, BUILT_DIR);
-    const files = [...new Set([...filesUnder(publicDir), ...filesUnder(BUILT_DIR), ...BUILT_FILES])];
+  it('each file under assets/ has a public GET row on the network; every other file has no row on either listener', () => {
+    const files = [...new Set([...filesUnder(PUBLIC_DIR), ...filesUnder(BUILT_DIR), ...BUILT_FILES])];
     expect(files).toContain('index.html');
+    expect(files).toContain('admin.js');
     for (const file of files) {
-      const row = table.find('GET', `/${file}`);
-      expect(row?.path, file).toBe(`/${file}`);
-      expect(row?.who, file).toBe(file.startsWith('assets/') ? 'public' : 'gate');
+      const row = networkTable().find('GET', `/${file}`);
+      if (file.startsWith('assets/')) {
+        expect(row?.path, file).toBe(`/${file}`);
+        expect(row?.who, file).toBe('public');
+      } else {
+        expect(row, file).toBeUndefined();
+      }
+      expect(socketTable().find('GET', `/${file}`), file).toBeUndefined();
     }
   });
 
-  it('the websocket at /ws has its row', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
+  it('the websocket at /ws has a dev row on the socket and none on the network', () => {
     expect(readSourceText(__dirname, '../../src/webui/websocketManager.ts')).toMatch(/path: '\/ws'/);
-    expect(table.rows.find((r: Row) => r.method === 'WS')).toMatchObject({ path: '/ws', who: 'gate', served: 'ws' });
+    expect(socketTable().rows.find((r: Row) => r.method === 'WS')).toMatchObject({ path: '/ws', who: 'dev', served: 'ws' });
+    expect(networkTable().rows.find((r: Row) => r.method === 'WS')).toBeUndefined();
   });
 });
 
@@ -374,77 +381,86 @@ const PINNED: Array<[string, string, string]> = [
 ];
 
 describe('the table gives each route the role the plan gives it', () => {
-  it('each member route, the webhook and the member page have the pinned kind', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
+  it('each member route, the webhook and the member page have the pinned kind on the network', () => {
+    const table = networkTable();
     for (const [method, p, who] of PINNED) expect(table.find(method, sample(p))?.who, `${method} ${p}`).toBe(who);
   });
 
-  it('every /api route is the gate (the owner page, host login until S5), except /api/managed, which is the manager', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
+  it('the only /api routes on the network are /api/managed, the manager; every other /api row is operator or dev', () => {
     const api = routesOf((app as any)._router.stack).filter(r => r.path.startsWith('/api/'));
-    for (const r of api) expect(table.find(r.method, sample(r.path))?.who, `${r.method} ${r.path}`).toBe(r.path.startsWith('/api/managed/') ? 'manager' : 'gate');
+    expect(api.length).toBeGreaterThan(0);
+    for (const r of api) {
+      expect(r.path, `${r.method} ${r.path}`).toMatch(/^\/api\/managed\//);
+      expect(networkTable().find(r.method, sample(r.path))?.who, `${r.method} ${r.path}`).toBe('manager');
+    }
+    const ownerApi = ROUTE_ROWS.filter(r => r.path.startsWith('/api/') && !r.path.startsWith('/api/managed/'));
+    expect(ownerApi.length).toBeGreaterThan(130);
+    for (const r of ownerApi) expect(['operator', 'dev'], `${r.method} ${r.path}`).toContain(r.who);
   });
 
-  it('the admin page and its tabs are the gate; a path outside the table is refused', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
-    for (const p of ['/', '/logs', '/config/files']) expect(table.find('GET', p)?.who, p).toBe('gate');
-    for (const p of ['/api/x', '/auth/x', '/webhook/x', '/guild/api/x', '/assets/no-such.js', '/ws', '/x.js']) expect(table.find('GET', p), p).toBeUndefined();
+  it('/ is the public notice; the old page tabs and paths outside the table have no row on either listener', () => {
+    expect(networkTable().find('GET', '/')?.who).toBe('public');
+    for (const table of [networkTable(), socketTable()]) {
+      for (const p of ['/logs', '/config/files', '/api/x', '/auth/x', '/webhook/x', '/guild/api/x', '/assets/no-such.js', '/ws', '/x.js']) {
+        expect(table.find('GET', p), p).toBeUndefined();
+      }
+    }
+    expect(socketTable().find('GET', '/')).toBeUndefined();
   });
 });
 
 describe('each row, each role: the middleware applies the kind', () => {
-  let probe: http.Server;
-  let probeBase = '';
+  const probes: Array<{ table: ReturnType<typeof networkTable>; server: http.Server; base: string }> = [];
   beforeAll(async () => {
-    const { accessTableFor, accessControl } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
-    const a = express();
-    a.use((rq: any, _rs, next) => {
-      const who = rq.headers['x-role'];
-      rq.user = who && who !== 'signedOut' ? USERS[who] : undefined;
-      rq.isAuthenticated = () => !!rq.user;
-      rq.session = { save: (cb: any) => cb() };
-      next();
-    });
-    a.use(accessControl(table));
-    a.all('*', (_rq, rs) => { rs.status(299).json({ reached: true }); });
-    probe = http.createServer(a);
-    await new Promise<void>(done => probe.listen(0, '127.0.0.1', () => done()));
-    probeBase = `http://127.0.0.1:${(probe.address() as AddressInfo).port}`;
+    for (const table of [networkTable(), socketTable()]) {
+      const a = express();
+      a.use((rq: any, _rs, next) => {
+        const who = rq.headers['x-role'];
+        rq.user = who && who !== 'signedOut' ? USERS[who] : undefined;
+        rq.isAuthenticated = () => !!rq.user;
+        rq.session = { save: (cb: any) => cb() };
+        next();
+      });
+      a.use(accessControl(table));
+      a.all('*', (_rq, rs) => { rs.status(299).json({ reached: true }); });
+      const server = http.createServer(a);
+      await new Promise<void>(done => server.listen(0, '127.0.0.1', () => done()));
+      probes.push({ table, server, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+    }
   });
   afterAll(async () => {
-    probe.closeAllConnections();
-    await new Promise<void>(done => probe.close(() => done()));
+    for (const { server } of probes) {
+      server.closeAllConnections();
+      await new Promise<void>(done => server.close(() => done()));
+    }
   });
 
+  // operator and dev rows are served on the socket only, where whoever can open it runs code in the container.
   const expected = (who: string, role: Role): number => {
-    if (who === 'public' || who === 'gate' || who === 'manager') return 299;
+    if (who === 'public' || who === 'manager' || who === 'operator' || who === 'dev') return 299;
     if (role === 'signedOut') return 401;
     if (who === 'signed-in') return 299;
     return role === 'owner' || role === 'admin' ? 299 : 403;
   };
 
-  it('every row answers each of the six roles as its kind says', async () => {
-    const { accessTableFor } = await import('../../src/webui/middleware/accessTable');
-    const table = accessTableFor(path.join(__dirname, '../../src/webui/public'), BUILT_DIR);
+  it('every row of each listener answers each of the six roles as its kind says', async () => {
     const wrong: string[] = [];
     let checked = 0;
-    for (const row of table.rows as Row[]) {
-      if (row.method === 'WS') continue;
-      let url = row.path === '*' ? '/logs' : sample(row.path);
-      const body = row.guildFrom === 'body' ? { guildId: G } : undefined;
-      if (row.guildFrom === 'query') url += `?guildId=${G}`;
-      for (const role of ROLES) {
-        const res = await fetch(`${probeBase}${url}`, {
-          method: row.method, headers: { 'x-role': role, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
-        });
-        await res.arrayBuffer();
-        checked += 1;
-        const want = expected(row.who, role);
-        if (res.status !== want) wrong.push(`${row.method} ${row.path} as ${role}: ${res.status}, want ${want}`);
+    for (const { table, base: probeBase } of probes) {
+      for (const row of table.rows as Row[]) {
+        if (row.method === 'WS') continue;
+        let url = sample(row.path);
+        const body = row.guildFrom === 'body' ? { guildId: G } : undefined;
+        if (row.guildFrom === 'query') url += `?guildId=${G}`;
+        for (const role of ROLES) {
+          const res = await fetch(`${probeBase}${url}`, {
+            method: row.method, headers: { 'x-role': role, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
+          });
+          await res.arrayBuffer();
+          checked += 1;
+          const want = expected(row.who, role);
+          if (res.status !== want) wrong.push(`${row.method} ${row.path} as ${role}: ${res.status}, want ${want}`);
+        }
       }
     }
     expect(wrong).toEqual([]);

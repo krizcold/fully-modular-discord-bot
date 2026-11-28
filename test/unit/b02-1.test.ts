@@ -19,6 +19,15 @@ import { FileSessionStore } from '@webui/auth/fileSessionStore';
 import { requireOAuth } from '@webui/auth/oauthMiddleware';
 import { createGuildPanelRoutes } from '@webui/routes/guildPanels';
 
+function networkAppSource(): string {
+  const src = readSourceText(__dirname, '../../src/webui/server.ts');
+  const start = src.indexOf('export async function createNetworkApp(');
+  const end = src.indexOf('export function createSocketApp(');
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(end).toBeGreaterThan(start);
+  return src.slice(start, end);
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -206,8 +215,8 @@ describe('the server mounts its rate limits', () => {
     expect(lines.length).toBeLessThanOrEqual(2);
   });
 
-  it('createServer mounts them', () => {
-    const src = readSourceText(__dirname, '../../src/webui/server.ts');
+  it('createNetworkApp mounts them', () => {
+    const src = networkAppSource();
     expect(src).toMatch(/^\s*mountRateLimits\(app\);/m);
   });
 });
@@ -249,8 +258,8 @@ describe('each client behind the proxies has its own bucket', () => {
     });
   });
 
-  it('createServer trusts only the private hops', () => {
-    const src = readSourceText(__dirname, '../../src/webui/server.ts');
+  it('createNetworkApp trusts only the private hops', () => {
+    const src = networkAppSource();
     expect(src).toMatch(/app\.set\('trust proxy', TRUST_PROXY\)/);
   });
 });

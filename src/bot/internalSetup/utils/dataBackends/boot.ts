@@ -83,7 +83,7 @@ function findGuildId(args: any[]): { id: string; fromGuild: boolean } | null {
   return null;
 }
 
-const SETTING_FIX = 'Gates stay closed; fix DATA_BACKEND/DATA_BACKEND_URL in the web UI env editor';
+const SETTING_FIX = 'Gates stay closed; fix DATA_BACKEND/DATA_BACKEND_URL in the env editor of the bot manager (or /data/.env on a bot without a manager)';
 
 function refuse(reason: string, mode: DataBackendKind = bootStatus.mode, fix = SETTING_FIX): void {
   bootStatus = { ...bootStatus, mode, state: 'refused', refusalReason: reason };
@@ -237,7 +237,7 @@ async function verifyIdentityLoop(chooser: MainChooser, backend: PostgresBackend
       if (run.done) return;
       run.done = true;
       refuse(`the database holds schema version ${verdict.found}, and this bot reads only version ${SCHEMA_VERSION}`, 'postgres',
-        'Gates stay closed; point DATA_BACKEND_URL at a database of this bot\'s schema version in the web UI env editor');
+        'Gates stay closed; point DATA_BACKEND_URL at a database of this bot\'s schema version in the env editor of the bot manager (or /data/.env on a bot without a manager)');
       return;
     }
     if (verdict.state === 'shape') {

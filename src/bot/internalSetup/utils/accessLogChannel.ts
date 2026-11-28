@@ -1,8 +1,8 @@
 /**
  * Access-log channel (bot child side). When security.accessLog is enabled with a
- * channel id, posts a message the first time a new web-UI session or a guild OAuth
- * login is seen, with dev-only Shut-down-bot / Shut-down-web-UI buttons that signal
- * the web-UI parent. Independent of the console CLIs; inert unless configured.
+ * channel id, posts a message for each Discord sign-in to the member page, with
+ * dev-only buttons that signal the web process to shut down the bot or to stop its
+ * network listener. Independent of the console CLIs; inert unless configured.
  */
 
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, MessageFlags } from 'discord.js';
@@ -12,8 +12,10 @@ import { onIpcMessage } from '../../../utils/ipcRouter';
 const BTN_SHUTDOWN_BOT = 'seclog:shutdown-bot';
 const BTN_STOP_WEBUI = 'seclog:stop-webui';
 
+export const STOP_LISTENER_TEXT = "Stopping the bot's network listener: the member page, payment webhooks and the manager's hooks stop answering. smdb keeps working. Start it again with `/webui start`.";
+export const START_LISTENER_TEXT = "Starting the bot's network listener: the member page, payment webhooks and the manager's hooks answer again once it opens.";
+
 interface AccessLogInfo {
-  uiKind?: 'admin' | 'guild';
   ip?: string;
   userAgent?: string;
   when?: number;
@@ -43,10 +45,9 @@ export async function postAccessLog(client: Client, info: AccessLogInfo): Promis
   }
 
   const embed = new EmbedBuilder()
-    .setTitle('New web-UI access')
+    .setTitle('New member page sign-in')
     .setColor(0xfaa61a)
     .addFields(
-      { name: 'Surface', value: info.uiKind === 'guild' ? 'Guild OAuth login' : 'Admin web-UI', inline: true },
       { name: 'IP', value: info.ip || 'unknown', inline: true },
       { name: 'When', value: info.when ? `<t:${Math.floor(info.when / 1000)}:F>` : 'now', inline: true },
       { name: 'Browser', value: (info.userAgent || 'unknown').slice(0, 300) },
@@ -55,7 +56,7 @@ export async function postAccessLog(client: Client, info: AccessLogInfo): Promis
 
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(BTN_SHUTDOWN_BOT).setStyle(ButtonStyle.Danger).setLabel('Shut down bot'),
-    new ButtonBuilder().setCustomId(BTN_STOP_WEBUI).setStyle(ButtonStyle.Secondary).setLabel('Shut down web-UI'),
+    new ButtonBuilder().setCustomId(BTN_STOP_WEBUI).setStyle(ButtonStyle.Secondary).setLabel('Stop network listener'),
   );
 
   await (channel as { send: (opts: unknown) => Promise<unknown> }).send({ embeds: [embed], components: [row] }).catch((err: unknown) => {
@@ -73,7 +74,7 @@ export function setupAccessLogChannel(client: Client): void {
     });
   }
 
-  // Dev-only buttons: signal the web-UI parent to stop the bot or the web-UI listener.
+  // Dev-only buttons: signal the web process to stop the bot or its network listener.
   client.on('interactionCreate', async (interaction) => {
     if (!interaction.isButton()) return;
     if (interaction.customId !== BTN_SHUTDOWN_BOT && interaction.customId !== BTN_STOP_WEBUI) return;
@@ -86,7 +87,7 @@ export function setupAccessLogChannel(client: Client): void {
       process.send?.({ type: 'control:shutdown-bot' });
     } else {
       await interaction
-        .reply({ content: 'Stopping the web-UI listener. Restart it with `/webui start`.', flags: MessageFlags.Ephemeral })
+        .reply({ content: STOP_LISTENER_TEXT, flags: MessageFlags.Ephemeral })
         .catch(() => undefined);
       process.send?.({ type: 'control:stop-webui' });
     }

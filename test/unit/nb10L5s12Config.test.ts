@@ -44,11 +44,11 @@ afterEach(async () => {
 
 describe('the populate of a root config.json', () => {
   it('a JSON object keeps its schema values, loses the others, and answers written', async () => {
-    seed('{"DEVS":["9"],"custom":1}');
+    seed('{"testMode":true,"custom":1}');
     expect(ensureConfigPopulated()).toBe('written');
     await flushAll();
     const stored = JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'));
-    expect(stored.DEVS).toEqual(['9']);
+    expect(stored.testMode).toBe(true);
     expect(stored).not.toHaveProperty('custom');
     expect(Object.keys(stored)).toContain('outageNotice.dataLoading');
   });

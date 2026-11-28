@@ -1,4 +1,4 @@
-// Usage API - bundle-style metrics endpoints for the main web-UI Usage tab.
+// Usage API - bundle-style metrics endpoints, read by smdb usage.
 // Micros arrive as integers over IPC; floats (ms / MB / shares) are produced
 // only here at serialization. Bot offline responds success:true running:false
 // with EMPTY arrays and zeroed totals; a running child that does not answer is

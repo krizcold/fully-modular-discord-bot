@@ -8,7 +8,7 @@
 
 import * as path from 'path';
 import type { Readable, Writable } from 'stream';
-import { Client, CliResponse, MIN_REQUEST_MS, RequestTimeoutError, StreamCutError } from './client';
+import { Client, CliResponse, MIN_REQUEST_MS, RequestTimeoutError, StreamCutError, UnreachableError } from './client';
 import { emit, envelope, printJson, fail, table, jsonMode, EXIT_OK, EXIT_ERR, EXIT_TIMEOUT, EXIT_USAGE } from './output';
 import { flagStr, flagInt } from './args';
 import { waitForEvent, pollUntil } from './waiter';
@@ -147,6 +147,7 @@ async function enveloped(ctx: Ctx, method: string, path: string, fallbackMs: num
 }
 
 function noAnswer(error: unknown): never {
+  if (error instanceof UnreachableError) return fail(error.message, EXIT_ERR);
   const why = `no whole answer came (${error instanceof Error ? error.message : String(error)}); can't confirm what the bot did`;
   return envelope(null, { why, code: error instanceof RequestTimeoutError ? EXIT_TIMEOUT : EXIT_ERR });
 }
@@ -174,6 +175,25 @@ function panelContext(ctx: Ctx): Record<string, unknown> {
 async function simple(ctx: Ctx, method: string, path: string, body?: unknown, human?: (b: unknown) => void): Promise<void> {
   const res = await ctx.client.request(method, path, { body });
   emit(res, ctx.flags, human);
+}
+
+interface InstalledAnswer {
+  modules?: Array<Record<string, unknown>>;
+  moduleFailures?: Array<{ module: string; version: string; machine: string; error: string }>;
+  moduleFailuresUnread?: string;
+}
+
+/** The installed table, then each machine where a module failed to load, as the App Store list names them. */
+function installedHuman(b: unknown): void {
+  const answer = b as InstalledAnswer;
+  const rows = (answer.modules || []).map(m => ({ ...m, loaded: typeof m.loaded === 'boolean' ? m.loaded : "can't confirm" }));
+  table(rows, ['name', 'version', 'loaded']);
+  if (typeof answer.moduleFailuresUnread === 'string') {
+    process.stdout.write(`Can't read which machines failed to load a module (${answer.moduleFailuresUnread}).\n`);
+  }
+  for (const f of answer.moduleFailures || []) {
+    process.stdout.write(`${f.module} ${f.version} failed to load on ${f.machine}${f.error ? `: ${f.error}` : ''}\n`);
+  }
 }
 
 /** Query-string builder that only emits present keys. */
@@ -226,10 +246,7 @@ const HANDLERS: Record<string, Handler> = {
   'appstore repos': (c) => simple(c, 'GET', '/api/appstore/repos'),
   'appstore modules': (c) => simple(c, 'GET', '/api/appstore/modules'),
   'appstore module': (c) => simple(c, 'GET', `/api/appstore/modules/${encodeURIComponent(need(c, 0, 'name'))}`),
-  'appstore installed': (c) =>
-    simple(c, 'GET', '/api/appstore/installed', undefined, (b) =>
-      table(((b as { modules?: Record<string, unknown>[] }).modules) || [], ['name', 'version', 'loaded']),
-    ),
+  'appstore installed': (c) => simple(c, 'GET', '/api/appstore/installed', undefined, installedHuman),
   'appstore queue': (c) => simple(c, 'GET', '/api/appstore/install-queue'),
   'appstore install': (c) => {
     const name = need(c, 0, 'name');
@@ -383,10 +400,14 @@ const HANDLERS: Record<string, Handler> = {
   events: async (c) => {
     const filter = flagStr(c.flags, 'filter');
     const tmo = timeoutMs(c, 0);
-    const conn = c.client.openWs((msg) => {
-      if (filter && !msg.type.startsWith(filter)) return;
-      process.stdout.write(`${JSON.stringify(msg)}\n`);
-    });
+    const conn = c.client.openWs(
+      (msg) => {
+        if (filter && !msg.type.startsWith(filter)) return;
+        process.stdout.write(`${JSON.stringify(msg)}\n`);
+      },
+      undefined,
+      (error) => fail(error.message, EXIT_ERR),
+    );
     if (tmo > 0) setTimeout(() => { conn.close(); process.exit(EXIT_OK); }, tmo);
   },
   wait: async (c) => {
@@ -436,11 +457,15 @@ async function installLifecycle(ctx: Ctx, moduleName: string, trigger: () => Pro
 /** Live bot logs via the /ws bot:log channel. */
 function streamWsLogs(ctx: Ctx): Promise<void> {
   return new Promise(() => {
-    ctx.client.openWs((msg) => {
-      if (msg.type !== 'bot:log') return;
-      const d = msg.data as { line?: string };
-      process.stdout.write(`${d.line ?? JSON.stringify(msg.data)}\n`);
-    });
+    ctx.client.openWs(
+      (msg) => {
+        if (msg.type !== 'bot:log') return;
+        const d = msg.data as { line?: string };
+        process.stdout.write(`${d.line ?? JSON.stringify(msg.data)}\n`);
+      },
+      undefined,
+      (error) => fail(error.message, EXIT_ERR),
+    );
   });
 }
 
@@ -496,9 +521,10 @@ export function classifyInvokeAnswer(status: number, body: unknown): 'ok' | 'fai
   return 'unconfirmed';
 }
 
-/** A request that threw: refused before it reached the web UI proves nothing ran; any other throw does not. */
+/** A request that threw: no listener at the socket (no file, or refused) proves nothing ran; any other throw does not. */
 export function classifyInvokeError(error: unknown): 'failed' | 'unconfirmed' {
-  return (error as { code?: unknown })?.code === 'ECONNREFUSED' ? 'failed' : 'unconfirmed';
+  const code = (error as { code?: unknown })?.code;
+  return code === 'ECONNREFUSED' || code === 'ENOENT' ? 'failed' : 'unconfirmed';
 }
 
 async function bundleExport(ctx: Ctx): Promise<void> {

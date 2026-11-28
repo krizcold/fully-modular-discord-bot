@@ -1583,9 +1583,9 @@ function planKeys(docText: string | null): EnvKeyPlan {
 function keyNotes(plan: EnvKeyPlan): string[] {
   const where = (cause: string) => `(${PROVIDER_CREDENTIALS_FILE}: ${cause})`;
   if (plan.unreadDoc !== null) {
-    return [`The payment provider keys in the database could not be read ${where(plan.unreadDoc)}, so none was copied; after the move the built-in providers read none of their keys until they are set in the premium tab`];
+    return [`The payment provider keys in the database could not be read ${where(plan.unreadDoc)}, so none was copied; after the move the built-in providers read none of their keys until they are set with smdb api PUT /api/appstore/premium/providers/<provider>/credentials`];
   }
-  return plan.unreadEntries.map(e => `The payment provider keys of ${e.provider} in the database could not be read ${where(e.cause)}, so none was copied; after the move ${e.provider} reads none of its keys until they are set in the premium tab`);
+  return plan.unreadEntries.map(e => `The payment provider keys of ${e.provider} in the database could not be read ${where(e.cause)}, so none was copied; after the move ${e.provider} reads none of its keys until they are set with smdb api PUT /api/appstore/premium/providers/${e.provider}/credentials`);
 }
 
 /** T7: what the move to JSON changed in /data/.env. */

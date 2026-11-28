@@ -80,7 +80,6 @@ export default async function handleCommands(client: Client, interaction: Intera
 
     // Check developer-only condition
     if (commandObject.devOnly) {
-      // Get DEVS list with correct priority (config.json > env > schema)
       const devs = getConfigProperty<(string | number)[]>('DEVS') || [];
 
       // Normalize to strings for comparison

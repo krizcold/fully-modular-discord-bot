@@ -27,7 +27,7 @@ import { getConfigProperty, ROOT_CONFIG_PATH } from '../../src/bot/internalSetup
 const readUnder = (code: string, lstatToo: boolean) => {
   Object.assign(fault, { path: ROOT_CONFIG_PATH, on: true, code, lstatToo });
   try {
-    getConfigProperty('DEVS');
+    getConfigProperty('testMode');
   } finally {
     fault.on = false;
   }
@@ -37,17 +37,17 @@ const readUnder = (code: string, lstatToo: boolean) => {
 describe('a config.json the bot cannot stat or read while it is in place', () => {
   it('is never replaced by the default when its stat fails with EIO', async () => {
     fs.mkdirSync(path.dirname(ROOT_CONFIG_PATH), { recursive: true });
-    fs.writeFileSync(ROOT_CONFIG_PATH, JSON.stringify({ DEVS: ['111'] }));
+    fs.writeFileSync(ROOT_CONFIG_PATH, JSON.stringify({ testMode: true }));
     expect(() => readUnder('EIO', true)).not.toThrow();
     expect(getPending(ROOT_CONFIG_PATH)).toBeUndefined();
     await flushAll();
-    expect(JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'))).toEqual({ DEVS: ['111'] });
+    expect(JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'))).toEqual({ testMode: true });
   });
 
   it('is never replaced by the default when it is a link whose target is away', async () => {
     expect(() => readUnder('ENOENT', false)).not.toThrow();
     expect(getPending(ROOT_CONFIG_PATH)).toBeUndefined();
     await flushAll();
-    expect(JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'))).toEqual({ DEVS: ['111'] });
+    expect(JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'))).toEqual({ testMode: true });
   });
 });

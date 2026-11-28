@@ -10,7 +10,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 const ENV = dataPath('.env');
 const K = 'STRIPE_SECRET_KEY';
 const K2 = 'STRIPE_WEBHOOK_SECRET';
-const T5 = (key: string) => `The value of ${key} cannot be written to ${ENV} so that it reads back the same; change ${key} in the premium tab, then run the migration again`;
+const T5 = (key: string) => `The value of ${key} cannot be written to ${ENV} so that it reads back the same; change ${key} with smdb api PUT /api/appstore/premium/providers/${key.startsWith('STRIPE_') ? 'stripe' : '<provider>'}/credentials, then run the migration again`;
 const T5b = (keys: string, other: string) => `Writing ${keys} would change the value of ${other} in ${ENV}; edit that line of ${ENV}, then run the migration again`;
 const T11b = `${ENV} is not valid UTF-8, so the migration cannot write DATA_BACKEND to it without changing other bytes; save it as UTF-8, then run the migration again`;
 

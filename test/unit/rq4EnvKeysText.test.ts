@@ -89,13 +89,13 @@ describe('envKeysText refusals name the keys', () => {
 
   it('a form that leaves a cleared key set is not taken: the set key is refused', () => {
     expect(thrown(() => envKeysText('N:', { N: null, K: 'v' }))).toBe(
-      `The value of K cannot be written to ${ENV} so that it reads back the same; change K in the premium tab, then run the migration again`);
+      `The value of K cannot be written to ${ENV} so that it reads back the same; change K with smdb api PUT /api/appstore/premium/providers/<provider>/credentials, then run the migration again`);
   });
 
   it('a key no line can hold is the one refused; the key before it still takes its quoted form', () => {
     const odd = 'Stryker was here';
     expect(thrown(() => envKeysText('K=old\n', { K: "a'b #c", [odd]: 'x' }))).toBe(
-      `The value of ${odd} cannot be written to ${ENV} so that it reads back the same; change ${odd} in the premium tab, then run the migration again`);
+      `The value of ${odd} cannot be written to ${ENV} so that it reads back the same; change ${odd} with smdb api PUT /api/appstore/premium/providers/<provider>/credentials, then run the migration again`);
   });
 });
 
