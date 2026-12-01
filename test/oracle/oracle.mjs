@@ -1116,6 +1116,17 @@ async function mirror(argv) {
   if (errors > 0) process.exitCode = 1;
 }
 
+/**
+ * What a delete that was not acknowledged answered: its class, its status and its text.
+ * @param {string} cls
+ * @param {{ status: number, body: any, err?: string }} r
+ */
+export function refusalOf(cls, r) {
+  const body = r.body !== null && typeof r.body === 'object' ? r.body : {};
+  const text = [body.error, body.message, r.err].find(t => typeof t === 'string' && t !== '');
+  return `${cls} ${r.status}: ${(text ?? 'no text').replace(/\s+/g, ' ').slice(0, 160)}`;
+}
+
 /** @param {string[]} argv */
 async function cleanup(argv) {
   const a = parseArgs(argv, { log: 'many', target: 'one', limiter: 'one', timeout: 'one' });
@@ -1127,11 +1138,18 @@ async function cleanup(argv) {
   const limiter = bucket(a.limiter ?? LIMITER);
   /** @type {Record<string, number>} */
   const tally = {};
+  /** @type {Map<string, number>} */
+  const refusals = new Map();
   for (const key of keys) {
     const r = await paced(limiter, () => call('POST', `${base}/api/config/data/delete`, { file: fileId(key), guildId: guild }, timeoutMs));
     const cls = classifyAnswer(r.status, r.body, 'data').cls;
     tally[cls] = (tally[cls] ?? 0) + 1;
+    if (cls !== 'ACKED') {
+      const why = refusalOf(cls, r);
+      refusals.set(why, (refusals.get(why) ?? 0) + 1);
+    }
   }
+  for (const [why, n] of refusals) console.error(`cleanup: ${n} x ${why}`);
   console.error(`cleanup of ${keys.length} docs: ${JSON.stringify(tally)}`);
   if (Object.keys(tally).some(cls => cls !== 'ACKED')) process.exitCode = 1;
 }
