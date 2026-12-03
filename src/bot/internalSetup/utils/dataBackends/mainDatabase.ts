@@ -902,7 +902,8 @@ export class MainChooser implements DatabaseChooser {
       this.logOnce([markerTexts.watchAll(read.why)]);
     }
     const mineOwn = ofStore(mine, marker);
-    if (mineOwn) this.setMain(mine.generation, mine.machine);
+    // A live copy replicates its main's generation row, so a database in recovery never sets the generation.
+    if (mineOwn && !mine.inRecovery) this.setMain(mine.generation, mine.machine);
     if (this.generation >= 1 && this.noticeDue()) await this.readNotice('watch');
     if (!current()) return;
     const others = answers.filter((a): a is AnsweredProbe & ProbeAnswer => ofStore(a, marker) && a.entry !== chosenEntry);
@@ -915,7 +916,7 @@ export class MainChooser implements DatabaseChooser {
       const target = higher ? higher.generation : noticeAbove!.generation;
       const [again] = await this.deps.probe(parseAddressList(chosenEntry));
       if (!current() || backend.latchReason() !== null) return;
-      if (again.kind === 'answered' && ofStore(again, marker) && again.generation >= target) {
+      if (again.kind === 'answered' && ofStore(again, marker) && again.generation >= target && !again.inRecovery) {
         this.setMain(again.generation, again.machine);
       } else if (higher && unknownWhy !== null) {
         const standing = standingOf(higher);

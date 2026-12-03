@@ -377,4 +377,51 @@ describe('NB5 decision 13: the watch confirms the hold', () => {
     await tick(5_000);
     expect(r.probe.mock.calls.length).toBe(at + 1);
   });
+
+  it('NB55: a held process whose database became a live copy at the new generation steps replaced', async () => {
+    const r = await rig({ list: [A, B] });
+    r.backend.state = 'confirming';
+    r.answers.set(A, answered(A, { inRecovery: true, generation: 2, machine: 'N' }));
+    r.answers.set(B, answered(B, { generation: 2, machine: 'N', since: '2026-11-05' }));
+    r.chooser.holdStarted(r.backend as any);
+    await tick(0);
+    expect(r.backend.calls).toContain('latch:replaced');
+    expect(r.hooks.startLeave).toHaveBeenCalledWith("This bot process's database a:5432/bot (generation 1) was replaced by N on 2026-11-05 (generation 2)");
+  });
+
+  it('NB55: a re-probe that finds the chosen database caught up as a live copy still steps replaced', async () => {
+    const r = await rig({ list: [A, B] });
+    r.backend.state = 'confirming';
+    r.probe.mockImplementation(async (entries: ListEntry[]) => entries.map(e => {
+      if (e.raw === B) return answered(B, { generation: 2, machine: 'N', since: '2026-11-05' });
+      return entries.length === 1 ? answered(A, { inRecovery: true, generation: 2, machine: 'N' }) : answered(A, { generation: 1 });
+    }));
+    r.chooser.holdStarted(r.backend as any);
+    await tick(0);
+    expect(r.backend.calls).toContain('latch:replaced');
+    expect(r.hooks.startLeave).toHaveBeenCalledWith("This bot process's database a:5432/bot (generation 1) was replaced by N on 2026-11-05 (generation 2)");
+  });
+
+  it('NB55: a read-only primary that answers its own raised generation is taken, with no step away from it', async () => {
+    const r = await rig({ list: [A, B] });
+    r.backend.state = 'confirming';
+    r.answers.set(A, answered(A, { readOnly: true, generation: 2, machine: 'N' }));
+    r.answers.set(B, answered(B, { inRecovery: true, generation: 2, machine: 'N' }));
+    r.chooser.holdStarted(r.backend as any);
+    await tick(0);
+    expect(r.backend.calls).toEqual(['cause:a:5432/bot answers but does not accept writes (read-only); checking again']);
+    expect(r.chooser.view().generation).toBe(2);
+    expect(r.hooks.startLeave).not.toHaveBeenCalled();
+  });
+
+  it('NB55: a writable chosen database at the top generation confirms the hold as before', async () => {
+    const r = await rig({ list: [A, B] });
+    r.backend.state = 'confirming';
+    r.answers.set(A, answered(A, { generation: 2 }));
+    r.answers.set(B, answered(B, { inRecovery: true, generation: 2 }));
+    r.chooser.holdStarted(r.backend as any);
+    await tick(0);
+    expect(r.backend.calls).toEqual(['confirmed']);
+    expect(r.chooser.view().generation).toBe(2);
+  });
 });
