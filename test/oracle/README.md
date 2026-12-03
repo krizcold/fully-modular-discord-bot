@@ -344,6 +344,16 @@ Guardrails: the secret filter on every read; `ssh <host> ...` with no flag befor
            ssh contabo-dbot "cat > /root/smdb-oracle/<run>.copy.jsonl" < <run>.jsonl
            ssh contabo-dbot "docker run --rm --network host -v /root/smdb-oracle:/o node:24-alpine node /o/oracle.mjs read --log /o/<run>.copy.jsonl --target http://127.0.0.1:<port> --name <node>-app --out -" > <node>-app.jsonl
 
+       A bot that serves its owner routes only on its local socket (`run/smdb.sock` in its container) answers them
+       404 on its port. Run the command inside that bot's container instead, with `--target unix:<socket path>`: every
+       target and lane takes `unix:` and an absolute path, and the oracle then sends each request over that socket.
+       A writer that must outlive the bot's container, or a command run from outside it, takes `exec:<container
+       name>` instead: the oracle starts a relay in that container through the Docker Engine API's socket (mount
+       `/var/run/docker.sock` into the oracle's container) and sends each request through it, to the target the
+       image's own CLI client names. A request the relay never received answers 0 with `relay not started`, as a
+       refused connect does; one whose relay ended before its answer answers 0 with `relay ended before the answer`
+       (UNKNOWN); the next request starts a new relay.
+
      - **The control facts from each node, twice,** using `fleet` the same way with `--out -`: one set, then a second
        set of the same nodes once the first is complete. Each set is read one node at a time, so a shard handoff can
        fall between two reads. The checker compares the facts by process id (a JSON bot's by node id), not file order
