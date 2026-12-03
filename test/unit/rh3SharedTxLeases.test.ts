@@ -104,7 +104,7 @@ describe('sharedTx: a COMMIT that failed', () => {
     expect(releases).toEqual([{ client: 1, destroyed: true }]);
     const logged = outageErrors(errors);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toBe(lost);
+    expect(logged[0]).toBe(`${lost.message} (code ECONNRESET)`);
   });
 });
 
@@ -128,7 +128,7 @@ describe('sharedTx: a statement that failed', () => {
     expect(releases).toEqual([{ client: 1, destroyed: true }]);
     const logged = outageErrors(errors);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toBe(lost);
+    expect(logged[0]).toBe(`${lost.message} (code ECONNRESET)`);
   });
 
   it('cancelled before its server bound, hours into the process: not at the bound', async () => {
@@ -189,7 +189,7 @@ describe("sharedTx: a publish's landing check at once after a lost COMMIT", () =
     expect(outcome).toMatchObject({ kind: 'unknown', detail: 'commit reset', checked: null });
     const logged = outageErrors(errors);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toBe(checkLost);
+    expect(logged[0]).toBe(`${checkLost.message} (code ECONNRESET)`);
   });
 
   it("a check whose client could not connect: the outage is logged with the connect error, the first one seen", async () => {
@@ -207,7 +207,7 @@ describe("sharedTx: a publish's landing check at once after a lost COMMIT", () =
     expect(connects).toBe(2);
     const logged = outageErrors(errors);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toBe(refused);
+    expect(logged[0]).toBe(refused.message);
   });
 });
 
@@ -244,7 +244,7 @@ describe("sharedRead: the module fetch's read", () => {
     expect(releases).toEqual([{ client: 1, destroyed: true }]);
     const logged = outageErrors(errors);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toBe(lost);
+    expect(logged[0]).toBe(`${lost.message} (code ECONNRESET)`);
   });
 
   it('a SELECT answered with an error: failed, rolled back, and the client destroyed', async () => {
@@ -263,6 +263,6 @@ describe("sharedRead: the module fetch's read", () => {
     expect(await backend.sharedRead(READ, ['mod'])).toMatchObject({ kind: 'failed', step: 'connect', detail: refused.message });
     const logged = outageErrors(errors);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toBe(refused);
+    expect(logged[0]).toBe(refused.message);
   });
 });

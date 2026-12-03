@@ -944,7 +944,7 @@ export class PostgresBackend implements DataBackend {
     });
     pool.on('error', error => {
       // Unhandled idle-client errors would crash the process.
-      console.error('[PostgresBackend] Idle client error:', error);
+      console.error('[PostgresBackend] Idle client error:', error.message);
       this.observedUnder(error, epoch);
       this.noteFailure(error);
     });
@@ -1238,7 +1238,12 @@ export class PostgresBackend implements DataBackend {
     if (this.state !== 'confirming') {
       this.stateBeforeHold = this.state;
       this.outageSince = Date.now();
-      if (error !== undefined) console.error(outageLine(error), error);
+      if (error !== undefined) {
+        const raw = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+        const line = outageLine(error);
+        const code = typeof raw === 'string' && !line.includes(`SQLSTATE ${raw}`) ? ` (code ${raw})` : '';
+        console.error(line, `${error instanceof Error ? error.message : String(error)}${code}`);
+      }
       this.armOutageAlert();
     }
     this.state = 'outage';
