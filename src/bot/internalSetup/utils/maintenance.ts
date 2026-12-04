@@ -31,6 +31,7 @@ import { countCrash } from './moduleCrashes';
 import { getWorkingSet } from './dataBackends/workingSet';
 import { unsavedFilePaths } from './dataBackends/fileBackend';
 import { isLoginRefused } from './dataBackends/postgresBackend';
+import { guardRefusal } from './dataBackends/recognitionGuard';
 import { shortLivedClient } from './pgClient';
 import { attachEntitlementBridge } from './entitlementBridge';
 import { getPremiumManager } from './premiumManager';
@@ -984,14 +985,15 @@ export function loginOfPass(pass: Array<{ kind: 'answered' | 'refused' | 'failed
 export type BootDecision = { mode: 'normal' } | { mode: 'maintenance'; cause: MaintenanceCause; message: string };
 
 /**
- * Read before the data backend opens: the saved state, then on Postgres one probe pass. Contract 3's entry (answered,
- * writable, of the highest generation) holding a current maintenance order boots in maintenance with cause 'order'
- * (NX5 decision 8); with no writable entry the login is loginOfPass's and there is no order. A given probe reads the
- * login alone.
+ * Read before the data backend opens: the saved state, the recognition guard's verdict, then on Postgres one probe
+ * pass. A refused guard boots normal, where initDataBackendLayer refuses. Contract 3's entry (answered, writable, of
+ * the highest generation) holding a current maintenance order boots in maintenance with cause 'order' (NX5 decision
+ * 8); with no writable entry the login is loginOfPass's and there is no order. A given probe reads the login alone.
  */
 export async function decideBoot(probe?: LoginProbe): Promise<BootDecision> {
   const saved = readMaintenanceFile();
   if (saved.state === 'maintenance') return { mode: 'maintenance', cause: 'hook', message: saved.message };
+  if (guardRefuses()) return { mode: 'normal' };
   let login: 'accepted' | 'refused' | 'unreachable' | 'none';
   if (probe) {
     login = await probe();
@@ -1008,6 +1010,14 @@ export async function decideBoot(probe?: LoginProbe): Promise<BootDecision> {
     return { mode: 'maintenance', cause: 'login-refused', message: saved.message };
   }
   return { mode: 'normal' };
+}
+
+function guardRefuses(): boolean {
+  try {
+    return guardRefusal() !== null;
+  } catch {
+    return true;
+  }
 }
 
 /**

@@ -217,22 +217,16 @@ export function writeFileMarker(marker: BackendStateMarker): void {
  */
 export function evaluateRecognitionGuard(): GuardVerdict {
   const facts = readDataFacts();
+  const reason = guardRefusal(facts);
   if (!facts.ok) return { state: 'refused', reason: facts.reason };
-  const configured = resolveDataBackend();
   const marker = facts.marker;
-
-  const retired = retiredSourceRefusal(facts);
-  if (retired) return { state: 'refused', reason: retired };
-
-  if (marker?.live === configured) {
-    return { state: 'boot', live: configured };
-  }
-
-  const reason = refusalFrom(facts, configured);
+  // A retired-source refusal needs a marker, so only refusalFrom's refusal with no marker writes one.
   if (reason) {
     if (!marker) writeFileMarker({ live: 'file', storeId: null, flippedAt: Date.now() });
     return { state: 'refused', reason };
   }
+  const configured = resolveDataBackend();
+  if (marker?.live === configured) return { state: 'boot', live: configured };
   writeFileMarker({ live: configured, storeId: null, flippedAt: Date.now(), ...(marker?.migration ? { migration: marker.migration } : {}) });
   return { state: 'boot', live: configured };
 }
@@ -251,6 +245,16 @@ function retiredSourceRefusal(facts: Extract<DataFacts, { ok: true }>): string |
   if (journal.stage !== 'retire-source') return null;
   if (journal.result === 'failed') return `The old store still serves; run it again to start over (migration ${journal.jobId})`;
   return `can't confirm whether migration ${journal.jobId} retired the old store; run it again with --to file to finish it or start over`;
+}
+
+/**
+ * evaluateRecognitionGuard's refusal, or null when it lets the bot boot; reads only, so the boot asks it before any
+ * database read. Throws as evaluateRecognitionGuard does on an invalid DATA_BACKEND.
+ */
+export function guardRefusal(facts: DataFacts = readDataFacts()): string | null {
+  if (!facts.ok) return facts.reason;
+  const configured = resolveDataBackend();
+  return retiredSourceRefusal(facts) ?? refusalFrom(facts, configured);
 }
 
 /** Why the bot refuses to serve with this marker and DATA_BACKEND, or null; reads only, so the web UI can ask too. */
