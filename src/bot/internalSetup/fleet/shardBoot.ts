@@ -247,7 +247,20 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     return context;
   };
 
+  const noShards = async (): Promise<ShardBootContext> => {
+    const ledger = new IdentifyLedger(process.env.DISCORD_TOKEN, 0, gateway?.sessionStartLimit ?? null, gateway?.recommendedShards ?? null);
+    await runtime.applyGrant({ processId: null, shardCount: 0, leases: [] });
+    setOwnerInfoProvider(() => ({ nodeId, processId: null, shardCount: 0, claimOf: () => null }));
+    return finish(0, 0, ledger);
+  };
+  const refusedBoot = async (): Promise<ShardBootContext> => {
+    await standby?.release();
+    console.error('[Shards] The data layer refused this database, so this bot process connects no shard to Discord');
+    return noShards();
+  };
+
   if (!postgres) {
+    if (getDataBootStatus().state === 'refused') return refusedBoot();
     if (!gateway && process.env.DISCORD_TOKEN) {
       console.warn(`[Shards] /gateway/bot failed (${gatewayError}); assuming 1 recommended shard`);
     }
@@ -266,13 +279,6 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     return finish(shardCount, shardCount, ledger, given !== null);
   }
 
-  const noShards = async (): Promise<ShardBootContext> => {
-    const ledger = new IdentifyLedger(process.env.DISCORD_TOKEN, 0, gateway?.sessionStartLimit ?? null, gateway?.recommendedShards ?? null);
-    await runtime.applyGrant({ processId: null, shardCount: 0, leases: [] });
-    setOwnerInfoProvider(() => ({ nodeId, processId: null, shardCount: 0, claimOf: () => null }));
-    return finish(0, 0, ledger);
-  };
-
   const verdict = await awaitDataVerdict(standby !== null);
   if (verdict === 'stopping') return never();
   if (verdict === 'timeout') {
@@ -282,11 +288,7 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     requestRestart(L33_RESTART_REASON);
     return never();
   }
-  if (verdict === 'refused') {
-    await standby?.release();
-    console.error('[Shards] The data layer refused this database, so this bot process connects no shard to Discord');
-    return noShards();
-  }
+  if (verdict === 'refused') return refusedBoot();
   if (gatewayError === 'HTTP 401') {
     await standby?.release();
     console.error(TOKEN_REFUSED_LINE);

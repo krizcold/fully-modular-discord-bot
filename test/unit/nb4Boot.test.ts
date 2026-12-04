@@ -252,18 +252,18 @@ describe('the boot lines, the record and the Client', () => {
     expect(h.starts).toBe(0);
   });
 
-  it('a refused JSON data layer still logs in every shard: no refused line, no claim, and the gateway starts', async () => {
+  it('a refused JSON data layer logs in nothing (NB60): the refused line, no claim, and the gateway never starts', async () => {
     h.kind = 'file';
     h.dataState = 'refused';
     const { ready } = await boot();
     const ctx = await ready;
     const text = lines.join(String.fromCharCode(10));
-    expect(text).toContain('[Shards] Running all 4 shard(s) in this process');
-    expect(text).not.toContain('[Shards] The data layer refused this database');
-    expect(h.plans.at(-1)).toEqual({ shards: [0, 1, 2, 3], shardCount: 4 });
+    expect(text).not.toContain('[Shards] Running all');
+    expect(text).toContain('[Shards] The data layer refused this database, so this bot process connects no shard to Discord');
+    expect(h.plans.at(-1)).toEqual({ shards: [], shardCount: 0 });
     ctx.startIngest('token');
     await vi.advanceTimersByTimeAsync(0);
-    expect(h.starts).toBe(1);
+    expect(h.starts).toBe(0);
     expect(store.renewals).toEqual([]);
     expect(store.takes).toEqual([]);
   });

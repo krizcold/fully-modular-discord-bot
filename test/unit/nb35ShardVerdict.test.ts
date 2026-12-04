@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { MemClaimStore } from '../helpers/fakeClaimStore';
 
 // NB35 (1): the real shardBoot.ts bootShards hands runBot the data layer's refusal in its context. A refused Postgres
-// boot, a pending verdict that turns refused and a JSON bot whose DATA_BACKEND was refused carry the reason; a pending
+// boot, a pending verdict that turns refused and a JSON bot whose DATA_BACKEND was refused (no shard, NB60) carry the reason; a pending
 // verdict that turns serving carries none, so runBot's shared boot runs after it as before.
 
 const h = vi.hoisted(() => ({
@@ -156,13 +156,14 @@ describe('NB35 (1): the data verdict in the shard boot context', () => {
     expect(ctx.dataRefusal).toBeUndefined();
   });
 
-  it('a JSON bot whose DATA_BACKEND was refused: its shards run, and the context carries the reason', async () => {
+  it('a JSON bot whose DATA_BACKEND was refused: no shard (NB60), and the context carries the reason', async () => {
     h.kind = 'file';
     h.dataState = 'refused';
     h.refusalReason = 'Invalid DATA_BACKEND value "sqlite"';
     const { ready } = await boot();
     const ctx = await ready;
-    expect(ctx.shardCount).toBe(4);
+    expect(lines).toContain(REFUSED_LINE);
+    expect(ctx.shardCount).toBe(0);
     expect(ctx.dataRefusal).toBe('Invalid DATA_BACKEND value "sqlite"');
   });
 });

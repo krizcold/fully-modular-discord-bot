@@ -259,9 +259,7 @@ export function guardRefusal(facts: DataFacts = readDataFacts()): string | null 
 
 /** Why the bot refuses to serve with this marker and DATA_BACKEND, or null; reads only, so the web UI can ask too. */
 export function recognitionRefusal(): string | null {
-  const facts = readDataFacts();
-  if (!facts.ok) return facts.reason;
-  return refusalFrom(facts, resolveDataBackend());
+  return guardRefusal();
 }
 
 function refusalFrom(facts: Extract<DataFacts, { ok: true }>, configured: DataBackendKind): string | null {
