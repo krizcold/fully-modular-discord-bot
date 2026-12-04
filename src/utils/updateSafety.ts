@@ -6,6 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import { dataPath } from './dataRoot';
+import { atomicWriteFileSync } from '../bot/internalSetup/utils/atomicWrite';
 
 // Configuration paths
 const SAFETY_CONFIG_PATH = dataPath('update-safety.json');
@@ -55,6 +56,10 @@ const DEFAULT_SAFETY_CONFIG: SafetyConfig = {
   lastSuccessfulStart: null,
   currentVersion: null
 };
+
+function writeConfigFile(config: SafetyConfig): void {
+  atomicWriteFileSync(SAFETY_CONFIG_PATH, JSON.stringify(config, null, 2), undefined, { chain: false });
+}
 
 /**
  * Update Safety Manager class
@@ -110,7 +115,7 @@ export class UpdateSafetyManager {
 
     const save = () => {
       try {
-        fs.writeFileSync(SAFETY_CONFIG_PATH, JSON.stringify(this.config, null, 2));
+        writeConfigFile(this.config);
       } catch (error) {
         console.error('Error saving safety config:', error);
       }
@@ -277,6 +282,24 @@ export class UpdateSafetyManager {
 
     this.saveConfig(true);
     console.log('[UpdateSafety] Crash history cleared');
+  }
+
+  public clearCrashHistoryAndSafeMode(): void {
+    const next: SafetyConfig = {
+      ...this.config,
+      crashHistory: [],
+      crashCount: 0,
+      safeMode: false,
+      safeModeReason: undefined,
+      safeModeTimestamp: undefined,
+    };
+    writeConfigFile(next);
+    if (this.saveDebounceTimer) {
+      clearTimeout(this.saveDebounceTimer);
+      this.saveDebounceTimer = null;
+    }
+    this.config = next;
+    console.log('[UpdateSafety] Crash history cleared and safe mode disabled');
   }
 
   /**

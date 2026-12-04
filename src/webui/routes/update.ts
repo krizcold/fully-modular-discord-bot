@@ -643,15 +643,8 @@ export function createUpdateRouter(botManager: BotManager): Router {
    */
   router.post('/clear-crash-history', (req: Request, res: Response) => {
     try {
-      const config = safetyManager.getStatus();
-      config.crashHistory = [];
-      config.safeMode = false;
-
-      // Save config
-      fs.writeFileSync(
-        dataPath('update-safety.json'),
-        JSON.stringify(config, null, 2)
-      );
+      safetyManager.clearCrashHistoryAndSafeMode();
+      botManager.clearBootSafeMode();
 
       res.json({
         success: true,

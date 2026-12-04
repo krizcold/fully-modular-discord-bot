@@ -1974,6 +1974,10 @@ export class BotManager {
     return this.safeMode || this.safetyManager.isInSafeMode();
   }
 
+  clearBootSafeMode(): void {
+    this.safeMode = false;
+  }
+
   /**
    * Get safety status
    */
