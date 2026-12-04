@@ -8,6 +8,7 @@ import {
   discoverAllConfigFilesForWebUI,
   discoverGuildConfigFiles,
   discoverGuildDataFiles,
+  discoverModuleConfigSchemasFromDisk,
   existsQueueFirst,
   findDataFileMetadata,
   isCoreOwnedGlobalFile
@@ -185,7 +186,7 @@ function legacyOf(module: string, id: string, guildId: string | null, ownPath: s
 
 /**
  * A data target. allowUnlisted: a guild key no discovery lists (a postgres
- * doc, a deleted file's backups) still resolves from its 'module/file' form.
+ * doc, a file not yet written, a deleted file's backups) resolves from its 'module/file' form.
  */
 function resolveDataTarget(fileId: string, guildId: string | null, allowUnlisted: boolean): Resolved {
   if (!guildId) {
@@ -227,6 +228,12 @@ function resolveDataTarget(fileId: string, guildId: string | null, allowUnlisted
   }
   const module = parts.length === 2 ? parts[0] : '';
   const filename = parts[parts.length - 1];
+  if (module.startsWith('_') || module.startsWith('.')) {
+    return { ok: false, status: 400, error: `${fileId} is managed by the bot itself and cannot be edited here` };
+  }
+  if (module && discoverModuleConfigSchemasFromDisk().some(schema => schema.moduleName === module && schema.id === filename)) {
+    return { ok: false, status: 400, error: `${fileId} is a config file; open it under Config Files` };
+  }
   const filePath = module ? dataPath(guildId, module, filename) : dataPath(guildId, filename);
   return { ok: true, target: { kind: 'data', key: fileId, guildId, path: filePath, guild: { module, filename }, metadata: null, legacy: legacyOf(module, filename, guildId, filePath) } };
 }
@@ -932,13 +939,13 @@ export function createConfigRoutes(botManager: BotManager): Router {
         return;
       }
 
-      // A postgres doc no discovery lists still resolves by its module/file key,
-      // and so does the guild-root file the listing shows from this disk, and a
-      // key with a folder in its place, which the write then removes or refuses.
+      // A guild module/file key no discovery lists resolves on both backends; on a file bot a bare key resolves only
+      // for the guild-root file on this disk or a folder at the key, which the write then removes or refuses.
+      const moduleKey = !!guildId && typeof fileId === 'string' && fileId.includes('/');
       const rootOnDisk = !postgres && !!guildId && typeof fileId === 'string' && SEGMENT.test(fileId)
         && fileId.endsWith('.json') && existsQueueFirst(dataPath(guildId, fileId));
       const folderInPlace = !postgres && !!guildId && typeof fileId === 'string' && folderAtKey(guildId, fileId);
-      const resolved = resolveDataTarget(fileId, guildId ?? null, postgres || rootOnDisk || folderInPlace);
+      const resolved = resolveDataTarget(fileId, guildId ?? null, postgres || moduleKey || rootOnDisk || folderInPlace);
       if (!resolved.ok) {
         fail(res, resolved);
         return;

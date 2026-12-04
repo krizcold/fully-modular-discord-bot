@@ -67,11 +67,11 @@ describe('/data/update of a key with a folder in its place', () => {
     expect(fs.readdirSync(BACKUPS()).filter(name => !name.startsWith('.'))).toEqual([]);
   });
 
-  it('a folder whose key is not a .json name, or a key with a parent step, still answers 404', async () => {
+  it('a folder whose key is not a .json name, or a key with a parent step, answers 400 invalid file id', async () => {
     fs.mkdirSync(dataPath(G, 'm', 'foo'), { recursive: true });
-    expect((await update('m/foo', { b: 2 })).status).toBe(404);
+    expect((await update('m/foo', { b: 2 })).status).toBe(400);
     fs.mkdirSync(dataPath(G, 'n.json'), { recursive: true });
-    expect((await update('m/../n.json', { b: 2 })).status).toBe(404);
+    expect((await update('m/../n.json', { b: 2 })).status).toBe(400);
     await flushAll();
     expect(fs.statSync(dataPath(G, 'm', 'foo')).isDirectory()).toBe(true);
     expect(fs.statSync(dataPath(G, 'n.json')).isDirectory()).toBe(true);
