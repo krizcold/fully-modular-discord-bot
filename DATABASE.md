@@ -19,8 +19,18 @@ standalone mode, or the manager's env editor for managed instances):
 
 ```
 DATA_BACKEND=postgres
-DATA_BACKEND_URL=postgresql://smdb:password@host:5432/smdb
+DATA_BACKEND_URL=postgresql://smdb:password@host:5432/smdb?sslmode=verify-full&sslrootcert=/path/to/ca.crt
 ```
+
+`sslrootcert` is the absolute path of the database's CA certificate inside the bot's container, read each time the
+address is parsed. Under the manager, store the CA file as one of the manager's config files, which mount it at a path
+outside `/data` at the instance's next Build; in standalone mode, put it in `/data` (for example `/data/db-ca.crt`).
+Databases of the manager's fleet get their certificate files from the manager with no action. An address whose
+certificate file cannot be read is not used: the log line `[PostgresBackend] Bootstrap attempt <n> failed (retrying)`
+gives the cause as "its certificate file <path> cannot be read (<code>)". Without a certificate check, on a connection
+that is not local (see the last paragraph of "Shards on several machines"), the bot serves its own servers, but
+requests to servers another machine runs (changes, panel actions, console invokes) are refused with HTTP 503 and
+nothing is saved or run.
 
 `DATA_BACKEND_URL` takes one address or a comma-separated list of addresses of the same bot's databases (the main and
 its live copies; see "Several database addresses"). User and password are percent-encoded, so a comma inside them
@@ -363,8 +373,8 @@ is stored twice.
    purpose: the same disk already holds the live database volume, the manager's credential store,
    and `/data/.env` with the bot token, so an attacker with disk or root access has everything
    regardless, and any encryption key would live on that same disk. What actually protects you:
-   the sidecar is never exposed on a host port; use `sslmode=require` in the URL for any remote or
-   cross-host database; and if you want at-rest protection, use full-disk encryption on the host.
+   the sidecar is never exposed on a host port; use `sslmode=verify-full` with `sslrootcert` in the URL
+   for any remote or cross-host database (see the paragraph after the first example); and if you want at-rest protection, use full-disk encryption on the host.
 6. **Database HA is postgres-native.** Neither the bot nor the manager replicates the database:
    high availability of the data layer comes from the database world itself (a managed Postgres,
    or streaming replication). List the main and its copies in `DATA_BACKEND_URL` (see "Several
