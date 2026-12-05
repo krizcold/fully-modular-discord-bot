@@ -9,7 +9,7 @@ import { loadCredentials } from '../../utils/envLoader';
 import { canonicalGuildKey } from '../../bot/internalSetup/utils/dataKeys';
 import { HOLDER_CHECK_SQL, HOLDER_MAP_SQL } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { addressListInUse, parseAddressList, pgConfig, showEntry, type ListEntry } from '../../utils/databaseAddress';
-import { decideMain, mainTagOf, probePass, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { decideMain, mainTagOf, probePass, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { MarkerUnreadable, readMarkerStoreId } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { readNewestNotice, type NoticeRead } from '../../utils/ownerMessages';
 
@@ -139,7 +139,7 @@ async function choose(ownRead: boolean): Promise<WebuiResolution> {
   } catch (error) {
     return { refusal: unknownStoreWords(error) };
   }
-  const options = { markerStoreId, noticeCheckOff: deps.noticeCheckOff() };
+  const options: DecideOptions = { markerStoreId, noticeCheckOff: deps.noticeCheckOff(), caller: 'webui' };
   let decision = decideMain(answers, undefined, options);
   if (decision.outcome === 'needs-notice') decision = decideMain(answers, await deps.readNotice(ownRead), options);
   if (decision.outcome === 'chosen') return { entry: decision.chosen.entry, tag: mainTagOf(decision.generation, decision.machine) };

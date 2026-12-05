@@ -133,6 +133,17 @@ and a clean stop of the bot there releases the claim. A database that holds a st
 this deployment never served or minted is refused, and the refusal says when that store holds no guild rows, so it can
 be dropped.
 
+Each move to Postgres makes a store with a new store id. In the transaction that makes it, the migration writes the
+store ids this deployment served or minted before (the row `store_lineage` of smdb_data.meta); the new id is not among
+them. Another machine of the fleet whose `/data/.backend.json` records one of those ids follows the new store at its
+next start: its boot logs `[Database] <address> holds store <new id>, which a migration made from this machine's
+store <old id>; this machine follows it`, writes the new id into `/data/.backend.json`, and serves only once that file
+holds it. A bot process that was already running keeps the store it started with: it saves nothing to the new store
+and says to restart the bot to follow it. The web UI, choosing a database while no bot process runs, refuses the
+new store and says the bot follows it at its next start. A store whose `store_lineage` does not name the id the
+machine records is another bot's store, and the machine refuses it. A store names only the stores before it, so a
+machine that followed a newer store refuses an older one, such as a stale copy.
+
 "can't confirm which store holds the data", from a migration, a bundle or a boot, names the files and what is wrong
 with each: `/data/.backend.json` (the marker) or `/data/.migration.json` (the journal of the last migration) cannot be
 read or parsed or does not hold what it should, `/data/.stores.json` cannot be read, the marker is missing beside

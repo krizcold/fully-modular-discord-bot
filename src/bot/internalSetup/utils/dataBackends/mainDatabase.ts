@@ -5,6 +5,7 @@ import type { DatabaseChooser, LatchCause, PostgresBackend, Standing } from './p
 import type { RetireOutcome } from './backend';
 import { machineList, sortedMachines, type NoticeRead } from '../../../../utils/ownerMessages';
 import { SAVE_ORDER_READ_SQL, saveOrderOf, type SaveOrderRow } from '../../fleet/saveOrderSql';
+import { lineageOf } from './storeLineage';
 
 export type { SaveOrderRow };
 
@@ -29,6 +30,8 @@ export interface AnsweredProbe {
   sysid: string | null;
   started: string;
   storeId: string | null;
+  /** NB62: the store ids this store continues (meta 'store_lineage', written by a migration); empty with no row. */
+  lineage?: string[];
   /** NX5 decision 8: the save order on this database; 'unknown' when its read failed or the pass bound came first. */
   saveOrder?: SaveOrderRow | null | 'unknown';
   /** Why the save order read 'unknown', in connectCause's words. */
@@ -63,7 +66,26 @@ export type Decision =
 export interface DecideOptions {
   markerStoreId: string | null;
   noticeCheckOff: boolean;
+  /** NB62: a boot follows a store whose lineage holds the marker's id; a running process never does. */
+  follow?: boolean;
+  /** Who decides without following: a bot process (the default) keeps its store; the web UI has no process to name. */
+  caller?: 'process' | 'webui';
 }
+
+/** NB62: whether a store answered continues the marker's store through a migration. */
+export const continuesStore = (p: AnsweredProbe, marker: string | null): boolean =>
+  marker !== null && p.storeId !== null && p.storeId !== marker && (p.lineage ?? []).includes(marker);
+
+/** NB62: what the bot says about a store a migration made from this machine's store. */
+export const lineageTexts = {
+  made: (storeId: string, marker: string) => `store ${storeId}, which a migration made from this machine's store ${marker}`,
+  follow: (address: string, storeId: string, marker: string) =>
+    `[Database] ${address} holds ${lineageTexts.made(storeId, marker)}; this machine follows it`,
+  kept: (storeId: string, marker: string) =>
+    `${lineageTexts.made(storeId, marker)}; this bot process keeps the store it started with, so restart the bot to follow it`,
+  later: (storeId: string, marker: string) =>
+    `${lineageTexts.made(storeId, marker)}; the bot follows it at its next start`,
+};
 
 const writable = (p: AnsweredProbe) => !p.inRecovery && !p.readOnly;
 
@@ -116,6 +138,17 @@ export function decideMain(probes: Probe[], notice: NoticeRead | undefined, opts
   const answered: AnsweredProbe[] = [];
   for (const p of probes) {
     if (p.kind !== 'answered') continue;
+    if (continuesStore(p, opts.markerStoreId)) {
+      if (opts.follow) {
+        logs.push(lineageTexts.follow(p.address, p.storeId!, opts.markerStoreId!));
+        answered.push(p);
+      } else {
+        const text = (opts.caller === 'webui' ? lineageTexts.later : lineageTexts.kept)(p.storeId!, opts.markerStoreId!);
+        failed.push({ kind: 'failed', address: p.address, entry: p.entry, cause: text, loggedIn: true });
+        logs.push(`[Database] Ignoring ${p.address}: it holds ${text}`);
+      }
+      continue;
+    }
     if (p.storeId !== null && opts.markerStoreId !== null && p.storeId !== opts.markerStoreId) {
       failed.push({ kind: 'failed', address: p.address, entry: p.entry, cause: `another bot's store (${p.storeId})`, loggedIn: true });
       logs.push(`[Database] Ignoring ${p.address}: it holds another bot's store (${p.storeId}), not this machine's (${opts.markerStoreId})`);
@@ -268,7 +301,7 @@ export interface ProbeDeps {
 const IDENTITY_SQL = "SELECT pg_is_in_recovery() AS rec, current_setting('transaction_read_only') AS ro, pg_postmaster_start_time()::text AS started, (SELECT system_identifier FROM pg_control_system())::text AS sysid";
 const IDENTITY_NO_SYSID_SQL = "SELECT pg_is_in_recovery() AS rec, current_setting('transaction_read_only') AS ro, pg_postmaster_start_time()::text AS started, NULL::text AS sysid";
 const GENERATION_SQL = 'SELECT machine, generation, since FROM smdb_manager.generation';
-const META_SQL = "SELECT key, value FROM smdb_data.meta WHERE key IN ('store_id', 'owner_channel')";
+const META_SQL = "SELECT key, value FROM smdb_data.meta WHERE key IN ('store_id', 'owner_channel', 'store_lineage')";
 const CERTIFICATE_CODES = /^(CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_|ERR_TLS_CERT_ALTNAME_INVALID|HOSTNAME_MISMATCH)/;
 
 const codeOf = (error: unknown): string | undefined => {
@@ -376,6 +409,7 @@ async function askOne(session: ProbeSession, entry: string, address: string, log
   }
   let storeId: string | null = null;
   let ownerChannel: OwnerChannelValue = { kind: 'none' };
+  let lineage: string[] = [];
   try {
     for (const row of (await session.query(META_SQL)).rows) {
       if (row.key === 'store_id') {
@@ -385,6 +419,8 @@ async function askOne(session: ProbeSession, entry: string, address: string, log
         storeId = parsed;
       } else if (row.key === 'owner_channel') {
         ownerChannel = ownerChannelOf(row.value);
+      } else if (row.key === 'store_lineage') {
+        lineage = lineageOf(row.value);
       }
     }
   } catch (error) {
@@ -393,7 +429,7 @@ async function askOne(session: ProbeSession, entry: string, address: string, log
   const answer: AnsweredProbe & { ownerChannel: OwnerChannelValue } = {
     kind: 'answered', address, entry, inRecovery: identity.rec === true, readOnly: String(identity.ro ?? 'off') === 'on',
     generation, machine, since, sysid: identity.sysid == null ? null : String(identity.sysid), started: String(identity.started),
-    storeId, ownerChannel,
+    storeId, lineage, ownerChannel,
   };
   // NX5 decision 8: a failed order read never makes the entry 'failed'; a pass bound from here on settles it with 'unknown'.
   login.answer = answer;
@@ -559,6 +595,8 @@ export class MainChooser implements DatabaseChooser {
   moveMachine: string | null = null;
   private lastPass: { answers: ProbeAnswer[]; at: number } | null = null;
   private lastWait: { outcome: WaitOutcome; reason: string } | null = null;
+  /** NB62: the store this boot chose through its lineage, which the marker adopts before the bot serves. */
+  private following: string | null = null;
 
   constructor(private readonly deps: ChooserDeps) {}
 
@@ -699,14 +737,16 @@ export class MainChooser implements DatabaseChooser {
         await this.pause(started + BOOT_PASS_MS - Date.now());
         continue;
       }
-      let decision = decideMain(answers, undefined, this.options(marker.id));
+      const options = { ...this.options(marker.id), follow: true };
+      let decision = decideMain(answers, undefined, options);
       if (decision.outcome === 'needs-notice') {
         const read = await this.readNotice('boot');
-        decision = decideMain(answers, read.kind === 'failed' ? read : this.noticeHeld(), this.options(marker.id));
+        decision = decideMain(answers, read.kind === 'failed' ? read : this.noticeHeld(), options);
       }
       if (this.stopped) break;
       this.logOnce(decision.logs);
       if (decision.outcome === 'chosen') {
+        if (continuesStore(decision.chosen, marker.id)) this.following = decision.chosen.storeId;
         this.choose(decision);
         return;
       }
@@ -988,10 +1028,14 @@ export class MainChooser implements DatabaseChooser {
       return;
     } else {
       const marker = this.readMarker();
+      const answer = mine as AnsweredProbe;
+      const continues = marker.ok && continuesStore(answer, marker.id);
       if (!marker.ok) {
         cause = markerTexts.confirming(marker.why);
-      } else if (!ofStore(mine, marker.id)) {
-        cause = `${address} answered, but another bot's store (${(mine as AnsweredProbe).storeId}); checking again`;
+      } else if (!ofStore(mine, marker.id) && !(continues && answer.storeId === this.following)) {
+        cause = continues
+          ? `${address} holds ${lineageTexts.kept(answer.storeId!, marker.id!)}`
+          : `${address} answered, but another bot's store (${answer.storeId}); checking again`;
       } else if (!writable(mine)) {
         cause = `${address} answers but does not accept writes (${mine.inRecovery ? 'a live copy' : 'read-only'}); checking again`;
       } else if (rival) {

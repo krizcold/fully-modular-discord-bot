@@ -17,6 +17,7 @@ import {
   ddlErrorRetries, schemaDdlRefusal, noStoreRefusal,
 } from './storeShape';
 import type { FoundList, Refusal, ShapeCheck, ShapeMode } from './storeShape';
+import { lineageOf } from './storeLineage';
 import type {
   DataBackend,
   DocKey,
@@ -2822,6 +2823,36 @@ export async function readStoreId(config: ClientConfig): Promise<string | null> 
     if (res.rows.length === 0) return null;
     const parsed: unknown = JSON.parse(res.rows[0].value);
     return typeof parsed === 'string' ? parsed : null;
+  } finally {
+    await client.end().catch(() => { /* best effort */ });
+  }
+}
+
+/**
+ * NB62: meta 'store_id' and 'store_lineage' in one read, so the lineage is that store's; an empty lineage with no row
+ * or an unreadable one. PostgresUnreachableError when the DB cannot be asked.
+ */
+export async function readStoreLineage(config: ClientConfig): Promise<{ storeId: string | null; lineage: string[] }> {
+  const client = await metaClient(config);
+  try {
+    let res: QueryResult;
+    try {
+      res = await client.query(`SELECT key, value FROM smdb_data.meta WHERE key IN ('store_id', 'store_lineage')`);
+    } catch (error) {
+      if (isMissingRelation(error)) return { storeId: null, lineage: [] };
+      throw new PostgresUnreachableError('store_lineage read failed', error);
+    }
+    let storeId: string | null = null;
+    let lineage: string[] = [];
+    for (const row of res.rows) {
+      if (row.key === 'store_lineage') lineage = lineageOf(row.value);
+      else if (row.key === 'store_id') {
+        let parsed: unknown;
+        try { parsed = JSON.parse(row.value); } catch { parsed = null; }
+        storeId = typeof parsed === 'string' ? parsed : null;
+      }
+    }
+    return { storeId, lineage };
   } finally {
     await client.end().catch(() => { /* best effort */ });
   }

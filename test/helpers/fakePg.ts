@@ -14,6 +14,8 @@ export interface FakeStore {
   noMeta?: boolean;
   /** The owner_channel row's value (NB5 decision 23); absent for no row. */
   ownerChannel?: string;
+  /** The store_lineage row's value (NB62); absent for no row. */
+  lineage?: string;
   /** NB23's owner-message:<key> rows of meta: key, value and updated_at (a Date). */
   ownerKeys?: Row[];
   /** Row 1 of the reshard table, written by provisioning's seed. */
@@ -237,6 +239,12 @@ export class FakeClient {
       if (s.noMeta) throw pgError('42P01', `relation "${meta[1]}.meta" does not exist`);
       return { rows: s.storeId === null ? [] : [{ value: JSON.stringify(s.storeId) }] };
     }
+    const lineageRead = /SELECT value FROM "?([a-z0-9_]+)"?\.meta WHERE key = 'store_lineage'/.exec(sql);
+    if (lineageRead) {
+      const s = this.store(lineageRead[1]);
+      if (s.noMeta) throw pgError('42P01', `relation "${lineageRead[1]}.meta" does not exist`);
+      return { rows: s.lineage === undefined ? [] : [{ value: s.lineage }] };
+    }
     const channelRead = /SELECT value FROM "?([a-z0-9_]+)"?\.meta WHERE key = 'owner_channel'/.exec(sql);
     if (channelRead) {
       const s = this.store(channelRead[1]);
@@ -300,6 +308,7 @@ export class FakeClient {
     }
     if (/INSERT INTO smdb_data\.meta/.test(sql)) {
       if (/'store_id'/.test(sql)) this.store().storeId ??= JSON.parse(params[0]);
+      if (/'store_lineage'/.test(sql)) this.store().lineage = params[0];
       return { rows: [] };
     }
     if (/INSERT INTO smdb_data\.guild_data_graveyard/.test(sql)) {

@@ -17,6 +17,7 @@ vi.mock('../../src/utils/envLoader', async importOriginal => ({
 vi.mock('../../src/bot/internalSetup/utils/dataBackends/postgresBackend', async importOriginal => ({
   ...(await importOriginal<object>()),
   readStoreId: async () => h.storeId,
+  readStoreLineage: async () => ({ storeId: h.storeId, lineage: [] }),
   PostgresBackend: class {
     start() {}
     stop() { return Promise.resolve(); }

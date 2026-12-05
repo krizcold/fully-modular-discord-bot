@@ -172,7 +172,7 @@ async function switchNotice(notice: Notice, repeat: boolean, deadline: number): 
   } catch (error) {
     return { status: 409, body: { success: false, error: `can't confirm the main database: ${unknownStoreWords(error)}; no notice was posted` } };
   }
-  const decision = decideMain(answers, { kind: 'none' }, { markerStoreId, noticeCheckOff: deps.noticeCheckOff() });
+  const decision = decideMain(answers, { kind: 'none' }, { markerStoreId, noticeCheckOff: deps.noticeCheckOff(), caller: 'webui' });
   if (decision.outcome !== 'chosen') {
     const reason = decision.outcome === 'needs-notice' ? 'the switch notices were not read' : decision.reason;
     return { status: 409, body: { success: false, error: `can't confirm the main database: ${reason}; no notice was posted` } };

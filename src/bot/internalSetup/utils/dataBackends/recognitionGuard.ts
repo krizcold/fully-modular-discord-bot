@@ -10,7 +10,7 @@ import * as path from 'path';
 import { DATA_ROOT } from '../../../../utils/dataRoot';
 import { DataBackendKind, resolveDataBackend } from '../../../../utils/envLoader';
 import { listGuilds } from './fileBackend';
-import { readStoreId, PostgresUnreachableError, PostgresInRecoveryError } from './postgresBackend';
+import { readStoreId, readStoreLineage, PostgresUnreachableError, PostgresInRecoveryError } from './postgresBackend';
 import type { ClientConfig } from 'pg';
 import { atomicWriteFileSync } from '../atomicWrite';
 import { FolderSyncError, logFolderSyncError } from '../folderChain';
@@ -298,7 +298,12 @@ export async function verifyStoreIdentity(config: ClientConfig, adopt: boolean):
   }
   const marker = readFileMarker();
   if (marker?.storeId && dbStoreId && marker.storeId !== dbStoreId) {
-    return { ok: false, reason: `the configured database is not the one this deployment's data lives in (store ${dbStoreId} vs recorded ${marker.storeId})` };
+    const read = await readStoreLineage(config);
+    if (read.storeId !== dbStoreId) return { ok: false, reason: 'the store id changed between two reads; it is read again', pending: true };
+    if (!read.lineage.includes(marker.storeId)) {
+      return { ok: false, reason: `the configured database is not the one this deployment's data lives in (store ${dbStoreId} vs recorded ${marker.storeId})` };
+    }
+    return followStore({ ...marker, storeId: marker.storeId }, dbStoreId, adopt);
   }
   if (marker?.live === 'postgres' && marker.storeId && dbStoreId === null) {
     // A store still provisioning carries none yet: the caller asks again.
@@ -313,6 +318,23 @@ export async function verifyStoreIdentity(config: ClientConfig, adopt: boolean):
       ...(marker?.migration ? { migration: marker.migration } : {}),
     });
   }
+  return { ok: true };
+}
+
+/**
+ * NB62: a store whose lineage holds the marker's id continues this machine's store after a migration. Once provisioning
+ * passed, the marker records the new id with the strict write; until it does, the verdict is pending.
+ */
+function followStore(marker: BackendStateMarker & { storeId: string }, dbStoreId: string, adopt: boolean): { ok: true } | { ok: false; reason: string; pending: true } {
+  const made = `store ${dbStoreId}, which a migration made from this machine's store ${marker.storeId}`;
+  if (!adopt) return { ok: false, reason: `the database holds ${made}; the store id is adopted once provisioning passes`, pending: true };
+  try {
+    writeMarkerStrict({ ...marker, storeId: dbStoreId });
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { ok: false, reason: `the database holds ${made}, but /data/.backend.json could not be written (${why}); the store id is adopted once it can`, pending: true };
+  }
+  console.log(`[Data] The database holds ${made}; this machine now records store ${dbStoreId}`);
   return { ok: true };
 }
 

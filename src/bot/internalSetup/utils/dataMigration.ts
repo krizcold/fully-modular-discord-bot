@@ -28,6 +28,7 @@ import {
 import { flushAll, queuedFilePaths } from './dataBackends/fileBackend';
 import { commitMayHaveLanded, isLoginRefused, provisionStoreInTransaction } from './dataBackends/postgresBackend';
 import { ownerChannelFromFile, ownerChannelOf, type OwnerChannelValue } from './dataBackends/mainDatabase';
+import { lineageOf } from './dataBackends/storeLineage';
 import { isGuildDataPath } from './dataManager';
 import {
   isoTimes, keptKeys, keyTimesOfRows, mergeEarlier, OWNER_KEY_PREFIX, ownerMessagesFile, readKeyFile, sameKeys, type KeyTimes,
@@ -799,6 +800,11 @@ async function readMetaStoreId(session: PgSession, schema: string): Promise<stri
   if (res.rows.length === 0) return null;
   const parsed: unknown = JSON.parse(res.rows[0].value);
   return typeof parsed === 'string' ? parsed : null;
+}
+
+async function readMetaLineage(session: PgSession, schema: string): Promise<string[]> {
+  const res = await session.query(`SELECT value FROM "${schema}".meta WHERE key = 'store_lineage'`);
+  return res.rows.length === 0 ? [] : lineageOf(res.rows[0].value);
 }
 
 /** Waits at most boundMs for work; undefined when the bound passed first. */
@@ -2616,7 +2622,13 @@ export class MigrationService {
         throw new Refusal(`The database holds store ${storeId ?? 'none'}, not the store /data/.backend.json names (${marker?.storeId ?? 'none'})`);
       }
       record({ sourceStoreId: storeId, source: address });
-      addToStoreList(storeId);
+      let sourceLineage: string[];
+      try {
+        sourceLineage = await readMetaLineage(main, 'smdb_data');
+      } catch (error) {
+        throw new Refusal(`can't confirm the store lineage of smdb_data at ${showAddress(address)}: ${message(error)}`);
+      }
+      for (const id of [...sourceLineage, storeId]) addToStoreList(id);
     } else if (await schemaPresent(main)) {
       const storeId = await storeIdAt();
       const counts = (await main.query(
@@ -2705,6 +2717,7 @@ export class MigrationService {
       await main.query('BEGIN');
       ctx.mainTx = true;
       await main.query(`SELECT pg_advisory_xact_lock(hashtext('smdb_data_bootstrap'))`);
+      let renamedLineage: string[] = [];
       if (renameDest) {
         const sharedTables = await sharedTablesPresent(main) ? `, ${SHARED_TABLES}` : '';
         await main.query(`LOCK TABLE smdb_data.meta, smdb_data.guild_ownership, smdb_data.guild_data, smdb_data.guild_append, smdb_data.guild_data_graveyard${sharedTables} IN ACCESS EXCLUSIVE MODE`);
@@ -2717,9 +2730,12 @@ export class MigrationService {
           const list = live.map(c => `shard ${c.shardId} held by ${c.name} (seen ${c.seenAgoS} s ago)`).join(', ');
           throw new Refusal(`Store ${renameDest} has shard claims of bot processes seen in the last ${window} s: ${list}; stop the bot on those machines (a clean stop releases its claims), then retry; it was not renamed`);
         }
+        renamedLineage = await readMetaLineage(main, 'smdb_data');
         await main.query(`ALTER SCHEMA smdb_data RENAME TO smdb_superseded_${Date.now()}`);
       }
       await provisionStoreInTransaction(main);
+      const lineage = [...new Set([...readStoreList(), ...renamedLineage, ...(marker?.storeId ? [marker.storeId] : [])])];
+      await main.query(`INSERT INTO smdb_data.meta (key, value) VALUES ('store_lineage', $1)`, [JSON.stringify(lineage)]);
       if (copiedChannel.kind === 'id') await main.query(OWNER_CHANNEL_UPSERT, [JSON.stringify(copiedChannel.id)]);
       else await main.query(OWNER_CHANNEL_DELETE);
       await carryOwnerKeys(main, copiedKeys);
