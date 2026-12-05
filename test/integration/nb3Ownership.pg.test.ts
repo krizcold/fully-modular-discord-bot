@@ -44,8 +44,9 @@ describe('the ownership rows', () => {
       { guild_id: G1, node_id: 'node-pg', shard_id: Number((BigInt(G1) >> 22n) % 4n), claim: 0, shard_count: 4, retired_at: null },
       { guild_id: G2, node_id: 'node-pg', shard_id: Number((BigInt(G2) >> 22n) % 4n), claim: 0, shard_count: 4, retired_at: null },
     ]);
-    const meta = await rig.admin.query(`SELECT key FROM smdb_data.meta ORDER BY key`);
-    expect(meta.rows.map(r => r.key)).toEqual(['schema_version', 'store_id']);
+    const meta = await rig.admin.query(`SELECT key, value FROM smdb_data.meta ORDER BY key`);
+    expect(meta.rows.map(r => r.key)).toEqual(['schema_version', 'store_id', 'store_lineage']);
+    expect(JSON.parse(meta.rows.find(r => r.key === 'store_lineage')!.value)).toEqual([]);
     const docs = await rig.admin.query(`SELECT count(*)::int AS n FROM smdb_data.guild_data`);
     expect(docs.rows[0].n).toBe(2);
   });
