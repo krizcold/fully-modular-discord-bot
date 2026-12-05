@@ -13,7 +13,7 @@
  */
 
 import { PROVIDER_FETCH_MS } from './paymentTypes';
-import { providerCredentials } from '@/utils/envLoader';
+import { providerCredentials } from '../../../../utils/envLoader';
 import { getPaymentRegistry } from './paymentRegistry';
 import { holderWords, isDiscordId, notHolderText, parseHolder, type HolderKey } from '../premiumHolder';
 import { customerFor, forgetCustomer, recordedCustomer, StripeApiError, StripeNotCalled } from './stripeCustomers';

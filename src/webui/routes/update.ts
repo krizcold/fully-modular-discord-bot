@@ -17,7 +17,7 @@ import {
   triggerAllModuleUpdates,
   describeBulkModuleUpdate,
   type BulkModuleUpdateResult
-} from '@/updater';
+} from '../../updater';
 
 const COPY_OPTIONS = { recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true } as const;
 

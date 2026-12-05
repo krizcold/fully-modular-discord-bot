@@ -10,7 +10,7 @@
  */
 
 import { PROVIDER_FETCH_MS } from './paymentTypes';
-import { providerCredentials, providerCredentialsUnread } from '@/utils/envLoader';
+import { providerCredentials, providerCredentialsUnread } from '../../../../utils/envLoader';
 import { getPaymentRegistry } from './paymentRegistry';
 import { isDiscordId, parseHolder, userHolder } from '../premiumHolder';
 import { isMaintenanceGateClosed, orderRefusesSharedOps, outsideEntitlementEvent, runAcceptedOp } from '../maintenanceGate';

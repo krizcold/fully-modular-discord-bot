@@ -40,7 +40,7 @@
  */
 
 import type { Client } from 'discord.js';
-import { providerCredentials } from '@/utils/envLoader';
+import { providerCredentials } from '../../../../utils/envLoader';
 import { getPaymentRegistry } from './paymentRegistry';
 import { guildIdFor, holderFromWire, type HolderKey } from '../premiumHolder';
 import { isMaintenanceGateClosed, runAcceptedOp } from '../maintenanceGate';

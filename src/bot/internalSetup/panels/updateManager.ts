@@ -24,7 +24,7 @@ import { updatePersistentPanelState, removePersistentPanel } from '../utils/pane
 import { DISCORD_EPHEMERAL_FLAG } from '../../constants';
 import { createV2Response, V2Colors } from '../utils/panel/v2';
 import { reloadModule, reloadModules } from '../utils/moduleReloader';
-import { describeBulkModuleUpdate, getUpdaterType } from '@/updater';
+import { describeBulkModuleUpdate, getUpdaterType } from '../../../updater';
 import { discordTimestamp } from '../utils/discordTimestamp';
 
 // Store panel owners for security

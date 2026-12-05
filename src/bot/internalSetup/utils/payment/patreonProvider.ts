@@ -13,7 +13,7 @@
 
 import * as crypto from 'crypto';
 import { PROVIDER_FETCH_MS } from './paymentTypes';
-import { providerCredentials, providerCredentialsUnread } from '@/utils/envLoader';
+import { providerCredentials, providerCredentialsUnread } from '../../../../utils/envLoader';
 import { getPaymentRegistry } from './paymentRegistry';
 import { holderWords, parseHolder, type HolderKey } from '../premiumHolder';
 import { isMaintenanceGateClosed, orderRefusesSharedOps, outsideEntitlementEvent, runAcceptedOp } from '../maintenanceGate';

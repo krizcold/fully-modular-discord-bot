@@ -18,7 +18,7 @@ import { execSync } from 'child_process';
 import { ModuleManifest } from '../../types/moduleTypes';
 import { buildInfoPathOf, ensureDir, getModulesDir, getSourceModulesDir, getBuildModulesDir, getModulesDevDir } from './pathHelpers';
 import { dataPath } from '../../../utils/dataRoot';
-import { takeAutoSnapshot } from '@/utils/autoSnapshot';
+import { takeAutoSnapshot } from '../../../utils/autoSnapshot';
 import { ProcessLock, processStart } from './processLock';
 import { deleteRawAtomicTracked, writeRawAtomicTracked } from './dataManager';
 import { truthText, type TruthAnswer } from './dataBackends/replyGate';

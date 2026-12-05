@@ -8,12 +8,12 @@
  *   Header: X-Bot-Token: {BOT_MANAGER_UPDATE_TOKEN}
  */
 
-import * as updater from '@/updater';
+import * as updater from '../../../updater';
 import type {
   CombinedUpdateCheckResult,
   ModuleUpdateResult,
   BulkModuleUpdateResult
-} from '@/updater';
+} from '../../../updater';
 
 // Re-export types for compatibility
 export type { CombinedUpdateCheckResult, ModuleUpdateResult, BulkModuleUpdateResult };

@@ -22,7 +22,7 @@
 
 import crypto from 'crypto';
 import { PROVIDER_FETCH_MS } from './paymentTypes';
-import { loadCredentials, providerCredentials } from '@/utils/envLoader';
+import { loadCredentials, providerCredentials } from '../../../../utils/envLoader';
 import { getPaymentRegistry } from './paymentRegistry';
 import { holderWords, isDiscordId, notHolderText, parseHolder, type HolderKey } from '../premiumHolder';
 import type {
