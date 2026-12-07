@@ -35,6 +35,9 @@ import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
 import { markMaintenanceBoot } from '../../src/bot/internalSetup/utils/maintenanceGate';
 import { AUDIT, clearGlobal, gate, JOURNAL, jsonOf, linesOf, logged, paidSub, PREMIUM, quiet, rawOf, settleQueue, state, tick, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const role = process.env.BOT_PROCESS_ROLE;
 const asBot = (bot: boolean) => {

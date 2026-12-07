@@ -28,6 +28,9 @@ import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
 import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { takeShard } from '../helpers/pgClaims';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const OWNER = { via: 'owner', userId: 'web-ui-owner' };
 /** Guilds of shard 1 of 2. */

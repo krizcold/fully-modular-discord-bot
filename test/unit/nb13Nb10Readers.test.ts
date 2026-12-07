@@ -40,6 +40,9 @@ import { stubAppendHandles, type AppendStub, type Hold } from '../helpers/fileHa
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { AUDIT, clearGlobal, JOURNAL, linesOf, logged, paidSub, PREMIUM, settleQueue, state, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB13 C6 to C9 and D1 to D4, D8, D10: every reader of a file ticket reads fileTicketState, and a ledger lists every
 // earlier ticket not landed, so no reply or log names a line the disk did not confirm as saved or as lost.

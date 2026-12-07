@@ -3,6 +3,10 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyStore, FakeDb } from '../helpers/fakePg';
 import { FakeHost, MARKER, PG_URL, freshJsonBot, root, seedFile, serviceFor, useDatabaseUrl, why, wipeRoot, writeJson } from '../helpers/migrationRig';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+// A test here runs a whole job, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 // The session check's label of a backend whose backend_type reads as null, and a move to JSON with no owner-message
 // keys in the database, which leaves /data/owner-messages.json as it is.

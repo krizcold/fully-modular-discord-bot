@@ -18,6 +18,9 @@ import { freezeGuildWrites, unfreezeGuildWrites } from '../helpers/freezeGuild';
 import { handleInvoke } from '../../src/bot/internalSetup/utils/ipcCommandHandler';
 import { runPanelAction } from '../../src/bot/internalSetup/utils/ipcPanelHandler';
 import { fakeClock, readinessRig, stopDrivers, watch } from '../helpers/readinessRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 afterEach(() => {
   setManifestReader(null);
@@ -115,10 +118,12 @@ describe('what a panel entry holds', () => {
     } finally {
       unfreezeGuildWrites(guildId);
     }
-    const started = performance.now();
-    expect(await runPanelAction('panel:execute', { panelId: 'p', userId: 'u' }, pm)).toMatchObject({ success: true });
+    fakeClock();
+    const guildless = watch(runPanelAction('panel:execute', { panelId: 'p', userId: 'u' }, pm));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(guildless.value()).toMatchObject({ success: true });
     expect(pm.executePanelForWebUI).toHaveBeenCalledTimes(1);
-    expect(performance.now() - started).toBeLessThan(1000);
+    vi.useRealTimers();
     await expect(runPanelAction('panel:list', undefined, pm)).resolves.toMatchObject({ success: true });
     await expect(runPanelAction('panel:execute', undefined, pm)).resolves.toMatchObject({ success: false, error: 'Missing required fields: panelId and userId' });
   });

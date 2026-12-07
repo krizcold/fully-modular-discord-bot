@@ -27,6 +27,9 @@ import { ranTruthText } from '../../src/bot/internalSetup/utils/dataBackends/rep
 import { answerInvokeMessage } from '../../src/bot/internalSetup/utils/ipcCommandHandler';
 import { _resetPanelHandler } from '../../src/bot/internalSetup/utils/ipcPanelHandler';
 import { storeGuild } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 function fakeClient(guild?: { id: string }) {
   return {

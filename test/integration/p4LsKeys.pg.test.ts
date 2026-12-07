@@ -35,6 +35,9 @@ import { freshWriterLock } from '../helpers/nb10Rig';
 import { jsonBot, realService, resetDatabase, sessionsGone, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
 import { FakeHost, useDatabaseUrl, why, wipeRoot } from '../helpers/migrationRig';
 import { sharedOpts } from '../helpers/nb6MigrateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const K = 'LEMONSQUEEZY_API_KEY';
 const ENV = dataPath('.env');

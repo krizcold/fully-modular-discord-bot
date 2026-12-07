@@ -5,6 +5,9 @@ import { gateCauseNow, gateCauseText, gateEventDispatch, getDataBootStatus, init
 import { runPanelAction } from '../../src/bot/internalSetup/utils/ipcPanelHandler';
 import { callbackType, rawCommand, rig, textOf, tick } from '../helpers/gateRig';
 import { readinessRig, stopDrivers } from '../helpers/readinessRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // R1-J2's refused row (notes/BT.md, "R1-J2 design sheet (L0): final, after the re-read"). Its own file: a refused
 // data layer stays refused in this process.

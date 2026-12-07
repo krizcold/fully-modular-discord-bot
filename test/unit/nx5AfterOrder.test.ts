@@ -35,6 +35,9 @@ import { setupSharedOpsIPC } from '../../src/bot/internalSetup/utils/sharedOps';
 import { webhookAnswer } from '../../src/webui/routes/hopFailure';
 import { writeMaintenanceFile } from '../../src/utils/maintenanceFile';
 import { ME, MESSAGE, OrderStore, order, settle } from '../helpers/nx5Rig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const m = maintenance as any;
 type Listener = (message: unknown) => Promise<void>;

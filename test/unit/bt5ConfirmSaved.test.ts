@@ -369,8 +369,9 @@ describe('confirmSaved over the file queue', () => {
     expect(saveData('a.json', { guildId, category: 'm' }, { a: 1 })).toBe(true);
     dropPendingForGuild(guildId);
     expect(saveData('a.json', { guildId, category: 'm' }, { a: 2 })).toBe(true);
-    expect(await confirmSaved(guildId, { since: before, deadlineMs: 1000 })).toBe('unavailable');
+    expect(await confirmSaved(guildId, { since: before, deadlineMs: 20_000 })).toBe('unavailable');
     expect(JSON.parse(fs.readFileSync(file(guildId, 'm', 'a.json'), 'utf-8'))).toEqual({ a: 2 });
+    expect(await confirmSaved(guildId, { since: before })).toBe('unavailable');
   });
 
   it('reads a held write again once the slower confirms are in: one that landed meanwhile answers ok', async () => {

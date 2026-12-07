@@ -10,6 +10,7 @@ import { parseAddressList } from '../../src/utils/databaseAddress';
 import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { setBackendKind } from '../helpers/backendKind';
 import { DM, FakeOwnerRest, httpError } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'sa14-cap-token';
 const A = 'postgres://bot:pw@a.example:5432/bot';
@@ -44,7 +45,7 @@ beforeEach(() => {
   process.env.BOT_MANAGER_UPDATE_TOKEN = TOKEN;
   router = createManagedRoutes({} as BotManager);
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 900 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 900 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   _setWebuiChoiceDeps({

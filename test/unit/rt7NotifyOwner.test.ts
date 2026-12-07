@@ -9,6 +9,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'rt7-token';
 let app: { url: string; close: () => Promise<void> };
@@ -24,7 +25,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 750 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 750 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   _setOwnerChannelDeps({ readRow: async () => null, readMs: 150, readKey: async () => null, recordKey: async () => ({ kind: 'ok' }) });

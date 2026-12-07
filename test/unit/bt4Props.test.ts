@@ -19,6 +19,9 @@ import { handleInvoke } from '../../src/bot/internalSetup/utils/ipcCommandHandle
 import { runPanelAction } from '../../src/bot/internalSetup/utils/ipcPanelHandler';
 import { PanelWebUIAdapter } from '../../src/bot/internalSetup/utils/panel/panelWebUIAdapter';
 import { notReadyGuild, storeGuild } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 type Op = 'save' | 'refuse';
 type Entry = 'panel' | 'console';

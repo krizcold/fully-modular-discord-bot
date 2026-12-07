@@ -12,6 +12,9 @@ import { setBackendKind } from '../helpers/backendKind';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { scriptedBackend } from '../helpers/scriptedPg';
 import { pgError, sha, sharedRows } from '../helpers/sharedRows';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB6 test 11 (wip-redesign/sheets/NB6.md decision 26, row 82, T22 and D1; part 5 built its truthText row, part 6 the
 // rest): the 'changed-elsewhere' refusal's text, NB10's never-retried list holding it, and a row ticket the flush

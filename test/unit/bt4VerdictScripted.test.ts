@@ -21,6 +21,9 @@ import { saveData } from '../../src/bot/internalSetup/utils/dataManager';
 import { openLedger, runInLedger } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
 import { verdictOf } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { storeGuild, tick } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 describe('verdictOf over a confirm that answers ok', () => {
   it('judges each write once, and is ok', async () => {

@@ -500,8 +500,10 @@ describe('decision 6 says this machine now holds that version (part 8)', () => {
       await dm.flushAll();
       expect(rowTicketState(ticket)).toBe('refused');
       expect(warns.some(l => l.startsWith(`[Shared] Not saved: ${keyOf('d6.json')}: BRAVO changed it at`) && l.endsWith('this machine now holds that version'))).toBe(true);
-      await vi.waitFor(() => expect(fs.readFileSync(file('d6.json'), 'utf8')).toBe(text({ v: 'bravo' })));
-      expect(readDocRecord().ok && (readDocRecord() as any).record.docs[keyOf('d6.json')].sha).toBe(sha(text({ v: 'bravo' })));
+      await vi.waitFor(() => {
+        expect(fs.readFileSync(file('d6.json'), 'utf8')).toBe(text({ v: 'bravo' }));
+        expect(readDocRecord().ok && (readDocRecord() as any).record.docs[keyOf('d6.json')].sha).toBe(sha(text({ v: 'bravo' })));
+      });
     } finally {
       mirror._resetSharedMirror();
       _setListenClientFactory(null);

@@ -2,7 +2,7 @@ import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Client, type Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { GENERATION_DDL, entryOf, probe, provision, setGeneration, sleep } from '../helpers/nb5Pg';
+import { GENERATION_DDL, entryOf, probe, provision, setGeneration, sleep, waitFor } from '../helpers/nb5Pg';
 import { poolFor, startPostgres } from '../helpers/postgres';
 import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
@@ -116,7 +116,7 @@ describe('writable, login and store', () => {
 });
 
 describe('round 8, characterization (NB5-R8-OWNER-CHANNEL-LATE-WRITE)', () => {
-  it("a session with decision 23's startup options left idle 6 s after connect is ended by the server; an upsert sent then is not applied", async () => {
+  it("a session with decision 23's startup options is ended by the server after its 5 s idle_session_timeout; an upsert sent then is not applied", async () => {
     await provision(entry, direct, 'store-nb5');
     await direct.query("DELETE FROM smdb_data.meta WHERE key = 'owner_channel'");
     const session = new Client({ connectionString: entry, options: '-c statement_timeout=5000 -c idle_session_timeout=5000' });
@@ -124,7 +124,7 @@ describe('round 8, characterization (NB5-R8-OWNER-CHANNEL-LATE-WRITE)', () => {
     session.on('error', () => { ended = true; });
     session.on('end', () => { ended = true; });
     await session.connect();
-    await sleep(6_000);
+    await waitFor(() => ended, 30_000 * TIME_SCALE);
     expect(ended).toBe(true);
     await expect(session.query("INSERT INTO smdb_data.meta (key, value) VALUES ('owner_channel', $1)", [JSON.stringify(C)])).rejects.toBeTruthy();
     const second = await direct.query("SELECT value FROM smdb_data.meta WHERE key = 'owner_channel'");

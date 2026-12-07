@@ -21,6 +21,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { forks, forkStage } from '../helpers/forkMock';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'nb5-token';
 const ONE = 'postgres://bot:pw@a.example:5432/bot';
@@ -49,7 +50,7 @@ beforeEach(async () => {
   resetAddressesForTests();
   _resetWebuiChoice();
   setBackendKind('postgres');
-  _setManagedTiming({ notifyMs: 600, switchMs: 900, addressesAckMs: 300 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 900, addressesAckMs: 300 });
   logs.length = 0;
   const capture = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);

@@ -35,6 +35,9 @@ import { failFlushes } from '../helpers/configRig';
 import { answering, exitChild, freshWriterLock, resetForks, startedWith } from '../helpers/nb10Rig';
 import { clearGlobal, gate, jsonOf, paidSub, PREMIUM, quiet, settleQueue, tick, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const G = '900000000000000966';
 const OTHER = 5455;

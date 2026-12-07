@@ -34,6 +34,9 @@ import { failFlushes } from '../helpers/configRig';
 import { answering, exitChild, freshWriterLock, resetForks, startedWith } from '../helpers/nb10Rig';
 import { clearGlobal, gate, paidSub, PREMIUM, quiet, settleQueue, tick, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const G = '900000000000000867';
 const role = process.env.BOT_PROCESS_ROLE;

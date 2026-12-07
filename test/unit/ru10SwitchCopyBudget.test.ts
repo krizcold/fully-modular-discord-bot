@@ -10,6 +10,7 @@ import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'ru10-budget-token';
 const C = '500000000000000002';
@@ -44,7 +45,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: SWITCH_MS });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: SWITCH_MS });
   _resetOwnerChannel();
   _resetWebuiChoice();
   _setWebuiChoiceDeps({

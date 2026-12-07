@@ -51,6 +51,7 @@ import { _resetOwnerChannel, _setOwnerChannelDeps, ownerChannelFile, ownerMessag
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { FakeOwnerRest } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const ROOT = path.resolve(dataPath());
 const STORE = path.resolve(dataPath('global', 'appstore'));
@@ -240,7 +241,7 @@ describe('row 22: the owner channel and the repeat check', () => {
   it('notify-owner with EIO on /data at the repeat check: posted, with the T7 note', async () => {
     const app = await startApp(a => a.use('/api/managed', createManagedRoutes({} as BotManager)));
     try {
-      _setManagedTiming({ notifyMs: 600, switchMs: 750 });
+      _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 750 });
       failAt(ROOT);
       const res = await fetch(`${app.url}/api/managed/notify-owner`, { method: 'POST', headers: HEADERS, body: JSON.stringify({ text: 'Backup failed', key: 'nb19-k1' }) });
       const body = await res.json() as any;

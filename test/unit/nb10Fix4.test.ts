@@ -54,6 +54,9 @@ import { importBundle, writeBundle } from '../../src/bot/internalSetup/utils/dat
 import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
 import { sendHopReply } from '../../src/webui/routes/config';
 import { dataPath } from '../../src/utils/dataRoot';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const OTHER = 4848;
 const live = new Set<number>([process.pid, OTHER]);

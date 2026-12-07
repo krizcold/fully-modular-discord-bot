@@ -18,6 +18,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest, discordError } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 // NB8 test 11 (decision 10 with C17, B6 and decision 57): the two alerts, their 3-hour rule, the owner message's key
 // and fates, the hourly retry and the frames of the DM texts. The scheduler's tick rows are part 10b's.
@@ -39,7 +40,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS });
   _setAlertTimingForTests({ budgetMs: 600 });
   _resetAlertsForTests();
   _resetOwnerChannel();
@@ -293,7 +294,6 @@ describe('the key and the fates of the message', () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     rest.on('post', /^\/channels\/\d+\/messages$/, async () => { await gate; return undefined; });
-    _setManagedTiming({ notifyMs: 2_000 });
     _setAlertTimingForTests({ budgetMs: 100 });
     const holder = notify({ text: 'held', key });
     await vi.waitFor(() => expect(rest.creates(DM)).toHaveLength(1));
@@ -326,7 +326,6 @@ describe('the key and the fates of the message', () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     rest.on('post', /^\/channels\/\d+\/messages$/, async () => { await gate; return undefined; });
-    _setManagedTiming({ notifyMs: 2_000 });
     _setAlertTimingForTests({ budgetMs: 2_000 });
     const holder = notify({ text: 'held', key });
     await vi.waitFor(() => expect(rest.creates(DM)).toHaveLength(1));

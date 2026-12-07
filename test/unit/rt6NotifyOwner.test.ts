@@ -9,6 +9,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest, discordError } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'rt6-token';
 const C = '500000000000000001';
@@ -35,7 +36,7 @@ afterAll(async () => {
 beforeEach(() => {
   arrivals.length = 0;
   rest = new FakeOwnerRest(5_000);
-  _setManagedTiming({ notifyMs: 600 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS });
   _resetOwnerChannel();
   _resetWebuiChoice();
   _setOwnerChannelDeps({ readRow: async () => null, readMs: 150, readKey: async () => null, recordKey: async () => ({ kind: 'ok' }) });
@@ -59,7 +60,7 @@ async function notify(body: unknown): Promise<{ status: number; body: any }> {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-bot-token': TOKEN },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(3_000),
+    signal: AbortSignal.timeout(NOTIFY_MS + 5_000),
   });
   return { status: res.status, body: await res.json() };
 }
@@ -70,14 +71,14 @@ const createsOf = (text: string) => rest.creates().filter(c => c.options.body.co
 describe('notify-owner: a request waiting behind another with its key', () => {
   it('answers 503 busy at its own deadline while the earlier one still holds the key, and posts nothing', async () => {
     rest.on('post', /^\/channels\/\d+\/messages$/, call => (call.options.body.content === 'first' ? 'hang' : undefined));
-    _setManagedTiming({ notifyMs: 900 });
-    const first = notify({ text: 'first', key: 'held' });
+    _setManagedTiming({ notifyMs: NOTIFY_MS });
+    let firstSettled = false;
+    const first = notify({ text: 'first', key: 'held' }).finally(() => { firstSettled = true; });
     await vi.waitFor(() => expect(createsOf('first')).toHaveLength(1), { timeout: 2_000, interval: 5 });
     _setManagedTiming({ notifyMs: 150 });
-    const started = Date.now();
     const second = await notify({ text: 'second', key: 'held' });
     expect(second).toEqual({ status: 503, body: { success: false, error: KEY_BUSY } });
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(firstSettled).toBe(false);
     expect(createsOf('second')).toHaveLength(0);
     expect((await first).body.unknown).toBe(true);
     expect(createsOf('second')).toHaveLength(0);
@@ -140,6 +141,7 @@ describe('notify-owner: answers', () => {
     const T = 1_900_000_000_000;
     let now = T;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
+    _setManagedTiming({ notifyMs: 600 });
     setBackendKind('postgres');
     setWebuiDataStoreUrl({ url: ENTRY });
     _setOwnerChannelDeps({

@@ -11,6 +11,10 @@ import {
 import { setBackendKind } from '../helpers/backendKind';
 import { FakeDb } from '../helpers/fakePg';
 import { FakeHost, PG_URL, freshJsonBot, root, seedFile, serviceFor, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+// A test here runs a whole job, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 const WHERE = "the database's shared files";
 const GLOBAL = path.join(root, 'global');

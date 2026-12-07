@@ -8,6 +8,9 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { mirrorRig } from '../helpers/nb6Mirror';
 import { settleRows } from '../helpers/nb6PremiumRig';
 import { lost } from '../helpers/sharedRows';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB6 test 13 (wip-redesign/sheets/NB6.md section 5, decisions 13 and 40). Part 9: row 55, a premium, Dummy or payment
 // op whose refresh of the shared files (refreshShared, with the journal read) fails is not run and answers decision 13's

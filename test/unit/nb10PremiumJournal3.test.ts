@@ -46,6 +46,9 @@ import { cancelQueued, queuedFilePaths } from '../../src/bot/internalSetup/utils
 import { AUDIT, clearGlobal, gate, JOURNAL, jsonOf, linesOf, logged, paidSub, PREMIUM, quiet, rawOf, settleQueue, state, tick, writePremium } from './nb10PremiumRig';
 import { stubAppendHandles } from '../helpers/fileHandleStub';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const role = process.env.BOT_PROCESS_ROLE;
 const later = new Date(Date.now() + 90 * 86_400_000).toISOString();

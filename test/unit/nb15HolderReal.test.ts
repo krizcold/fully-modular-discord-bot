@@ -23,6 +23,9 @@ import { setBackendKind } from '../helpers/backendKind';
 import { readinessRig, stopDrivers } from '../helpers/readinessRig';
 import { flush } from '../helpers/nb7World';
 import { tokenFor } from '../helpers/fakeStore';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const MEMBER = '123456789012345678';
 const OWNER = { via: 'owner', userId: 'web-ui-owner' };

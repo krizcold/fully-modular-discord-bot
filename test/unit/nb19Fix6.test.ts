@@ -58,6 +58,7 @@ import { resetFolderSyncFailureForTests, syncWords } from '../../src/bot/interna
 import { applyOperatorDataWrite } from '../../src/bot/internalSetup/utils/ipcDataHandler';
 import { FileSessionStore, sessionSaveOutcome } from '../../src/webui/auth/fileSessionStore';
 import { setBackendKind } from '../helpers/backendKind';
+import { HEAVY_TEST_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 let guilds = 860_000_000_000_000_000n;
 const freshGuild = () => String(++guilds);
@@ -130,7 +131,7 @@ describe('O1: failed saves under the folder sync flag keep the scope record boun
     const g = freshGuild();
     const before = saveMark();
     h.flag = dataPath(`x${g}`);
-    const end = performance.now() + 20_000;
+    const end = performance.now() + 60_000 * TIME_SCALE;
     for (let i = 0; i < 200; i += 1) {
       const saved = saveDataTracked('a.json', { guildId: g, category: 'm' }, { i });
       if (saved.outcome !== 'saved') throw new Error(saved.outcome);
@@ -141,7 +142,7 @@ describe('O1: failed saves under the folder sync flag keep the scope record boun
     expect(files[0]).toMatchObject({ path: dataPath(g, 'm', 'a.json'), tickets: [], failed: true });
     expect(await confirmSaved(g, { since: before })).toBe('unavailable');
     expect(await confirmSaved(g, { since: saveMark() })).toBe('ok');
-  });
+  }, HEAVY_TEST_MS);
 });
 
 describe('T1 ops and T2: the readers at the deadline while the newer write of the path is flushing', () => {

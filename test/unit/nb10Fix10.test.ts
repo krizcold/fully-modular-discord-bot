@@ -54,6 +54,9 @@ import { forks } from '../helpers/forkMock';
 import { exitChild, freshWriterLock, resetForks } from '../helpers/nb10Rig';
 import { clearGlobal, gate, paidSub, PREMIUM, quiet, settleQueue, tick, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const G = '900000000000001066';
 const H = '900000000000001067';

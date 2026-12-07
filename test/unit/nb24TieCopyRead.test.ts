@@ -10,6 +10,7 @@ import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest, httpError } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 // NB24 code review round 3 (NB24-C3-T3): a later call whose channel read fails after the first call's tie copy landed.
 
@@ -44,7 +45,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 900 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 900 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   _setWebuiChoiceDeps({

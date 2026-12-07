@@ -7,6 +7,9 @@ import { flushAll, readRawStrict, saveDataTracked } from '../../src/bot/internal
 import fc from 'fast-check';
 import { put, readJson } from '../helpers/configRig';
 import fs from 'fs';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB10 test 5: a write built on a read carries the read's sha, and the executor compares it in the write's own turn.
 

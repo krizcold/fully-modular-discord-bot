@@ -24,6 +24,9 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { forks } from '../helpers/forkMock';
 import { BACKUPS, call, put, readJson, resetData, startApp } from '../helpers/configRig';
 import { answering, exitChild, freshWriterLock, logged, quiet, resetForks, startedWith } from '../helpers/nb10Rig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const G = '123456789012345678';
 const PENDING = 'not confirmed as saved yet; reload in a moment to check';

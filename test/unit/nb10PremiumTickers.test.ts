@@ -20,6 +20,9 @@ import { DummyProvider } from '../../src/bot/internalSetup/utils/payment/dummyPr
 import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
 import { markMaintenanceBoot } from '../../src/bot/internalSetup/utils/maintenanceGate';
 import { clearGlobal, DUMMY_STATE, quiet, settleQueue } from './nb10PremiumRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const role = process.env.BOT_PROCESS_ROLE;
 const provider = (id: string) => ({ id, displayName: id, capabilities: { sells: ['guild'] }, isConfigured: () => true, start: vi.fn(), stop: vi.fn() });

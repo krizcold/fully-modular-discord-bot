@@ -5,6 +5,10 @@ import { normalizeAddress, type PgSession } from '../../src/bot/internalSetup/ut
 import { loadCredentials } from '../../src/utils/envLoader';
 import { emptyStore, FakeDb } from '../helpers/fakePg';
 import { ENV, FakeHost, JOURNAL, MARKER, PG_URL, freshJsonBot, readJson, root, serviceFor, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+// A test here runs a whole job, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 // NB3 mutation gate, round u1: a done journal finished again without a finishedAt, the database a move to JSON reads,
 // and the S4 recheck when the source store's id is gone.

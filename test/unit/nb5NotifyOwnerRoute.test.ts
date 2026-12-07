@@ -12,6 +12,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest, discordError, httpError, networkError } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 // NB5 section 8 test 10 (decision 14 with decision 23's place), on createManagedRoutes over a fake REST.
 
@@ -45,7 +46,7 @@ afterAll(async () => {
 beforeEach(() => {
   failWrite.on = false;
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 750 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 750 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   row.value = null;
@@ -141,6 +142,7 @@ describe('decision 14: notify-owner', () => {
   });
 
   it('a REST that never answers gives 502 unknown within the budget, the call aborted, nothing recorded', async () => {
+    _setManagedTiming({ notifyMs: 600, switchMs: 750 });
     rest.answering = false;
     const started = Date.now();
     const res = await notify({ text: 'one', key: 'k4' });
@@ -225,6 +227,7 @@ describe('review round 1, lane D: notify-owner', () => {
   });
 
   it('D5: a request waiting behind a hung one with its key answers by its own deadline, not one budget later', async () => {
+    _setManagedTiming({ notifyMs: 600, switchMs: 750 });
     rest = new FakeOwnerRest(5_000);
     rest.hang('post', /^\/channels\/\d+\/messages$/);
     const started = Date.now();
@@ -239,6 +242,7 @@ describe('review round 1, lane D: notify-owner', () => {
   });
 
   it('R2-D1: a slow setting read after the wait behind a hanging create ends at the deadline set at arrival: 503, nothing posted', async () => {
+    _setManagedTiming({ notifyMs: 600, switchMs: 750 });
     rest = new FakeOwnerRest(5_000);
     rest.hang('post', /^\/channels\/\d+\/messages$/);
     setBackendKind('postgres');

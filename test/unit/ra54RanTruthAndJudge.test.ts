@@ -28,6 +28,9 @@ vi.mock('../../src/bot/internalSetup/utils/dataBackends/fileBackend', async impo
 
 import { ranTruthText, verdictOf, type TruthAnswer } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import type { WriteLedger } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 afterEach(() => {
   h.stopping = false;

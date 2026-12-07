@@ -31,6 +31,9 @@ import { stubAppendHandles, type AppendStub } from '../helpers/fileHandleStub';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { AUDIT, clearGlobal, JOURNAL, linesOf, logged, paidSub, PREMIUM, settleQueue, state, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB19 T23: premium's exit lines for a line whose range carries a folder sync kind say the line is in the file and
 // synced, then the kind's clause; a failed file fsync keeps "the disk did not confirm its sync".

@@ -10,6 +10,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 // NB23 (sheets/NB6.md:743-744): on a Postgres bot the notify-owner route's key record is also kept in the main
 // database (smdb_data.meta rows 'owner-message:<key>'), so a manager that repeats a key to the new main's bot after a
@@ -59,7 +60,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 750 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 750 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   db.rows.clear();

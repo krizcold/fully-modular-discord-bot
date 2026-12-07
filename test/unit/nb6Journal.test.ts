@@ -4,6 +4,9 @@ import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
 import { runSharedPass } from '../../src/bot/internalSetup/utils/sharedMirror';
 import { startPremiumTickers } from '../../src/bot/internalSetup/utils/premiumManager';
 import { JOURNAL_KEY, PREMIUM_KEY, premiumRig, tier } from '../helpers/nb6PremiumRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB6 test 37 (wip-redesign/sheets/NB6.md decisions 40 and 54; rows 119, 120 and 180): the premium events journal is
 // the journal key's lines. A pending line of another machine whose writer is live refuses a premium op with decision

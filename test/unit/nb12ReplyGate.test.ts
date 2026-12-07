@@ -7,6 +7,9 @@ import { operatorRefusalText, truthText, verdictOf } from '../../src/bot/interna
 import { getWorkingSet } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { setBackendKind } from '../helpers/backendKind';
 import { storeGuild } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB12 item 3 (wip-redesign/sheets/NB12.md, decision 13): the member's text for a write the bot cannot store, its
 // rank, and the operator's answer naming every refused document.

@@ -10,6 +10,7 @@ import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { BOT, DM, FakeOwnerRest, discordError, httpError, rateLimitError } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 // NB24 section 8 test 7: the switch-notice route when another machine announced the same generation, over a fake
 // prober and the shared fake REST with Discord's nonce dedupe.
@@ -68,7 +69,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 900 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 900 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   answers = [main(2, 'M')];

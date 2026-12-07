@@ -10,6 +10,7 @@ import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest, discordError, httpError } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 // NB24 code review round 3: regression tests of the fixer's changes.
 
@@ -53,7 +54,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 900 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 900 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   answers = [main(2, 'M', C)];

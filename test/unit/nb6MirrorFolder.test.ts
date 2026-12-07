@@ -5,6 +5,9 @@ import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
 import { getPremiumManager, resetPremiumManager } from '../../src/bot/internalSetup/utils/premiumManager';
 import { mirrorRig } from '../helpers/nb6Mirror';
 import { PREMIUM_KEY, settleRows, tier } from '../helpers/nb6PremiumRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB6 part 11b (out/NB6/part-rulings.md "Part 11"): the flush's mirror step creates the key's folders, as a JSON bot's
 // file write does. A Postgres bot on a fresh data root with no global/ folder: premium's first save lands, its mirror

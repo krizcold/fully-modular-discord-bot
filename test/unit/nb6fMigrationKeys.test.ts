@@ -33,6 +33,10 @@ import type { ServiceOptions } from '../../src/bot/internalSetup/utils/dataMigra
 import { setBackendKind } from '../helpers/backendKind';
 import { FakeDb } from '../helpers/fakePg';
 import { FakeHost, JOURNAL, MARKER, PG_URL, freshJsonBot, readJson, root, seedFile, serviceFor, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+// A test here runs two whole jobs, which a busy machine slows past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 const G1 = '880000000000000001';
 const ENV = dataPath('.env');

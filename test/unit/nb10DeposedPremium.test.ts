@@ -33,6 +33,9 @@ import { checkWriterLock, configureWriterLock, releaseWriterLock, takeWriterLock
 import { failFlushes } from '../helpers/configRig';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { AUDIT, clearGlobal, gate, jsonOf, linesOf, logged, paidSub, PREMIUM, quiet, rawOf, settleQueue, tick, writePremium } from './nb10PremiumRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const OTHER = 5454;
 const LOST_IN_PART = "Another process took over the bot's data files, so your change was not saved in full.";

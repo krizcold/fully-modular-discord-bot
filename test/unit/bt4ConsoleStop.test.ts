@@ -17,6 +17,9 @@ import { ranTruthText } from '../../src/bot/internalSetup/utils/dataBackends/rep
 
 const ranText = (answer: Parameters<typeof ranTruthText>[0]['answer'], partial: boolean) => ranTruthText({ answer, partial });
 import { handleInvoke } from '../../src/bot/internalSetup/utils/ipcCommandHandler';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 describe('the bot stops mid-run', () => {
   it('the drain refuses the write as node-stopping, so the console answers the truth', async () => {

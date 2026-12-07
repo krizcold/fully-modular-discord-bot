@@ -33,6 +33,9 @@ import { toTransport } from '../../src/bot/internalSetup/utils/transportJson';
 import { readSourceText } from '../helpers/sourceText';
 import { setBackendKind } from '../helpers/backendKind';
 import { fakeClock, NOT_LEASED, readinessRig, stopDrivers, watch } from '../helpers/readinessRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 function client(over: Record<string, any> = {}) {
   return {

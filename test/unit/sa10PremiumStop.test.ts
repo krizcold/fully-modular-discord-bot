@@ -31,6 +31,9 @@ import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/pa
 import { runSealed } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
 import { verdictOf } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { clearGlobal, JOURNAL, logged, quiet, settleQueue, writePremium } from './nb10PremiumRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const role = process.env.BOT_PROCESS_ROLE;
 let spies: ReturnType<typeof quiet>;

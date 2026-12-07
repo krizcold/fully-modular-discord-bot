@@ -102,8 +102,9 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     });
     const before = await rowsOf(directW);
     await waitFor(() => r.backend.latchReason() !== null);
-    await sleep(15_000);
     const target = showEntry(entryW);
+    await waitFor(() => refusals(target).length > 0);
+    await sleep(10_000);
     expect(refusals(target)).toEqual([
       `[Database] Not moving to ${target}: the database's smdb_data differs from this bot's schema (version 10): smdb_data.guild_data_graveyard column reason allows NULL, where this bot's schema has NOT NULL; this process keeps its unsaved changes and stays stopped`,
     ]);
@@ -129,7 +130,7 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     const before = await rowsOf(directW);
     await waitFor(() => r.backend.latchReason() !== null);
     const target = showEntry(roleEntry);
-    await waitFor(() => refusals(target).length > 0, 30_000);
+    await waitFor(() => refusals(target).length > 0);
     await sleep(10_000);
     expect(refusals(target)).toEqual([
       `[Database] Not moving to ${target}: this bot's database role ${ROLE} lacks privileges on smdb_data, which matches this bot's schema (version 10): this bot's database role ${ROLE} lacks INSERT on smdb_data.guild_data; this process keeps its unsaved changes and stays stopped`,
@@ -146,7 +147,7 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     });
     await waitFor(() => r.backend.latchReason() !== null);
     const target = showEntry(entryW);
-    await waitFor(() => refusals(target).length > 0, 30_000);
+    await waitFor(() => refusals(target).length > 0);
     await sleep(10_000);
     expect(refusals(target)).toEqual([
       `[Database] Not moving to ${target}: the database holds no tables in smdb_data, so it holds no copy of this bot's store; a move does not provision a database; this process keeps its unsaved changes and stays stopped`,

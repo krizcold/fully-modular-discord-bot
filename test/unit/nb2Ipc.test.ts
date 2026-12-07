@@ -22,6 +22,9 @@ import { handlersInFlight } from '../../src/bot/internalSetup/utils/maintenanceG
 import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { freshGuild, storeGuild, tick } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB2 rulings 3, F (the IPC refusals through the real handlers), H (operator data writes) and J (module and component
 // requests) while the maintenance gate is closed.

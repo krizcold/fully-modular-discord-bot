@@ -31,6 +31,9 @@ import { releaseWriterLock, writerLockDepth, writerLockPath } from '../../src/bo
 import { freshWriterLock, resetForks } from '../helpers/nb10Rig';
 import { AUDIT, clearGlobal, gate, jsonOf, linesOf, paidSub, PREMIUM, settleQueue, tick, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const G = '900000000000000666';
 const G2 = '900000000000000667';

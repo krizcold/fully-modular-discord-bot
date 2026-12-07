@@ -15,9 +15,14 @@ export const STEP_MS = 20_000 * TIME_SCALE;
 // The bound of a vi.waitFor or vi.waitUntil that names no timeout (setup.ts).
 export const WAIT_MS = 5_000 * TIME_SCALE;
 
-// The reply gate's window for a test world's ops (replyGate.ts _setConfirmWindowForTests), in place of the product's
-// 8 s CONFIRM_MS: a busy machine can take longer than 8 s to land a save, which a world's row does not test.
+// The reply gate's window (replyGate.ts _setConfirmWindowForTests) for a test world's ops and for every test of a file
+// that calls useTestConfirmWindow (gateWindow.ts), in place of the product's 8 s CONFIRM_MS: a busy machine can take
+// longer than 8 s to land a save, which those tests do not test.
 export const CONFIRM_WINDOW_MS = 20_000 * TIME_SCALE;
+
+// The notify-owner route's budget (managed.ts _setManagedTiming notifyMs) in a test that does not test that budget,
+// in place of a short one: a busy machine can take longer than 600 ms to post. A test of the budget sets its own.
+export const NOTIFY_MS = 10_000 * TIME_SCALE;
 
 // The test limit of a file whose tests do real work that a busy machine slows several times over (a tsc run, fsynced
 // copies of folder trees, buffers of tens of MiB, a forked child's real timers, a Postgres container's queries), in

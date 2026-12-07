@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => (await import('../helpers/longConfirm')).longConfirm(await orig<any>()));
 import { operatorRefusalText, verdictOf } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { WriteLedger, openLedger } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB12 (wip-redesign/sheets/NB12.md): the operator's answer to an action led by a write the bot cannot store names
 // every refused document with its reason, and an unstorable refusal keeps the reason it was refused with.

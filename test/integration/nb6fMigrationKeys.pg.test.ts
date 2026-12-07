@@ -34,6 +34,9 @@ import { freshWriterLock } from '../helpers/nb10Rig';
 import { jsonBot, realService, resetDatabase, schemas, sessionsGone, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
 import { FakeHost, useDatabaseUrl, why, wipeRoot } from '../helpers/migrationRig';
 import { sharedOpts } from '../helpers/nb6MigrateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const K = 'STRIPE_SECRET_KEY';
 const ENV = dataPath('.env');

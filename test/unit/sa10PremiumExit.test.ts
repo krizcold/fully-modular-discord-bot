@@ -42,6 +42,9 @@ import { reopenSharedWrites } from '../../src/bot/internalSetup/utils/dataManage
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { AUDIT, clearGlobal, JOURNAL, linesOf, logged, paidSub, PREMIUM, settleQueue, state, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB19 T23 on any platform: premium's exit line for a line whose folder sync failed says the line is in the file and
 // synced, then the clause of that failure, and quotes the line without its newline.

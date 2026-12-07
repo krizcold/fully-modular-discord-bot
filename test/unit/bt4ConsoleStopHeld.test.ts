@@ -14,6 +14,9 @@ vi.mock('../../src/bot/internalSetup/utils/panelManager', async importOriginal =
 import { drainForExit, saveData } from '../../src/bot/internalSetup/utils/dataManager';
 import { handleInvoke } from '../../src/bot/internalSetup/utils/ipcCommandHandler';
 import { storeGuild } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 describe('the bot stops with a write held', () => {
   it('the console answers that the change may be lost, not that the bot keeps retrying', async () => {

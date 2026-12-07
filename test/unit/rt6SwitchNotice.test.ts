@@ -9,6 +9,7 @@ import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { FakeOwnerRest } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'rt6-token';
 const A = 'postgres://bot:pw@a.example:5432/bot';
@@ -37,7 +38,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(5_000);
-  _setManagedTiming({ notifyMs: 600, switchMs: 900 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 900 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   _setWebuiChoiceDeps({

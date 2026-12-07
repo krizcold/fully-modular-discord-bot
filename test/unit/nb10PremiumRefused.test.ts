@@ -52,6 +52,9 @@ import { reopenSharedWrites } from '../../src/bot/internalSetup/utils/dataManage
 import { checkWriterLock, configureWriterLock, releaseWriterLock, takeWriterLock, writerLockDepth, writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { AUDIT, clearGlobal, DUMMY_STATE, gate, JOURNAL, jsonOf, linesOf, logged, paidSub, PREMIUM, quiet, rawOf, settleQueue, tick, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const role = process.env.BOT_PROCESS_ROLE;
 const STORAGE = 'storage-failing';

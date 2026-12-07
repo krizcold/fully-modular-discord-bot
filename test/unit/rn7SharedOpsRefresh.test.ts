@@ -29,6 +29,9 @@ vi.mock('../../src/bot/internalSetup/utils/premiumManager', async orig => {
 
 import { applySharedOp, type SharedOpReply } from '../../src/bot/internalSetup/utils/sharedOps';
 import { setBackendKind } from '../helpers/backendKind';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const unreachable = (cause: string) => `Can't reach the database to read the current premium settings (${cause}); nothing was saved. Try again in a moment.`;
 

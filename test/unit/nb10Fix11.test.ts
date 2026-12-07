@@ -22,6 +22,9 @@ import { sharedOpFailure, webhookAnswer } from '../../src/webui/routes/hopFailur
 import { releaseWriterLock, writerLockDepth, writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { dataPath } from '../../src/utils/dataRoot';
 import { freshWriterLock, quiet } from '../helpers/nb10Rig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const DIR = dataPath('global', 'nb10fix11');
 const file = (name: string) => dataPath('global', 'nb10fix11', name);

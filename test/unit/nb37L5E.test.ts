@@ -107,6 +107,9 @@ import { setBackendKind } from '../helpers/backendKind';
 import { ME, OrderStore, order, settle } from '../helpers/nx5Rig';
 import { AUDIT, clearGlobal, linesOf, DUMMY_STATE, gate, JOURNAL, jsonOf, paidSub, PREMIUM, quiet, rawOf, settleQueue, state, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const m = maintenance as any;
 const role = process.env.BOT_PROCESS_ROLE;

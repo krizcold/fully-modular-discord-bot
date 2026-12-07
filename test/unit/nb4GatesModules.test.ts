@@ -95,6 +95,9 @@ import { MemClaimStore } from '../helpers/fakeClaimStore';
 import { FakeStore } from '../helpers/fakeStore';
 import { setBackendKind } from '../helpers/backendKind';
 import { rawCommand, rig, storeGuild, textOf, tick } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const T = claimTimings(30);
 const silent = { log: () => undefined, warn: () => undefined, error: () => undefined };

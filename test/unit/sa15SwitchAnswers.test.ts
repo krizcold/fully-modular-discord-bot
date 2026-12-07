@@ -10,6 +10,7 @@ import { parseAddressList } from '../../src/utils/databaseAddress';
 import type { OwnerChannelValue, ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { setBackendKind } from '../helpers/backendKind';
 import { BOT, DM, FakeOwnerRest, discordError, httpError } from '../helpers/fakeOwnerRest';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'sa15-switch-token';
 const A = 'postgres://bot:pw@a.example:5432/bot';
@@ -63,7 +64,7 @@ beforeEach(() => {
   process.env.BOT_MANAGER_UPDATE_TOKEN = TOKEN;
   router = createManagedRoutes({} as BotManager);
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 900 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 900 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   answers = [main(2, 'M', { kind: 'none' })];

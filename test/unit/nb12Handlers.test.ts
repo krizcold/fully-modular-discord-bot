@@ -40,6 +40,9 @@ import { runPanelAction } from '../../src/bot/internalSetup/utils/ipcPanelHandle
 import { PanelWebUIAdapter } from '../../src/bot/internalSetup/utils/panel/panelWebUIAdapter';
 import { getWorkingSet } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { storeGuild } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const TMP_REASON = 'the part "cache.tmp" ends in ".tmp", which marks an interrupted write';
 const MEMBER_TAIL = "report it to the bot's operator";

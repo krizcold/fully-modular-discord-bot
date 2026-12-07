@@ -32,6 +32,9 @@ import { applyOperatorDataWrite } from '../../src/bot/internalSetup/utils/ipcDat
 import { runSealed } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
 import { verdictOf } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { dataPath } from '../../src/utils/dataRoot';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const OTHER = 4949;
 const live = new Set<number>([process.pid, OTHER]);

@@ -38,6 +38,9 @@ import { _resetRowQueue } from '../../src/bot/internalSetup/utils/sharedStore';
 import { setBackendKind } from '../helpers/backendKind';
 import { scriptedBackend } from '../helpers/scriptedPg';
 import { sha, sharedRows } from '../helpers/sharedRows';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const T14 = 'This editor was opened before the bot restarted, or more than 15 minutes ago, so it may show old values; nothing was saved. Open it again to see the current values.';
 const t22 = (at: string) => `This data was changed on BRAVO at ${at} after your change read it, so your change was not saved. Reload to see the current values, then try again.`;

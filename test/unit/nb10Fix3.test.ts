@@ -74,6 +74,9 @@ import { mount } from '../helpers/jsxRig';
 import { readSourceText } from '../helpers/sourceText';
 import { answering, exitChild, freshWriterLock, logged, report, resetForks, startedWith, tick } from '../helpers/nb10Rig';
 import { clearGlobal, DUMMY_STATE, PREMIUM, settleQueue, writePremium } from './nb10PremiumRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const role = process.env.BOT_PROCESS_ROLE;
 let errors: ReturnType<typeof vi.spyOn>;

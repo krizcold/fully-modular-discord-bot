@@ -25,6 +25,9 @@ import { openLedger, runInLedger } from '../../src/bot/internalSetup/utils/dataB
 import { DATA_ROOT } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { storeGuild, tick } from '../helpers/gateRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB1 round 1 (F1, F6, F7, F10): a panel writer that acted on one message changes the stored panel only while it is
 // still that message; an unparsable panel registry file is moved aside so panels can be stored again.

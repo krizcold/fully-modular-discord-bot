@@ -13,6 +13,9 @@ import { Status } from 'discord.js';
 import { _resetPanelHandler, answerPanelMessage, cacheIncomplete } from '../../src/bot/internalSetup/utils/ipcPanelHandler';
 import { _resetPanelLive, _setNotifyDb, noteLiveChange } from '../../src/bot/internalSetup/fleet/panelLive';
 import { setBackendKind } from '../helpers/backendKind';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const G = String(1n << 22n);
 const MISSING = { success: false, error: 'Missing required fields: guildId and panelId' };

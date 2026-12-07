@@ -20,6 +20,9 @@ vi.mock('../../src/bot/internalSetup/utils/dataBackends/fileBackend', async orig
 
 import { verdictOf } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { openLedger, type LedgerTicket } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 afterEach(() => {
   ctl.confirm = null;

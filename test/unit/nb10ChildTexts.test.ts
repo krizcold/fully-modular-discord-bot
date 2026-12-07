@@ -35,6 +35,9 @@ import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/pa
 import { applySharedOp, PROVIDER_SENTENCE } from '../../src/bot/internalSetup/utils/sharedOps';
 import { truthText } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { clearGlobal, paidSub, quiet, settleQueue, writePremium } from './nb10PremiumRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const role = process.env.BOT_PROCESS_ROLE;
 

@@ -45,6 +45,9 @@ import { writeMaintenanceFile } from '../../src/utils/maintenanceFile';
 import { ME, OrderStore, order, settle } from '../helpers/nx5Rig';
 import { clearGlobal, DUMMY_STATE, jsonOf, logged, paidSub, PREMIUM, quiet, settleQueue, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const m = maintenance as any;
 const role = process.env.BOT_PROCESS_ROLE;

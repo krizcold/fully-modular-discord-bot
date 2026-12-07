@@ -9,6 +9,9 @@ import { applySharedOp, PROVIDER_SENTENCE } from '../../src/bot/internalSetup/ut
 import { truthText } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { releaseWriterLock, takeWriterLock, writerLockDepth, writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB25 (wip-redesign/sheets/NB25.md, section 8 item 1): an adopted paused subscription resumes at its provider before
 // premium saves it active, with the days it had left; the plan the card showed is the one applied; every await of the

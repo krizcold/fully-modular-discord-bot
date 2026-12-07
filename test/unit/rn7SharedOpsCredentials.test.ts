@@ -12,6 +12,9 @@ import type { WriteLedger } from '../../src/bot/internalSetup/utils/dataBackends
 import { setBackendKind } from '../helpers/backendKind';
 import { scriptedBackend } from '../helpers/scriptedPg';
 import { lost, sharedRows } from '../helpers/sharedRows';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // sharedOps.ts: the provider credentials op (NB6 decision 57 with 28's answers) on a Postgres bot, over the real row
 // queue and PostgresBackend with scripted clients, and the names a partial answer gives as saved (NB13 D4).

@@ -19,6 +19,9 @@ vi.mock('../../src/bot/internalSetup/utils/maintenanceGate', async importOrigina
 });
 
 import { answerInvokeMessage, findLocalCommand, handleInvoke } from '../../src/bot/internalSetup/utils/ipcCommandHandler';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 function readyClient() {
   return { isReady: () => true, guilds: { cache: new Map() }, users: { cache: new Map() }, user: { id: '11' }, application: { id: '11' } };

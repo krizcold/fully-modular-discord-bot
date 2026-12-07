@@ -22,6 +22,9 @@ import { DummyProvider } from '../../src/bot/internalSetup/utils/payment/dummyPr
 import { applySharedOp, globalTarget, invalidateSharedCaches, setOpSettler } from '../../src/bot/internalSetup/utils/sharedOps';
 import { clearGlobal, jsonOf, PREMIUM, quiet, rawOf, settleQueue, state, writePremium } from './nb10PremiumRig';
 import { LINK_BUYER, linkOf } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const role = process.env.BOT_PROCESS_ROLE;
 const STATE = dataPath('global', 'payment-providers', 'dummy', 'state.json');

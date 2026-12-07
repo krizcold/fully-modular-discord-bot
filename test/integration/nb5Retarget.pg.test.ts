@@ -147,13 +147,14 @@ describe('the step and the move to W', () => {
     const r = await start();
     await seedSwitch(r, () => directW.query(`UPDATE smdb_data.meta SET value = '999' WHERE key = 'schema_version'`));
     await until(() => r.backend.latchReason() !== null);
-    await sleep(15_000);
+    const refusals = () => vi.mocked(console.error).mock.calls.map(c => String(c[0])).filter(line => line.startsWith(`[Database] Not moving to ${showEntry(entryW)}: the database holds schema version 999`));
+    await until(() => refusals().length > 0);
+    await sleep(10_000);
     expect(r.moved).toEqual([]);
     expect(r.backend.latchReason()).not.toBeNull();
     expect(r.ws.resaveGuilds()).toEqual([G]);
     expect((await liveDocs(directW))['d1.json']).toBeUndefined();
-    const refusals = vi.mocked(console.error).mock.calls.map(c => String(c[0])).filter(line => line.startsWith(`[Database] Not moving to ${showEntry(entryW)}: the database holds schema version 999`));
-    expect(refusals).toHaveLength(1);
+    expect(refusals()).toHaveLength(1);
   }, PG_READY_MS + 120_000 * TIME_SCALE);
 
   it('a set clean at the latch whose document W lacks: no restart before the move, and the document is on W after it (R2-RUN-1)', async () => {

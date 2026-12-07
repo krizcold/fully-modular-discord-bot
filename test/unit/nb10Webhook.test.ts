@@ -41,6 +41,9 @@ import { setSharedWriteGate } from '../../src/bot/internalSetup/utils/dataManage
 import { writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { forks } from '../helpers/forkMock';
 import { answering, exitChild, freshWriterLock, quiet, resetForks, sentTo, startedWith } from '../helpers/nb10Rig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const BODY = '{"type":"customer.subscription.created","data":{"object":{"id":"sub_1","note":"  spaced  \\u00e9"}}}';
 const sign = (body: string) => crypto.createHmac('sha256', hook.secret).update(Buffer.from(body, 'utf8')).digest('hex');

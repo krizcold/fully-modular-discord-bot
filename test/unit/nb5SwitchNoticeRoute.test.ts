@@ -13,6 +13,7 @@ import { BOT, DM, FakeOwnerRest, discordError, httpError, networkError } from '.
 import { ownerChannelState } from '../../src/webui/utils/ownerChannel';
 import fs from 'fs';
 import { MARKER_FILE, writeFileMarker } from '../../src/bot/internalSetup/utils/dataBackends/recognitionGuard';
+import { NOTIFY_MS } from '../helpers/time.mjs';
 
 // NB5 section 8 test 11 (decision 15 with decision 23's copy), over a fake prober and a fake REST.
 
@@ -48,7 +49,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   rest = new FakeOwnerRest(300);
-  _setManagedTiming({ notifyMs: 600, switchMs: 900 });
+  _setManagedTiming({ notifyMs: NOTIFY_MS, switchMs: 900 });
   _resetOwnerChannel();
   _resetWebuiChoice();
   answers = [main(A, 2, 'M')];

@@ -18,6 +18,9 @@ import { answerPanelMessage, NOT_HELD, _resetPanelHandler } from '../../src/bot/
 import { readSourceText } from '../helpers/sourceText';
 import { setBackendKind } from '../helpers/backendKind';
 import { fakeClock, NOT_LEASED, readinessRig, stopDrivers, watch } from '../helpers/readinessRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 afterEach(() => {
   _resetPanelHandler();

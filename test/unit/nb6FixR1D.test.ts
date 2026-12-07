@@ -4,6 +4,9 @@ import { truthText } from '../../src/bot/internalSetup/utils/dataBackends/replyG
 import { AUDIT_KEY, premiumRig } from '../helpers/nb6PremiumRig';
 import { ELSEWHERE, MONTHLY, dummyRig } from '../helpers/nb6DummyRig';
 import { gh } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 // NB6 code review round 1, lane D (out/NB6/review1-D.md, findings 1, 2, 3, 5 and 8): a held save keeps the cache it
 // was made from until its retry is sent; a provider call's state is copied into the subscription premium holds after

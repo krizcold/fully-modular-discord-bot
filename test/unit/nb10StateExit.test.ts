@@ -27,6 +27,9 @@ import { answering, exitChild, freshWriterLock, quiet, resetForks, sentTo, start
 import { maintenanceText } from '../../src/bot/internalSetup/utils/maintenanceGate';
 import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
 import { CHANGED_TEXT } from '../../src/bot/internalSetup/utils/ipcDataHandler';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const OTHER = 7373;
 const live = new Set<number>([process.pid, OTHER]);

@@ -24,6 +24,9 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { forks } from '../helpers/forkMock';
 import { put, readJson, resetData, startApp } from '../helpers/configRig';
 import { answering, exitChild, freshWriterLock, quiet, resetForks, startedWith } from '../helpers/nb10Rig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const G = '123456789012345678';
 const file = () => dataPath(G, 'mod', 'x.json');

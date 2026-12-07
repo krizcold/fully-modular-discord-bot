@@ -38,6 +38,9 @@ import { forks } from '../helpers/forkMock';
 import { exitChild, freshWriterLock, report, resetForks, startedWith } from '../helpers/nb10Rig';
 import { clearGlobal, jsonOf, paidSub, PREMIUM, settleQueue, writePremium } from './nb10PremiumRig';
 import { gh, linkOf } from '../helpers/p1Holder';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const G = '900000000000000777';
 const role = process.env.BOT_PROCESS_ROLE;

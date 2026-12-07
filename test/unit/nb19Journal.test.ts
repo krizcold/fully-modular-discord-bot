@@ -31,6 +31,10 @@ import { syncWords } from '../../src/bot/internalSetup/utils/folderChain';
 import { loadCredentials } from '../../src/utils/envLoader';
 import { emptyStore, FakeDb } from '../helpers/fakePg';
 import { ENV, FakeHost, JOURNAL, MARKER, PG_URL, freshJsonBot, readJson, root, serviceFor, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+// A test here runs a whole job, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 const ROOT = path.resolve(root);
 const T1 = (file: string) => {

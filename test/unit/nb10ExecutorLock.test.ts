@@ -26,6 +26,9 @@ import { configureWriterLock, releaseWriterLock, takeWriterLock, writerLockDepth
 import { flushAll, sharedWritesClosedLost } from '../../src/bot/internalSetup/utils/dataManager';
 import { dataPath } from '../../src/utils/dataRoot';
 import { readJson } from '../helpers/configRig';
+import { useTestConfirmWindow } from '../helpers/gateWindow';
+
+useTestConfirmWindow();
 
 const OTHER = 4646;
 const live = new Set<number>([process.pid, OTHER]);

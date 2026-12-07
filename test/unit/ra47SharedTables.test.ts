@@ -6,6 +6,10 @@ import type { PgSession, ServiceOptions } from '../../src/bot/internalSetup/util
 import { setBackendKind } from '../helpers/backendKind';
 import { FakeDb, emptyStore } from '../helpers/fakePg';
 import { FakeHost, PG_URL, freshJsonBot, root, seedFile, serviceFor, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+// A test here runs a whole job, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 const G1 = '880000000000000147';
 const ALL_TABLES = ['shared_docs', 'shared_lines', 'shared_modules', 'shared_module_files', 'shared_ops'];
