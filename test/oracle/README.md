@@ -380,6 +380,13 @@ Guardrails: the secret filter on every read; `ssh <host> ...` with no flag befor
 
        Each pass ends with a line holding the database's time and the count of its rows. A row holds the change's
        content, so send the output to a file as bytes, as for the database copy.
+
+       A holder's claim empties a row's body, so such a row is listed by the guild and the run's span alone, and rows
+       another sender put in the same guild at the same time are listed with it. `--sender <salt>:<digest>` (may
+       repeat) lists an emptied row only when its `requested_by` digests to one of the given digests: the first 12 hex
+       characters of sha256 over `<salt>:<requested_by>`, the form NX3's probes print a node name in. The salt is 8 to
+       128 of `A-Za-z0-9_-` and the digest 12 lowercase hex characters; anything else is refused. Rows with a body are
+       listed as before.
 4. **Judge:**
 
        node test/oracle/check.mjs --log <run>.jsonl --db primary=<p>.jsonl --lag standby=<s>.jsonl --app <node>-app.jsonl --fleet <node>-fleet-1.json --fleet-again <node>-fleet-2.json --claims claims-1.jsonl --claims claims-2.jsonl --ownership ownership.jsonl --window kill-bot

@@ -1183,6 +1183,26 @@ export function reshardSql() {
 }
 
 export const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
+export const SENDER_SALT = /^[A-Za-z0-9_-]{8,128}$/;
+export const SENDER_DIGEST = /^[0-9a-f]{12}$/;
+
+/**
+ * The --sender options of `sql requests`, each "<salt>:<digest>".
+ * @param {string[]} values
+ */
+export function parseSenders(values) {
+  return values.map(v => {
+    const at = v.indexOf(':');
+    if (at < 0) throw new Error(`--sender needs <salt>:<digest>, got ${v}`);
+    return { salt: v.slice(0, at), digest: v.slice(at + 1) };
+  });
+}
+
+/** @param {string[]} argv */
+export function requestsArgs(argv) {
+  const r = parseArgs(argv, { log: 'many', sender: 'many' });
+  return { logs: /** @type {string[]} */ (r.log), senders: parseSenders(r.sender) };
+}
 
 /**
  * One snapshot of the request rows of one run, one line per
@@ -1196,21 +1216,35 @@ export const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
  * either side for the clocks of two hosts; no end bounds nothing). The
  * cleanup deletes an answered row 2 minutes after its answer, so the snapshots
  * are taken every 30 s during the run and once at its end, appended to one
- * file: the input check.mjs takes as --requests.
+ * file: the input check.mjs takes as --requests. With senders, a row with no
+ * body is listed only when its requested_by digests to one of theirs: the
+ * first 12 hex characters of sha256 over "<salt>:<requested_by>", the form
+ * NX3's probes print a node name in. A row with a body is listed as before.
  * @param {string} guild
  * @param {string} run
  * @param {{ from: string | null, to: string | null }} span
+ * @param {Array<{ salt: string, digest: string }>} [senders]
  */
-export function requestsSql(guild, run, span) {
+export function requestsSql(guild, run, span, senders = []) {
   if (!/^\d{5,20}$/.test(guild) || !RUN_ID.test(run)) throw new Error('requestsSql needs a guild id and a run id');
   if (!span || typeof span.from !== 'string' || !ISO_TIME.test(span.from) || (span.to !== null && (typeof span.to !== 'string' || !ISO_TIME.test(span.to)))) {
     throw new Error("requestsSql needs the run's span: the start line's startedAt and the end line's endedAt or null");
   }
+  if (!Array.isArray(senders)) throw new Error('requestsSql needs senders as a list');
+  /** @type {Map<string, Set<string>>} */
+  const bySalt = new Map();
+  for (const s of senders) {
+    if (!s || typeof s.salt !== 'string' || !SENDER_SALT.test(s.salt)) throw new Error('requestsSql needs each sender salt to match [A-Za-z0-9_-]{8,128}');
+    if (typeof s.digest !== 'string' || !SENDER_DIGEST.test(s.digest)) throw new Error('requestsSql needs each sender digest as 12 lowercase hex characters');
+    if (!bySalt.has(s.salt)) bySalt.set(s.salt, new Set());
+    /** @type {Set<string>} */ (bySalt.get(s.salt)).add(s.digest);
+  }
+  const fromSender = [...bySalt].map(([salt, digests]) => `left(encode(sha256(convert_to('${salt}:' || r.requested_by, 'UTF8')), 'hex'), 12) IN (${[...digests].map(d => `'${d}'`).join(', ')})`).join(' OR ');
   const prefix = `${run}-`;
   const field = (/** @type {string} */ name) => `(r.b ->> '${name}')`;
   const ours = `${field('module')} = '${MODULE}' AND left(${field('filename')}, ${prefix.length}) = '${prefix}'`;
   const inSpan = `r.created_at >= '${span.from}'::timestamptz - interval '30 seconds'${span.to === null ? '' : ` AND r.created_at <= '${span.to}'::timestamptz + interval '30 seconds'`}`;
-  const rows = `SELECT r.created_at, r.id, json_build_object('id', r.id, 'op', r.op, 'state', r.state, 'k', ${field('filename')}, 'c', ${field('contentJson')}, 'taken', r.taken_at IS NOT NULL, 'reply', r.reply) AS line FROM (SELECT q.*, NULLIF(q.body, '')::jsonb AS b FROM smdb_data.guild_requests q WHERE q.guild_id = '${guild}' AND q.op IN ('write', 'delete')) r WHERE (r.b IS NOT NULL AND ${ours}) OR (r.b IS NULL AND r.taken_at IS NOT NULL AND ${inSpan})`;
+  const rows = `SELECT r.created_at, r.id, json_build_object('id', r.id, 'op', r.op, 'state', r.state, 'k', ${field('filename')}, 'c', ${field('contentJson')}, 'taken', r.taken_at IS NOT NULL, 'reply', r.reply) AS line FROM (SELECT q.*, NULLIF(q.body, '')::jsonb AS b FROM smdb_data.guild_requests q WHERE q.guild_id = '${guild}' AND q.op IN ('write', 'delete')) r WHERE (r.b IS NOT NULL AND ${ours}) OR (r.b IS NULL AND r.taken_at IS NOT NULL AND ${inSpan}${fromSender === '' ? '' : ` AND (${fromSender})`})`;
   const snapshot = `json_build_object('snapshot', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'rows', (SELECT count(*) FROM l))`;
   return `WITH l AS (${rows}) SELECT s.line FROM (SELECT 0 AS o, l.created_at, l.id, l.line FROM l UNION ALL SELECT 1, NULL, NULL, ${snapshot}) s ORDER BY s.o, s.created_at, s.id`;
 }
@@ -1242,9 +1276,9 @@ async function sql(argv) {
     return;
   }
   if (argv[0] === 'requests') {
-    const r = parseArgs(argv.slice(1), { log: 'many' });
-    const { run, guild, span } = keysFromLogs(r.log);
-    process.stdout.write(`${requestsSql(guild, run, span)}\n`);
+    const { logs, senders } = requestsArgs(argv.slice(1));
+    const { run, guild, span } = keysFromLogs(logs);
+    process.stdout.write(`${requestsSql(guild, run, span, senders)}\n`);
     return;
   }
   const a = parseArgs(argv, { log: 'many' });
@@ -1317,7 +1351,7 @@ oracle.mjs sql --log FILE      the psql query that lists the run's docs
 oracle.mjs sql ownership       the psql query that lists the claim sequence and the highest stored claims
 oracle.mjs sql claims          the psql query that lists shard_claims
 oracle.mjs sql reshard         the psql query that lists the reshard attempt, its old rows and meta 'shard_count'
-oracle.mjs sql requests --log FILE  the psql query that lists one snapshot of the run's rows of guild_requests
+oracle.mjs sql requests --log FILE [--sender SALT:DIGEST ...]  the psql query that lists one snapshot of the run's rows of guild_requests
 oracle.mjs sql actions --log FILE   the psql query that lists the docs an act run's actions saved
 oracle.mjs sql shared --log FILE    the psql query that lists the run's shared files in smdb_data.shared_docs
 oracle.mjs mirror --log FILE [--log FILE ...] --data DIR --name MACHINE --out FILE  one machine's mirror files of the run's shared files

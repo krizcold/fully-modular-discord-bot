@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { createHash } from 'crypto';
 import fs from 'fs';
 import http from 'http';
 import type { AddressInfo } from 'net';
@@ -1215,4 +1216,59 @@ describe('NB6: the shared files of a Postgres bot of two machines', () => {
     expect(Buffer.from(rows[0].b, 'base64').toString('utf8')).toBe(text);
     expect([...Buffer.from(rows[1].b, 'base64')]).toEqual([0xff, 0x00, 0x41]);
   });
+});
+
+describe('NB69: sql requests --sender keeps only the emptied rows of the given senders', () => {
+  const DB = 'nb69s';
+  const RUN = 'nb69';
+  const SALT = '0123456789abcdef0123456789abcdef';
+  const SPAN = { from: '2026-11-09T10:00:00.000Z', to: '2026-11-09T10:05:00.000Z' };
+  const digest = (name: string) => createHash('sha256').update(`${SALT}:${name}`).digest('hex').slice(0, 12);
+  let backend: PostgresBackend;
+  let db: Pool;
+
+  beforeAll(async () => {
+    await pool.query(`CREATE DATABASE ${DB}`);
+    const url = container.getConnectionUri().replace(/\/[^/]*$/, `/${DB}`);
+    backend = new PostgresBackend(fixedDatabase(url));
+    backend.start();
+    const began = Date.now();
+    while (backend.connectionState().state !== 'ready' && Date.now() - began < 60_000) await sleep(100);
+    expect(backend.connectionState().state).toBe('ready');
+    db = new Pool({ connectionString: url, max: 1 });
+  });
+
+  afterAll(async () => {
+    await backend?.stop();
+    await endPool(db);
+  });
+
+  const row = async (id: string, by: string, body: string) => db.query(
+    `INSERT INTO smdb_data.guild_requests (id, guild_id, shard_count, shard_id, for_process, op, body, requested_by, state, created_at, claim_by, answer_by, taken_at, reply, done_at)
+     VALUES ($1, $2, 2, 0, 'p', 'write', $3, $4, 'done', '2026-11-09T10:01:00Z', '2026-11-09T10:01:05Z', '2026-11-09T10:01:20Z', '2026-11-09T10:01:01Z', '{"ok":true}', '2026-11-09T10:01:02Z')`,
+    [id, GUILD, body, by]);
+  const listed = async (senders: { salt: string; digest: string }[], name: string) => fs.readFileSync(await dumpQuery(DB, requestsSql(GUILD, RUN, SPAN, senders), name), 'utf8')
+    .split('\n').filter(l => l !== '').map(l => JSON.parse(l)).filter(l => 'id' in l).map(l => l.id).sort();
+
+  it('lists an emptied row only from a named sender and every keyed row of the run, with the digest Node computes', async () => {
+    const A = 'node-a';
+    const B = 'n\u00f6de-\u732b';
+    const keyed = (lane: string) => JSON.stringify({ module: 'oracle', filename: `${RUN}-${lane}-u1.json`, contentJson: '{}' });
+    const ids = { emptyA: '00000000-0000-4000-8000-000000000001', emptyB: '00000000-0000-4000-8000-000000000002', keyedA: '00000000-0000-4000-8000-000000000003', keyedB: '00000000-0000-4000-8000-000000000004' };
+    await row(ids.emptyA, A, '');
+    await row(ids.emptyB, B, '');
+    await row(ids.keyedA, A, keyed('a'));
+    await row(ids.keyedB, B, keyed('b'));
+
+    for (const salt of [SALT, 'another_salt']) {
+      for (const name of [A, B]) {
+        const pg = (await db.query(`SELECT left(encode(sha256(convert_to('${salt}:' || $1, 'UTF8')), 'hex'), 12) AS d`, [name])).rows[0].d;
+        expect(pg).toBe(createHash('sha256').update(salt + ':' + name).digest('hex').slice(0, 12));
+      }
+    }
+    expect(await listed([], 'nb69-all.jsonl')).toEqual(Object.values(ids).sort());
+    expect(await listed([{ salt: SALT, digest: digest(A) }], 'nb69-a.jsonl')).toEqual([ids.emptyA, ids.keyedA, ids.keyedB].sort());
+    expect(await listed([{ salt: SALT, digest: digest(B) }], 'nb69-b.jsonl')).toEqual([ids.emptyB, ids.keyedA, ids.keyedB].sort());
+    expect(await listed([{ salt: SALT, digest: 'aaaaaaaaaaaa' }, { salt: 'another_salt', digest: digest(A) }], 'nb69-none.jsonl')).toEqual([ids.keyedA, ids.keyedB].sort());
+  }, 120_000);
 });
