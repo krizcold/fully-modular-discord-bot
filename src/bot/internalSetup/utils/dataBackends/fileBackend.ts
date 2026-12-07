@@ -18,14 +18,31 @@ import { flagAnswer, forgetDurableFolders, folderSyncFailed, logSyncLine, noteFo
 
 const BASE_DATA_DIR = DATA_ROOT;
 
+// Waits after each EPERM from mkdir on Windows, 75 ms in all: Windows refuses to make a folder whose removal is still
+// pending while another handle (one of this process's own async reads) holds it, until that handle closes.
+export const MKDIR_RETRY_MS = [5, 10, 20, 40];
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 /**
  * Ensure directory exists, create if needed
  */
 export function ensureDirectory(dirPath: string): void {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-    console.log(`[DataManager] Created directory: ${dirPath}`);
+  if (fs.existsSync(dirPath)) return;
+  const retries = process.platform === 'win32' ? MKDIR_RETRY_MS.length : 0;
+  let made: string | undefined;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      made = fs.mkdirSync(dirPath, { recursive: true });
+      break;
+    } catch (error: any) {
+      if (error?.code !== 'EPERM' || attempt >= retries) throw error;
+      sleepSync(MKDIR_RETRY_MS[attempt]);
+    }
   }
+  if (made !== undefined) console.log(`[DataManager] Created directory: ${dirPath}`);
 }
 
 // ============================================================================
@@ -431,7 +448,7 @@ async function flushPath(absPath: string): Promise<boolean> {
         } catch (error: any) {
           if (error?.code !== 'ENOENT') throw error;
         }
-        await removeEmptiedFolders(absPath);
+        removeEmptiedFolders(absPath);
       }
     } catch (error) {
       lastFlushErrno.set(absPath, errnoOf(error));
@@ -2466,8 +2483,17 @@ export function noteGuildDelete(guildId: string, key: string): void {
   views.get(guildId)?.tree.remove(key);
 }
 
-/** After a delete landed on a guild path: each folder it emptied is removed, up to the guild folder. */
-async function removeEmptiedFolders(absPath: string): Promise<void> {
+/** Whether a write or append is queued in this process for a path under the guild's folder rel. */
+function writeQueuedIn(guildId: string, rel: string): boolean {
+  for (const [key, p] of pendingOps.byGuild.get(guildId) ?? []) if (key.startsWith(`${rel}/`) && pendingOps.get(p)!.op !== 'delete') return true;
+  return false;
+}
+
+/**
+ * After a delete landed on a guild path: each folder it emptied is removed, up to the guild folder, except one a
+ * queued write targets. It runs in one synchronous turn, so no write is accepted while a removal is under way.
+ */
+function removeEmptiedFolders(absPath: string): void {
   const rel = path.relative(BASE_DATA_DIR, absPath);
   const parts = rel.split(path.sep);
   if (parts.length < 3 || !/^\d+$/.test(parts[0])) return;
@@ -2475,15 +2501,17 @@ async function removeEmptiedFolders(absPath: string): Promise<void> {
   const root = guildRoot(guildId);
   let dir = path.dirname(absPath);
   while (dir !== root && dir.startsWith(root + path.sep)) {
+    const folder = path.relative(root, dir).split(path.sep).join('/');
+    if (writeQueuedIn(guildId, folder)) return;
     try {
-      await fs.promises.rmdir(dir);
+      fs.rmdirSync(dir);
     } catch (error: any) {
       if (error?.code !== 'ENOTEMPTY' && error?.code !== 'ENOENT' && error?.code !== 'EEXIST') {
         console.error(`[DataManager] Could not remove the emptied folder ${dir}; it stays empty:`, error?.code ?? error);
       }
       return;
     }
-    forgetFolder(views.get(guildId), path.relative(root, dir).split(path.sep).join('/'));
+    forgetFolder(views.get(guildId), folder);
     dir = path.dirname(dir);
   }
 }

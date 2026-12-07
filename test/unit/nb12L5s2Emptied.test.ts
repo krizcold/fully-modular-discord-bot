@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataPath } from '../../src/utils/dataRoot';
 import { enqueueDelete, flushAll, getFlushFailures, queuedFilePaths } from '../../src/bot/internalSetup/utils/dataBackends/fileBackend';
 
+vi.mock('fs', async orig => (await import('../helpers/forwardingFs')).forwardingFs(await orig<any>()));
+
 // NB12 (wip-redesign/sheets/NB12.md), empty folders: a delete's flush on a guild path removes each folder it emptied,
 // up to the guild folder; ENOTEMPTY, ENOENT or EEXIST ends the walk quietly, another error is logged and ends it, and
 // the delete still landed.
@@ -48,7 +50,7 @@ async function deleteLanded(abs: string): Promise<void> {
 }
 
 function rmdirFailsOnce(error: unknown) {
-  return vi.spyOn(fs.promises, 'rmdir').mockRejectedValueOnce(error as never);
+  return vi.spyOn(fs, 'rmdirSync').mockImplementationOnce(() => { throw error; });
 }
 
 const coded = (code: string) => Object.assign(new Error(code), { code });

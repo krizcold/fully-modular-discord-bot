@@ -419,7 +419,7 @@ describe.each(DISKS)('a folder the delete could not remove, %s disk, cache on', 
   it('rmdir EBUSY once: the one-tick save answers io; then the folder stays empty, the next save of its name lands, and m/ is not refused 31 s on', async () => {
     const r = rig(disk, true, { 'm/a/x.json': '1' });
     expect(dm.loadData('m/a/x.json', r.o, null)).toBe(1);
-    const rmdir = failing(fs.promises, 'rmdir', 'EBUSY', () => true, 1);
+    const rmdir = failing(fs, 'rmdirSync', 'EBUSY', () => true, 1);
     expect(dm.deleteDataTracked('m/a/x.json', r.o).outcome).toBe('deleted');
     refusedFor(dm.saveDataTracked('m/a', r.o, 2), 'io', 'm/a/x.json');
     expect(getPending(r.p('m/a'))).toBeUndefined();
@@ -439,7 +439,6 @@ describe.each(DISKS)('a folder the delete could not remove, %s disk, cache on', 
   it("with rmdirSync failing EBUSY too, the save of 'm/a' answers io 'holds no data but could not be removed', and saves once lifted", async () => {
     const r = rig(disk, true, { 'm/a/x.json': '1' });
     expect(dm.loadData('m/a/x.json', r.o, null)).toBe(1);
-    failing(fs.promises, 'rmdir', 'EBUSY', () => true, 1);
     const sync = failing(fs, 'rmdirSync', 'EBUSY', () => true);
     expect(dm.deleteDataTracked('m/a/x.json', r.o).outcome).toBe('deleted');
     await dm.flushAll();
