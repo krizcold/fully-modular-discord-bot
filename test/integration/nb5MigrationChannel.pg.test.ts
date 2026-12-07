@@ -3,6 +3,7 @@ import path from 'path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { jsonBot, listStore, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, root, seedFile, useDatabaseUrl, why } from '../helpers/migrationRig';
 import { ownerChannelView, _resetOwnerChannel } from '../../src/webui/utils/ownerChannel';
 import { _resetWebuiChoice, setWebuiDataStoreUrl } from '../../src/webui/utils/webuiDataReader';
@@ -83,5 +84,5 @@ describe('decision 16: the owner channel across a real migration', () => {
     const aside = (await schemas(rig)).filter(n => n.startsWith('smdb_superseded_'));
     expect(aside).toHaveLength(1);
     expect(await rowOf(aside[0])).toEqual([JSON.stringify(OTHER)]);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

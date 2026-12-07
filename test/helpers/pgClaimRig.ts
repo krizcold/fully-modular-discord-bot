@@ -1,9 +1,9 @@
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool } from 'pg';
-import { expect } from 'vitest';
 
 import { PostgresBackend, provisionSeedRows } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from './fixedDatabase';
+import { untilReady } from './pgReady';
 import { ClaimStore, type Heartbeat } from '../../src/bot/internalSetup/fleet/claimStore';
 import { claimTimings, type Me } from '../../src/bot/internalSetup/fleet/claimRules';
 import { poolFor, startPostgres } from './postgres';
@@ -40,9 +40,7 @@ export async function startClaimRig(): Promise<ClaimRig> {
   const url = `postgres://${user}:${password}@${container.getHost()}:${container.getPort()}/${container.getDatabase()}`;
   const backend = new PostgresBackend(fixedDatabase(url));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   const stores: ClaimStore[] = [];
   return {
     container, direct, url, backend, stores,

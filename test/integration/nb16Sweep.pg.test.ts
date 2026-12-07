@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { checkShape } from '../../src/bot/internalSetup/utils/dataBackends/storeShape';
 import { catalogSnapshot, clientOn, makeTemplate, newDatabase, sequenceValues, startNb16Rig, stopNb16Rig, urlOf, type Nb16Rig } from '../helpers/nb16Rig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB16 sheet section 8 item 5: every column of every table of the bot's schema, read from the catalog at test time
 // (so a table a later DDL adds is swept with no edit). Each change runs in a transaction that is rolled back, is
@@ -19,7 +20,7 @@ beforeAll(async () => {
   await makeTemplate(rig);
   await newDatabase(rig, DB, 'store');
   client = await clientOn(urlOf(rig, DB));
-}, 300_000);
+}, PG_READY_MS + 240_000 * TIME_SCALE);
 afterAll(async () => {
   await client?.end();
   await stopNb16Rig(rig);

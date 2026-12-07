@@ -9,6 +9,7 @@ import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/pa
 import { PatreonProvider } from '../../src/bot/internalSetup/utils/payment/patreonProvider';
 import { DummyProvider } from '../../src/bot/internalSetup/utils/payment/dummyProvider';
 import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
+import { _setConfirmWindowForTests } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { acceptedOpsRunning, maintenanceText, orderRefusesSharedOps } from '../../src/bot/internalSetup/utils/maintenanceGate';
 import type { FollowAnswer, PaymentProvider, ProviderCapabilities } from '../../src/bot/internalSetup/utils/payment/paymentTypes';
 import { notices } from './p1Mocks';
@@ -17,6 +18,7 @@ import {
   CAMPAIGN_ID, CLIENT_ID, CLIENT_SECRET, CREATOR_TOKEN, FakePatreon, PTIER, TIER_AMOUNT, TIER_TITLE, WEBHOOK_SECRET,
   type PatreonSettings, type Posted,
 } from './p7Patreon';
+import { CONFIRM_WINDOW_MS } from './time.mjs';
 
 // P7's world (sheet P7, section 10): the real PremiumManager in the bot role over the JSON files, or as p7World('rig')
 // over the mirror rig of helpers/nb6PremiumRig.ts; the registry with the real PatreonProvider and the Dummy (and, with
@@ -408,6 +410,7 @@ export function p7World(backend: 'json' | 'rig' = 'json') {
      * tickers. The clock starts at `clock` (START by default).
      */
     async setup(opts: P7Setup = {}): Promise<void> {
+      _setConfirmWindowForTests(CONFIRM_WINDOW_MS);
       for (const key of ENV_KEYS) saved[key] = process.env[key];
       logs.length = 0;
       pumpStep = 1;
@@ -464,6 +467,7 @@ export function p7World(backend: 'json' | 'rig' = 'json') {
       }
     },
     async teardown(): Promise<void> {
+      _setConfirmWindowForTests(null);
       await halt();
       fake.setPoster(null);
       vi.unstubAllGlobals();

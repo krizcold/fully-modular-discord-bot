@@ -6,10 +6,12 @@ import { getPremiumManager, resetPremiumManager } from '../../src/bot/internalSe
 import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/paymentRegistry';
 import { PayPalProvider } from '../../src/bot/internalSetup/utils/payment/paypalProvider';
 import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
+import { _setConfirmWindowForTests } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { createGuildSubscriptionRoutes } from '../../src/webui/routes/guildSubscriptions';
 import { notices } from './p1Mocks';
 import { AUDIT_KEY, PREMIUM_KEY, premiumRig } from './nb6PremiumRig';
 import { APP_CLIENT_ID, APP_CLIENT_SECRET, FakePayPal, type Delivery, type PayPalEvent, type PlanSpec } from './p5PayPal';
+import { CONFIRM_WINDOW_MS } from './time.mjs';
 
 // P5's world (sheet P5, Revision 9, Z12): the real PremiumManager in the bot role over the JSON files, or as
 // p5World('rig') over the mirror rig of helpers/nb6PremiumRig.ts; the registry with the real PayPalProvider, its keys,
@@ -242,6 +244,7 @@ export function p5World(backend: 'json' | 'rig' = 'json') {
      * `clock` starts the clock (Date only) at that instant, moving on with real time.
      */
     async setup(opts: { link?: Partial<Record<TierId, string[]>>; env?: Record<string, string | undefined>; clock?: number } = {}): Promise<void> {
+      _setConfirmWindowForTests(CONFIRM_WINDOW_MS);
       for (const key of ENV_KEYS) saved[key] = process.env[key];
       logs.length = 0;
       spies = (['log', 'warn', 'error', 'info'] as const).map(level => vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
@@ -292,6 +295,7 @@ export function p5World(backend: 'json' | 'rig' = 'json') {
       if (!activated.ok) throw new Error(`p5World: PayPal was not activated: ${activated.error}`);
     },
     async teardown(): Promise<void> {
+      _setConfirmWindowForTests(null);
       await settle();
       getPaymentRegistry().unregister('paypal');
       vi.unstubAllGlobals();

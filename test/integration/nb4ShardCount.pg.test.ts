@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { heartbeat, me, startClaimRig, TIMINGS, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import type { ClaimStore } from '../../src/bot/internalSetup/fleet/claimStore';
 
 // NB4 decision 13: the shard count lives in meta 'shard_count'. The first take writes it; a process resolving another
@@ -14,7 +15,7 @@ beforeAll(async () => {
   rig = await startClaimRig();
   a = rig.store();
   b = rig.store();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 beforeEach(async () => { await rig.reset(); });
 

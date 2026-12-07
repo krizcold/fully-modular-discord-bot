@@ -8,18 +8,19 @@ import {
   startNb16Rig, stopNb16Rig, storeSnapshot, urlOf, type Nb16Rig,
 } from '../helpers/nb16Rig';
 import { fixedChooser } from '../helpers/fixedDatabase';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB16 sheet section 8 items 8 to 13: version first, the stores that keep serving, two boots at once, the platform
 // facts the design relies on, and the time one check takes.
 
 let rig: Nb16Rig;
-const T = 120_000;
+const T = 2 * PG_READY_MS + 60_000 * TIME_SCALE;
 
 beforeAll(async () => {
   rig = await startNb16Rig();
   await ensureBotRole(rig);
   await makeTemplate(rig);
-}, 300_000);
+}, PG_READY_MS + 240_000 * TIME_SCALE);
 afterAll(async () => { await stopNb16Rig(rig); });
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);

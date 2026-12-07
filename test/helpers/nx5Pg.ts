@@ -3,6 +3,7 @@ import { expect, vi } from 'vitest';
 
 import { shardOfGuild } from '../../src/bot/internalSetup/utils/panelRequestShape';
 import { setBackendKind } from './backendKind';
+import { untilReady } from './pgReady';
 
 // NX5's real-Postgres helpers (sheets/NX5.md items 7 to 9). The manager's side (NM33, switchSql.ts) is not built when
 // these tests are written, so its statements are copied here from the sheet's decisions 2 and 4; once NM33 lands they
@@ -132,9 +133,7 @@ export async function startBotProcess(name: string, url: string, shard: { shardI
   m.markDiscordStarted();
   const backend = new PostgresBackend(fixedDatabase(url));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   const ws = initWorkingSet(backend);
   dm.setGuildDataBackend?.(backend);
   const token = { nodeId: me.nodeId, claim: shard.claim, processId: me.processId, shardId: shard.shardId, shardCount: shard.shardCount };

@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { WebuiDataReader, setWebuiDataStoreUrl } from '../../src/webui/utils/webuiDataReader';
 import { fixedDatabase } from '../helpers/fixedDatabase';
+import { untilReady } from '../helpers/pgReady';
 import { poolFor, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB50 on real Postgres: the web UI reader's hasDoc answers for a guild_data row only; appended lines alone are none.
 
@@ -13,18 +15,15 @@ const GUILD = '930000000000000001';
 let container: StartedPostgreSqlContainer;
 let direct: Pool;
 let backend: PostgresBackend;
-const sleep = (ms: number) => new Promise(resolve => { setTimeout(resolve, ms); });
 
 beforeAll(async () => {
   container = await startPostgres();
   direct = poolFor(container);
   backend = new PostgresBackend(fixedDatabase(container.getConnectionUri()));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await sleep(100);
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   setWebuiDataStoreUrl({ url: container.getConnectionUri() });
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   setWebuiDataStoreUrl(null);

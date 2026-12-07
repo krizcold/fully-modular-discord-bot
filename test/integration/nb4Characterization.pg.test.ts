@@ -3,12 +3,13 @@ import { Client, GatewayIntentBits } from 'discord.js';
 import { Pool } from 'pg';
 
 import { heartbeat, me, startClaimRig, TIMINGS, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { classifyFailure } from '../../src/bot/internalSetup/fleet/claimStore';
 
 // NB4 B8: the Postgres, node-pg and discord.js behaviour the claims design leans on, pinned against the real thing.
 
 let rig: ClaimRig;
-beforeAll(async () => { rig = await startClaimRig(); }, 180_000);
+beforeAll(async () => { rig = await startClaimRig(); }, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 beforeEach(async () => { await rig.reset(); });
 

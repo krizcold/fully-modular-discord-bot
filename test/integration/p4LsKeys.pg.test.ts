@@ -30,6 +30,7 @@ import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
 import { setBackendKind } from '../helpers/backendKind';
 import { setView } from '../helpers/nb6Mirror';
 import { backendOn } from '../helpers/nb6Pg';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { jsonBot, realService, resetDatabase, sessionsGone, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
 import { FakeHost, useDatabaseUrl, why, wipeRoot } from '../helpers/migrationRig';
@@ -158,7 +159,7 @@ describe('Lemon Squeezy keys and subscriptions across the migrations', () => {
     const job = await migrate('job-p4ls-b-02', 'file');
     expect(job, why(job)).toMatchObject({ state: 'done' });
     expect(envValue() === B).toBe(true);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('(c) premium-tiers.json with an active and a queued Lemon Squeezy entry crosses both ways byte for byte', async () => {
     jsonBot();

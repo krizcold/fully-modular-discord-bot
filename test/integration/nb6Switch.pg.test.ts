@@ -12,6 +12,7 @@ import { emptySessions, makeTemplate, newDatabase, poolOf, startNb16Rig, stopNb1
 import { backendOn, until } from '../helpers/nb6Pg';
 import { setView } from '../helpers/nb6Mirror';
 import { sha } from '../helpers/sharedRows';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB6 test 26 [pg] (wip-redesign/sheets/NB6.md rows 18, 40 and 98; decisions 30 and 49 step 3, C3 as D14 words it;
 // part 8): NB5's move to a second database that holds an older row. Both databases are copies of a template the bot's
@@ -55,7 +56,7 @@ beforeAll(async () => {
     [KEY, Buffer.from(OLD), sha(OLD)],
   );
   await emptySessions(rig, TEMPLATE);
-}, 240_000);
+}, PG_READY_MS + 180_000 * TIME_SCALE);
 
 afterAll(async () => {
   await stopNb16Rig(rig);
@@ -78,7 +79,7 @@ beforeEach(async () => {
   setView(1, 'ALPHA');
   backend = await backendOn(urlOf(rig, 'nb6_sw_a'));
   dm.setGuildDataBackend(backend);
-}, 120_000);
+}, PG_READY_MS + 60_000 * TIME_SCALE);
 
 afterEach(async () => {
   _resetSharedMirror();

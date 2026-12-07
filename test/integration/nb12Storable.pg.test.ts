@@ -11,7 +11,9 @@ import { appendDataTracked, saveData, saveDataTracked } from '../../src/bot/inte
 import { flushBoundMs, textRefusal } from '../../src/bot/internalSetup/utils/storableData';
 import { setBackendKind } from '../helpers/backendKind';
 import { takeShard } from '../helpers/pgClaims';
+import { untilReady } from '../helpers/pgReady';
 import { poolFor, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB12 item 11 (wip-redesign/sheets/NB12.md): what the server refuses, and the rules keeping it from the flush.
 
@@ -40,12 +42,10 @@ beforeAll(async () => {
   direct = poolFor(container);
   backend = new PostgresBackend(fixedDatabase(url()));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   token = await takeShard(direct, { processId: 'nb12-process', nodeId: 'nb12-node' });
   ws = initWorkingSet(backend);
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 // setup.ts resets the backend kind before each test, so the facade takes the working-set route only when set here.
 beforeEach(() => setBackendKind('postgres'));

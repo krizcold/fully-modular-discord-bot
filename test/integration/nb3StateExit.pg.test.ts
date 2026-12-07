@@ -4,6 +4,7 @@ import path from 'path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateRecognitionGuard, verifyStoreIdentity } from '../../src/bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { insertDoc, jsonBot, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, JOURNAL, MARKER, readJson, root, seedFile, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 import { setBackendKind } from '../helpers/backendKind';
 
@@ -48,7 +49,7 @@ describe('E3 on a Postgres source (S4 to S10): the transaction aborts with its s
     expect(await schemas(rig)).toEqual(['smdb_data']);
     const again = await run('file', 'job-se-00002');
     expect(again.job, why(again.job)).toMatchObject({ jobId: 'job-se-00002', state: 'done' });
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('at S10 (after the rename\'s COMMIT) the guard refuses before the backend opens; a POST finishes it by case 2', async () => {
     await provisionedStore(rig);
@@ -60,7 +61,7 @@ describe('E3 on a Postgres source (S4 to S10): the transaction aborts with its s
     setBackendKind(null);
     const again = await run('file', 'job-se-00004');
     expect(again.answer.body, why(again.answer.body)).toMatchObject({ jobId: 'job-se-00003', state: 'done' });
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('E3 on a Postgres destination at S8', () => {
@@ -93,7 +94,7 @@ describe('E8, the database drops', () => {
     } finally {
       rig = await startRig();
     }
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 
   // The drop surfaces at the job's next statement on its session: on a move to JSON the session is idle at S6 and S7,
   // so those two rows are driven on a move to Postgres, where S6 reads the copy back and S8 rechecks at rereading.
@@ -120,7 +121,7 @@ describe('E8, the database drops', () => {
     expect(fs.readdirSync(root).filter(n => n.startsWith('.migrate-'))).toEqual([]);
     if (to === 'postgres' || point === 'S9') expect(fs.readFileSync(path.join(root, G, 'm', 'a.json'), 'utf-8')).toBe('{}');
     if (to === 'file' && point !== 'S9') expect(fs.existsSync(path.join(root, G))).toBe(false);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('E9 at S5', () => {

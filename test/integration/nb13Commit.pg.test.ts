@@ -7,7 +7,9 @@ import { PostgresBackend, SCHEMA_VERSION } from '../../src/bot/internalSetup/uti
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { WorkingSetManager, type WsTicket } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { Hop } from '../helpers/hop';
+import { untilReady } from '../helpers/pgReady';
 import { poolFor, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB13 decisions 1 to 4 against a real Postgres: a COMMIT whose answer is missing is checked before anything is sent again.
 
@@ -30,9 +32,7 @@ function urlFor(port: number, host = '127.0.0.1'): string {
 
 async function ready(b: PostgresBackend): Promise<void> {
   b.start();
-  const until = Date.now() + 60_000;
-  while (b.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(b.connectionState().state).toBe('ready');
+  await untilReady(b);
 }
 
 beforeAll(async () => {
@@ -47,7 +47,7 @@ beforeAll(async () => {
     await direct.query(`INSERT INTO smdb_data.shard_claims (shard_count, shard_id, claim, holder_process, holder_node, holder_name, home_node, ttl_ms, expires_up_ms)
       VALUES ($1, 0, $2, $3, 'node', 'node', 'node', 30000, 30000) ON CONFLICT DO NOTHING`, [100 + claim, claim, `p-${claim}`]);
   }
-}, 180_000);
+}, 2 * PG_READY_MS + 60_000 * TIME_SCALE);
 
 afterAll(async () => {
   await backend?.stop();

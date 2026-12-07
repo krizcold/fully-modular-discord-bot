@@ -5,6 +5,7 @@ import * as storeA from '../../src/bot/internalSetup/utils/sharedStore';
 import * as kindA from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
 import { backendOn, pause } from '../helpers/nb6Pg';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import type { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 
 // NB6 test 22 [pg] (wip-redesign/sheets/NB6.md row 22, decision 5): two processes each run updateGlobalData 100 times
@@ -31,7 +32,7 @@ beforeAll(async () => {
   dmB = await import('../../src/bot/internalSetup/utils/dataManager');
   storeB = await import('../../src/bot/internalSetup/utils/sharedStore');
   dmB.setGuildDataBackend(backendB);
-}, 180_000);
+}, 2 * PG_READY_MS + 60_000 * TIME_SCALE);
 
 // setup.ts's beforeEach sets the backend kind back to none before each row; both loads take Postgres after it.
 beforeEach(() => {

@@ -2,6 +2,7 @@ import net from 'net';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { untilReady } from '../helpers/pgReady';
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from '../helpers/fixedDatabase';
@@ -107,9 +108,7 @@ beforeAll(async () => {
   const password = encodeURIComponent(container.getPassword());
   backend = new PostgresBackend(fixedDatabase(`postgres://${user}:${password}@127.0.0.1:${port}/${container.getDatabase()}`));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await sleep(100);
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   claim = (await takeShard(direct, { processId: 'process-a', nodeId: 'node-a' })).claim!;
 });
 

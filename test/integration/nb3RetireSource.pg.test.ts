@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import { Client, Pool } from 'pg';
 import { evaluateRecognitionGuard } from '../../src/bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { insertAppend, insertDoc, provisionedStore, realService, resetDatabase, schemas, sessionsGone, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { ENV, FakeHost, JOURNAL, MARKER, readJson, root, snapshotRoot, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 import { setBackendKind } from '../helpers/backendKind';
 
@@ -72,7 +73,7 @@ describe('the retirement', () => {
     await expect(pool.query('SELECT count(*) FROM smdb_data.guild_data')).rejects.toThrow(/does not exist/);
     expect(fs.readFileSync(path.join(root, G, 'm', 'a.json'), 'utf-8')).toBe('﻿{"a":1}\r\n');
     expect(fs.readFileSync(path.join(root, G, 'm', 'log.jsonl'), 'utf-8')).toBe('one\ntwo\n');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('retire-source is written after the ACCESS EXCLUSIVE lock and the rename and before COMMIT', async () => {
     await source();
@@ -84,7 +85,7 @@ describe('the retirement', () => {
       seen.push(rows[0]?.mode ?? 'none');
     });
     expect(seen).toEqual(['retire-source', 'AccessExclusiveLock']);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('a lock past lock_timeout, a refused rename and a failed retire-source write roll back and end failed at placing, with smdb_data serving and every folder in place', async () => {
     const counts = async () => (await rig.admin.query(
@@ -149,7 +150,7 @@ describe('the retirement', () => {
         vi.spyOn(console, 'error').mockImplementation(() => undefined);
       }
     }
-  }, 90_000);
+  }, 4 * PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('a failure after the COMMIT and before the marker: refused boot before the backend opens; a POST with a new jobId finds case 2', async () => {
     await source();
@@ -172,7 +173,7 @@ describe('the retirement', () => {
     expect(readJson(MARKER)).toMatchObject({ live: 'file', migration: 'job-retire-03' });
     expect(fs.readFileSync(ENV, 'utf-8')).toMatch(/^DATA_BACKEND=file$/m);
     expect(readJson(JOURNAL)).toMatchObject({ jobId: 'job-retire-03', result: 'done' });
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('the process killed after the retire-source write and before COMMIT: smdb_data in place; a POST finds case 3', async () => {
     await source();
@@ -190,7 +191,7 @@ describe('the retirement', () => {
     expect(aside).toHaveLength(1);
     expect(fs.readFileSync(aside[0], 'utf-8')).toBe('\ufeff{"a":1}\r\n');
     expect(fs.readFileSync(path.join(root, G, 'm', 'a.json'), 'utf-8')).toBe('\ufeff{"a":1}\r\n');
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('the classification answers "can\'t confirm" and writes nothing', () => {
@@ -217,7 +218,7 @@ describe('the classification answers "can\'t confirm" and writes nothing', () =>
 
     await journalAt(id, { ...addr(), database: 'elsewhere' });
     expect((await realService().post({ jobId: 'job-cc-00004', to: 'file' })).body.error).toMatch(/^can't confirm/);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('addresses differing only in host case, an absent port against 5432, or a trailing slash compare equal', async () => {
     const { normalizeAddress, sameAddress } = await import('../../src/bot/internalSetup/utils/dataMigration');
@@ -238,5 +239,5 @@ describe('the classification answers "can\'t confirm" and writes nothing', () =>
     const answer = await realService().post({ jobId: 'job-cc-00006', to: 'file' });
     await rig.admin.query(`ALTER ROLE "${rig.container.getUsername()}" LOGIN`).catch(() => undefined);
     expect(answer.body?.error, why(answer.body)).toMatch(/The database refused the bot's login/);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { REQUEST_INSERT_SQL, SETTLE_INSERT_SQL } from '../../src/bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB6 decision 17, C19 and D13 on real Postgres: the request insert notifies 'smdb_guild_requests' with its
 // for_process at COMMIT (row 75), a rolled-back insert notifies nobody (row 76), and the settle insert sends no
@@ -36,7 +37,7 @@ beforeAll(async () => {
   await listener.connect();
   listener.on('notification', msg => { heard.push({ channel: msg.channel, payload: msg.payload }); });
   await listener.query(`LISTEN ${CHANNEL}`);
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await listener?.end().catch(() => undefined);

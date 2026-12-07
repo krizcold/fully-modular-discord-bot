@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { me, startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { setBackendKind } from '../helpers/backendKind';
 import { ClaimStore } from '../../src/bot/internalSetup/fleet/claimStore';
 import { claimTimings } from '../../src/bot/internalSetup/fleet/claimRules';
@@ -58,7 +59,7 @@ let teardown: (() => Promise<void>) | null = null;
 beforeAll(async () => {
   rig = await startClaimRig();
   await rig.direct.query(`CREATE ROLE ${ROLE} SUPERUSER LOGIN PASSWORD 'pw'`);
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => {
   await rig?.stop();
 });

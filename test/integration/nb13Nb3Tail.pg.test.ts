@@ -7,6 +7,8 @@ import { fixedDatabase } from '../helpers/fixedDatabase';
 import { WorkingSetManager } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { insertAppend, jsonBot, provisionedStore, realService, resetDatabase, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
 import { FakeHost, root, seedFile, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
+import { untilReady } from '../helpers/pgReady';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB13 decision 12 in NB3's copy: a stream's open tail is closed with one newline and named.
 
@@ -69,9 +71,7 @@ describe('a stream with an open tail', () => {
     backend.start();
     const ws = new WorkingSetManager(backend);
     try {
-      const until = Date.now() + 30_000;
-      while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-      expect(backend.connectionState().state).toBe('ready');
+      await untilReady(backend);
       expect(await ws.hydrate(G, token)).toBe('ready');
       expect(ws.append(G, 'm', 's.jsonl', '{"c":3}\n')).toBe('accepted');
       expect(await ws.confirm(ws.ticketFor(G), 20_000)).toBe('ok');
@@ -80,7 +80,7 @@ describe('a stream with an open tail', () => {
       await backend.stop();
     }
     expect((await joined('guild_append', G, 's.jsonl'))!.split('\n')).toEqual(['{"a":1}', '{"b":', '{"c":3}', '']);
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('7.2 Postgres to JSON stages the stream with its tail closed, passes both checks and names it', async () => {
     await provisionedStore(rig);
@@ -91,7 +91,7 @@ describe('a stream with an open tail', () => {
     expect(fs.readFileSync(path.join(root, G, 'm', 's.jsonl'), 'utf8')).toBe('{"a":1}\n{"b":\n');
     expect(job.closedTails).toEqual([`m/s.jsonl of guild ${G}`]);
     expect(warned()).toHaveLength(1);
-  }, 60_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('7.3 a stream that ends in a newline and an empty stream are copied byte for byte and not named', async () => {
     jsonBot();

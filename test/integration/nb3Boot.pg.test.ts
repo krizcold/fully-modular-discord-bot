@@ -3,6 +3,7 @@ import fs from 'fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateRecognitionGuard, verifyStoreIdentity } from '../../src/bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { insertDoc, jsonBot, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, JOURNAL, seedFile, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 import { setBackendKind } from '../helpers/backendKind';
 
@@ -68,5 +69,5 @@ describe('the next boot', () => {
     expect(getDataBootStatus().refusalReason).toMatch(/can't confirm which store holds the data/);
     await new Promise(r => setTimeout(r, 1500));
     expect(await schemas(rig)).not.toContain('smdb_data');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

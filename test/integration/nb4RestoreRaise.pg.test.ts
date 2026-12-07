@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { heartbeat, me, startClaimRig, TIMINGS, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { RESTORE_FLOOR_SQL, RESTORE_RAISE_SQL } from '../helpers/restoreRaise';
 import type { ClaimStore } from '../../src/bot/internalSetup/fleet/claimStore';
 import type { Pair } from '../../src/bot/internalSetup/fleet/claimRules';
@@ -17,7 +18,7 @@ beforeAll(async () => {
   rig = await startClaimRig();
   a = rig.store();
   b = rig.store();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 beforeEach(async () => { await rig.reset(); });
 

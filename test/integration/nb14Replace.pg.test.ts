@@ -6,7 +6,9 @@ import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/
 import { PostgresBackend, SCHEMA_VERSION } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { takeShard } from '../helpers/pgClaims';
+import { untilReady } from '../helpers/pgReady';
 import { poolFor, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB14 test 5 (wip-redesign/sheets/NB14.md) and the check's rows 12 to 14: the replace's move-out and copy-in in one
 // transaction, the batch names and the sweep on the database's clock, the graveyard lock and the keep time, against a
@@ -93,9 +95,7 @@ const rows = async (sql: string, values: unknown[] = []) => (await direct.query(
 const dbNow = async () => Number((await rows(`SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now`))[0].now);
 
 async function waitReady(b: PostgresBackend): Promise<void> {
-  const until = Date.now() + 60_000;
-  while (b.connectionState().state !== 'ready' && Date.now() < until) await sleep(100);
-  expect(b.connectionState().state).toBe('ready');
+  await untilReady(b);
 }
 
 beforeAll(async () => {
@@ -109,7 +109,7 @@ beforeAll(async () => {
   backend.start();
   await waitReady(backend);
   claim = (await takeShard(direct, { processId: 'process-a', nodeId: 'node-a' })).claim!;
-}, 120_000);
+}, PG_READY_MS + 60_000 * TIME_SCALE);
 
 afterAll(async () => {
   await hop?.close();
@@ -466,5 +466,5 @@ describe('version 10', () => {
     } finally {
       await second.stop();
     }
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

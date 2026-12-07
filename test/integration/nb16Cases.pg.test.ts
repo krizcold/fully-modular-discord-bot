@@ -6,6 +6,7 @@ import {
   BOT_ROLE, boot, botUrl, clientOn, closePool, ensureBotRole, grantBot, hasSmdbData, makeTemplate, newDatabase, poolOf,
   shapeSchemas, startNb16Rig, stopNb16Rig, storeSnapshot, urlOf, type Nb16Rig,
 } from '../helpers/nb16Rig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB16 sheet section 8 item 6: section 4's rows through a real PostgresBackend boot on postgres:16-alpine. Each row
 // asserts the verdict, the reason, and that nothing changed: the catalog snapshot, every row of every table, the
@@ -13,13 +14,13 @@ import {
 
 let rig: Nb16Rig;
 let errors: MockInstance;
-const T = 120_000;
+const T = 2 * PG_READY_MS + 60_000 * TIME_SCALE;
 
 beforeAll(async () => {
   rig = await startNb16Rig();
   await ensureBotRole(rig);
   await makeTemplate(rig);
-}, 300_000);
+}, PG_READY_MS + 240_000 * TIME_SCALE);
 afterAll(async () => { await stopNb16Rig(rig); });
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);

@@ -3,12 +3,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgresBackend, SCHEMA_VERSION } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB4 decision 1: version 3 provisions the claims table, the claim clock with its one row, the machines table, the
 // meta key and the index the claim floor reads. The column list is the golden fixture NM9 and NM6 are built against.
 
 let rig: ClaimRig;
-beforeAll(async () => { rig = await startClaimRig(); }, 180_000);
+beforeAll(async () => { rig = await startClaimRig(); }, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 
 const columns = async (table: string) => (await rig.direct.query(

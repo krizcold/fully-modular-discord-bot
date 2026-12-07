@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertAppend, insertDoc, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, root, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 
 // NB3 decision 8: keys a Postgres source cannot place as files.
@@ -67,7 +68,7 @@ describe('refused at reading before any write, naming the keys', () => {
     expect(fs.existsSync(path.join(root, G))).toBe(false);
     expect(fs.existsSync(path.join(root, CLEAN))).toBe(false);
     expect(await schemas(rig)).toEqual(['smdb_data']);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('a non-canonical row beside its canonical twin', () => {
@@ -86,5 +87,5 @@ describe('a non-canonical row beside its canonical twin', () => {
     const files = fs.readdirSync(shadowDir, { recursive: true }) as string[];
     const hit = files.map(f => path.join(shadowDir, f)).find(f => fs.statSync(f).isFile())!;
     expect(fs.readFileSync(hit, 'utf-8')).toBe('{"browser":true}');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

@@ -10,10 +10,12 @@ import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/pa
 import { DiscordProvider } from '../../src/bot/internalSetup/utils/payment/discordProvider';
 import { DummyProvider } from '../../src/bot/internalSetup/utils/payment/dummyProvider';
 import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
+import { _setConfirmWindowForTests } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { acceptedOpsRunning } from '../../src/bot/internalSetup/utils/maintenanceGate';
 import { notices } from './p1Mocks';
 import { AUDIT_KEY, PREMIUM_KEY, premiumRig } from './nb6PremiumRig';
 import { APP_ID, BOT_TOKEN, FakeDiscord, SKU, type DiscordSettings } from './p6Discord';
+import { CONFIRM_WINDOW_MS } from './time.mjs';
 
 // P6's world (sheet P6, section 10): the real PremiumManager in the bot role over the JSON files, or as
 // p6World('rig') over the mirror rig of helpers/nb6PremiumRig.ts; the registry with the real DiscordProvider and the
@@ -241,6 +243,7 @@ export function p6World(backend: 'json' | 'rig' = 'json') {
      * with the tiers and Discord activated, the tickers and a Client. The clock starts at `clock` (START by default).
      */
     async setup(opts: { settings?: Partial<DiscordSettings>; clock?: number; env?: Record<string, string | undefined> } = {}): Promise<void> {
+      _setConfirmWindowForTests(CONFIRM_WINDOW_MS);
       for (const key of ENV_KEYS) saved[key] = process.env[key];
       logs.length = 0;
       spies = (['log', 'warn', 'error', 'info'] as const).map(level => vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
@@ -284,6 +287,7 @@ export function p6World(backend: 'json' | 'rig' = 'json') {
       if (!activated.ok) throw new Error(`p6World: Discord was not activated: ${activated.error}`);
     },
     async teardown(): Promise<void> {
+      _setConfirmWindowForTests(null);
       await halt();
       vi.unstubAllGlobals();
       if (rig) await rig.teardown();

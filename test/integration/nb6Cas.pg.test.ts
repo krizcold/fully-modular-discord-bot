@@ -5,6 +5,7 @@ import * as dm from '../../src/bot/internalSetup/utils/dataManager';
 import { _resetRowQueue, rowQueue, rowTicketState, type RowTicket } from '../../src/bot/internalSetup/utils/sharedStore';
 import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { pause, sharedListener } from '../helpers/nb6Pg';
 import { sha } from '../helpers/sharedRows';
 
@@ -23,7 +24,7 @@ let listener: Awaited<ReturnType<typeof sharedListener>>;
 beforeAll(async () => {
   rig = await startClaimRig();
   listener = await sharedListener(rig.url);
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await listener?.end();

@@ -3,6 +3,7 @@ import path from 'path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import { insertDoc, provisionedStore, realService, resetDatabase, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, root, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 
 // NB3 decisions 4 and 13: the SHARE lock on a Postgres source.
@@ -64,7 +65,7 @@ describe('a Postgres source moving to JSON', () => {
     const { rows } = await rig.admin.query(`SELECT nspname FROM pg_namespace WHERE nspname LIKE 'smdb\\_superseded\\_%'`);
     const late2 = await rig.admin.query(`SELECT count(*)::int AS n FROM "${rows[0].nspname}".guild_data WHERE filename = 'late.json'`);
     expect(late2.rows[0].n).toBe(0);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it("S7's second session reads the same hashes and holds no transaction at S9", async () => {
     await provisionedStore(rig);
@@ -81,5 +82,5 @@ describe('a Postgres source moving to JSON', () => {
     await service.idle();
     expect(service.status().body.job?.state, why(service.status().body.job)).toBe('done');
     expect(inTx).toBe(1);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

@@ -5,11 +5,12 @@ import { PostgresBackend, SCHEMA_VERSION } from '../../src/bot/internalSetup/uti
 import { checkShape } from '../../src/bot/internalSetup/utils/dataBackends/storeShape';
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB9 test 13 (C9): the store at version 9 holds the reshard row and identify_slots; a store at 8 is refused.
 
 let rig: ClaimRig;
-beforeAll(async () => { rig = await startClaimRig(); }, 180_000);
+beforeAll(async () => { rig = await startClaimRig(); }, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 afterEach(() => { vi.restoreAllMocks(); });
 

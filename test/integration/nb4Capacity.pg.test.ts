@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { heartbeat, me, startClaimRig, TIMINGS, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { stopSteps } from '../helpers/stopRig';
 import { ClaimStore, RELEASE_SQL, type ClaimStoreApi, type Heartbeat } from '../../src/bot/internalSetup/fleet/claimStore';
 import { aboveReason, claimTimings, planReturns, type Pair } from '../../src/bot/internalSetup/fleet/claimRules';
@@ -16,7 +17,7 @@ const stores: Record<string, ClaimStore> = {};
 beforeAll(async () => {
   rig = await startClaimRig();
   for (const name of ['a', 'a2', 'b', 'c']) stores[name] = rig.store();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 beforeEach(async () => { await rig.reset(); });
 

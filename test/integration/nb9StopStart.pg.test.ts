@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { heartbeat, me, startClaimRig, TIMINGS, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { ClaimFailure, type ClaimStore, type Heartbeat, type TakeRequest } from '../../src/bot/internalSetup/fleet/claimStore';
 import type { Me } from '../../src/bot/internalSetup/fleet/claimRules';
 import { callOffReshard, flipReshard, startReshard, type SqlClient } from '../../src/bot/internalSetup/fleet/reshardStore';
@@ -21,7 +22,7 @@ beforeAll(async () => {
   b = rig.store();
   c = rig.store();
   s = rig.store();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 beforeEach(async () => { await rig.reset(); });
 

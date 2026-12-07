@@ -16,6 +16,9 @@ import path from 'path';
 import { spawnSync } from 'child_process';
 import { applyRig, fakeLoader, reloaderFakes } from '../helpers/nb6ApplyRig';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 const rig = applyRig();
 const fakes = { ...reloaderFakes };

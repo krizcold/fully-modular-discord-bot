@@ -8,6 +8,7 @@ import { _resetGuildRequests, _setGuildRequestDeps, NB7_TEXTS, planGuildChange, 
 import { setBackendKind } from '../helpers/backendKind';
 import { heldRow } from '../helpers/nb7Rig';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { startPostgres } from '../helpers/postgres';
 
 // NB7 code review round 2 (NB7-R2-T3) on real Postgres: the sender's withdrawal counts as "nothing was saved" when its
@@ -64,7 +65,7 @@ let front: Front | undefined;
 
 beforeAll(async () => {
   rig = await startClaimRig();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   _setGuildRequestDeps(null);

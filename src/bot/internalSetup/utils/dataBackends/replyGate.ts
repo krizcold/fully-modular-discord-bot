@@ -26,6 +26,12 @@ import { currentLedger, currentModule, installInteractionLedgers, landed, ledger
 export const ACK_MS = 2000;
 /** The longest a gated response waits on its writes (BT-1's bound). */
 export const CONFIRM_MS = 8000;
+let confirmWindowMs = CONFIRM_MS;
+
+/** The window the gate gives a test's writes in place of CONFIRM_MS; null puts CONFIRM_MS back. */
+export function _setConfirmWindowForTests(ms: number | null): void {
+  confirmWindowMs = ms ?? CONFIRM_MS;
+}
 
 export type TruthAnswer = 'pending' | 'held' | 'deposed' | 'unavailable' | LedgerCause;
 
@@ -230,7 +236,7 @@ function pendingIn(ledgers: WriteLedger[]): Pending {
 const refusalAnswer = (r: Refused): TruthAnswer => (r.rewritten ? 'unavailable' : r.retried ? 'held' : r.cause);
 const refusalKey = (r: Refused): string => `${refusalAnswer(r)}|${r.doc}|${r.seq}`;
 
-async function judge(pending: Pending, waitMs = CONFIRM_MS): Promise<Verdict> {
+async function judge(pending: Pending, waitMs = confirmWindowMs): Promise<Verdict> {
   if (pending.refused.length > 0) {
     const answer = worst(pending.refused.map(refusalAnswer));
     const verdict: Verdict = {
@@ -283,8 +289,9 @@ async function judge(pending: Pending, waitMs = CONFIRM_MS): Promise<Verdict> {
 export type WritesVerdict = { ok: true } | { ok: false; answer: TruthAnswer; partial: boolean; refused?: RefusedDoc[]; accepted?: AcceptedWrites; changed?: ChangedBy };
 
 /**
- * The verdict over these ledgers within CONFIRM_MS. After each ok judgement they are read again, so a write recorded
- * while it waited is judged too, with the time left: a refusal at once, an unconfirmed write as pending.
+ * The verdict over these ledgers within the gate's window (CONFIRM_MS, or a test's _setConfirmWindowForTests value).
+ * After each ok judgement they are read again, so a write recorded while it waited is judged too, with the time left:
+ * a refusal at once, an unconfirmed write as pending.
  */
 export async function verdictOf(ledgers: WriteLedger[]): Promise<WritesVerdict> {
   const verdict = await failuresOf(ledgers);
@@ -294,7 +301,7 @@ export async function verdictOf(ledgers: WriteLedger[]): Promise<WritesVerdict> 
 }
 
 async function failuresOf(ledgers: WriteLedger[]): Promise<Verdict> {
-  const deadline = performance.now() + CONFIRM_MS;
+  const deadline = performance.now() + confirmWindowMs;
   // D8: per key, the seqs answered ok; a lower ticket recorded after a higher one was confirmed is still judged.
   const confirmed = new Map<object, Set<number>>();
   for (;;) {

@@ -1,12 +1,12 @@
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Client, type ClientConfig, type Pool } from 'pg';
-import { expect } from 'vitest';
 
 import { PostgresBackend, checkMoveTarget } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { MainChooser, probePass, settleRetires, type NoticeRead, type ProbeAnswer, type RetireOnWire } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { initWorkingSet, type WorkingSetManager } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { parseAddressList, showEntry } from '../../src/utils/databaseAddress';
 import { fixedDatabase } from './fixedDatabase';
+import { untilReady } from './pgReady';
 
 // NB5's real-Postgres helpers: the manager's generation table (NM5's DDL, switchSql.ts on mgr-int bda0e38), entry
 // strings for a container and a role, the probe pass over real sessions, and provisioning by the bot's own backend.
@@ -43,9 +43,7 @@ export function probe(...entries: string[]): Promise<ProbeAnswer[]> {
 export async function provision(entry: string, pool: Pool, storeId: string | null = null): Promise<void> {
   const backend = new PostgresBackend(fixedDatabase(entry));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   await backend.stop();
   if (storeId !== null) {
     await pool.query(
@@ -143,9 +141,7 @@ export async function startBot(
   });
   const backend = new PostgresBackend({ chooser } as never);
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await sleep(100);
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   const ws = initWorkingSet(backend);
   chooser.attach(backend, {
     stopServing: () => undefined,

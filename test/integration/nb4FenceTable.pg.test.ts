@@ -3,12 +3,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { fenceAdmits, type ClaimRow } from '../../src/bot/internalSetup/fleet/claimRules';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB4 decisions 8 and 9: a stamp lands exactly when the guild row is at or below the token's claim (or absent) and the
 // shard's claim row holds that claim for this process, unreleased; expired rows included. A refusal names both rows.
 
 let rig: ClaimRig;
-beforeAll(async () => { rig = await startClaimRig(); }, 180_000);
+beforeAll(async () => { rig = await startClaimRig(); }, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 beforeEach(async () => { await rig.reset(); });
 

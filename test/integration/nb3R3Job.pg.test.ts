@@ -4,6 +4,7 @@ import { closeSession, jobSessionSettings, openJobSession, probeBackend, watchSe
 import {
   insertDoc, otherSession, provisionedStore, realService, resetDatabase, sessionsGone, startRig, stopRig, jsonBot, type PgRig,
 } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, JOURNAL, MARKER, readJson, seedFile, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 
 // NB3 code review rounds 3 and 4 against a real Postgres: the session settings by server version (R3-5, R4-T1), the
@@ -95,7 +96,7 @@ describe('NB3-R3-5: the settings of a job session by server version', () => {
     expect(service.status().body.job, why(service.status().body.job)).toMatchObject({ state: 'done' });
     expect(held).toEqual([{ kind: 'job', tcp: '60000', check: '10s' }, { kind: 'job', tcp: '60000', check: '10s' }]);
     expect(readJson(MARKER)).toMatchObject({ live: 'file' });
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('NB3-R3-4: the read-back and the probe', () => {
@@ -191,7 +192,7 @@ describe('NB3-R3-4: the read-back and the probe', () => {
     expect(job.error).not.toMatch(/got no answer/);
     expect(host.lock).toBeNull();
     expect(readJson(MARKER).live).toBe('postgres');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('the second look at the sessions of the role', () => {

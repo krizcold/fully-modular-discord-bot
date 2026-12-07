@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { showEntry } from '../../src/utils/databaseAddress';
 import { copyStore, entryOf, provision, setGeneration, sleep, startBot, waitFor, type BotRun } from '../helpers/nb5Pg';
 import { startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB5F section 4 [pg] P1 to P3 (decision 3): the move's check of its target on a real database, on nb5Retarget's rig.
 // A and W hold one store; the bot runs on A with G hydrated and a write held, W is raised to generation 2 and the watch
@@ -112,7 +113,7 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     expect(r.ws.resaveGuilds()).toEqual([G]);
     expect(await rowsOf(directW)).toEqual(before);
     await expectNothingLeft(r);
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 
   it('P2: a copy whose role lacks INSERT on guild_data is refused naming that privilege; nothing is written', async () => {
     const r = run = await startBot([entryA], STORE);
@@ -136,7 +137,7 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     expect(r.moved).toEqual([]);
     expect(await rowsOf(directW)).toEqual(before);
     await expectNothingLeft(r);
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 
   it('P3: W with no smdb_data is refused as holding no copy of the store, and no smdb_data is made there', async () => {
     const r = run = await startBot([entryA], STORE);
@@ -154,5 +155,5 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     const schema = await directW.query(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname = 'smdb_data'`);
     expect(schema.rows[0].n).toBe(0);
     await expectNothingLeft(r);
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 });

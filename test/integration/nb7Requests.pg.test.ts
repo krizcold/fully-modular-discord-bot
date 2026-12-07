@@ -29,6 +29,7 @@ import { WebuiDataReader, setWebuiDataStoreUrl } from '../../src/webui/utils/web
 import { _resetGuildRequests, _setGuildRequestDeps, planGuildChange, sendGuildChange, type Plan } from '../../src/webui/utils/guildRequests';
 import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { takeShard } from '../helpers/pgClaims';
 
 // NB7 on real Postgres: the request table as provisioned, the holder check over NB4's rows, the holder's claim and
@@ -53,7 +54,7 @@ function poolOf(url = rig.url): Pool {
 beforeAll(async () => {
   rig = await startClaimRig();
   setBackendKind('postgres');
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   driver?.stop();

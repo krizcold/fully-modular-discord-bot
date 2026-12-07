@@ -1,6 +1,7 @@
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { untilReady } from '../helpers/pgReady';
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from '../helpers/fixedDatabase';
@@ -22,16 +23,13 @@ const freshGuild = () => String(++guilds);
 const tokenOf = (c: number): FenceToken => ({ nodeId: 'node-a', claim: c, processId: 'process-a', shardId: 0, shardCount: 1 });
 const none = () => null;
 const monoIn = (ms: number) => process.hrtime.bigint() + BigInt(ms) * 1_000_000n;
-const sleep = (ms: number) => new Promise(resolve => { setTimeout(resolve, ms); });
 
 beforeAll(async () => {
   container = await startPostgres();
   direct = poolFor(container);
   backend = new PostgresBackend(fixedDatabase(container.getConnectionUri()));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await sleep(100);
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   claim = (await takeShard(direct, { processId: 'process-a', nodeId: 'node-a' })).claim!;
 });
 

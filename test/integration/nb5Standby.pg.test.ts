@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { decideMain } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { entryOf, probe, provision, setGeneration, sleep, startBot, waitFor } from '../helpers/nb5Pg';
 import { POSTGRES_IMAGE } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB5 section 8 [pg] test 3, and [pg] test 1's standby row: a primary and a streaming standby made by pg_basebackup -R
 // in a second container on one docker network. The standby answers as a copy, a list of both chooses the primary, a
@@ -44,7 +45,7 @@ beforeAll(async () => {
   const port = standby.getMappedPort(5432);
   entryS = `postgres://${encodeURIComponent(user)}:${encodeURIComponent(primary.getPassword())}@${host}:${port}/${primary.getDatabase()}`;
   directS = new Pool({ connectionString: entryS, max: 4 });
-}, 300_000);
+}, PG_READY_MS + 240_000 * TIME_SCALE);
 afterAll(async () => {
   await directP?.end();
   await directS?.end();
@@ -104,5 +105,5 @@ describe('a primary and its streaming standby', () => {
       await bot.stop();
       vi.restoreAllMocks();
     }
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 });

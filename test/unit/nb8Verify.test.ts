@@ -10,6 +10,9 @@ import * as verify from '../../src/bot/internalSetup/utils/backups/snapshotVerif
 import { copySnapshot, verifyTree, VERIFY_LIST_MAX } from '../../src/bot/internalSetup/utils/backups/snapshotVerify';
 import { folderSyncFailed, noteFolderSyncFailure } from '../../src/bot/internalSetup/utils/folderChain';
 import { dataPath } from '../../src/utils/dataRoot';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 // NB8 test 9: the copy a restore and the daily test make (decisions 9 and 11 step 3, C10), its check against the
 // manifest, and fsyncDirs (decisions 28, 35 and 53, N5).

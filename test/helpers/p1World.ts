@@ -5,6 +5,7 @@ import { flushAll } from '../../src/bot/internalSetup/utils/dataManager';
 import { getPremiumManager, resetPremiumManager } from '../../src/bot/internalSetup/utils/premiumManager';
 import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/paymentRegistry';
 import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
+import { _setConfirmWindowForTests } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import type { ProviderEvent } from '../../src/bot/internalSetup/utils/payment/paymentTypes';
 import { runSharedPass } from '../../src/bot/internalSetup/utils/sharedMirror';
 import { notices } from './p1Mocks';
@@ -12,6 +13,7 @@ import { AUDIT_KEY, PREMIUM_KEY, premiumRig } from './nb6PremiumRig';
 import { gh, uh, type TestHolder } from './p1Holder';
 import { DAY_MS, P1Seller, SELLER_ID, SELLER_VARIANT, sellerOffering, type SellerCall, type SellerRecord } from './p1Seller';
 import { dummyDriver } from './p2DummyDriver';
+import { CONFIRM_WINDOW_MS } from './time.mjs';
 
 // P1's world: the real PremiumManager in the bot role over the JSON files (or, as p1World('rig'), over the mirror rig
 // of helpers/nb6PremiumRig.ts: the real row flush on scripted tables), with the seller in the real registry,
@@ -336,6 +338,7 @@ export function p1World(backend: 'json' | 'rig' = 'json', driver: SellerDriver =
      * else is saved.
      */
     async setup(opts: { seed?: string } = {}): Promise<void> {
+      _setConfirmWindowForTests(CONFIRM_WINDOW_MS);
       if (rig) {
         await rig.setup(true);
       } else {
@@ -368,6 +371,7 @@ export function p1World(backend: 'json' | 'rig' = 'json', driver: SellerDriver =
       if (!activated.ok) throw new Error(`p1World: the seller was not activated: ${activated.error}`);
     },
     async teardown(): Promise<void> {
+      _setConfirmWindowForTests(null);
       await settle();
       await driver.detach();
       if (rig) {

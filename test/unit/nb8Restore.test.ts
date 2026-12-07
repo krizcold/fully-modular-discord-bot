@@ -57,6 +57,9 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { forks, forkStage } from '../helpers/forkMock';
 import { exitChild, freshWriterLock, logged, resetForks, tick } from '../helpers/nb10Rig';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 const seams = { pid: () => process.pid, alive: () => true, startOf: (pid: number) => `start-${pid}`, now: () => Date.now() };
 const NAME = 'hourly-2026-11-13T04-00-00-000Z';
@@ -586,7 +589,7 @@ describe('a maintenance child (decisions 11, 29, 51, 56)', () => {
     expect(journal().stage).toBe('placed');
     expect(forks.children).toHaveLength(2);
     expect(m.isRunning()).toBe(true);
-  }, 15_000);
+  });
 
   it('runRestoreOp with a standby that has not exited answers previous with its pid and runs nothing (C19)', async () => {
     const m = fresh();
@@ -888,7 +891,7 @@ describe("C13: an automatic start refused during the POST's op is made at the op
     expect(journal().stage).toBe('placed');
     expect(forks.children).toHaveLength(2);
     expect(lines()).toContain(`[Backup] Restore of ${name}: started the bot again`);
-  }, 15_000);
+  });
 
   // The other automatic starts (E7). The restart a migration left for later cannot meet a POST's op: its start is
   // deferred only under the migration lock, which refuses the POST, and restart() is refused while the op runs; its row
@@ -957,7 +960,7 @@ describe("C13: an automatic start refused during the POST's op is made at the op
     expect(forks.children).toHaveLength(2);
     expect(m.isRunning()).toBe(true);
     expect(lines()).toContain(`[Backup] Restore of ${name}: started the bot again`);
-  }, 15_000);
+  });
 });
 
 /** Holds the POST's `stat` or `statfs` await until released; `answer` changes what the real call answered. */
@@ -1022,7 +1025,7 @@ describe("the POST's awaits and the op's start (code review 3, A5)", () => {
     expect(own).toEqual([{ op, set: true }]);
     expect(forks.children).toHaveLength(2);
     expect(restoreOp()).toBeNull();
-  }, 15_000);
+  });
 
   it.each([
     ['the device check', 'stat' as const, (p: string, st: any) => (path.resolve(p) === path.resolve(snapshotsRoot()) ? { ...st, dev: st.dev + 1 } : st),
@@ -1052,7 +1055,7 @@ describe("the POST's awaits and the op's start (code review 3, A5)", () => {
     expect(forks.children).toHaveLength(2);
     expect(m.isRunning()).toBe(true);
     expect(lines()).toContain(`[Backup] Restore of ${name}: started the bot again`);
-  }, 15_000);
+  });
 
   it("GET reads the starting words while a refused POST's op starts the bot a crash stopped (code review 4, A4-1)", async () => {
     const name = await snapshot();
@@ -1082,7 +1085,7 @@ describe("the POST's awaits and the op's start (code review 3, A5)", () => {
     release();
     expect((await post).status).toBe(409);
     expect(restoreOp()).toBeNull();
-  }, 15_000);
+  });
 
   it('with DATA_DIR in a temp folder a whole restore ends done with no latch, and no open reaches /data/_snapshots', async () => {
     const outside = path.resolve('/data/_snapshots');

@@ -4,6 +4,8 @@ import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from '../helpers/fixedDatabase';
+import { untilReady } from '../helpers/pgReady';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB4 decision 8 and invariant 2 (R2-LOCKCOPY): the production flush's first statement orders an old holder's save and
 // a new holder's stamp on the guild's ownership row lock, in both orders, and through an insert not committed yet.
@@ -20,9 +22,7 @@ beforeAll(async () => {
   rig = await startClaimRig();
   aBackend = new PostgresBackend(fixedDatabase(rig.url));
   aBackend.start();
-  const until = Date.now() + 60_000;
-  while (aBackend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(aBackend.connectionState().state).toBe('ready');
+  await untilReady(aBackend);
   const pool = (aBackend as any).pool;
   const connect = pool.connect.bind(pool);
   pool.connect = async () => {
@@ -43,7 +43,7 @@ beforeAll(async () => {
     }
     return client;
   };
-}, 180_000);
+}, 2 * PG_READY_MS + 60_000 * TIME_SCALE);
 afterAll(async () => {
   await aBackend?.stop();
   await rig?.stop();

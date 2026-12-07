@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import type { ClaimStore } from '../../src/bot/internalSetup/fleet/claimStore';
 
 // NB9 test 12: decision 16's identify slot statements on the 'identify' lane of the claims pool (C10).
@@ -12,7 +13,7 @@ beforeAll(async () => {
   rig = await startClaimRig();
   a = rig.store();
   b = rig.store();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 beforeEach(async () => { await rig.reset(); });
 

@@ -3,6 +3,7 @@ import { Client } from 'pg';
 import { expect } from 'vitest';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from './fixedDatabase';
+import { untilReady } from './pgReady';
 
 // NB6's real-Postgres pieces for the row flush: a proxy between the bot's data pool and the server that can cut the
 // connection once the server has answered a COMMIT (the COMMIT applied, its answer lost), drop the COMMIT before it
@@ -97,9 +98,7 @@ export function commitProxy(host: string, port: number, user: string, password: 
 export async function backendOn(url: string): Promise<PostgresBackend> {
   const backend = new PostgresBackend(fixedDatabase(url));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   return backend;
 }
 

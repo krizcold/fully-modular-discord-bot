@@ -12,6 +12,7 @@ import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest } from '../helpers/fakeOwnerRest';
 import { entryOf, probe, provision, setGeneration } from '../helpers/nb5Pg';
 import { poolFor, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB5 section 8 [pg] test 7 (decision 15): switch-notice's verification pass against real databases, the Discord side
 // a fake REST. A is a main at generation 2 named M (or 1), W a replaced main at 1.
@@ -38,7 +39,7 @@ beforeAll(async () => {
   await provision(entryW, directW, 'store-nb5');
   process.env.BOT_MANAGER_UPDATE_TOKEN = TOKEN;
   app = await startApp(x => x.use('/api/managed', createManagedRoutes({} as BotManager)));
-}, 240_000);
+}, 2 * PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => {
   await app?.close();
   delete process.env.BOT_MANAGER_UPDATE_TOKEN;

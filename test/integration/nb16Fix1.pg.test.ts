@@ -7,6 +7,7 @@ import {
   storeSnapshot, urlOf, type Nb16Rig,
 } from '../helpers/nb16Rig';
 import { fixedChooser } from '../helpers/fixedDatabase';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB16 round 1 fixes on postgres:16-alpine: the fresh path whose version row a rule swallows (NB16-DL-1), a store
 // that lost its store_id row while the marker records one (NB16-DL-2), and a boot that waits for another process's
@@ -15,13 +16,13 @@ import { fixedChooser } from '../helpers/fixedDatabase';
 let rig: Nb16Rig;
 let logs: MockInstance;
 let errors: MockInstance;
-const T = 120_000;
+const T = PG_READY_MS + 60_000 * TIME_SCALE;
 
 beforeAll(async () => {
   rig = await startNb16Rig();
   await ensureBotRole(rig);
   await makeTemplate(rig);
-}, 300_000);
+}, PG_READY_MS + 240_000 * TIME_SCALE);
 afterAll(async () => { await stopNb16Rig(rig); });
 beforeEach(() => {
   logs = vi.spyOn(console, 'log').mockImplementation(() => undefined);

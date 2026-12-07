@@ -6,10 +6,12 @@ import { getPremiumManager, resetPremiumManager } from '../../src/bot/internalSe
 import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/paymentRegistry';
 import { StripeProvider } from '../../src/bot/internalSetup/utils/payment/stripeProvider';
 import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
+import { _setConfirmWindowForTests } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
 import { createGuildSubscriptionRoutes } from '../../src/webui/routes/guildSubscriptions';
 import { notices } from './p1Mocks';
 import { AUDIT_KEY, PREMIUM_KEY, premiumRig } from './nb6PremiumRig';
 import { FakeStripe, SECRET_KEY, WEBHOOK_SECRET, signWithPackage, type StripeEvent } from './p3Stripe';
+import { CONFIRM_WINDOW_MS } from './time.mjs';
 
 // P3's world (sheet P3, section 7): the real PremiumManager in the bot role over the JSON files, or as p3World('rig')
 // over the mirror rig of helpers/nb6PremiumRig.ts; the registry with the real StripeProvider, its keys and
@@ -187,6 +189,7 @@ export function p3World(backend: 'json' | 'rig' = 'json') {
 
     /** A new bot process on an empty data folder: the fake with its prices, Stripe registered and activated, the tiers. */
     async setup(): Promise<void> {
+      _setConfirmWindowForTests(CONFIRM_WINDOW_MS);
       for (const key of ENV_KEYS) saved[key] = process.env[key];
       if (rig) {
         await rig.setup(true);
@@ -231,6 +234,7 @@ export function p3World(backend: 'json' | 'rig' = 'json') {
       if (!activated.ok) throw new Error(`p3World: Stripe was not activated: ${activated.error}`);
     },
     async teardown(): Promise<void> {
+      _setConfirmWindowForTests(null);
       await settle();
       getPaymentRegistry().unregister('stripe');
       vi.unstubAllGlobals();

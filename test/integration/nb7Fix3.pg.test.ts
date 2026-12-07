@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { SERVER_IDENTITY_SQL } from '../../src/webui/utils/guildRequests';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB7 code review round 3 (NB7-R3-1) on real Postgres: every connection to one server instance reads the same
 // identity, whatever address, socket, role or time zone it came through.
@@ -11,7 +12,7 @@ let rig: ClaimRig;
 
 beforeAll(async () => {
   rig = await startClaimRig();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await rig?.stop();

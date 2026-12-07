@@ -16,6 +16,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { fakeLoader } from '../helpers/nb6FakeLoader';
 import { setView } from '../helpers/nb6Mirror';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { sharedListener } from '../helpers/nb6Pg';
 
 // NB6 test 27 [pg] (wip-redesign/sheets/NB6.md row 57, cell 423; decision 15, C4, C12), the publish and fetch half: a
@@ -43,7 +44,7 @@ let root: string;
 beforeAll(async () => {
   rig = await startClaimRig();
   listener = await sharedListener(rig.url);
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await listener?.end();

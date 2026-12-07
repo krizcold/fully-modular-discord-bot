@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hop } from '../helpers/pgMigrationRig';
 import { copyStore, entryOf, liveDocs, provision, setGeneration, sleep, startBot, waitFor, type BotRun } from '../helpers/nb5Pg';
 import { startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB5 section 8 [pg] test 8 (NB5-RUN-2): a flush held at its fence on A, then A stops answering with its packets
 // dropped (NB3's Hop stalled in front of A, which drops every byte both ways as `docker pause` does for the client),
@@ -36,7 +37,7 @@ beforeAll(async () => {
   await setGeneration(directA, 'node-a', 1);
   await directA.query(`INSERT INTO smdb_data.shard_claims (shard_count, shard_id, claim, holder_process, holder_node, holder_name, home_node, ttl_ms, expires_up_ms)
     VALUES (1, 0, 40, 'p-a', 'node-a', 'node-a', 'node-a', 30000, 30000)`);
-}, 240_000);
+}, 2 * PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => {
   await bot?.stop();
   await hop?.close();
@@ -80,5 +81,5 @@ describe('a paused main', () => {
     await locker.query('ROLLBACK').catch(() => undefined);
     locker.release(true);
     hop.restore();
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 });

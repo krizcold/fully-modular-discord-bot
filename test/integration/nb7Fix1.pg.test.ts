@@ -5,6 +5,7 @@ import { getWebuiDataReader, setWebuiDataStoreUrl } from '../../src/webui/utils/
 import { setBackendKind } from '../helpers/backendKind';
 import { heldRow } from '../helpers/nb7Rig';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB7 code review round 1 on real Postgres: the request pool reads the server instance's identity on each new
 // connection, and two connections to one server read the same value, so a settle on the insert's server still counts
@@ -18,7 +19,7 @@ let rig: ClaimRig;
 
 beforeAll(async () => {
   rig = await startClaimRig();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 // helpers/setup.ts resets the backend kind before each test.
 beforeEach(() => {

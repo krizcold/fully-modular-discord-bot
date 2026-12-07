@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Client, type ClientConfig } from 'pg';
 import { openJobSession, type PgSession } from '../../src/bot/internalSetup/utils/dataMigration';
 import { insertDoc, listStore, otherSession, provisionedStore, realService, resetDatabase, schemas, sessionsGone, startRig, stopRig, jsonBot, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, JOURNAL, MARKER, STORES, readJson, root, seedFile, snapshotRoot, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 
 // NB21 test 8.4: the session check counts every client of the database of any role, and only of this database.
@@ -109,7 +110,7 @@ describe('a session of another role', () => {
     expect(withoutJobFiles(snapshotRoot())).toEqual(withoutJobFiles(before));
     expect(readJson(STORES).storeIds).toEqual([storeId]);
     expect(readJson(MARKER).live).toBe('postgres');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('opened at S5 of a move to Postgres over a served store, refuses at copying with nothing renamed', async () => {
     const storeId = await provisionedStore(rig);
@@ -125,7 +126,7 @@ describe('a session of another role', () => {
     const { rows } = await rig.admin.query(`SELECT value FROM smdb_data.meta WHERE key = 'store_id'`);
     expect(JSON.parse(rows[0].value)).toBe(storeId);
     expect(readJson(MARKER).live).toBe('file');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('opened before the commit of a move to Postgres, refuses at rereading with no smdb_data committed', async () => {
     jsonBot();
@@ -161,7 +162,7 @@ describe('a session of another role', () => {
     expect(fs.readFileSync(path.join(root, G, 'm', 'a.json'), 'utf8')).toBe('{"local":1}');
     expect(readJson(MARKER).live).toBe('postgres');
     expect(await schemas(rig)).toEqual(['smdb_data']);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it("named as the web UI reader refuses; named as the job's own session refuses with the other-sessions text", async () => {
     jsonBot();

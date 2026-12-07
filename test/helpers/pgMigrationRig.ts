@@ -6,6 +6,7 @@ import { fixedDatabase } from './fixedDatabase';
 import { MigrationService, type ServiceOptions } from '../../src/bot/internalSetup/utils/dataMigration';
 import { FakeHost, JOURNAL, MARKER, STORES, freshJsonBot, writeJson } from './migrationRig';
 import { startPostgres } from './postgres';
+import { untilReady } from './pgReady';
 
 // NB3's job against a real Postgres (testcontainers), with the host stand-in of migrationRig.
 
@@ -40,8 +41,7 @@ export async function resetDatabase(rig: PgRig): Promise<void> {
 export async function provisionedStore(rig: PgRig): Promise<string> {
   const backend = new PostgresBackend(fixedDatabase(rig.url));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(r => setTimeout(r, 100));
+  await untilReady(backend);
   await backend.stop();
   await sessionsGone(rig);
   const { rows } = await rig.admin.query(`SELECT value FROM smdb_data.meta WHERE key = 'store_id'`);

@@ -9,6 +9,7 @@ import { _resetRowQueue } from '../../src/bot/internalSetup/utils/sharedStore';
 import { _resetSharedMirror, startSharedPass } from '../../src/bot/internalSetup/utils/sharedMirror';
 import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { pause, until } from '../helpers/nb6Pg';
 import { sha } from '../helpers/sharedRows';
 
@@ -48,7 +49,7 @@ const read = (name: string) => { try { return fs.readFileSync(fileOf(name), 'utf
 
 beforeAll(async () => {
   rig = await startClaimRig();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await rig?.stop();

@@ -9,6 +9,7 @@ import {
   BOT_ROLE, ackRows, block, botUrl, docOf, guildOn, holdShard, makeBotRole, running, sleep, startBotProcess, waitFor, writeOrder,
   type BotProcess,
 } from '../helpers/nx5Pg';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NX5 test 8 (sheets/NX5.md section 1, finding A, and section 4's invariant) as a regression on real Postgres: main M
 // and copy C (copyStore stands in for streaming replication), processes A and B on M. B accepts a write for guild G
@@ -88,9 +89,9 @@ async function sequence(withOrder: boolean): Promise<unknown> {
 describe('test 8: a planned move with a write in flight on a second process', () => {
   it('with the order, G\'s document on the new main holds B\'s write', async () => {
     expect(await sequence(true)).toEqual({ from: 'B', note: 'accepted one second before the order' });
-  }, 240_000);
+  }, 4 * PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('characterization: without the order, B\'s held write is not on the new main', async () => {
     expect(await sequence(false)).toBeNull();
-  }, 240_000);
+  }, 4 * PG_READY_MS + 60_000 * TIME_SCALE);
 });

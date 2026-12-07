@@ -14,3 +14,15 @@ export const STEP_MS = 20_000 * TIME_SCALE;
 
 // The bound of a vi.waitFor or vi.waitUntil that names no timeout (setup.ts).
 export const WAIT_MS = 5_000 * TIME_SCALE;
+
+// The reply gate's window for a test world's ops (replyGate.ts _setConfirmWindowForTests), in place of the product's
+// 8 s CONFIRM_MS: a busy machine can take longer than 8 s to land a save, which a world's row does not test.
+export const CONFIRM_WINDOW_MS = 20_000 * TIME_SCALE;
+
+// The test limit of a file whose tests do real work that a busy machine slows several times over (a tsc run, fsynced
+// copies of folder trees, buffers of tens of MiB, a forked child's real timers, a Postgres container's queries), in
+// place of the config's 30 s.
+export const HEAVY_TEST_MS = 90_000 * TIME_SCALE;
+
+// How long a test waits for a real PostgresBackend to read ready: four tries at the backend's 30 s backoff cap.
+export const PG_READY_MS = 120_000 * TIME_SCALE;

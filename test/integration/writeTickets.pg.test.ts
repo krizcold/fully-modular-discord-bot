@@ -9,7 +9,9 @@ import { initWorkingSet, WorkingSetManager } from '../../src/bot/internalSetup/u
 import { confirmWrite, saveDataTracked } from '../../src/bot/internalSetup/utils/dataManager';
 import { applyOperatorDataWrite } from '../../src/bot/internalSetup/utils/ipcDataHandler';
 import { Hop } from '../helpers/hop';
+import { untilReady } from '../helpers/pgReady';
 import { poolFor, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // BT-1 against a real store (notes/BT.md, "BT-1 design sheet", Tests first):
 // the connection is cut while a write's flush is on the wire, and its ticket
@@ -29,9 +31,7 @@ beforeAll(async () => {
   const password = encodeURIComponent(container.getPassword());
   backend = new PostgresBackend(fixedDatabase(`postgres://${user}:${password}@127.0.0.1:${port}/${container.getDatabase()}`));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   // NB4: a save lands only under its shard's claim row; claim n sits on shard 0 of count 100 + n, held by process p-n.
   for (const claim of [1, 2]) {
     await direct.query(`INSERT INTO smdb_data.shard_claims (shard_count, shard_id, claim, holder_process, holder_node, holder_name, home_node, ttl_ms, expires_up_ms)
@@ -137,9 +137,7 @@ describe('the claim fence on a real Postgres', () => {
   async function readyBackend(database = container.getDatabase()): Promise<PostgresBackend> {
     const b = new PostgresBackend(fixedDatabase(urlFor(database)));
     b.start();
-    const until = Date.now() + 60_000;
-    while (b.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-    expect(b.connectionState().state).toBe('ready');
+    await untilReady(b);
     return b;
   }
 
@@ -199,7 +197,7 @@ describe('the claim fence on a real Postgres', () => {
     } finally {
       await other.stop();
     }
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('a guild retired and then served again keeps its fence row through the graveyard sweep', async () => {
     const guildId = String(++guilds);
@@ -217,7 +215,7 @@ describe('the claim fence on a real Postgres', () => {
     } finally {
       await other.stop();
     }
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('a database provisioned at version 1 is refused: no claim, no DDL, no restore, and no guild row changes', async () => {
     await direct.query('CREATE DATABASE smdb_v1');
@@ -254,5 +252,5 @@ describe('the claim fence on a real Postgres', () => {
     } finally {
       await old.end();
     }
-  }, 120_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

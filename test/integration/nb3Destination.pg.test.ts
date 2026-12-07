@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Client } from 'pg';
 import { openJobSession } from '../../src/bot/internalSetup/utils/dataMigration';
 import { jsonBot, listStore, otherSession, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, JOURNAL, STORES, readJson, seedFile, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 
 // NB3 decision 11: Postgres as the destination.
@@ -80,7 +81,7 @@ describe('the destination', () => {
     const sup = names.find(n => n.startsWith('smdb_superseded_'))!;
     expect(JSON.parse((await rig.admin.query(`SELECT value FROM "${sup}".meta WHERE key = 'store_id'`)).rows[0].value)).toBe(old);
     expect(readJson(STORES).storeIds).toEqual([old, job.storeId]);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('with another session, a live shard claim of another machine or a store id changed between S2 and S5 it is not renamed', async () => {
     for (const how of ['session', 'node', 'id'] as const) {
@@ -104,7 +105,7 @@ describe('the destination', () => {
       const held = JSON.parse((await rig.admin.query(`SELECT value FROM smdb_data.meta WHERE key = 'store_id'`)).rows[0].value);
       expect(held, how).toBe(how === 'id' ? 'changed' : old);
     }
-  }, 90_000);
+  }, 3 * PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('any other schema refuses with its store id; an empty one says it holds no guild rows', async () => {
     const foreign = await provisionedStore(rig);
@@ -117,7 +118,7 @@ describe('the destination', () => {
     const second = await run(undefined, 'job-dest-0002');
     expect(second?.error, why(second)).toContain(foreign);
     expect(second?.error, why(second)).not.toMatch(/holds no guild rows/);
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('at S8: the list gets the new id, then the journal, then the recheck, then committing, then COMMIT; a session there rolls back', async () => {
     seed();

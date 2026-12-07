@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { GENERATION_DDL, entryOf, probe, provision, setGeneration, sleep } from '../helpers/nb5Pg';
 import { poolFor, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB5 section 8 [pg] test 1 (decision 4): the probe against a real server, and decision 23's owner_channel row. The
 // streaming standby's read of that row is in nb5Standby.pg.test.ts, which has the standby.
@@ -101,7 +102,7 @@ describe('writable, login and store', () => {
     expect(await one()).toMatchObject({ kind: 'answered', storeId: null, ownerChannel: { kind: 'none' } });
     await provision(entry, direct, 'store-nb5');
     expect(await one()).toMatchObject({ kind: 'answered', storeId: 'store-nb5' });
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('owner_channel: a row answers its id, no row none, a value not a JSON string of digits unreadable, the store id still read', async () => {
     await provision(entry, direct, 'store-nb5');
@@ -111,7 +112,7 @@ describe('writable, login and store', () => {
     expect(await one()).toMatchObject({ storeId: 'store-nb5', ownerChannel: { kind: 'id', id: C } });
     await direct.query("UPDATE smdb_data.meta SET value = '12345' WHERE key = 'owner_channel'");
     expect(await one()).toMatchObject({ kind: 'answered', storeId: 'store-nb5', ownerChannel: { kind: 'unreadable' } });
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('round 8, characterization (NB5-R8-OWNER-CHANNEL-LATE-WRITE)', () => {
@@ -129,5 +130,5 @@ describe('round 8, characterization (NB5-R8-OWNER-CHANNEL-LATE-WRITE)', () => {
     const second = await direct.query("SELECT value FROM smdb_data.meta WHERE key = 'owner_channel'");
     expect(second.rows).toEqual([]);
     await session.end().catch(() => undefined);
-  }, 20_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

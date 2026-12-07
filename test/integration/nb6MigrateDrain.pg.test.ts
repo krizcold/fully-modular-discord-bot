@@ -9,6 +9,7 @@ import { jsonBot, provisionedStore, realService, resetDatabase, schemas, session
 import { FakeHost, root, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 import { setBackendKind } from '../helpers/backendKind';
 import { seedShared, sharedOpts } from '../helpers/nb6MigrateRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB6 test 42: rows 117 and 118 against a real Postgres. S3 waits for the web UI's shared writes (decision 39), and a
 // Postgres source's SHARE lock holds another session's shared write until the retirement, after which it fails.
@@ -111,5 +112,5 @@ describe('row 118: another session\'s shared write after S3 on a Postgres source
     const retired = (await schemas(rig)).filter(s => s.startsWith('smdb_superseded_'));
     const none = await rig.admin.query(`SELECT count(*)::int AS n FROM "${retired[0]}".shared_docs WHERE key = 'global/m/late.json'`);
     expect(none.rows[0].n).toBe(0);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

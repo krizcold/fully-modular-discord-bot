@@ -8,6 +8,7 @@ import { getPremiumManager, resetPremiumManager } from '../../src/bot/internalSe
 import { _resetPremiumItems } from '../../src/bot/internalSetup/utils/premiumItems';
 import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { sha } from '../helpers/sharedRows';
 
 // NB6 test 54 [pg] (wip-redesign/sheets/NB6.md decisions 47 and 48; rows 186, 188 and 189): premium's audit lines on
@@ -33,7 +34,7 @@ let rig: ClaimRig;
 
 beforeAll(async () => {
   rig = await startClaimRig();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await rig?.stop();

@@ -3,6 +3,7 @@ import { Client, Pool } from 'pg';
 import { PostgresBackend, type ProvisionVerdict } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { startPostgres } from './postgres';
 import { fixedChooser } from './fixedDatabase';
+import { PG_READY_MS } from './time.mjs';
 
 // NB16's real-Postgres rig: one container, a template database the bot's own boot provisioned, a new database per
 // case, and the catalog snapshot of sheet section 8 items 5 and 6 (G8, G12), read by this file's own queries and never
@@ -62,8 +63,8 @@ export async function emptySessions(rig: Nb16Rig, db: string): Promise<void> {
   await rig.admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, [db]);
 }
 
-/** Boots a PostgresBackend on url until it answers a verdict (or 60 s pass), then stops it. */
-export async function boot(url: string, boundMs = 60_000): Promise<ProvisionVerdict | { state: 'timeout' }> {
+/** Boots a PostgresBackend on url until it answers a verdict (or PG_READY_MS pass), then stops it. */
+export async function boot(url: string, boundMs = PG_READY_MS):Promise<ProvisionVerdict | { state: 'timeout' }> {
   const backend = new PostgresBackend({ chooser: fixedChooser(url) });
   backend.start();
   try {

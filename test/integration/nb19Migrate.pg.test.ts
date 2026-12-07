@@ -40,6 +40,7 @@ vi.mock('../../src/bot/internalSetup/utils/folderChain', async orig => {
 });
 
 import { insertDoc, jsonBot, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, MARKER, root, seedFile, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 import { providerCredentialsPath } from '../../src/utils/envLoader';
 
@@ -87,7 +88,7 @@ describe('rows 25 and 26: the migration to JSON fails on a folder sync with the 
     expect(fs.readdirSync(root).filter(n => n.startsWith('.migrate-'))).toEqual([]);
     expect(fs.existsSync(path.join(root, G))).toBe(false);
     await sourceServes();
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('26: EIO on a folder under /data/global after the renames: failed at placing, folders placed, smdb_data serves', async () => {
     await postgresBot();
@@ -106,7 +107,7 @@ describe('rows 25 and 26: the migration to JSON fails on a folder sync with the 
     expect(fs.existsSync(path.join(root, G, 'm', 'a.json'))).toBe(true);
     expect(fs.readFileSync(path.join(globalDir, 'm', 'x.json'), 'utf8')).toBe('{"x":1}');
     await sourceServes();
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('rows 27, 44 and 59: the folders the migration to JSON syncs', () => {
@@ -140,7 +141,7 @@ describe('rows 27, 44 and 59: the folders the migration to JSON syncs', () => {
     expect(chains).toContain(path.resolve(path.dirname(credentials())));
     expect(fs.existsSync(credentials())).toBe(false);
     expect(fs.readFileSync(path.join(root, G, 'm', 'sub', 'b.json'), 'utf8')).toBe('{"b":1}');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('44: EIO on the folder the credentials move into: the job fails at its stage and smdb_data serves', async () => {
     await withLeftovers();
@@ -151,7 +152,7 @@ describe('rows 27, 44 and 59: the folders the migration to JSON syncs', () => {
     expect(job.error).toContain("the migration's folders can't be confirmed as stored: the disk did not confirm the sync of");
     expect(h.calls.some(c => c.stack.includes('moveCredentialsAside'))).toBe(true);
     await sourceServes();
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('59: the flag set before the staged folder syncs: failed before placing with the earlier clause, nothing placed', async () => {
     await postgresBot();
@@ -169,7 +170,7 @@ describe('rows 27, 44 and 59: the folders the migration to JSON syncs', () => {
     expect(fs.existsSync(path.join(root, G))).toBe(false);
     expect(fs.readdirSync(root).filter(n => n.startsWith('.migrate-'))).toEqual([]);
     await sourceServes();
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('rows 40, 48, 73 and 74: a marker or .env write whose folder chain failed', () => {

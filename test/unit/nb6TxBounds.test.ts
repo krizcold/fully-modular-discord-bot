@@ -5,6 +5,9 @@ import { ANSWER_BOUND_MS, PostgresBackend, type SharedStatement } from '../../sr
 import { FLUSH_STATEMENT_BYTES, flushBoundMs } from '../../src/bot/internalSetup/utils/storableData';
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { type Answer, type Sent, scriptedBackend } from '../helpers/scriptedPg';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 // NB6 test 65 (wip-redesign/sheets/NB6.md, C4, C5, C6, D5, D6, D11 and E1): a shared transaction's bounds and places,
 // through the real PostgresBackend over scripted clients. Cells 421, 422 and 424 (their transaction halves), 452 to 456.

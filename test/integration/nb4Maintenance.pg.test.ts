@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { heartbeat, me, startClaimRig, TIMINGS, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { ClaimStore, classifyFailure } from '../../src/bot/internalSetup/fleet/claimStore';
 import type { Pair } from '../../src/bot/internalSetup/fleet/claimRules';
 import { ShardClaims } from '../../src/bot/internalSetup/fleet/shardClaims';
@@ -22,7 +23,7 @@ beforeAll(async () => {
     await rig.direct.query(`GRANT ALL ON ALL TABLES IN SCHEMA smdb_data TO ${role}`);
     await rig.direct.query(`GRANT ALL ON ALL SEQUENCES IN SCHEMA smdb_data TO ${role}`);
   }
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => {
   for (const s of extra) await s.end();
   await rig?.stop();

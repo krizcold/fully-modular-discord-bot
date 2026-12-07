@@ -3,6 +3,7 @@ import net from 'net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from 'pg';
 import { insertDoc, listStore, otherSession, provisionedStore, realService, resetDatabase, schemas, sessionsGone, startRig, stopRig, jsonBot, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { ENV, FakeHost, JOURNAL, MARKER, readJson, seedFile, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 
 // NB3 code review round 1 against a real Postgres: DL-1 (a session count in a transaction sees sessions that connected
@@ -102,7 +103,7 @@ describe('NB3-DL-1: the session recheck inside a transaction', () => {
     expect(job.error).toMatch(/1 other session\(s\) .*\(late-bot: 1\)/);
     expect(readJson(MARKER).live).toBe('postgres');
     expect(await schemas(rig)).toEqual(['smdb_data']);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('to Postgres over a served store: a session that connects after the copy transaction\'s first count is refused before committing', async () => {
     const storeId = await provisionedStore(rig);
@@ -122,7 +123,7 @@ describe('NB3-DL-1: the session recheck inside a transaction', () => {
     const { rows } = await rig.admin.query(`SELECT value FROM smdb_data.meta WHERE key = 'store_id'`);
     expect(JSON.parse(rows[0].value)).toBe(storeId);
     expect(readJson(MARKER).live).toBe('file');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });
 
 describe('NB3-RS-1: a silent database', () => {
@@ -249,5 +250,5 @@ describe('T9: between the committing write and the COMMIT, and a COMMIT whose an
     expect(readJson(MARKER)).toMatchObject({ live: 'file', migration: 'job-r1pg-t9-05' });
     expect(readJson(JOURNAL)).toMatchObject({ jobId: 'job-r1pg-t9-05', result: 'done' });
     expect(fs.readFileSync(ENV, 'utf-8')).toMatch(/^DATA_BACKEND=file$/m);
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

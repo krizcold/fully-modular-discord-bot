@@ -25,6 +25,7 @@ import { _resetPanelLive, _setNotifyDb, noteLiveChange, notifyTick, registerInte
 import { BOT_DOWN, heldRow } from '../helpers/nb7Rig';
 import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { takeShard } from '../helpers/pgClaims';
 
 const OWNER = { via: 'owner', userId: 'web-ui-owner' };
@@ -46,7 +47,7 @@ function poolOf(): Pool {
 beforeAll(async () => {
   rig = await startClaimRig();
   setBackendKind('postgres');
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   for (const p of pools) await p.end().catch(() => undefined);

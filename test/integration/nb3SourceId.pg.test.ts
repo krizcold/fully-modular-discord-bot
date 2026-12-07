@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertDoc, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, MARKER, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 
 // NB3 decision 5: a Postgres source's store id must be the marker's.
@@ -40,7 +41,7 @@ describe('the source store id', () => {
     expect(job?.state, why(job)).toBe('failed');
     expect(job?.error, why(job)).toContain(id);
     expect(await schemas(rig)).toEqual(['smdb_data']);
-  }, 90_000);
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('a store that changes between S2 and S4 refuses inside the read transaction', async () => {
     await provisionedStore(rig);
@@ -50,5 +51,5 @@ describe('the source store id', () => {
     });
     expect(job, why(job)).toMatchObject({ state: 'failed', stage: 'reading' });
     expect(job?.error, why(job)).toContain('swapped-store');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

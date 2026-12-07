@@ -8,6 +8,7 @@ import { showEntry } from '../../src/utils/databaseAddress';
 import { TIMINGS, startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
 import { copyStore, entryOf, otherSessions, provision, setGeneration, sleep, startBot, type BotRun } from '../helpers/nb5Pg';
 import { startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB5 section 8 [pg] test 5 (decisions 10 to 12): two databases A and W of one store, W given A's rows and then the
 // higher generation. The real chooser's watch finds W, the step latches A, the move goes to W and the re-save puts the
@@ -115,7 +116,7 @@ describe('the step and the move to W', () => {
     expect(await liveDocs(directA)).toEqual(aAtLatch);
     expect(await otherSessions(directA, ADMIN)).toBe(0);
     expect(r.leaves).toHaveLength(1);
-  }, 180_000);
+  }, PG_READY_MS + 120_000 * TIME_SCALE);
 
   it('a graveyard batch of G on W 60 s ahead of the clock: the re-save batch is that batch plus 1 (G4)', async () => {
     const r = await start();
@@ -126,7 +127,7 @@ describe('the step and the move to W', () => {
     await until(async () => { await resave(r); return r.ws.resaveGuilds().length === 0 && (await graves(directW)).some(g => g.filename === 'd3.json'); });
     const d3 = (await graves(directW)).find(g => g.filename === 'd3.json')!;
     expect(Number(d3.batch)).toBe(ahead + 1);
-  }, 180_000);
+  }, PG_READY_MS + 120_000 * TIME_SCALE);
 
   it('W with another store id: the watch does not count W, so no latch and nothing is written on W (F5, decision 10)', async () => {
     const r = await start();
@@ -140,7 +141,7 @@ describe('the step and the move to W', () => {
     expect(r.moved).toEqual([]);
     expect(await liveDocs(directW)).toEqual(wBefore);
     expect(await graves(directW)).toEqual([]);
-  }, 180_000);
+  }, PG_READY_MS + 120_000 * TIME_SCALE);
 
   it("W at another schema version: the move's check refuses W, the latch and the held writes stay, the line logged once (F5 (a))", async () => {
     const r = await start();
@@ -153,7 +154,7 @@ describe('the step and the move to W', () => {
     expect((await liveDocs(directW))['d1.json']).toBeUndefined();
     const refusals = vi.mocked(console.error).mock.calls.map(c => String(c[0])).filter(line => line.startsWith(`[Database] Not moving to ${showEntry(entryW)}: the database holds schema version 999`));
     expect(refusals).toHaveLength(1);
-  }, 180_000);
+  }, PG_READY_MS + 120_000 * TIME_SCALE);
 
   it('a set clean at the latch whose document W lacks: no restart before the move, and the document is on W after it (R2-RUN-1)', async () => {
     const r = await start();
@@ -168,7 +169,7 @@ describe('the step and the move to W', () => {
     expect(r.ws.resaveGuilds()).toEqual([G]);
     await until(() => r.moved.length === 1);
     await until(async () => { await resave(r); return (await liveDocs(directW))['late.json'] === '"only-on-a"'; });
-  }, 180_000);
+  }, PG_READY_MS + 120_000 * TIME_SCALE);
 });
 
 describe("round 5: a guild retired on A after W was given A's rows (NB5-R5-RESAVE-DELETES-RETIRED-ROWS)", () => {
@@ -209,7 +210,7 @@ describe("round 5: a guild retired on A after W was given A's rows (NB5-R5-RESAV
     expect(Object.keys(await liveDocs(directW, R))).toHaveLength(40);
     const lines = await directW.query(`SELECT string_agg(chunk, '' ORDER BY seq) AS text FROM smdb_data.guild_append WHERE guild_id = $1`, [R]);
     expect(lines.rows[0].text).toBe('line-1\nline-2\n');
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 });
 
 describe("decision 12 (d) as D2 amends it: the move's re-take on a real target (ClaimStore.retake on pgClaimRig)", () => {
@@ -232,7 +233,7 @@ describe("decision 12 (d) as D2 amends it: the move's re-take on a real target (
   const rows = async () => (await rig.direct.query(
     `SELECT shard_count, claim::text AS claim, holder_process FROM smdb_data.shard_claims ORDER BY shard_count, claim`)).rows;
 
-  beforeAll(async () => { rig = await startClaimRig(); }, 240_000);
+  beforeAll(async () => { rig = await startClaimRig(); }, PG_READY_MS + 180_000 * TIME_SCALE);
   afterAll(async () => { await rig?.stop(); });
   beforeEach(async () => {
     await rig.reset();

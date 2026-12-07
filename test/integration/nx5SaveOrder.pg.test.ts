@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { poolFor, startPostgres } from '../helpers/postgres';
 import { provision } from '../helpers/nb5Pg';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import {
   BOT_ROLE, ackRows, block, botUrl, docOf, guildOn, holdShard, makeBotRole, startBotProcess, waitFor, writeOrder,
   type BotProcess,
@@ -29,7 +30,7 @@ beforeAll(async () => {
   await provision(admin, direct);
   await makeBotRole(direct);
   url = botUrl(container.getHost(), container.getPort(), container.getDatabase());
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => {
   for (const bot of bots) await bot.stop();
   await direct?.end();
@@ -73,5 +74,5 @@ describe('test 7: two bot processes answer the save order', () => {
     }
     expect(await docOf(direct, guilds.a)).toEqual({ from: 'A', at: 1 });
     expect(await docOf(direct, guilds.b)).toEqual({ from: 'B', at: 1 });
-  }, 180_000);
+  }, 2 * PG_READY_MS + 60_000 * TIME_SCALE);
 });

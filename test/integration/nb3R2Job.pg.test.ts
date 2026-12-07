@@ -4,6 +4,7 @@ import { normalizeAddress } from '../../src/bot/internalSetup/utils/dataMigratio
 import {
   insertDoc, otherSession, provisionedStore, realService, resetDatabase, schemas, sessionsGone, startHop, startRig, stopRig, jsonBot, type Hop, type PgRig,
 } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, JOURNAL, MARKER, readJson, seedFile, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 
 // NB3 code review round 2 against a real Postgres: OPS-3 (a job statement with no byte from the database is ended
@@ -71,7 +72,7 @@ describe('NB3-R2-OPS-3: a job statement to a silent database', () => {
     hop.restore();
     await sessionsGone(rig);
     expect(await schemas(rig)).toEqual(['smdb_data']);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('the COMMIT keeps its own bound and its interrupted result', async () => {
     useDatabaseUrl(hopUrl);

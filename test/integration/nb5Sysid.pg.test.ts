@@ -7,7 +7,9 @@ import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/
 import { initWorkingSet } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { parseAddressList } from '../../src/utils/databaseAddress';
 import { entryOf, probe, provision, setGeneration, sleep, startPostgresOnFixedPort } from '../helpers/nb5Pg';
+import { untilReady } from '../helpers/pgReady';
 import { poolFor } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB5 section 8 [pg] test 2 (decision 5), a characterization: who may call pg_control_system() and
 // pg_postmaster_start_time(), two addresses of one server deciding as one database, and a restart changing `started`.
@@ -37,7 +39,7 @@ beforeAll(async () => {
   await direct.query('GRANT SELECT ON smdb_data.meta TO nb5_plain');
   await direct.query(`INSERT INTO smdb_data.shard_claims (shard_count, shard_id, claim, holder_process, holder_node, holder_name, home_node, ttl_ms, expires_up_ms)
     VALUES (1, 0, 1, 'p-a', 'node-a', 'node-a', 'node-a', 30000, 30000)`);
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => {
   await direct?.end().catch(() => undefined);
   await container?.stop();
@@ -95,9 +97,7 @@ describe('round 4 variant: the hold on the same database', () => {
     });
     const backend = new PostgresBackend({ chooser } as never);
     backend.start();
-    const until = Date.now() + 60_000;
-    while (backend.connectionState().state !== 'ready' && Date.now() < until) await sleep(100);
-    expect(backend.connectionState().state).toBe('ready');
+    await untilReady(backend);
     chooser.attach(backend, { stopServing: () => undefined, report: () => undefined, markForResave: () => undefined, startLeave: () => undefined });
     const ws = initWorkingSet(backend);
     const token = { nodeId: 'node-a', claim: 1, processId: 'p-a', shardId: 0, shardCount: 1 };
@@ -108,7 +108,7 @@ describe('round 4 variant: the hold on the same database', () => {
     await container.restart();
     entry = entryOf(container);
     expect(ws.save(g, 'm', 'a.json', '"after-restart"')).toBe('accepted');
-    const deadline = Date.now() + 60_000;
+    const deadline = Date.now() + PG_READY_MS;
     let saved = false;
     while (!saved && Date.now() < deadline) {
       await ws.flushAllDirty().catch(() => undefined);
@@ -125,5 +125,5 @@ describe('round 4 variant: the hold on the same database', () => {
     expect(backend.latchReason()).toBeNull();
     chooser.stop();
     await backend.stop();
-  }, 180_000);
+  }, 2 * PG_READY_MS + 60_000 * TIME_SCALE);
 });

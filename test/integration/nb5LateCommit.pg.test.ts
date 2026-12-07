@@ -6,6 +6,7 @@ import type { FlushOutcome, RetireOutcome } from '../../src/bot/internalSetup/ut
 import { showEntry } from '../../src/utils/databaseAddress';
 import { copyStore, entryOf, liveDocs, provision, setGeneration, sleep, startBot, waitFor, type BotRun } from '../helpers/nb5Pg';
 import { startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB5 section 8 [pg] test 6 (F3, R2-RUN-2): a flush with a document and an appended line whose COMMIT reaches A and is
 // held there while the latch rises; it answers only after useDatabase returned. A holds a COMMIT by waiting for a
@@ -128,7 +129,7 @@ describe('a COMMIT answered after the move', () => {
       return (await liveDocs(directW, G))['doc.json'] === '"late"' && bot!.ws.resaveGuilds().length === 0 && bot!.ws.dirtyGuildIds().length === 0;
     }, 90_000);
     expect(await lines(directW, G)).toBe('line-1\n');
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 
   it('W already holding the batch (given A\'s rows after the commit): the line is not sent again', async () => {
     await heldFlush('w', true);
@@ -138,7 +139,7 @@ describe('a COMMIT answered after the move', () => {
     }, 90_000);
     expect(await lines(directW, G)).toBe('line-1\n');
     expect((await liveDocs(directW, G))['doc.json']).toBe('"late"');
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 
   it('the tie resolved for A (A reopened): the batch is checked by its flush id on A, and the line is on A once and never on W', async () => {
     await heldFlush('tie-a');
@@ -149,7 +150,7 @@ describe('a COMMIT answered after the move', () => {
     expect(await lines(directA, G)).toBe('line-1\n');
     expect((await liveDocs(directA, G))['doc.json']).toBe('"late"');
     expect(await lines(directW, G)).toBe('');
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 });
 
 describe('step (e) on a real target: retireReached reads BATCH_PRESENT on W', () => {
@@ -176,12 +177,12 @@ describe('step (e) on a real target: retireReached reads BATCH_PRESENT on W', ()
     expect(bot!.reached).toEqual([G]);
     expect(bot!.ws.resaveGuilds()).toEqual([]);
     expect(vi.mocked(console.log).mock.calls.map(c => String(c[0]))).toContain(`[Data] Guild ${G}: its retire reached ${showEntry(entryW)}`);
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 
   it('W without the batch: the retire did not reach W, the guild is re-saved there and the repeat line logged', async () => {
     await retireThenMove(false);
     expect(bot!.reached).toEqual([]);
     expect(vi.mocked(console.warn).mock.calls.map(c => String(c[0]))).toContain(
       `[Data] Guild ${G}: its retire did not reach ${showEntry(entryW)}, so this process re-saves the guild's data there; repeat the retire once the bot runs on ${showEntry(entryW)}`);
-  }, 240_000);
+  }, PG_READY_MS + 180_000 * TIME_SCALE);
 });

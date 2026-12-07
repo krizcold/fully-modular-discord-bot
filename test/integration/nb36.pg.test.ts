@@ -5,6 +5,7 @@ import { PostgresBackend, SCHEMA_VERSION } from '../../src/bot/internalSetup/uti
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { provisionEmptyStore } from '../../src/bot/internalSetup/utils/storeProvision';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB36 on real Postgres: `smdb data provision`'s store against the one the bot's own boot provisioned (the rig's
 // database), a second run, and a database that already holds the schema smdb_data.
@@ -13,7 +14,7 @@ let rig: ClaimRig;
 
 beforeAll(async () => {
   rig = await startClaimRig();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await rig?.stop();

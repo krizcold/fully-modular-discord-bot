@@ -7,6 +7,7 @@ import {
   startNb16Rig, stopNb16Rig, storeSnapshot, urlOf, type Nb16Rig,
 } from '../helpers/nb16Rig';
 import { fixedChooser } from '../helpers/fixedDatabase';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB16 code review round 2 fixes on postgres:16-alpine: default privileges that take INSERT from the bot's role
 // (ruling 1), a store with no store_id row (ruling 2), a role whose default isolation is repeatable read (ruling 3),
@@ -15,13 +16,13 @@ import { fixedChooser } from '../helpers/fixedDatabase';
 let rig: Nb16Rig;
 let logs: MockInstance;
 let errors: MockInstance;
-const T = 120_000;
+const T = 2 * PG_READY_MS + 60_000 * TIME_SCALE;
 
 beforeAll(async () => {
   rig = await startNb16Rig();
   await ensureBotRole(rig);
   await makeTemplate(rig);
-}, 300_000);
+}, PG_READY_MS + 240_000 * TIME_SCALE);
 afterAll(async () => { await stopNb16Rig(rig); });
 beforeEach(() => {
   logs = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -36,7 +37,7 @@ async function bootWith(url: string, markerStoreId: string | null): Promise<Prov
   try {
     return await Promise.race([
       backend.provisionVerdict(),
-      new Promise<{ state: 'timeout' }>(resolve => { setTimeout(() => resolve({ state: 'timeout' }), 60_000).unref(); }),
+      new Promise<{ state: 'timeout' }>(resolve => { setTimeout(() => resolve({ state: 'timeout' }), PG_READY_MS).unref(); }),
     ]);
   } finally {
     await backend.stop();

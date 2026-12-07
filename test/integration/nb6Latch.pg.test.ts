@@ -7,6 +7,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
 import { poolFor, startPostgres } from '../helpers/postgres';
 import { backendOn, commitProxy, pause, type CommitProxy } from '../helpers/nb6Pg';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB6 test 40 [pg] (wip-redesign/sheets/NB6.md row 80, decision 24): two databases; NB5's latch rises between a row
 // op's COMMIT and its answer, so the answer confirms nothing and the op keeps the attempt's id; after the move, the
@@ -30,7 +31,7 @@ beforeAll(async () => {
   const c = rig.container;
   proxy = await commitProxy(c.getHost(), c.getPort(), c.getUsername(), c.getPassword(), c.getDatabase());
   backend = await backendOn(proxy.url);
-}, 240_000);
+}, 3 * PG_READY_MS + 60_000 * TIME_SCALE);
 
 afterAll(async () => {
   await backend?.stop();

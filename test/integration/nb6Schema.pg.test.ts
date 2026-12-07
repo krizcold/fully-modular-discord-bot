@@ -5,12 +5,13 @@ import { PostgresBackend, SCHEMA_VERSION } from '../../src/bot/internalSetup/uti
 import { checkShape } from '../../src/bot/internalSetup/utils/dataBackends/storeShape';
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB6 test 32 (wip-redesign/sheets/NB6.md, C1 and C12): a fresh store at version 9 holds the six shared tables, the
 // sequence and bytea bodies and lines; a store at version 8 is refused.
 
 let rig: ClaimRig;
-beforeAll(async () => { rig = await startClaimRig(); }, 180_000);
+beforeAll(async () => { rig = await startClaimRig(); }, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 afterEach(() => { vi.restoreAllMocks(); });
 

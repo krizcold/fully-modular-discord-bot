@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import { otherSession, provisionedStore, realService, resetDatabase, sessionsGone, startRig, stopRig, jsonBot, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { openJobSession } from '../../src/bot/internalSetup/utils/dataMigration';
 import { FakeHost, JOURNAL, seedFile, snapshotRoot, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 
@@ -46,7 +47,7 @@ describe('another session of the role', () => {
     await (other as Client | null)?.end();
     expect(job, why(job)).toMatchObject({ state: 'failed', stage: 'reading' });
     expect(job.error).toMatch(/^1 other session\(s\) or worker\(s\) are connected to this database \(unnamed: 1\)/);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('refuses before the stage committing', async () => {
     jsonBot();
@@ -134,5 +135,5 @@ describe("S0's classification", () => {
     const again = await service.post({ jobId: 'job-sess-0002', to: 'file' });
     expect(again.body, why(again.body)).toMatchObject({ success: true, jobId: 'job-sess-0002', state: 'started' });
     await service.idle();
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

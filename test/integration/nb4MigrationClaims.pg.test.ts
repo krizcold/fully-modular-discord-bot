@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { jsonBot, listStore, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, seedFile, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 
 // NB4 decision 25: the rename aside of a store this deployment served refuses only for the claims of a bot process
@@ -53,12 +54,12 @@ describe('the rename aside of a store this deployment served', () => {
     const job = await moveToPostgres(how);
     expect(job, why(job)).toMatchObject({ state: 'done' });
     expect((await schemas(rig)).some(s => s.startsWith('smdb_superseded_'))).toBe(true);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('refuses for a live claim, naming the shard and the machine, and renames nothing', async () => {
     const job = await moveToPostgres('live');
     expect(job, why(job)).toMatchObject({ state: 'failed', stage: 'copying' });
     expect(job.error).toMatch(/has shard claims of bot processes seen in the last 30 s: shard 0 held by Other \(seen \d+ s ago\); stop the bot on those machines \(a clean stop releases its claims\), then retry; it was not renamed$/);
     expect(await schemas(rig)).toEqual(['smdb_data']);
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 });

@@ -13,6 +13,7 @@ import { startApp } from '../helpers/configRig';
 import { FakeOwnerRest } from '../helpers/fakeOwnerRest';
 import { liveDocs, probe, provision, setGeneration, sleep, startBot, waitFor, type BotRun } from '../helpers/nb5Pg';
 import { freshDatabaseUrl, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB24 section 8 test 8 [pg]: two databases on the sidecar, each a main at generation 2 (machines A and B) of one
 // store, each listed by its own chooser; the switch notices are a fake REST (Discord's nonce dedupe on) that both
@@ -100,7 +101,7 @@ beforeAll(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-}, 240_000);
+}, 2 * PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await botA?.stop();
@@ -163,5 +164,5 @@ describe('NB24 test 8: two machines announce generation 2', () => {
     expect(botB.backend.latchReason()).not.toBeNull();
     expect(botB.moved).toEqual([]);
     expect((await liveDocs(poolB, G))['tie.json']).toBeUndefined();
-  }, 420_000);
+  }, 2 * PG_READY_MS + 300_000 * TIME_SCALE);
 });

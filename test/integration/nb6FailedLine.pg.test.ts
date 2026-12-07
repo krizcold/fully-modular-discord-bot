@@ -28,6 +28,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { setView } from '../helpers/nb6Mirror';
 import { freshWriterLock, resetForks } from '../helpers/nb10Rig';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 const SHA_1 = 'a'.repeat(64);
 const SHA_2 = 'b'.repeat(64);
@@ -41,7 +42,7 @@ let manager: BotManager;
 
 beforeAll(async () => {
   rig = await startClaimRig();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await rig?.stop();

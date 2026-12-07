@@ -44,6 +44,7 @@ import type { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBack
 import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
 import { backendOn, commitProxy, pause, until, type CommitProxy } from '../helpers/nb6Pg';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { sha } from '../helpers/sharedRows';
 
 // NB6 test 39 [pg] (wip-redesign/sheets/NB6.md rows 84 and 165, cells 454 and 455, and row 60 (part 19); decisions 24,
@@ -64,7 +65,7 @@ beforeAll(async () => {
   const c = rig.container;
   proxy = await commitProxy(c.getHost(), c.getPort(), c.getUsername(), c.getPassword(), c.getDatabase());
   backend = await backendOn(proxy.url);
-}, 180_000);
+}, 2 * PG_READY_MS + 60_000 * TIME_SCALE);
 
 afterAll(async () => {
   await backend?.stop();

@@ -5,7 +5,9 @@ import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/
 import { HYDRATE_BYTES_SQL, PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { flushBoundMs } from '../../src/bot/internalSetup/utils/storableData';
 import { fixedDatabase } from '../helpers/fixedDatabase';
+import { untilReady } from '../helpers/pgReady';
 import { poolFor, startPostgres } from '../helpers/postgres';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NB20 against a real Postgres: the hydrate sizes its statement_timeout by the guild's UTF-8 bytes and leaves the
 // pooled client with the pool's 30 s.
@@ -53,12 +55,10 @@ beforeAll(async () => {
   const password = encodeURIComponent(container.getPassword());
   backend = new PostgresBackend(fixedDatabase(`postgres://${user}:${password}@${container.getHost()}:${container.getPort()}/${container.getDatabase()}`));
   backend.start();
-  const until = Date.now() + 60_000;
-  while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(backend.connectionState().state).toBe('ready');
+  await untilReady(backend);
   await direct.query(`INSERT INTO smdb_data.shard_claims (shard_count, shard_id, claim, holder_process, holder_node, holder_name, home_node, ttl_ms, expires_up_ms)
     VALUES (101, 0, 1, 'p-1', 'node', 'node', 'node', 30000, 30000) ON CONFLICT DO NOTHING`);
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await backend?.stop();

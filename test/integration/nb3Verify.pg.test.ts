@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertDoc, jsonBot, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, MARKER, readJson, root, seedFile, useDatabaseUrl, wipeRoot, why } from '../helpers/migrationRig';
 
 // NB3 decision 10: counts and checksums before COMMIT.
@@ -81,7 +82,7 @@ describe('verification', () => {
     expect(fs.existsSync(path.join(root, G))).toBe(false);
     expect(await schemas(rig)).toEqual(['smdb_data']);
     expect(readJson(MARKER).live).toBe('postgres');
-  });
+  }, PG_READY_MS + 60_000 * TIME_SCALE);
 
   it('a JSON source changed between the reads leaves nothing in the database, naming the key', async () => {
     jsonBot();

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ACTION_OPS, DATA_OPS, READ_OPS, REQUEST_CLAIM_SQL, UNANSWERED_BATCHES_SQL, UNAPPLIED_REPLY } from '../../src/bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { takeShard } from '../helpers/pgClaims';
 
 // NB7 code review round 4 (gatekeeper ruling 8) on real Postgres: the unanswered-batch statement leaves out the
@@ -13,7 +14,7 @@ let rig: ClaimRig;
 
 beforeAll(async () => {
   rig = await startClaimRig();
-}, 180_000);
+}, PG_READY_MS + 120_000 * TIME_SCALE);
 
 afterAll(async () => {
   await rig?.stop();

@@ -13,6 +13,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { freshDatabaseUrl, startPostgres } from '../helpers/postgres';
 import { copyStore, provision, setGeneration } from '../helpers/nb5Pg';
 import { block, botUrl, makeBotRole, running, waitFor, writeOrder } from '../helpers/nx5Pg';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 // NX5 test 9 (sheets/NX5.md decisions 2, 8, 11 and 13): after the copy and the raise, C's row is void at the new
 // generation; the bot role on C is refused until Running there (NOLOGIN, then one transaction with LOGIN, 'running'
@@ -42,7 +43,7 @@ beforeAll(async () => {
   C = await database('nx5c');
   await setGeneration(M.pool, 'M', 1);
   await running(M.pool);
-}, 180_000);
+}, 2 * PG_READY_MS + 60_000 * TIME_SCALE);
 afterAll(async () => {
   for (const s of stores) await s.end().catch(() => undefined);
   maintenance._resetMaintenance();

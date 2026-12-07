@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vitest/config';
-import { STEP_MS, TIME_SCALE } from './helpers/time.mjs';
+import { HEAVY_TEST_MS, STEP_MS, TIME_SCALE } from './helpers/time.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -60,7 +60,10 @@ export default defineConfig({
     hookTimeout: 180_000 * TIME_SCALE,
     projects: [
       { extends: true, test: { name: 'fast', include: include('fast', ['**/*.test.ts']), exclude: ['node_modules/**', ...SLOW] } },
-      { extends: true, test: { name: 'integration', include: include('integration', ['integration/**/*.test.ts']) } },
+      // Four files at once: each starts its own Postgres containers, and more at once leave a busy machine's Docker
+      // too far behind. A test that sets no limit of its own gets HEAVY_TEST_MS, as its queries run on a container's
+      // real clock.
+      { extends: true, test: { name: 'integration', include: include('integration', ['integration/**/*.test.ts']), maxWorkers: 4, testTimeout: HEAVY_TEST_MS } },
       // A child test may run up to 14 steps: one that hangs fails by its own bound first.
       { extends: true, test: { name: 'child', include: include('child', ['child/**/*.test.ts']),globalSetup: ['./helpers/childBuild.ts'], testTimeout: 15 * STEP_MS } },
     ],

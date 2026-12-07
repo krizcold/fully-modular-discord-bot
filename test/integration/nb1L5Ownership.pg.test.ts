@@ -6,6 +6,8 @@ import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { poolFor, startPostgres } from '../helpers/postgres';
 import { takeShard } from '../helpers/pgClaims';
+import { untilReady } from '../helpers/pgReady';
+import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 
 let container: StartedPostgreSqlContainer;
 let direct: Pool;
@@ -17,9 +19,7 @@ async function readyBackend(): Promise<PostgresBackend> {
   const password = encodeURIComponent(container.getPassword());
   const b = new PostgresBackend(fixedDatabase(`postgres://${user}:${password}@${container.getHost()}:${container.getPort()}/${container.getDatabase()}`));
   b.start();
-  const until = Date.now() + 60_000;
-  while (b.connectionState().state !== 'ready' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-  expect(b.connectionState().state).toBe('ready');
+  await untilReady(b);
   return b;
 }
 
@@ -33,7 +33,7 @@ beforeAll(async () => {
   direct = poolFor(container);
   nodeA = await readyBackend();
   nodeB = await readyBackend();
-}, 120_000);
+}, 2 * PG_READY_MS + 60_000 * TIME_SCALE);
 
 afterAll(async () => {
   await nodeA?.stop();
