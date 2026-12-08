@@ -81,9 +81,11 @@ describe('row 29: a notification for a key with a local op pending', () => {
     m.state.rows.fault = undefined;
     await dm.flushAll();
     expect(rowTicketState(save.ticket!)).toBe('refused');
-    await vi.waitFor(() => expect(m.read('r29.json')).toBe(text({ v: 'theirs' })));
+    await vi.waitFor(() => {
+      expect(m.read('r29.json')).toBe(text({ v: 'theirs' }));
+      expect(m.entry('r29.json')).toMatchObject({ sha: sha(text({ v: 'theirs' })) });
+    });
     expect(rowQueue.ops(m.keyOf('r29.json'))).toEqual([]);
-    expect(m.entry('r29.json')).toMatchObject({ sha: sha(text({ v: 'theirs' })) });
     expect(m.state.lines.some(l => l.includes('this machine now holds that version'))).toBe(true);
   });
 });

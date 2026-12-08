@@ -36,13 +36,13 @@ const subs = () => ({
   'guild:70000000000000002': { active: paidSub('s2', 'dm1', 'low', 'dummy'), paused: [] },
 });
 const journalLine = (writer: string, n: number, event: object) => `${JSON.stringify({ writer, n, event })}\n`;
-const normal = (pm: Manager) => vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 5 });
+const normal = (pm: Manager) => vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 5 });
 
 /** Runs the replay to its end and waits for its save to land. */
 async function replayed(pm: Manager): Promise<void> {
   startPremiumTickers();
   await normal(pm);
-  await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 5 });
+  await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 5 });
   await settleQueue();
 }
 

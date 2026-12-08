@@ -137,7 +137,8 @@ function listFiles(dir) {
 async function ready() {
   const backend = new PostgresBackend({ chooser });
   backend.start();
-  const until = Date.now() + 60000;
+  const { PG_READY_MS } = await import('../../helpers/time.mjs');
+  const until = Date.now() + PG_READY_MS;
   while (backend.connectionState().state !== 'ready' && Date.now() < until) await new Promise(r => setTimeout(r, 100));
   if (backend.connectionState().state !== 'ready') throw new Error('the backend did not become ready');
   dm.setGuildDataBackend(backend);

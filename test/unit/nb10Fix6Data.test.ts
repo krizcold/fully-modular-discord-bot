@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 code review round 5 (NB10-R6-O2 and test 26 case c's cause), the fixer's regression tests: a JSON bot's
 // operator guild write that a deposition cancelled before it landed answers the deposed text, and a verdict over a
@@ -96,7 +97,7 @@ describe('a write a deposition cancelled before it landed (O2, test 26 case c)',
     expect(takeWriterLock().kind).toBe('taken');
     const release = await holdThenFail(file);
     const writing = applyOperatorDataWrite({ guildId: G, module: 'm', filename: 'a.json', op: 'write', contentJson: '{"v":2}' } as any);
-    for (let i = 0; i < 200 && !fileFlushOnTheWire(); i++) await tick(2);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !fileFlushOnTheWire();) await tick(2);
     expect(fileFlushOnTheWire()).toBe(true);
     deposeBy('import');
     release();
@@ -115,7 +116,7 @@ describe('a write a deposition cancelled before it landed (O2, test 26 case c)',
     const release = await holdThenFail(file);
     const verdict = runSealed('console', null, null, async ledger => {
       saveData('b.json', { guildId: G, category: 'm' }, { v: 2 });
-      for (let i = 0; i < 200 && !fileFlushOnTheWire(); i++) await tick(2);
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && !fileFlushOnTheWire();) await tick(2);
       expect(fileFlushOnTheWire()).toBe(true);
       deposeBy('bot');
       release();

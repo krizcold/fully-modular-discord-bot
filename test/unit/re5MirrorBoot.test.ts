@@ -93,7 +93,7 @@ describe("the boot's pass", () => {
   it("is quiet about a failed listing: only the boot's own waiting line is logged", async () => {
     rig.state.rows.fault = sql => (sql === LIST ? lost() : undefined);
     const boot = bootShared();
-    await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(waits()).toHaveLength(1));
     expect(rig.state.lines.filter(l => l.startsWith(READ_LINE))).toEqual([]);
     stopSharedPass();
     await expect(boot).resolves.toBe('stopped');
@@ -127,7 +127,7 @@ describe("the boot's cause and whether it is this machine's", () => {
     steps = [async () => false];
     stepCalls = 0;
     const boot = bootShared();
-    await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(waits()).toHaveLength(1));
     expect(waits()[0].startsWith(WAIT_DB)).toBe(true);
     stopSharedPass();
     await expect(boot).resolves.toBe('stopped');
@@ -155,7 +155,7 @@ describe("the boot's cause and whether it is this machine's", () => {
     steps = [async () => { throw fsFailure(); }];
     stepCalls = 0;
     const boot = bootShared();
-    await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(waits()).toHaveLength(1));
     expect(waits()[0].startsWith(WAIT_LOCAL)).toBe(true);
     expect(sharedBootCause()).toBeNull();
     expect(sharedBootCauseLocal()).toBe(false);

@@ -684,8 +684,8 @@ describe('the normal boot\'s entitlement bridge', () => {
     };
     try {
       void (await import('../../src/bot/internalSetup/clientInitializer')).main().catch(console.error);
-      await vi.waitFor(() => expect(ci.reported).toContain('guild'), { timeout: 5000, interval: 5 });
-      await vi.waitFor(() => expect(ci.events).toContain('entitlementCreate'), { timeout: 5000, interval: 5 });
+      await vi.waitFor(() => expect(ci.reported).toContain('guild'), { interval: 5 });
+      await vi.waitFor(() => expect(ci.events).toContain('entitlementCreate'), { interval: 5 });
     } finally {
       (process as any).send = realSend;
       if (role === undefined) delete process.env.BOT_PROCESS_ROLE;

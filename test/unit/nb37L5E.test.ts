@@ -456,7 +456,7 @@ describe("the replay's marks watch", () => {
     });
     h.confirm = (t, ms, real) => (t === ticket ? Promise.resolve('pending') : real(t, ms));
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
     await vi.waitFor(() => expect(pm.openWork()).toBe("premium: 1 replay audit line(s) and journal deletes waiting for the save of the replay's marks"), { timeout: 3000, interval: 10 });
   });
 
@@ -467,8 +467,8 @@ describe("the replay's marks watch", () => {
     reg.current = null;
     const pm = getPremiumManager();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 10 });
     await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: 3000, interval: 10 });
   });
 });

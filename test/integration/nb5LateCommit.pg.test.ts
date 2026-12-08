@@ -100,7 +100,7 @@ async function heldFlush(mode: 'w' | 'tie-a', wGivenTail = false): Promise<void>
   bot.ws.save(G, 'm', 'doc.json', '"late"');
   expect(bot.ws.append(G, 'm', 'log.jsonl', 'line-1\n')).toBeTruthy();
   const flushing = bot.ws.flushAllDirty();
-  await sleep(1_000);
+  await waitFor(async () => (await directA.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event = 'SyncRep'`)).rows[0].n > 0);
   bot.list = [entryA, entryW];
   bot.chooser.confirmNow();
   // A tie latches on the second tied pass; asking on each poll starts it 5 s after the first instead of 30 s.
@@ -108,9 +108,9 @@ async function heldFlush(mode: 'w' | 'tie-a', wGivenTail = false): Promise<void>
     if (bot!.backend.latchReason() !== null) return true;
     if (mode === 'tie-a') bot!.chooser.confirmNow();
     return false;
-  }, 30_000);
+  });
   if (mode === 'tie-a') await raiseAPastHold(2);
-  await waitFor(() => bot!.moved.length === 1, 30_000);
+  await waitFor(() => bot!.moved.length === 1);
   expect(bot.moved).toEqual([mode === 'w' ? entryW : entryA]);
   await holdCommits(false);
   await flushing;

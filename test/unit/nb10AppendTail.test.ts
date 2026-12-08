@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => ({
   ...(await orig<any>()),
   getPaymentRegistry: () => ({ on: () => undefined, off: () => undefined, get: () => undefined, list: () => [], startTickers: () => undefined }),
@@ -69,7 +70,7 @@ describe('an append after a line cut short', () => {
     });
     appendData(name, opts, `${L(1)}\n`);
     await flushAll();
-    for (let i = 0; i < 100 && !fs.readFileSync(file(name), 'utf8').endsWith(`${L(1)}\n`); i++) await new Promise(r => setTimeout(r, 50));
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !fs.readFileSync(file(name), 'utf8').endsWith(`${L(1)}\n`);) await new Promise(r => setTimeout(r, 50));
     appendData(name, opts, `${L(2)}\n`);
     await flushAll();
     const text = fs.readFileSync(file(name), 'utf8');

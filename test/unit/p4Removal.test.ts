@@ -201,7 +201,7 @@ for (const backend of ['json', 'rig'] as const) {
       const stripeLines = w.auditLines().length;
       const stripeNotices = w.notices().length;
       expect(await w.op('cancelPaidSubscriptionImmediately', holderOf(G3))).toMatchObject({ ok: true, result: true });
-      await vi.waitFor(() => expect(noticeKinds(w, stripeNotices)).toContain('paid.sub.cancelled-by-user'), { timeout: 5000, interval: 5 });
+      await vi.waitFor(() => expect(noticeKinds(w, stripeNotices)).toContain('paid.sub.cancelled-by-user'), { interval: 5 });
       const stripeCancel = w.auditLines().slice(stripeLines).find(l => l.action === 'subscription.cancel.paid');
       expect(stripeCancel).toMatchObject({ subscriptionId: stripe.id, providerId: 'stripe' });
       expect(stripeCancel.metadata).toEqual({ immediately: true });
@@ -283,7 +283,7 @@ describe('stored Lemon Squeezy data on the JSON files', () => {
     const lines = w.auditLines().length;
     const notices = w.notices().length;
     expect(await w.op('cancelPaidSubscriptionImmediately', holderOf(G))).toMatchObject({ ok: true, result: true });
-    await vi.waitFor(() => expect(noticeKinds(w, notices)).toContain('paid.sub.cancelled-by-user'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(noticeKinds(w, notices)).toContain('paid.sub.cancelled-by-user'), { interval: 5 });
     const cancel = w.auditLines().slice(lines).find(l => l.action === 'subscription.cancel.paid');
     expect(cancel).toMatchObject({ subscriptionId: boost.id, providerId: 'boost' });
     expect(cancel.metadata).toEqual({ immediately: true });
@@ -307,7 +307,7 @@ describe('stored Lemon Squeezy data on the JSON files', () => {
     const stripeLines = w.auditLines().length;
     const stripeNotices = w.notices().length;
     expect((await w.op('grantManual', holderOf(G3), 'plat', 30)).ok).toBe(true);
-    await vi.waitFor(() => expect(noticeKinds(w, stripeNotices)).toContain('paid.sub.paused-by-stacking'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(noticeKinds(w, stripeNotices)).toContain('paid.sub.paused-by-stacking'), { interval: 5 });
     const stripePause = w.auditLines().slice(stripeLines).find(l => l.action === 'subscription.pause');
     expect(stripePause).toMatchObject({ subscriptionId: stripe.id, providerId: 'stripe' });
     expect(stripePause.metadata?.providerNotCalled).toBeUndefined();
@@ -376,7 +376,7 @@ describe('stored Lemon Squeezy data on the JSON files', () => {
     await w.reload();
     const pm = getPremiumManager();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 5 });
     await w.settle();
     const installed = subsOf(w, G2).active;
     expect([installed.source, installed.providerId, installed.providerSubId, installed.tierId, installed.status]).toEqual(['paid', 'lemonsqueezy', '9', 'gold', 'active']);

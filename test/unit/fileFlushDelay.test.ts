@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import { dataPath } from '../../src/utils/dataRoot';
 import { enqueueWrite, getPending } from '../../src/bot/internalSetup/utils/dataBackends/fileBackend';
@@ -39,7 +40,7 @@ describe('how long a JSON write waits before its atomic replace starts', () => {
     expect(starts).toEqual([]);
     await turn();
     expect(starts).toHaveLength(1);
-    for (const end = Date.now() + 5_000; getPending(file) && Date.now() < end;) await new Promise(resolve => { setTimeout(resolve, 10); });
+    for (const end = Date.now() + WAIT_MS; getPending(file) && Date.now() < end;) await new Promise(resolve => { setTimeout(resolve, 10); });
     expect(fs.readFileSync(file, 'utf8')).toBe('{"v":1}');
   });
 
@@ -55,13 +56,13 @@ describe('how long a JSON write waits before its atomic replace starts', () => {
     }) as typeof fs.promises.open);
     enqueueWrite(file, '{"v":1}');
     await turn();
-    for (const end = Date.now() + 5_000; opens === 0 && Date.now() < end;) await new Promise(resolve => { setTimeout(resolve, 2); });
+    for (const end = Date.now() + WAIT_MS; opens === 0 && Date.now() < end;) await new Promise(resolve => { setTimeout(resolve, 2); });
     expect(opens).toBe(1);
     enqueueWrite(file, '{"v":2}');
     for (let i = 0; i < 20; i++) await turn();
     expect(starts).toHaveLength(1);
     resume();
-    for (const end = Date.now() + 5_000; getPending(file) && Date.now() < end;) await new Promise(resolve => { setTimeout(resolve, 10); });
+    for (const end = Date.now() + WAIT_MS; getPending(file) && Date.now() < end;) await new Promise(resolve => { setTimeout(resolve, 10); });
     expect(starts).toHaveLength(2);
     expect(fs.readFileSync(file, 'utf8')).toBe('{"v":2}');
   });

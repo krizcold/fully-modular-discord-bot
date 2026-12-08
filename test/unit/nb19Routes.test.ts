@@ -173,7 +173,7 @@ describe('row 62: the component toggle and PUT /config', () => {
     expect(JSON.parse(fs.readFileSync(COMPONENTS, 'utf8'))).toEqual({ 'mod:command:beta': false });
     expect(res.statusCode).toBe(500);
     expect(res.body).toMatchObject({ success: false, key: 'mod:command:beta', enabled: false, changed: true, error: `The component setting can't be confirmed as saved: ${T1(COMPONENTS, STORE)}` });
-    await vi.waitFor(() => expect(bot.toggleComponent).toHaveBeenCalledWith('mod', 'command', 'beta', false), { timeout: 5000, interval: 25 });
+    await vi.waitFor(() => expect(bot.toggleComponent).toHaveBeenCalledWith('mod', 'command', 'beta', false), { interval: 25 });
   });
 
   it('ENOSPC before the rename at a toggle: the bot is not told, today\'s 500', async () => {

@@ -92,7 +92,7 @@ async function replayAwaitingAfterDrain(): Promise<Manager> {
   hooks.confirm = () => new Promise<string>(() => undefined);
   const pm = getPremiumManager();
   startPremiumTickers();
-  await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
+  await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
   await flushAll();
   return pm;
 }

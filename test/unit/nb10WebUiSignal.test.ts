@@ -119,7 +119,7 @@ async function sigtermDuring(manager: BotManager, handlers: Array<(...a: any[]) 
   held.open();
   expect(await first).toMatchObject({ ok: true });
   await Promise.all(stopping);
-  await vi.waitFor(() => expect(ctl.exits.length).toBeGreaterThan(0), { timeout: 5000, interval: 10 });
+  await vi.waitFor(() => expect(ctl.exits.length).toBeGreaterThan(0), { interval: 10 });
   expect(JSON.parse(fs.readFileSync(target, 'utf8'))).toEqual({ v: 1 });
   expect(fs.existsSync(second)).toBe(false);
   expect(fs.existsSync(writerLockPath())).toBe(false);
@@ -131,7 +131,7 @@ describe("src/webui/index.ts's SIGTERM handler", () => {
     await startWebUI(manager);
     expect(ctl.sigterm).toHaveLength(1);
     await sigtermDuring(manager, ctl.sigterm);
-    await vi.waitFor(() => expect(ctl.order).toContain('exit 0'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(ctl.order).toContain('exit 0'), { interval: 10 });
     expect(ctl.order).toEqual(['x.json landed', 'stopSessionStore', 'flushBeforeExit', 'forced exit armed', 'exit 0']);
     expect(ctl.exits).toEqual([0]);
   }, 30_000);
@@ -145,7 +145,7 @@ describe("src/webui/index.ts's SIGTERM handler", () => {
     expect(landed).toBe(0);
     expect(ctl.order.indexOf('flushBeforeExit')).toBeGreaterThan(landed);
     // process.exit is a spy, so the second handler runs on to its own exit; in production the first exit ends the process.
-    await vi.waitFor(() => expect(ctl.exits).toHaveLength(2), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(ctl.exits).toHaveLength(2), { interval: 10 });
     expect(ctl.exits).toEqual([0, 0]);
     expect(ctl.order.indexOf('exit 0')).toBeGreaterThan(ctl.order.indexOf('flushBeforeExit'));
   }, 30_000);

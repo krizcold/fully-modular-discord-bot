@@ -1,7 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import { FakeDb } from './fakePg';
+import { vi } from 'vitest';
 import { MigrationService, type MigrationHost, type RunningMigration, type ServiceOptions } from '../../src/bot/internalSetup/utils/dataMigration';
+import { HEAVY_TEST_MS } from './time.mjs';
+
+// A test that runs a job here does real fsynced work, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 // NB3's job on this process's throwaway data root, against FakeDb, with a host that stands in for BotManager.
 

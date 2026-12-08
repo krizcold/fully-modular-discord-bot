@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { vi } from 'vitest';
+import { HEAVY_TEST_MS } from './time.mjs';
 import type { Client } from 'discord.js';
 import { dataPath } from '../../src/utils/dataRoot';
 import * as dm from '../../src/bot/internalSetup/utils/dataManager';
@@ -40,6 +41,9 @@ export interface ApplyRig {
 }
 
 const INSTALLED = 'global/appstore/installed.json';
+
+// A test on this rig publishes, copies and swaps real module trees, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 export function applyRig() {
   const state = {} as ApplyRig;

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 code review round 4, the fixer's regression tests for the data findings: each case fails on the build the
 // round reviewed.
@@ -126,7 +127,7 @@ describe("a deposed JSON bot moves no guild's whole directory (D1)", () => {
     let open!: () => void;
     h.holdRename = { target: file, promise: new Promise<void>(resolve => { open = resolve; }) };
     saveData('a.json', { guildId: G, category: 'm' }, { v: 2 });
-    for (let i = 0; i < 200 && !fileFlushOnTheWire(); i++) await tick(2);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !fileFlushOnTheWire();) await tick(2);
     expect(fileFlushOnTheWire()).toBe(true);
     const deleting = applyOperatorDataWrite({ guildId: G, module: 'm', filename: 'a.json', op: 'delete-namespace' } as any);
     await tick(10);
@@ -201,7 +202,7 @@ describe("cancelQueued's answer for an entry another cancel removed (D3)", () =>
     h.holdRename = { target: A(), promise: new Promise<void>(resolve => { open = resolve; }) };
     h.failRename.add(A());
     enqueueWrite(A(), '{"a":1}');
-    for (let i = 0; i < 200 && !fileFlushOnTheWire(); i++) await tick(2);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !fileFlushOnTheWire();) await tick(2);
     expect(fileFlushOnTheWire()).toBe(true);
     const local = cancelQueued([A(), B()], () => tick(60));
     const deposition = cancelQueued([A(), B()], undefined, { freeze: true });
@@ -219,7 +220,7 @@ describe("cancelQueued's answer for an entry another cancel removed (D3)", () =>
     let open!: () => void;
     h.holdRename = { target: A(), promise: new Promise<void>(resolve => { open = resolve; }) };
     enqueueWrite(A(), '{"a":2}');
-    for (let i = 0; i < 200 && !fileFlushOnTheWire(); i++) await tick(2);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !fileFlushOnTheWire();) await tick(2);
     const done = cancelQueued([A()]);
     await tick(5);
     open();

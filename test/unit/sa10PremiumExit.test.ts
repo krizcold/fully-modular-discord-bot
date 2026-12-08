@@ -142,7 +142,7 @@ describe("premium's exit lines when a folder sync failed", () => {
     hooks.confirm = () => new Promise<string>(() => undefined);
     const pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
     await flushAll();
     hooks.confirm = null;
     forgetDurableFiles();

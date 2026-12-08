@@ -65,7 +65,7 @@ describe('readAuditEntries on a Postgres bot', () => {
       await r.settle();
       expect(r.m.state.rows.lineLog.filter(l => l.key === AUDIT_KEY)).toHaveLength(1);
       expect(rowQueue.keys()).toEqual([]);
-    }, { timeout: 5000 });
+    });
     expect((await r.pm().readAuditEntries()).entries.map(e => e.action)).toEqual(['tier.create']);
   });
 });

@@ -361,7 +361,7 @@ describe('1.12 to 1.19: what callers are told', () => {
       const verdict = verdictOf([ledger]);
       await vi.waitFor(() => expect(typeof ws.heldGuilds().find(x => x.guildId === g)?.reason).toBe('string'), { timeout: 2000 });
       store.mode = 'landed-unanswered';
-      await vi.waitFor(() => expect(ws.unansweredGuilds().all).toEqual([g]), { timeout: 5000 });
+      await vi.waitFor(() => expect(ws.unansweredGuilds().all).toEqual([g]));
       store.mode = 'commit';
       open();
       expect(await verdict).toEqual({ ok: false, answer: 'pending', partial: true });

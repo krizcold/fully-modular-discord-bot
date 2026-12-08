@@ -10,6 +10,7 @@ import { Pool } from 'pg';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { GenericContainer } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PG_READY_MS } from '../helpers/time.mjs';
 import { GuildRequestSweep } from '../../src/bot/internalSetup/fleet/guildRequests';
 import type { FenceToken, GuildFlushBatch } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
@@ -813,7 +814,7 @@ describe('NB7 test 12: changes sent to the machine that runs the guild, its hold
     url = container.getConnectionUri().replace(/\/[^/]*$/, `/${L6}`);
     backend = new PostgresBackend(fixedDatabase(url));
     backend.start();
-    expect(await waitFor(() => backend.connectionState().state === 'ready', 60_000)).toBe(true);
+    expect(await waitFor(() => backend.connectionState().state === 'ready', PG_READY_MS)).toBe(true);
     await poolOf(1).query(`INSERT INTO smdb_data.meta (key, value) VALUES ('shard_count', '{"count":2}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
   });
 
@@ -1233,7 +1234,7 @@ describe('NB69: sql requests --sender keeps only the emptied rows of the given s
     backend = new PostgresBackend(fixedDatabase(url));
     backend.start();
     const began = Date.now();
-    while (backend.connectionState().state !== 'ready' && Date.now() - began < 60_000) await sleep(100);
+    while (backend.connectionState().state !== 'ready' && Date.now() - began < PG_READY_MS) await sleep(100);
     expect(backend.connectionState().state).toBe('ready');
     db = new Pool({ connectionString: url, max: 1 });
   });

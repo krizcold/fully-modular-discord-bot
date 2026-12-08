@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { PostgresBackend, SCHEMA_VERSION } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
@@ -127,7 +128,7 @@ describe('the provisioning verdict', () => {
     await new Promise(resolve => { setTimeout(resolve, 30); });
     expect(verdict).toBeUndefined();
     await backend.stop();
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + WAIT_MS;
     while (verdict === undefined && Date.now() < deadline) await new Promise(r => setTimeout(r, 2));
     expect(verdict).toEqual({ state: 'stopped' });
   });

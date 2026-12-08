@@ -161,7 +161,7 @@ describe('an adoption whose tier is deleted during the resume', () => {
     expect(plan).toMatchObject({ kind: 'resume', days: 12 });
     fake.holdResumes = true;
     const run = r.pm().adoptOrphan('guild:70000000000000001', 'fake', 'orph', plan);
-    await vi.waitFor(() => expect(fake.resumeGates).toHaveLength(1), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(fake.resumeGates).toHaveLength(1), { interval: 5 });
     await d.otherPremium(config => { delete config.tiers.gold; }, false);
     fake.resumeGates[0].open();
     await expect(run).rejects.toThrow("Subscription 'orph' was not adopted: it was resumed at Fake, but not installed: tier 'gold' does not exist. It was paused again at Fake.");

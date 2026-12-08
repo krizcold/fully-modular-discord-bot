@@ -140,8 +140,8 @@ describe('G8-9 (a) and (b): a change premium held before the order', () => {
     const store = await inOrder();
     await vi.waitFor(() => expect(store.acks).toHaveLength(1));
     recover();
-    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001']?.active?.tierId).toBe('high'), { timeout: 5000, interval: 50 });
-    await vi.waitFor(() => expect(Object.keys(jsonOf(DUMMY_STATE)?.variants ?? {})).toContain('v9'), { timeout: 5000, interval: 50 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001']?.active?.tierId).toBe('high'), { interval: 50 });
+    await vi.waitFor(() => expect(Object.keys(jsonOf(DUMMY_STATE)?.variants ?? {})).toContain('v9'), { interval: 50 });
     expect(isMaintenanceGateClosed() && orderRefusesSharedOps()).toBe(true);
     expect(() => saveGlobalModuleData('state.json', 'nx5-timer-module', { v: 1 })).toThrow(expect.objectContaining(refusal));
     expect(hasHeldWrites()).toBe(false);

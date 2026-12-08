@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const h = vi.hoisted(() => (process.env.GUILD_ID = 'g-test', {
   dispatch: [] as Array<{ holder: string; kind: string }>,
@@ -134,7 +135,7 @@ describe('migration requests are stamped only on delivery (R35-J2)', () => {
       effectiveDate: new Date(Date.now() + 86400000).toISOString(), message: '',
     });
     const stamped = (guildId: string) => !!(pm as any).config.migrations[0].decisions.find((d: any) => d.holder === gh(guildId)).notifiedAt;
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + WAIT_MS;
     while (!stamped('70000000000000001') && Date.now() < deadline) await new Promise(r => setTimeout(r, 2));
     const decisions = (pm as any).config.migrations[0].decisions;
     expect(decisions.find((d: any) => d.holder === 'guild:70000000000000001').notifiedAt).toBeTruthy();
@@ -244,7 +245,7 @@ describe('review round rows (C09-2)', () => {
       targetTierId: 'b', targetOfferingId: 'o2', targetVariantId: 'v2',
       effectiveDate: new Date(Date.now() + 86400000).toISOString(), message: '',
     });
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + WAIT_MS;
     while (!(pm as any).config.migrations[0].decisions.every((d: any) => !!d.notifiedAt) && Date.now() < deadline) await new Promise(r => setTimeout(r, 2));
     const decisions = (pm as any).config.migrations[0].decisions;
     expect(decisions.length).toBe(2);

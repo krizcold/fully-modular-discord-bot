@@ -57,7 +57,7 @@ describe("the auto updater's check", () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     startModuleAutoUpdater({} as Client);
     vi.advanceTimersByTime(CHECK_MS);
-    await vi.waitFor(() => expect(lines).toContain('[ModuleAutoUpdater] Hot-reloaded 1 module(s) in 5ms'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(lines).toContain('[ModuleAutoUpdater] Hot-reloaded 1 module(s) in 5ms'), { interval: 5 });
     expect(h.reloads).toEqual([['alpha', 'beta']]);
     expect(warns).toEqual(['[ModuleAutoUpdater] beta 2.0.0 is in place, but the list of installed modules is not confirmed saved']);
   });

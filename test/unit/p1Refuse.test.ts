@@ -144,7 +144,7 @@ describe('P1 claim 5: a tier of the wrong kind never reaches the store', () => e
     for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
 
     const pending = w.adopt(server, record.providerSubId, listed[0].plan);
-    await vi.waitFor(() => expect(w.calls().some(c => c.method === 'resumeSubscription')).toBe(true), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(w.calls().some(c => c.method === 'resumeSubscription')).toBe(true), { interval: 10 });
     // While the seller's resume call is open, as unit/nb25Adopt.test.ts changes premium during one.
     expect(getPremiumManager().deleteTier('low')).toBe(true);
     expect(getPremiumManager().setTier('low', { displayName: 'LOW', priority: 1, overrides: {}, offerings: [sellerOffering('o-low', 'LOW')] as any, kind: 'user' })).toBe(true);

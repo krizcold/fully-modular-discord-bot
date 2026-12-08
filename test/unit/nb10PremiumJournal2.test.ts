@@ -95,8 +95,8 @@ async function dies(pm: ReturnType<typeof getPremiumManager>, ...files: string[]
 }
 
 async function replayed(pm: ReturnType<typeof getPremiumManager>): Promise<void> {
-  await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-  await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+  await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
+  await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
   await settleQueue();
 }
 
@@ -163,8 +163,8 @@ describe('NB10 test 41, further cases', () => {
     const unlink = failingUnlink();
     let pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(jsonOf(PREMIUM)?.eventsApplied).toBeTruthy(), { timeout: 5000, interval: 20 });
-    await vi.waitFor(() => expect(unlink.calls).toBeGreaterThan(0), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM)?.eventsApplied).toBeTruthy(), { interval: 20 });
+    await vi.waitFor(() => expect(unlink.calls).toBeGreaterThan(0), { interval: 20 });
     const marks = jsonOf(PREMIUM).eventsApplied;
     expect(notices.sent).toEqual(['paid.sub.expired:guild:70000000000000001']);
     await dies(pm, JOURNAL, PREMIUM);
@@ -174,8 +174,8 @@ describe('NB10 test 41, further cases', () => {
       const calls = unlink.calls;
       pm = newProcess();
       startPremiumTickers();
-      await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-      await vi.waitFor(() => expect(unlink.calls).toBeGreaterThan(calls), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
+      await vi.waitFor(() => expect(unlink.calls).toBeGreaterThan(calls), { interval: 20 });
       expect(jsonOf(PREMIUM).eventsApplied).toEqual(marks);
       await dies(pm, JOURNAL, PREMIUM);
       expect(rawOf(JOURNAL)).not.toBeNull();
@@ -217,7 +217,7 @@ describe('NB10 test 41, further cases', () => {
     pause = gate();
     pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('replaying'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('replaying'), { interval: 10 });
     await tick(30);
     let toggled: unknown;
     try {
@@ -271,7 +271,7 @@ describe('NB10 test 41, further cases', () => {
     });
     getPaymentRegistry().emitEvent(expired('d1', '70000000000000001') as any);
     getPaymentRegistry().emitEvent(renewed('dm1', '70000000000000002') as any);
-    await vi.waitFor(() => expect(cut).toBe(true), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(cut).toBe(true), { interval: 10 });
     await vi.waitFor(() => expect(queuedFilePaths()).not.toContain(JOURNAL), { timeout: 10_000, interval: 20 });
     pm.finalStop();
     spies.error.mockClear();
@@ -297,14 +297,14 @@ describe('NB10 test 41, further cases', () => {
     inject.deleteThrows = true;
     const pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(allLogs().some(l => l.startsWith('[PremiumManager] premium-tiers.events.jsonl could not be deleted'))).toBe(true), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(allLogs().some(l => l.startsWith('[PremiumManager] premium-tiers.events.jsonl could not be deleted'))).toBe(true), { interval: 20 });
     expect(pm.cacheState()).toBe('normal');
     expect(pm.resolveActiveTier('70000000000000002').tierId).toBe('low');
     inject.refuse.set('premium-tiers.json', 'storage-failing');
     expect(await applySharedOp({ op: 'premium.grantManual', args: { args: ['guild:70000000000000003', 'high', 30] } })).toMatchObject({ answer: 'held' });
     expect(pm.cacheState()).toBe('normal');
     inject.refuse.clear();
-    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000003']?.active?.tierId).toBe('high'), { timeout: 5000, interval: 50 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000003']?.active?.tierId).toBe('high'), { interval: 50 });
     expect(pm.resolveActiveTier('70000000000000002').tierId).toBe('low');
   });
 
@@ -320,7 +320,7 @@ describe('NB10 test 41, further cases', () => {
       return { tickets: ledger.tickets().length, refused: ledger.refusedDocs().length, verdict: await verdictOf([ledger]) };
     });
     expect(seen).toEqual({ tickets: 0, refused: 0, verdict: { ok: true } });
-    await vi.waitFor(() => expect(unlink.calls).toBeGreaterThan(0), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(unlink.calls).toBeGreaterThan(0), { interval: 20 });
     expect(rawOf(JOURNAL)).not.toBeNull();
 
     resetPremiumManager();
@@ -342,7 +342,7 @@ describe('NB10 test 41, further cases', () => {
     let pm = newProcess();
     try {
       startPremiumTickers();
-      await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
       await tick(100);
       expect(linesOf(AUDIT).filter(l => l.action === 'subscription.install.paid')).toEqual([]);
       spies.error.mockClear();
@@ -378,8 +378,8 @@ describe('NB10 test 41, further cases', () => {
     inject.refuse.set('premium-tiers.audit.jsonl', 'storage-failing');
     let pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-    await vi.waitFor(() => expect((pm as any).saveHeld).toBe(true), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
+    await vi.waitFor(() => expect((pm as any).saveHeld).toBe(true), { interval: 20 });
     await tick(100);
     spies.error.mockClear();
     spies.warn.mockClear();

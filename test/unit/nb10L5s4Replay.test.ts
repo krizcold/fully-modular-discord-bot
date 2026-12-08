@@ -102,7 +102,7 @@ function replayWithLostTicket(): { pm: Manager; ticket: ReturnType<typeof fakeTi
   return { pm, ticket };
 }
 
-const normal = (pm: Manager) => vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
+const normal = (pm: Manager) => vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
 
 let spies: ReturnType<typeof quiet>;
 beforeAll(() => clearGlobal());
@@ -139,7 +139,7 @@ describe('the replay and its marks', () => {
     const pm = newProcess();
     startPremiumTickers();
     await normal(pm);
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 10 });
     await settleQueue();
     const saved = jsonOf(PREMIUM);
     expect(saved.eventsApplied).toEqual({ w1: 5, w2: 1 });
@@ -154,7 +154,7 @@ describe('the replay and its marks', () => {
     let stopped = false;
     atLastWait(pm, 1, () => { pm.markStopped('stopping'); stopped = true; });
     startPremiumTickers();
-    await vi.waitFor(() => expect(stopped).toBe(true), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(stopped).toBe(true), { interval: 10 });
     await tick(30);
     await settleQueue();
     expect(rawOf(PREMIUM)).toBe(before);
@@ -170,7 +170,7 @@ describe('the replay and its marks', () => {
       vi.spyOn(pm as any, 'writeCache').mockImplementationOnce(() => { throw new Error('disk gone'); });
     });
     startPremiumTickers();
-    await vi.waitFor(() => expect(logged(spies.error)).toContain("[PremiumManager] The replay's save step failed (disk gone)"), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(logged(spies.error)).toContain("[PremiumManager] The replay's save step failed (disk gone)"), { interval: 10 });
     expect(pm.cacheState()).toBe('normal');
     expect(logged(spies.error).some(l => l.includes('The replay of premium-tiers.events.jsonl failed'))).toBe(false);
   });
@@ -182,7 +182,7 @@ describe('the replay and its marks', () => {
     atLastWait(pm, 1, () => outsideLedgers(() => getPaymentRegistry().emitEvent(renewed('dm1', '70000000000000002') as any)));
     startPremiumTickers();
     await normal(pm);
-    await vi.waitFor(() => expect(linesOf(AUDIT).some(l => l.action === 'subscription.expire.paid')).toBe(true), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(linesOf(AUDIT).some(l => l.action === 'subscription.expire.paid')).toBe(true), { interval: 10 });
     await settleQueue();
     const kept = linesOf(JOURNAL);
     expect(kept.map(l => l.event.providerSubId)).toEqual(['d1', 'dm1']);
@@ -200,7 +200,7 @@ describe('the replay and its marks', () => {
       };
     });
     startPremiumTickers();
-    await vi.waitFor(() => expect(logged(spies.error)).toContain("[PremiumManager] The append of the replay's audit lines failed (disk gone)"), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(logged(spies.error)).toContain("[PremiumManager] The append of the replay's audit lines failed (disk gone)"), { interval: 10 });
     expect(logged(spies.error).some(l => l.includes("The watch for the replay's save failed"))).toBe(false);
   });
 });
@@ -237,7 +237,7 @@ describe("the watch for the replay's save", () => {
       return Promise.resolve('pending');
     };
     startPremiumTickers();
-    await vi.waitFor(() => expect(asked).toBe(1), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(asked).toBe(1), { interval: 10 });
     await tick(1300);
     expect(asked).toBe(1);
   });

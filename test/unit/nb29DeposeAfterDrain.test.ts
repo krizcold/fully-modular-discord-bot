@@ -44,7 +44,7 @@ beforeAll(async () => {
   freshWriterLock('bot', new Set([process.pid, OTHER]));
   expect(takeWriterLock().kind).toBe('taken');
   expect(dm.saveDataTracked('c.json', where, { v: 'c' }).outcome).toBe('saved');
-  await vi.waitFor(() => expect(onTheWire).toBe(true), { timeout: 5_000, interval: 5 });
+  await vi.waitFor(() => expect(onTheWire).toBe(true), { interval: 5 });
 });
 
 afterAll(async () => {

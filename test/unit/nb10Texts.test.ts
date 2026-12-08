@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 test 29: the texts name what is known. The bot's wait log names the holder's role; a child's answer to an op
 // sent before a stop is worded by BotManager's stop state, keeping the provider sentence of a premium or payment op;
@@ -119,7 +120,7 @@ describe('a child answer worded by the stop BotManager sent', () => {
     const app = await startApp(a => a.use('/api/config', createConfigRoutes(manager)));
     try {
       const saving = call(app.url, 'POST', '/api/config/update', { file: 'config.json', config: { a: 2 } });
-      for (let i = 0; i < 100 && !(child.send.mock.calls as any[]).some(c => c[0]?.type === 'shared:op'); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && !(child.send.mock.calls as any[]).some(c => c[0]?.type === 'shared:op');) await new Promise(resolve => setTimeout(resolve, 10));
       const stopping = manager.shutdown(false);
       release();
       const reply = await saving;

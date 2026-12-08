@@ -38,12 +38,12 @@ describe('the default bound of vi.waitFor and vi.waitUntil (helpers/setup.ts)', 
     }
   });
 
-  it('the default bound is 5 s times TIME_SCALE', async () => {
-    expect(WAIT_MS).toBe(5_000 * TIME_SCALE);
+  it('the default bound is 20 s times TIME_SCALE', async () => {
+    expect(WAIT_MS).toBe(20_000 * TIME_SCALE);
     vi.stubEnv('SMDB_TEST_TIME_SCALE', '4');
     vi.resetModules();
     const scaled = await import('../helpers/time.mjs');
     expect(scaled.TIME_SCALE).toBe(4);
-    expect(scaled.WAIT_MS).toBe(20_000);
+    expect(scaled.WAIT_MS).toBe(80_000);
   });
 });

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import {
   saveData,
   appendData,
@@ -27,7 +28,7 @@ function failDisk(match: (p: string) => boolean = () => true): void {
 
 async function settle(): Promise<void> {
   await new Promise(r => setImmediate(r));
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + WAIT_MS;
   while (fileFlushOnTheWire() && Date.now() < deadline) await new Promise(r => setTimeout(r, 2));
 }
 

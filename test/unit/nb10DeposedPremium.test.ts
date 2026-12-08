@@ -104,7 +104,7 @@ describe('the web UI deposed during a real premium op (NB10 test 26)', () => {
     const undo = failFlushes(PREMIUM);
     try {
       cancel.open();
-      await vi.waitFor(() => expect(linesOf(AUDIT).map(l => l.action)).toEqual(['subscription.cancel.paid']), { timeout: 5000, interval: 10 });
+      await vi.waitFor(() => expect(linesOf(AUDIT).map(l => l.action)).toEqual(['subscription.cancel.paid']), { interval: 10 });
       deposeNow();
       expect(await reply).toEqual({
         ok: false, status: 503, code: 'held-elsewhere',
@@ -162,7 +162,7 @@ describe('the bot deposed during a real premium op (NB10 test 26 case g)', () =>
     const pause = gate();
     registerSlow(Promise.resolve(), pause.promise);
     const reply = applySharedOp({ op: 'premium.grantManual', args: { args: ['guild:70000000000000001', 'high', 30] } });
-    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active.tierId).toBe('high'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active.tierId).toBe('high'), { interval: 10 });
     await settleQueue();
     const granted = rawOf(PREMIUM);
     deposeNow();
@@ -230,7 +230,7 @@ describe('the bot deposed during a real premium op (NB10 test 26 case g)', () =>
     const undo = failFlushes(PREMIUM);
     try {
       cancel.open();
-      await vi.waitFor(() => expect(linesOf(AUDIT).map(l => l.action)).toEqual(['subscription.cancel.paid']), { timeout: 5000, interval: 10 });
+      await vi.waitFor(() => expect(linesOf(AUDIT).map(l => l.action)).toEqual(['subscription.cancel.paid']), { interval: 10 });
       expect(queuedFilePaths()).toContain(PREMIUM);
       deposeNow();
       const answered: any = await reply;

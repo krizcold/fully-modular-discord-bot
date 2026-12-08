@@ -41,7 +41,7 @@ describe('decision 7: intoActiveSlot stays as it is', () => {
       type: 'subscription.created', buyerId: '80000000000000001', providerId: 'fake', providerSubId: 'ev1', holder: 'guild:70000000000000001', tierId: 'silver', offeringId: 'o2',
       state: { status: 'paused', startDate: new Date().toISOString(), endDate: new Date(Date.now() + 10 * DAY_MS).toISOString(), autoRenew: true },
     } as any);
-    await vi.waitFor(() => expect(r.row()?.subscriptions?.['guild:70000000000000001']?.active?.providerSubId).toBe('ev1'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(r.row()?.subscriptions?.['guild:70000000000000001']?.active?.providerSubId).toBe('ev1'), { interval: 10 });
     await d.settle();
     expect(r.row().subscriptions['guild:70000000000000001'].active.status).toBe('paused');
     expect(calls).toEqual([]);

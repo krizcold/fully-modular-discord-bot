@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { dataPath } from '../../src/utils/dataRoot';
 import {
   cancelQueued,
@@ -25,7 +26,7 @@ const realOpen = fs.promises.open.bind(fs.promises);
 const realRename = fs.promises.rename.bind(fs.promises);
 let errors: unknown[][];
 
-async function until(cond: () => boolean, ms = 2000): Promise<void> {
+async function until(cond: () => boolean, ms = WAIT_MS): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('condition not met in time');

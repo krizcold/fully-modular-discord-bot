@@ -466,7 +466,7 @@ describe('a maintenance child (decisions 11, 29, 51, 56)', () => {
       return realStart(opts);
     });
     await postRestore(m, name);
-    await vi.waitFor(() => expect(ownStart).toBe(true), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(ownStart).toBe(true), { interval: 5 });
     expect(journal().stage).toBe('placed');
     expect((await postRestore(fresh(), name)).body).toMatchObject({ state: 'running', name });
     release();
@@ -1080,7 +1080,7 @@ describe("the POST's awaits and the op's start (code review 3, A5)", () => {
     await tick(5_400);
     expect(restoreOp()?.stopped).toBe(true);
     hold.release();
-    await vi.waitFor(() => expect(ownStart).toBe(true), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(ownStart).toBe(true), { interval: 5 });
     expect(restoreView(m)).toMatchObject({ name, stage: null, running: true, line: `Restoring ${name}: starting the bot again.` });
     release();
     expect((await post).status).toBe(409);
@@ -1129,7 +1129,7 @@ describe("the POST's awaits and the op's start (code review 3, A5)", () => {
       return realStart(opts);
     });
     await postRestore(m, name);
-    await vi.waitFor(() => expect(ownStart).toBe(true), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(ownStart).toBe(true), { interval: 5 });
     expect(journal().stage).toBe('failed');
     expect(await postRestore(fresh(), name)).toEqual({ status: 202, body: { success: true, state: 'running', name, note: `A restore of ${name} is already running.` } });
     release();

@@ -134,7 +134,7 @@ describe('a save whose answer was lost and could not be checked', () => {
     rows.fault = sql => (sql === 'COMMIT' && ++commits === 1 ? lost() : undefined);
     let reply: SharedOpReply | undefined;
     const pending = save({ providerId: 'stripe', changes: { A: '1' } }).then(r => { reply = r; });
-    await vi.waitFor(() => expect(rowQueue.ops(DOC_KEY)[0]?.unknown.length).toBe(1), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(rowQueue.ops(DOC_KEY)[0]?.unknown.length).toBe(1), { interval: 5 });
     rig.backend.confirmHold((rig.backend as unknown as { epoch: number }).epoch);
     rows.clock.now = new Date(rows.clock.now.getTime() + 6 * DAY);
     for (let i = 0; i < 10 && reply === undefined; i++) await dm.flushAll();

@@ -78,7 +78,7 @@ describe.each([
     const app = await startApp(a => a.use('/api/bot', createControlRoutes(new BotManager())));
     try {
       expect((await call(app.url, 'POST', route, body)).status).toBe(200);
-      await vi.waitFor(() => expect(ctl.order).toContain('exit 0'), { timeout: 5_000, interval: 10 });
+      await vi.waitFor(() => expect(ctl.order).toContain('exit 0'), { interval: 10 });
       expect(ctl.order).toEqual(['flushBeforeExit', 'named', 'exit 0']);
     } finally {
       await app.close();
@@ -91,7 +91,7 @@ describe("src/webui/index.ts's signal handler", () => {
     await startWebUI(new BotManager());
     expect(ctl.sigterm).toHaveLength(1);
     await ctl.sigterm[0]();
-    await vi.waitFor(() => expect(ctl.order).toContain('exit 0'), { timeout: 5_000, interval: 10 });
+    await vi.waitFor(() => expect(ctl.order).toContain('exit 0'), { interval: 10 });
     expect(exitOf(0)).toEqual(['named', 'exit 0']);
     expect(ctl.forced).not.toBeNull();
     ctl.forced!();

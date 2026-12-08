@@ -238,7 +238,7 @@ describe('a replay that cannot read the journal', () => {
     fs.rmSync(JOURNAL);
     fs.mkdirSync(JOURNAL);
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('unreadable'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('unreadable'), { interval: 10 });
     const failed = logged(spies.error).filter(l => l.includes('The replay of premium-tiers.events.jsonl failed'));
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatch(/^\[PremiumManager\] The replay of premium-tiers\.events\.jsonl failed \(.+\); the journal stays and is replayed at the next load$/);

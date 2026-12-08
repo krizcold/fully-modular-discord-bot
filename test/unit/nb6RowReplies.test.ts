@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { dataPath } from '../../src/utils/dataRoot';
 import * as dm from '../../src/bot/internalSetup/utils/dataManager';
 import { getNodeName } from '../../src/bot/internalSetup/fleet/nodeName';
@@ -45,7 +46,7 @@ let faults: Map<string, (sql: string) => unknown>;
 const tick = (ms = 1) => new Promise(resolve => { setTimeout(resolve, ms); });
 
 async function until(cond: () => boolean, what: string): Promise<void> {
-  const end = Date.now() + 5000;
+  const end = Date.now() + WAIT_MS;
   while (!cond()) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await tick();

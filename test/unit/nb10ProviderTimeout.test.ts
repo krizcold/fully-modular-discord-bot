@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 test 28: every fetch of the built-in payment providers carries a 30 s abort signal, so a provider that never
 // answers fails the op, and the local chain then releases the writer lock.
@@ -89,7 +90,7 @@ describe('a provider that never answers', () => {
       await new StripeProvider().cancelSubscription('sub_nb10', true);
       return { ok: true };
     });
-    for (let i = 0; i < 100 && controllers.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && controllers.length === 0;) await new Promise(resolve => setTimeout(resolve, 10));
     expect(timeouts).toEqual([30_000]);
     expect(fs.existsSync(writerLockPath())).toBe(true);
     // The 30 s elapse.

@@ -253,7 +253,7 @@ describe("8.1 to 8.6 and 8.12: the bot's exit and deposition lines read each lin
     hooks.confirm = () => new Promise<string>(() => undefined);
     const pm = getPremiumManager();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
     await flushAll();
     return pm;
   }
@@ -296,7 +296,7 @@ describe("8.1 to 8.6 and 8.12: the bot's exit and deposition lines read each lin
     await hold.reached;
     // A later line to the audit file joins the entry as its tail and lands, so the record's landed passes the first.
     getPaymentRegistry().emitEvent(created('ps2', '70000000000000002') as any);
-    await vi.waitFor(() => expect(getPending(AUDIT)?.op === 'append' && (getPending(AUDIT) as { content: string }).content.includes('"holder":"guild:70000000000000002"')).toBe(true), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(getPending(AUDIT)?.op === 'append' && (getPending(AUDIT) as { content: string }).content.includes('"holder":"guild:70000000000000002"')).toBe(true), { interval: 5 });
     hold.release();
     expect(webhookAnswer(await firstReply).status).toBe(503);
     await settleQueue();
@@ -385,11 +385,11 @@ describe("8.1 to 8.6 and 8.12: the bot's exit and deposition lines read each lin
     stub.rejectOpen(AUDIT, 'EIO', 1000);
     const later = runInLedger(tail, 'm', () => ticketOf(appendDataTracked('premium-tiers.audit.jsonl', { scope: 'global' }, '{"a":2}\n')));
     hold.release();
-    await vi.waitFor(() => expect(stub.appendOpens.filter(p => p === AUDIT).length).toBeGreaterThanOrEqual(2), { timeout: 5000, interval: 5 });
-    await vi.waitFor(() => expect(fileTicketState(line)).toBe('unconfirmed'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(stub.appendOpens.filter(p => p === AUDIT).length).toBeGreaterThanOrEqual(2), { interval: 5 });
+    await vi.waitFor(() => expect(fileTicketState(line)).toBe('unconfirmed'), { interval: 5 });
     expect(queuedFilePaths()).toContain(AUDIT);
     deposeNow();
-    await vi.waitFor(() => expect(errors().some(l => l.startsWith(`[Data] Can't confirm whether ${AUDIT} is saved`))).toBe(true), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(errors().some(l => l.startsWith(`[Data] Can't confirm whether ${AUDIT} is saved`))).toBe(true), { interval: 5 });
     expect(errors().filter(l => l.includes(AUDIT) && (l.startsWith('[Data] Not saved') || l.startsWith("[Data] Can't confirm")))).toEqual([
       `[Data] Can't confirm whether ${AUDIT} is saved (EIO): some of its lines are in the file, but the disk did not confirm them; ${DEPOSED_WORDS}`,
     ]);
@@ -407,9 +407,9 @@ describe("8.1 to 8.6 and 8.12: the bot's exit and deposition lines read each lin
     async function cutThenDepose(p: string, start: () => void): Promise<void> {
       stub.shortWrite(p, cutInFirstLine);
       start();
-      await vi.waitFor(() => expect(stub.writes.some(w => w.path === p)).toBe(true), { timeout: 5000, interval: 2 });
+      await vi.waitFor(() => expect(stub.writes.some(w => w.path === p)).toBe(true), { interval: 2 });
       deposeNow();
-      await vi.waitFor(() => expect(errors()).toContain(cutLine(p)), { timeout: 5000, interval: 5 });
+      await vi.waitFor(() => expect(errors()).toContain(cutLine(p)), { interval: 5 });
       noInTheFile(errors());
     }
     const isCut = (ticket: FileTicket) => {

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TIME_SCALE, WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 test 47: at the web UI's exit no local op starts, queued ops answer the shutting-down text, and the op in
 // progress ends its land-or-cancel step (at most 10 s) before flushBeforeExit; run for the two control.ts exit routes.
@@ -90,7 +91,7 @@ describe.each([
       expect(order).toEqual([]);
       release();
       expect(await reply).toEqual({ ok: true });
-      for (let i = 0; i < 100 && !order.includes('exit'); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && !order.includes('exit');) await new Promise(resolve => setTimeout(resolve, 10));
       expect(order).toEqual(['op ended', 'flushBeforeExit', 'exit']);
       expect(exits).toEqual([0]);
       expect(fs.existsSync(writerLockPath())).toBe(false);
@@ -107,7 +108,7 @@ describe('an op still running 10 s after the exit began', () => {
     try {
       const { reply, release } = heldPremiumOp(manager);
       expect((await call(app.url, 'POST', '/api/bot/restart-server', {})).status).toBe(200);
-      for (let i = 0; i < 1200 && !order.includes('exit'); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && !order.includes('exit');) await new Promise(resolve => setTimeout(resolve, 10));
       expect(order).toEqual(['flushBeforeExit', 'exit']);
       expect(vi.mocked(console.error).mock.calls.map(c => String(c[0]))).toContain(
         "[Main] Exiting while a local change is still running (premium.cancelPaidSubscriptionImmediately); can't confirm whether it was saved",
@@ -117,5 +118,5 @@ describe('an op still running 10 s after the exit began', () => {
     } finally {
       await app.close();
     }
-  }, 20_000);
+  }, WAIT_MS + 20_000 * TIME_SCALE);
 });

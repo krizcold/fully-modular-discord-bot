@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // The bot process entry (src/bot/index.ts) as a standby (SMDB_RESHARD_STANDBY) and as a normal boot: what each
 // installs before it serves, and what the standby's takeLock does at serve.
@@ -35,7 +36,7 @@ let messageListeners: Function[];
 let exitHandlers: Array<(...args: any[]) => void>;
 
 async function until(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  for (const end = Date.now() + WAIT_MS; Date.now() < end && !done();) await new Promise(resolve => setTimeout(resolve, 5));
 }
 
 beforeEach(() => {

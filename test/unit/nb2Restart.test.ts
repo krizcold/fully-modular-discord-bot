@@ -93,7 +93,7 @@ describe('ruling 5: the restart that ends maintenance', () => {
     forks.children[0].emit('message', { type: 'control:restart-bot', data: { reason: 'r1' } });
     forks.children[0].emit('message', { type: 'control:restart-bot', data: { reason: 'r2' } });
     expect((await starting).success).toBe(true);
-    await vi.waitFor(() => expect(forks.children).toHaveLength(2), { timeout: 5000 });
+    await vi.waitFor(() => expect(forks.children).toHaveLength(2));
     await tick(300);
     expect(forks.children).toHaveLength(2);
     expect(forks.children[0].signals).toEqual(['SIGTERM']);

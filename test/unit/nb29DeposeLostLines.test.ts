@@ -54,7 +54,7 @@ beforeAll(async () => {
   expect(takeWriterLock().kind).toBe('taken');
   expect(saveDataTracked('b.json', where, { v: 'b' }).outcome).toBe('saved');
   expect(saveDataTracked('c.json', where, { v: 'c' }).outcome).toBe('saved');
-  await vi.waitFor(() => expect([...opened].sort()).toEqual([B, C].sort()), { timeout: 5_000, interval: 5 });
+  await vi.waitFor(() => expect([...opened].sort()).toEqual([B, C].sort()), { interval: 5 });
   expect(saveDataTracked('a.json', where, { v: 'a' }).outcome).toBe('saved');
   errors = [];
   fs.writeFileSync(writerLockPath(), JSON.stringify({ pid: OTHER, start: null, role: 'bot', at: Date.now() }));
@@ -65,7 +65,7 @@ beforeAll(async () => {
 afterAll(async () => {
   gateB.open();
   gateC.open();
-  await vi.waitFor(() => expect(fileFlushOnTheWire()).toBe(false), { timeout: 5_000, interval: 10 });
+  await vi.waitFor(() => expect(fileFlushOnTheWire()).toBe(false), { interval: 10 });
   vi.restoreAllMocks();
   while (writerLockDepth() > 0) releaseWriterLock();
   fs.rmSync(writerLockPath(), { recursive: true, force: true });
@@ -98,7 +98,7 @@ describe('a deposition while two flush tries are on the wire', () => {
 
   it('names each lost write once and none as saved, even when the last try lands after the exit drain', async () => {
     gateC.open();
-    await vi.waitFor(() => expect(fileFlushOnTheWire()).toBe(false), { timeout: 5_000, interval: 10 });
+    await vi.waitFor(() => expect(fileFlushOnTheWire()).toBe(false), { interval: 10 });
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(naming(A)).toEqual([notSaved(A)]);
     expect(naming(B)).toEqual([notSaved(B)]);

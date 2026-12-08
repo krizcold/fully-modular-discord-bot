@@ -2,6 +2,7 @@ import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 
 // NB8 test 10 (decision 9 with C10, decision 47's V7 row, cells D1 to D3, code review 1's timers and the ruling on a
 // count-only mismatch of 2026-11-13): the daily test restore through runDailyTest() and through the tick, of a backup
@@ -27,6 +28,9 @@ import { restoreJournalPath } from '../../src/bot/internalSetup/utils/backups/re
 import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { freshWriterLock, logged } from '../helpers/nb10Rig';
+
+// Its tests copy and compare whole snapshots on disk, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 const seams = { pid: () => process.pid, alive: () => true, startOf: (pid: number) => `start-${pid}`, now: () => Date.now() };
 const at = (day: number, hh: number, mm = 0): number => Date.UTC(2026, 10, day, hh, mm);

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // P5 claim 13 (sheet P5, Revision 9, Z8): an expired event for a queued entry removes it from the queue, with one audit
 // line of reason `ended-while-queued` and one notice, for every provider; any other state for a queued entry leaves it
@@ -394,7 +395,7 @@ describe.each(BACKENDS)('P5P Q5 on %s: a pay-once subscription in the queue [R1,
     await until(() => w.fake.queue.length > 0 || true);
   }
   async function until(check: () => boolean): Promise<void> {
-    for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !check();) await new Promise(resolve => setTimeout(resolve, 5));
     await w.settle();
   }
 

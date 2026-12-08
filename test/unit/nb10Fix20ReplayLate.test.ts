@@ -97,8 +97,8 @@ describe('a provider event the replay caused', () => {
     const pm = getPremiumManager();
     const answers = spySave(pm);
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 2 });
-    await vi.waitFor(() => expect(pm.getFullConfig().subscriptions['guild:70000000000000001'].active?.endDate).toBe(LATER), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 2 });
+    await vi.waitFor(() => expect(pm.getFullConfig().subscriptions['guild:70000000000000001'].active?.endDate).toBe(LATER), { interval: 5 });
     await settleQueue();
     expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active.id).toBe('sB');
     expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active.endDate).toBe(LATER);
@@ -115,7 +115,7 @@ describe('a provider event the replay caused', () => {
       return undefined;
     };
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 2 });
     await settleQueue();
     expect(whileReplaying).toBe(0);
     const disk = jsonOf(PREMIUM);
@@ -135,7 +135,7 @@ describe('a provider event the replay caused', () => {
     late.atResume = () => pm.finalStop();
     late.beforeEmit = () => { mark = answers.length; };
     startPremiumTickers();
-    await vi.waitFor(() => expect(late.emitted).toBe(true), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(late.emitted).toBe(true), { interval: 2 });
     await settleQueue();
     expect(pm.getFullConfig().subscriptions['guild:70000000000000001'].active?.endDate).not.toBe(LATER);
     expect(rawOf(PREMIUM)).toBe(before);
@@ -156,7 +156,7 @@ describe('a provider event the replay caused', () => {
     const { error } = quiet();
     late.beforeEmit = () => pm.finalStop();
     startPremiumTickers();
-    await vi.waitFor(() => expect(late.emitted).toBe(true), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(late.emitted).toBe(true), { interval: 2 });
     await settleQueue();
     expect((pm as any).raisedMarks).not.toBeNull();
     expect((pm as any).marksLanded()).toBe(false);
@@ -173,10 +173,10 @@ describe('a provider event the replay caused', () => {
     setup(20, late);
     const pm = getPremiumManager();
     const { error } = quiet();
-    late.wait = () => vi.waitFor(() => expect((pm as any).marksLanded()).toBe(true), { timeout: 5000, interval: 2 });
+    late.wait = () => vi.waitFor(() => expect((pm as any).marksLanded()).toBe(true), { interval: 2 });
     late.beforeEmit = () => pm.finalStop();
     startPremiumTickers();
-    await vi.waitFor(() => expect(late.emitted).toBe(true), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(late.emitted).toBe(true), { interval: 2 });
     await settleQueue();
     const lines = logged(error);
     expect(lines.filter(l => l.includes('caused by applying'))).toEqual([]);
@@ -197,12 +197,12 @@ describe('a provider event the replay caused', () => {
       if (e.providerSubId === 'ps1') afterEmit = [...(pm as any).replayBuffer];
     });
     startPremiumTickers();
-    await vi.waitFor(() => expect(late.emitted).toBe(true), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(late.emitted).toBe(true), { interval: 2 });
     await settleQueue();
     const mine = (p: any) => p.entry.action === 'subscription.expire.paid' && p.entry.subscriptionId === 'sB';
     expect(afterEmit!.filter(mine)).toEqual([]);
     expect((pm as any).replayBuffer.filter(mine)).toEqual([]);
-    await vi.waitFor(() => expect(linesOf(AUDIT).filter(l => l.action === 'subscription.expire.paid' && l.subscriptionId === 'sB')).toHaveLength(1), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(linesOf(AUDIT).filter(l => l.action === 'subscription.expire.paid' && l.subscriptionId === 'sB')).toHaveLength(1), { interval: 5 });
   });
 
   it("saved after the replay's own save was refused, it carries the marks to disk, and the replay's audit lines are then placed", async () => {
@@ -218,7 +218,7 @@ describe('a provider event the replay caused', () => {
     });
     late.beforeEmit = () => { mark = answers.length; };
     startPremiumTickers();
-    await vi.waitFor(() => expect(late.emitted).toBe(true), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(late.emitted).toBe(true), { interval: 2 });
     expect(refused).toBeGreaterThan(0);
     const ticket = (pm as any).marksTicket;
     expect(ticket).not.toBeNull();
@@ -228,7 +228,7 @@ describe('a provider event the replay caused', () => {
     const disk = jsonOf(PREMIUM);
     expect(disk.eventsApplied).toEqual({ w1: 1 });
     expect(disk.subscriptions['guild:70000000000000001'].active.endDate).toBe(LATER);
-    await vi.waitFor(() => expect(linesOf(AUDIT).filter(l => l.action === 'subscription.expire.paid' && l.subscriptionId === 'sA')).toHaveLength(1), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(linesOf(AUDIT).filter(l => l.action === 'subscription.expire.paid' && l.subscriptionId === 'sA')).toHaveLength(1), { interval: 5 });
     expect((pm as any).replayBuffer).toEqual([]);
   });
 });

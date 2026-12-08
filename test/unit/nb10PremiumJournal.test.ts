@@ -75,8 +75,8 @@ function newProcess(): ReturnType<typeof getPremiumManager> {
 }
 
 async function replayed(pm: ReturnType<typeof getPremiumManager>): Promise<void> {
-  await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-  await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+  await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
+  await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
   await settleQueue();
 }
 
@@ -145,7 +145,7 @@ describe('the journal and its replay', () => {
     const pm = newProcess();
     expect(pm.cacheState()).toBe('normal');
     startPremiumTickers();
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     expect(notices.sent).toEqual([]);
     expect(jsonOf(PREMIUM).eventsApplied).toEqual({ w1: 2 });
   });
@@ -271,7 +271,7 @@ describe("the replay's audit lines wait for a save carrying its marks", () => {
     const pm = newProcess();
     flush.failing = true;
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
     await settleQueue();
     expect(rawOf(AUDIT)).toBeNull();
     return pm;
@@ -285,7 +285,7 @@ describe("the replay's audit lines wait for a save carrying its marks", () => {
     queued.ops = [];
     flush.failing = false;
     await vi.waitFor(() => expect(linesOf(AUDIT).filter(l => l.action === 'subscription.install.paid')).toHaveLength(1), { timeout: 8000, interval: 50 });
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     const install = queued.ops.findIndex(o => o.startsWith(`append ${AUDIT} `) && o.includes('subscription.install.paid'));
     const journalDelete = queued.ops.indexOf(`delete ${JOURNAL}`);
     expect(install).toBeGreaterThanOrEqual(0);
@@ -370,7 +370,7 @@ describe('a maintenance boot', () => {
     let pm = newProcess();
     startPremiumTickers();
     expect(pm.cacheState()).toBe('normal');
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     expect(await applySharedOp({ op: 'premium.setMessages', args: { args: [{ moduleBlocked: 'x' }] } })).toMatchObject({ ok: true });
     fs.writeFileSync(JOURNAL, journalLine('w1', 2, renewed('dm1', '70000000000000002')));
     pm = newProcess();

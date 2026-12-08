@@ -101,7 +101,7 @@ describe("the settle of this process's last op of a key", () => {
     rig.state.rows.put(other, 'B');
     settle.listener!(KEY, { state: 'landed' });
     settle.listener!(other, { state: 'refused' });
-    await vi.waitFor(() => expect(rig.read('b.json')).toBe('B'), { timeout: 5000 });
+    await vi.waitFor(() => expect(rig.read('b.json')).toBe('B'));
     await ticks();
     expect(rig.read('a.json')).toBeNull();
     expect(keyLists()).toBe(1);
@@ -111,7 +111,7 @@ describe("the settle of this process's last op of a key", () => {
     startSharedPass();
     rig.state.rows.put(KEY, 'A');
     settle.listener!(KEY, { state: 'unconfirmed' });
-    await vi.waitFor(() => expect(rig.read('a.json')).toBe('A'), { timeout: 5000 });
+    await vi.waitFor(() => expect(rig.read('a.json')).toBe('A'));
   });
 });
 
@@ -126,7 +126,7 @@ describe('the 60 s timer', () => {
       return true;
     };
     const first = runSharedPass();
-    await vi.waitFor(() => expect(fullCalls()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(fullCalls()).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(60_000);
     held.resolve();
     await expect(first).resolves.toMatchObject({ answered: true });
@@ -170,10 +170,10 @@ describe('_resetSharedMirror starts the next process clean', () => {
     const release = holdFirstBody();
     const before = applySharedKeys([KEY]);
     try {
-      await vi.waitFor(() => expect(bodySent()).toBe(true), { timeout: 5000 });
+      await vi.waitFor(() => expect(bodySent()).toBe(true));
       _resetSharedMirror();
       const after = applySharedKeys([KEY]);
-      await vi.waitFor(() => expect(rig.read('a.json')).toBe('A'), { timeout: 5000 });
+      await vi.waitFor(() => expect(rig.read('a.json')).toBe('A'));
       await expect(after).resolves.toEqual({ answered: true, cause: null });
     } finally {
       release();
@@ -186,11 +186,11 @@ describe('_resetSharedMirror starts the next process clean', () => {
     rig.state.rows.put(KEY, 'A');
     const release = holdFirstBody();
     listen.deps!.onDoc(KEY);
-    await vi.waitFor(() => expect(bodySent()).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(bodySent()).toBe(true));
     listen.deps!.onDoc(KEY);
     _resetSharedMirror();
     release();
-    await vi.waitFor(() => expect(rig.read('a.json')).toBe('A'), { timeout: 5000 });
+    await vi.waitFor(() => expect(rig.read('a.json')).toBe('A'));
     await ticks();
     expect(keyLists()).toBe(1);
   });
@@ -205,11 +205,11 @@ describe('_resetSharedMirror starts the next process clean', () => {
     };
     listen.deps!.onModule('m');
     try {
-      await vi.waitFor(() => expect(moduleCalls()).toHaveLength(1), { timeout: 5000 });
+      await vi.waitFor(() => expect(moduleCalls()).toHaveLength(1));
       _resetSharedMirror();
       setSharedModulePassStep(step);
       listen.deps!.onModule('m');
-      await vi.waitFor(() => expect(moduleCalls()).toHaveLength(2), { timeout: 5000 });
+      await vi.waitFor(() => expect(moduleCalls()).toHaveLength(2));
     } finally {
       held.resolve();
     }
@@ -224,7 +224,7 @@ describe('_resetSharedMirror starts the next process clean', () => {
       return true;
     };
     listen.deps!.onModule('m');
-    await vi.waitFor(() => expect(moduleCalls()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(moduleCalls()).toHaveLength(1));
     listen.deps!.onModule('m');
     _resetSharedMirror();
     setSharedModulePassStep(step);

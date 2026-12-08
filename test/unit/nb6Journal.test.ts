@@ -87,11 +87,11 @@ describe('rows 120 and 180: the pass finds pending lines of a writer that is not
       const row = r.row();
       expect(row.eventsApplied).toEqual({ 'p-dead': 1 });
       expect(row.subscriptions['guild:70000000000000001'].active.resumesAtHint).toBe('2027-01-01T00:00:00.000Z');
-    }, { timeout: 5000 });
+    });
     await vi.waitFor(async () => {
       await r.settle();
       expect(r.lines(JOURNAL_KEY)).toEqual([]);
-    }, { timeout: 5000 });
+    });
   });
 
   it('a live writer of another machine is not replayed (guard)', async () => {

@@ -56,7 +56,7 @@ const expired = (providerSubId: string, guildId: string) => ({
   state: { ...state('expired'), endDate: new Date(Date.now() - 1000).toISOString() },
 });
 const failedEvent = { type: 'subscription.renewal-failed', providerId: 'discord', providerSubId: 'nope', holder: 'guild:70000000000009001', reason: 'card' };
-const normal = (pm: Manager) => vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
+const normal = (pm: Manager) => vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
 
 /** Stops the cache when the replay waits for the `at`-th time; `before` runs first. */
 function stopAtWait(pm: Manager, at: number, before?: (real: (ledger: any) => Promise<void>) => Promise<void>): () => number {
@@ -128,14 +128,14 @@ describe('a replay dropped at the stop', () => {
     startPremiumTickers();
     await normal(pm);
     // The first replay's marks landed: its journal is gone.
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 10 });
     // The journal's delete leaves the queue after its unlink's callback; a load before that reads the new journal as deleted.
     await settleQueue();
     fs.writeFileSync(JOURNAL, journalLine('w2', 1, expired('ps0', '70000000000000001')));
     const calls = stopAtWait(pm, at);
     invalidatePremiumCache();
     pm.getFullConfig();
-    await vi.waitFor(() => expect(calls()).toBeGreaterThanOrEqual(at), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(calls()).toBeGreaterThanOrEqual(at), { interval: 10 });
     await tick(30);
     expect(pm.isStopped()).toBe(true);
     return pm;
@@ -178,7 +178,7 @@ describe('a replay dropped at the stop', () => {
     });
     invalidatePremiumCache();
     pm.getFullConfig();
-    await vi.waitFor(() => expect(calls()).toBeGreaterThanOrEqual(1), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(calls()).toBeGreaterThanOrEqual(1), { interval: 10 });
     await tick(30);
     expect(pm.isStopped()).toBe(true);
     spies.error.mockClear();
@@ -212,12 +212,12 @@ describe('the watch for the save that carries the marks', () => {
     const pm = getPremiumManager();
     startPremiumTickers();
     await normal(pm);
-    await vi.waitFor(() => expect(confirms).toBe(1), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(confirms).toBe(1), { interval: 10 });
     fs.appendFileSync(JOURNAL, journalLine('w2', 1, failedEvent));
     invalidatePremiumCache();
     pm.getFullConfig();
     await normal(pm);
-    await vi.waitFor(() => expect(confirms).toBe(2), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(confirms).toBe(2), { interval: 10 });
     first.open('unavailable');
     await tick(10);
     second.open();

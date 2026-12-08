@@ -6,6 +6,7 @@ import express from 'express';
 import session from 'express-session';
 import passport from 'passport';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { readSourceText } from '../helpers/sourceText';
 
 vi.mock('@webui/auth/guildPermissionRefresher', () => ({
@@ -60,7 +61,7 @@ function appWith(dir: string, mount: (app: express.Express) => void): express.Ex
 
 async function settle(): Promise<void> {
   await new Promise(resolve => setImmediate(resolve));
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + WAIT_MS;
   while ((queuedFileWrites() > 0 || fileFlushOnTheWire()) && Date.now() < deadline) await new Promise(r => setTimeout(r, 2));
 }
 

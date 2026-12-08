@@ -69,7 +69,7 @@ const pausedRef = () => ({
 const asActive = (ref: any) => ({ ...ref, state: { ...ref.state, status: 'active', endDate: new Date(Date.now() + 12 * DAY_MS).toISOString() } });
 
 const planOf = async () => (await r.pm().findOrphansFor('guild:70000000000000001')).find(o => o.ref.providerSubId === 'orph')?.plan;
-const until = async (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { timeout: 5000, interval: 5 });
+const until = async (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { interval: 5 });
 const STALE = "Subscription 'orph' was not adopted: another adoption or cancel of it ended after this one started; reload the page.";
 
 beforeEach(async () => {

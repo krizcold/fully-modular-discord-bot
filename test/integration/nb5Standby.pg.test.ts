@@ -98,8 +98,7 @@ describe('a primary and its streaming standby', () => {
       await waitFor(() => bot.moved.length === 1, 60_000);
       expect(bot.moved).toEqual([entryS]);
       bot.chooser.stop();
-      await sleep(5_000);
-      expect((await directS.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = 'smdb-move-check'`)).rows[0].n).toBe(0);
+      await waitFor(async () => (await directS.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = 'smdb-move-check'`)).rows[0].n === 0, 8_000);
       expect((await directS.query(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname LIKE 'smdb\\_shape\\_%'`)).rows[0].n).toBe(0);
     } finally {
       await bot.stop();

@@ -3,6 +3,7 @@ import path from 'path';
 import fc from 'fast-check';
 import { Client, Events, InteractionCollector, InteractionType, type BaseInteraction } from 'discord.js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 
 import { dropPendingForGuild, flushAll } from '../../src/bot/internalSetup/utils/dataBackends/fileBackend';
 import { setBackendKind } from '../helpers/backendKind';
@@ -38,6 +39,9 @@ import { IngestService } from '../../src/bot/internalSetup/ingest/ingestService'
 import { instrument } from '../../src/bot/internalSetup/utils/metrics/instrument';
 import { getMetricsCollector } from '../../src/bot/internalSetup/utils/metrics/metricsCollector';
 import { FakeStore, tokenFor } from '../helpers/fakeStore';
+
+// Its properties run tens of real writes per run, which a busy machine slowed past the config's 30 s.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 // BT-2, the write ledger (notes/BT.md, "BT-2 design sheet (L0), final"). Every
 // write the facade accepts or refuses while an entry's handlers run is recorded

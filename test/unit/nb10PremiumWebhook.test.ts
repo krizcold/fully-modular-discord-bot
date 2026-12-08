@@ -175,7 +175,7 @@ describe.each([['in the bot', true], ['in the local chain', false]])('test 19: a
     pause = gate();
     let firstDone = false;
     const first = send(created('ps1')).then(r => { firstDone = true; return r; });
-    await vi.waitFor(() => expect(pauseCalls).toContain('ps1'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(pauseCalls).toContain('ps1'), { interval: 5 });
     const second = send(created('ps1'));
     await tick(30);
     expect(firstDone).toBe(false);
@@ -226,7 +226,7 @@ describe('test 37: an op waits only for the installs started under its own ledge
     pauses.set('ent1', entPause);
     pauses.set('ps2', hookPause);
     getPaymentRegistry().emitEvent(created('ent1') as any);
-    await vi.waitFor(() => expect(pauseCalls).toEqual(['ent1']), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(pauseCalls).toEqual(['ent1']), { interval: 5 });
     expect(await applySharedOp({ op: 'premium.setMessages', args: { args: [{ moduleBlocked: 'no' }] } })).toMatchObject({ ok: true });
     expect(pauseCalls).toEqual(['ent1']);
     // NB6 decision 63 (sheet 2606-2608): an install's line goes out with its save, before the provider's pause (NB10
@@ -235,7 +235,7 @@ describe('test 37: an op waits only for the installs started under its own ledge
     expect(installLines()).toHaveLength(1);
     let done = false;
     const hook = deliver(created('ps2', '70000000000000001')).then(r => { done = true; return r; });
-    await vi.waitFor(() => expect(pauseCalls).toEqual(['ent1', 'ps2']), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(pauseCalls).toEqual(['ent1', 'ps2']), { interval: 5 });
     expect(done).toBe(false);
     await settleQueue();
     expect(installLines()).toHaveLength(2);
@@ -377,7 +377,7 @@ describe('the endings of an install line lost at a stop', () => {
     expect(await deliver(created('ps1', '70000000000000001'))).toMatchObject({ ok: false, answer: 'held' });
     const refusedBefore = inject.refused;
     getPaymentRegistry().emitEvent(created('ent2', '70000000000000002') as any);
-    await vi.waitFor(() => expect(inject.refused).toBeGreaterThan(refusedBefore), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(inject.refused).toBeGreaterThan(refusedBefore), { interval: 5 });
     getPremiumManager().finalStop();
     const errors = logged(spies.error);
     const hook = errors.find(l => l.includes('subscription ps1'));
@@ -394,7 +394,7 @@ describe('the endings of an install line lost at a stop', () => {
     await vi.waitFor(() => {
       expect(jsonOf(PREMIUM)?.subscriptions?.['guild:70000000000000002']?.active?.providerSubId).toBe('ent2');
       expect(queuedFilePaths()).toContain(AUDIT);
-    }, { timeout: 5000, interval: 5 });
+    }, { interval: 5 });
     const pm = getPremiumManager();
     spies.error.mockClear();
     spies.warn.mockClear();
@@ -421,7 +421,7 @@ describe.each([['in the bot', true], ['in the local chain', false]])('test 35, t
     refuse('premium-tiers.json', 'premium-tiers.audit.jsonl');
     let firstDone = false;
     const first = send(created('ps1')).then(r => { firstDone = true; return r; });
-    await vi.waitFor(() => expect(pauseCalls).toContain('ps1'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(pauseCalls).toContain('ps1'), { interval: 5 });
     const second = send(created('ps1'));
     await tick(30);
     expect(firstDone).toBe(false);

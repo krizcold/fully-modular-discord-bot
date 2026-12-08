@@ -80,7 +80,7 @@ describe('a replay that applied an event kept only in this process', () => {
     expect(pm.cacheState()).toBe('replaying');
     late.beforeEmit = () => pm.finalStop();
     startPremiumTickers();
-    await vi.waitFor(() => expect(late.emitted).toBe(true), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(late.emitted).toBe(true), { interval: 2 });
     await settleQueue();
     expect(pm.getFullConfig().subscriptions['guild:70000000000000001'].active?.endDate).not.toBe(LATER);
     const lines = logged(error).filter(l => l.includes(', caused by applying a kept provider event, '));
@@ -97,7 +97,7 @@ describe('a replay that applied an event kept only in this process', () => {
     const { error } = quiet();
     late.beforeEmit = () => pm.finalStop();
     startPremiumTickers();
-    await vi.waitFor(() => expect(late.emitted).toBe(true), { timeout: 5000, interval: 2 });
+    await vi.waitFor(() => expect(late.emitted).toBe(true), { interval: 2 });
     await settleQueue();
     const lines = logged(error).filter(l => l.includes(', caused by applying a kept provider event, '));
     expect(lines).toHaveLength(1);

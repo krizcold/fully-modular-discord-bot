@@ -3,6 +3,7 @@ import path from 'path';
 import ts from 'typescript';
 import { fileURLToPath } from 'url';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 code review round 3, the fixer's regression tests: each case fails on the build the round reviewed.
 
@@ -183,7 +184,7 @@ describe("a deposition's cancel with a flush on the wire (D2)", () => {
     let open!: () => void;
     h.holdRename = { target: A(), promise: new Promise<void>(resolve => { open = resolve; }) };
     enqueueWrite(A(), '{"a":1}');
-    for (let i = 0; i < 200 && !fileFlushOnTheWire(); i++) await tick(2);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !fileFlushOnTheWire();) await tick(2);
     expect(fileFlushOnTheWire()).toBe(true);
     return open;
   }
@@ -212,7 +213,7 @@ describe("a deposition's cancel with a flush on the wire (D2)", () => {
     await tick(20);
     expect(fs.existsSync(B())).toBe(false);
     open();
-    for (let i = 0; i < 200 && fileFlushOnTheWire(); i++) await tick(2);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && fileFlushOnTheWire();) await tick(2);
     await tick(10);
     await flushFiles();
     expect(fs.existsSync(B())).toBe(false);

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import {
   dropPendingForGuild,
   enqueueWrite,
@@ -118,7 +119,7 @@ describe('restoreGuildDirFromGraveyard refusals', () => {
     }) as any);
     let done = false;
     const pending = restoreGuildDirFromGraveyard(g, ms, hooks()).finally(() => { done = true; });
-    for (let i = 0; !done && i < 20_000; i++) {
+    for (const end = performance.now() + WAIT_MS; !done && performance.now() < end;) {
       await new Promise<void>(resolve => setImmediate(resolve));
       await vi.advanceTimersByTimeAsync(5);
     }
@@ -159,7 +160,7 @@ describe('graveyardGuildDir', () => {
       return (open as any)(p, ...rest);
     }) as any);
     enqueueWrite(file, '{"saved":1}');
-    for (let i = 0; i < 200 && !fileFlushOnTheWire(); i++) await tick(2);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !fileFlushOnTheWire();) await tick(2);
     expect(fileFlushOnTheWire()).toBe(true);
     let settled = false;
     const moving = graveyardGuildDir(g, 'test').finally(() => { settled = true; });

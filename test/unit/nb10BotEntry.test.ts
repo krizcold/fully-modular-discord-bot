@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 test 8 (the entry's part): bot/index.ts loads clientInitializer only after the writer lock is held and the stop
 // handler is installed. clientInitializer, the take and the stop handler are stand-ins that record the order.
@@ -34,7 +35,7 @@ describe('the bot process entry', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(order).toEqual(['configure bot', 'take started']);
     take.release!();
-    for (let i = 0; i < 100 && !order.includes('clientInitializer loaded'); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !order.includes('clientInitializer loaded');) await new Promise(resolve => setTimeout(resolve, 10));
     expect(order).toEqual(['configure bot', 'take started', 'lock held', 'stop handler', 'onDeposed', 'clientInitializer loaded']);
     expect(exits.mock.calls.some(c => c[0] === 'exit')).toBe(true);
     exits.mockRestore();

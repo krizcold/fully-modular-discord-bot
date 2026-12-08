@@ -142,7 +142,7 @@ describe('5.4, 5.5, 5.6 and 5.9: the leave and the migration texts', () => {
     const r = storeRig();
     const g = await unansweredOnly(r);
     startLeave('The hook says running');
-    await vi.waitFor(() => expect(logs.some(l => l.includes('holding only a save'))).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(logs.some(l => l.includes('holding only a save'))).toBe(true));
     const pass = logs.find(l => l.includes('tries again in'))!;
     expect(pass).toBe('[Maintenance] 1 guild(s) hold a save the database did not answer, which may have landed; the bot process keeps them and tries again in 0 s');
     const held = logs.find(l => l.includes('holding only a save'))!;
@@ -151,7 +151,7 @@ describe('5.4, 5.5, 5.6 and 5.9: the leave and the migration texts', () => {
     expectNotUnsaved([pass, held]);
     expect(sent.find(m => m.type === 'maintenance:mode' && m.data.mode === 'held')?.data.held).toEqual({ unsavedGuilds: 0, unsavedFiles: 0, unansweredGuilds: 1 });
     r.store.checkMode = 'answer';
-    await vi.waitFor(() => expect(sent.some(m => m.type === 'control:restart-bot')).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(sent.some(m => m.type === 'control:restart-bot')).toBe(true));
   });
 
   it('5.4 the held line names the dirty guild, never a stream whose append a short write left queued empty', async () => {
@@ -163,10 +163,10 @@ describe('5.4, 5.5, 5.6 and 5.9: the leave and the migration texts', () => {
     stub.shortWrite(at, text => text.length - 1, 1);
     stub.failWrite(at, 'ENOSPC', 10_000);
     appendData(name, { scope: 'global', category: 'fleet' }, 'x\n');
-    await vi.waitFor(() => expect(stub.writes.some(w => w.text.endsWith('x\n') && w.accepted > 0)).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(stub.writes.some(w => w.text.endsWith('x\n') && w.accepted > 0)).toBe(true));
     try {
       startLeave('The hook says running');
-      await vi.waitFor(() => expect(logs.some(l => l.includes('left changes unsaved'))).toBe(true), { timeout: 5000 });
+      await vi.waitFor(() => expect(logs.some(l => l.includes('left changes unsaved'))).toBe(true));
       const held = logs.find(l => l.includes('left changes unsaved'))!;
       expect(held).toContain(`left changes unsaved: guild ${d} (`);
       expect(held).not.toContain(name);
@@ -182,7 +182,7 @@ describe('5.4, 5.5, 5.6 and 5.9: the leave and the migration texts', () => {
     const r = storeRig();
     await unansweredOnly(r);
     startLeave('The hook says running');
-    await vi.waitFor(() => expect(logs.some(l => l.includes('holding only a save'))).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(logs.some(l => l.includes('holding only a save'))).toBe(true));
     const held = logs.find(l => l.includes('holding only a save'))!;
     expect(held.endsWith('the bot process keeps running and does not stop until they are saved or found stored or the operator stops it, which drops every change not stored')).toBe(true);
     expect(held).not.toContain('which drops them');
@@ -194,7 +194,7 @@ describe('5.4, 5.5, 5.6 and 5.9: the leave and the migration texts', () => {
     await unansweredOnly(r);
     expect(restartForShards('take shard 1', () => null)).toBe(true);
     startLeave('The hook says running');
-    await vi.waitFor(() => expect(logs.some(l => l.includes('holding only a save'))).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(logs.some(l => l.includes('holding only a save'))).toBe(true));
     const held = logs.find(l => l.includes('holding only a save'))!;
     expect(held.endsWith('the bot process keeps running and does not restart until they are saved or found stored or the operator restarts it, which drops every change not stored; a restart this process asked for earlier may still stop it, which drops every change not stored')).toBe(true);
     expect(held).not.toContain('which drops them');
@@ -279,7 +279,7 @@ describe('5.8: a JSON append whose file fsync failed', () => {
     await flushAllFiles();
     expect(await enterMaintenance('m', { saveBoundMs: 200 })).toMatchObject({ saved: null });
     startLeave('The hook says running');
-    await vi.waitFor(() => expect(sent.some(m => m.type === 'control:restart-bot')).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(sent.some(m => m.type === 'control:restart-bot')).toBe(true));
     _resetMaintenance();
     deleteData('nb13m.jsonl', { guildId: g, category: 'm' });
     await flushAllFiles();

@@ -140,7 +140,7 @@ describe('expire now whose subscription another op removed during the provider c
     expect(sharedOpFailure(reply)).not.toBeNull();
     expect(reply.error).toContain('the bot keeps retrying');
     inject.refuse.clear();
-    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions[gh(G)]).toBeUndefined(), { timeout: 5000, interval: 50 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions[gh(G)]).toBeUndefined(), { interval: 50 });
   });
 });
 

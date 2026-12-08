@@ -3,6 +3,7 @@ import http from 'http';
 import type { AddressInfo } from 'net';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB3 code review round 1, the operations side: NB3-RS-2, RS-3 (the CLI), RS-4, RS-6, RS-7 and WS-1.
 
@@ -143,7 +144,7 @@ describe('NB3-RS-4: a start or restart in flight', () => {
     await manager.start();
     forks.holdExit = true;
     const restarted = manager.restart();
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + WAIT_MS;
     while (forks.children[0].kill.mock.calls.length === 0 && Date.now() < deadline) await new Promise(r => setTimeout(r, 2));
     expect(manager.migrationBotState()).toEqual({ ok: false, error: IN_FLIGHT });
     forks.holdExit = false;

@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => ({
   ...(await orig<any>()),
   getPaymentRegistry: () => ({ on: () => undefined, off: () => undefined, get: () => undefined, list: () => [], startTickers: () => undefined }),
@@ -61,7 +62,7 @@ const settle = async () => {
 
 /** Waits until the path's tries closed count handles (a try closes its handle last), without driving a retry. */
 async function tried(p: string, count = 1) {
-  for (let i = 0; i < 400 && stub.appendCloses.filter(c => c === p).length < count; i++) await sleep(5);
+  for (const end = Date.now() + WAIT_MS; Date.now() < end && stub.appendCloses.filter(c => c === p).length < count;) await sleep(5);
   await sleep(10);
 }
 
@@ -131,7 +132,7 @@ describe('4.1 to 4.4 and 4.7: where the bytes land', () => {
     expect(await confirmFile(t, 0)).not.toBe('ok');
     await flushAll();
     expect(read(p)).toBe(`${L(1)}${L(2).slice(0, 3)}\n${L(2)}${L(3)}`);
-    expect(await confirmFile(t, 1000)).toBe('ok');
+    expect(await confirmFile(t, WAIT_MS)).toBe('ok');
   });
 
   it('4.3 a line arriving during a flush joins the entry and is written once after the first', async () => {
@@ -141,10 +142,10 @@ describe('4.1 to 4.4 and 4.7: where the bytes land', () => {
     await hold.reached;
     const t2 = append(p, L(2));
     hold.release();
-    expect(await confirmFile(t1, 1000)).toBe('ok');
+    expect(await confirmFile(t1, WAIT_MS)).toBe('ok');
     await flushAll();
     expect(read(p)).toBe(L(1) + L(2));
-    expect(await confirmFile(t2, 1000)).toBe('ok');
+    expect(await confirmFile(t2, WAIT_MS)).toBe('ok');
   });
 
   it('4.4 a write that rejects ENOSPC before any byte is written whole once on the retry, with no guard, and its handle closed', async () => {
@@ -275,7 +276,7 @@ describe('4.6: the directory chain', () => {
     const p = fresh();
     fs.writeFileSync(p, L(0));
     const t = append(p, L(1));
-    expect(await confirmFile(t, 1000)).toBe('ok');
+    expect(await confirmFile(t, WAIT_MS)).toBe('ok');
     expect(synced()).toEqual(chainOf(p));
     stub.dirSyncs.length = 0;
     append(p, L(2));
@@ -433,13 +434,13 @@ describe('4.10 to 4.15: a failed fsync and the ticket states', () => {
     hold.release();
     await flushAll();
     expect(read(p)).toBe('T1\nL1\nL2\n');
-    expect(await confirmFile(l1, 1000)).toBe('unavailable');
-    expect(await confirmFile(l2, 1000)).toBe('ok');
-    expect(await confirmFile(t1, 1000)).toBe('ok');
+    expect(await confirmFile(l1, WAIT_MS)).toBe('unavailable');
+    expect(await confirmFile(l2, WAIT_MS)).toBe('ok');
+    expect(await confirmFile(t1, WAIT_MS)).toBe('ok');
     expect(errors).toContain(`[Data] ${p}: the disk did not confirm the sync of 1 appended line(s) (EIO); they are in the file and are not written again; can't confirm they are stored`);
     appendData(name, opts, 'L3\n');
     await flushAll();
-    expect(await confirmFile(l1, 1000)).toBe('unavailable');
+    expect(await confirmFile(l1, WAIT_MS)).toBe('unavailable');
     expect(fileTicketState(l1)).toBe('unconfirmed');
     expect(fileTicketState(l2)).toBe('landed');
     expect(fileTicketState(t1)).toBe('landed');
@@ -513,7 +514,7 @@ describe('4.10 to 4.15: a failed fsync and the ticket states', () => {
     expect(read(p)).toBe('L1\nL2\n');
     expect(fileTicketState(t1)).toBe('unconfirmed');
     expect(fileTicketState(t2)).toBe('unconfirmed');
-    expect(await confirmFile(t1, 1000)).toBe('unavailable');
+    expect(await confirmFile(t1, WAIT_MS)).toBe('unavailable');
     const { why, next } = syncWords('earlier', path.dirname(p), 'EIO');
     expect(errors.filter(e => e.startsWith(`[Data] ${p}:`))).toEqual([`[Data] ${p}: the file is written whole, but ${why}; it is not written again; can't confirm it is stored. ${next}`]);
     expect(unconfirmedFiles()).toBe(before + 1);
@@ -550,7 +551,7 @@ describe('4.10 to 4.15: a failed fsync and the ticket states', () => {
     const r = await replacedTry();
     const mkdir = failMkdir(path.dirname(r.p));
     r.hold.release();
-    for (let i = 0; i < 200 && mkdir.mock.calls.length === 0; i++) await sleep(5);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && mkdir.mock.calls.length === 0;) await sleep(5);
     mkdir.mockRestore();
     await flushAll();
     expect(read(r.p)).toBe('L1\nL2\n');
@@ -781,7 +782,7 @@ describe("4.21 to 4.29: cancelQueued answers from the state of the seqs it drops
     const t2 = fileTicket(p);
     const mkdir = failMkdir(g);
     hold.release();
-    for (let i = 0; i < 200 && mkdir.mock.calls.length === 0; i++) await sleep(5);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && mkdir.mock.calls.length === 0;) await sleep(5);
     await sleep(10);
     const line = (e: string) => e === `[Data] ${p}: the file is written whole, but ${syncWords('sync', g, 'EIO').why}; it is not written again; can't confirm it is stored. ${syncWords('sync', g, 'EIO').next}`;
     expect(errors.filter(line)).toHaveLength(0);
@@ -806,7 +807,7 @@ const once = (step: () => Promise<void>) => {
   };
 };
 const until = async (cond: () => boolean) => {
-  for (let i = 0; i < 400 && !cond(); i++) await sleep(5);
+  for (const end = Date.now() + WAIT_MS; Date.now() < end && !cond();) await sleep(5);
 };
 
 describe('4.30 to 4.38: a cancel reads every record its path had from its start to the end of its wait', () => {
@@ -975,7 +976,7 @@ describe('the exit with a replaced write whose newer write never landed', () => 
     const r = await replacedTry();
     const mkdir = failMkdir(path.dirname(r.p));
     r.hold.release();
-    for (let i = 0; i < 200 && mkdir.mock.calls.length === 0; i++) await sleep(5);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && mkdir.mock.calls.length === 0;) await sleep(5);
     expect(fileTicketState(r.t1)).toBe('open');
     await drainForExit(5000);
     mkdir.mockRestore();

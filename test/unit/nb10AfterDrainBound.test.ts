@@ -90,7 +90,7 @@ describe('the drain pass after the after-drain steps is bounded by 5 s (NB10-R11
     const pm = getPremiumManager() as any;
     flush.failing = true;
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
     await settleQueue();
     expect(rawOf(AUDIT)).toBeNull();
 

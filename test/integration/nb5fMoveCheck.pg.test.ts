@@ -84,12 +84,10 @@ async function seedMove(r: BotRun, prepareW: () => Promise<void>, listW = entryW
 
 const refusals = (target: string) => vi.mocked(console.error).mock.calls.map(c => String(c[0])).filter(line => line.startsWith(`[Database] Not moving to ${target}: `));
 
-/** The watch stopped, then 5 s later: no check session on W and no scratch schema there. */
+/** The watch stopped: within 8 s, under the server's 10 s idle cutoff, no check session on W and no scratch schema there. */
 async function expectNothingLeft(r: BotRun): Promise<void> {
   r.chooser.stop();
-  await sleep(5_000);
-  const sessions = await directW.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = 'smdb-move-check'`);
-  expect(sessions.rows[0].n).toBe(0);
+  await waitFor(async () => (await directW.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = 'smdb-move-check'`)).rows[0].n === 0, 8_000);
   const scratch = await directW.query(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname LIKE 'smdb\\_shape\\_%'`);
   expect(scratch.rows[0].n).toBe(0);
 }

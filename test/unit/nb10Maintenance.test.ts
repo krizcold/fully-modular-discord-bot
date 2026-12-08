@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 test 9: in a maintenance boot the bot process answers each shared request exactly once: a premium op from the
 // shared handler (and it is applied), global.write and data:global-read with the maintenance refusal, and a guild
@@ -44,7 +45,7 @@ beforeEach(() => {
 async function ask(type: string, data: object): Promise<any[]> {
   const requestId = `${type}_${++seq}`;
   process.emit('message' as any, { type, requestId, data } as any);
-  for (let i = 0; i < 1000 && !answers.some(a => a.requestId === requestId); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  for (const end = Date.now() + WAIT_MS; Date.now() < end && !answers.some(a => a.requestId === requestId);) await new Promise(resolve => setTimeout(resolve, 10));
   await new Promise(resolve => setTimeout(resolve, 200));
   return answers.filter(a => a.requestId === requestId).map(a => a.data);
 }

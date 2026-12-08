@@ -76,7 +76,7 @@ describe('ruling B: the leave step', () => {
     const reply = await handleMaintenanceIpc({ type: 'maintenance:leave', requestId: 'l1', data: {} });
     expect(reply).toEqual({ requestId: 'l1', data: { leaving: true } });
     expect(isMaintenanceGateClosed()).toBe(true);
-    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(restarts()).toHaveLength(1));
     expect(dirtyAtRestart).toEqual([]);
     expect(store.commits.length).toBeGreaterThan(0);
     expect(getWorkingSet()!.dirtyGuildIds()).not.toContain(guildId);
@@ -341,7 +341,7 @@ describe('ruling L: a change the database refuses for its content', () => {
       await handleMaintenanceIpc({ type: 'maintenance:leave', requestId: 'g3', data: {} });
       await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 10_000 });
       expect(rows.docs.get('global/m/r6stuck.json')?.body.toString('utf8')).toBe(JSON.stringify({ v: 1 }, null, 2));
-      await vi.waitFor(() => expect(fs.statSync(file).isFile() && fs.readFileSync(file, 'utf8')).toBe(JSON.stringify({ v: 1 }, null, 2)), { timeout: 5_000 });
+      await vi.waitFor(() => expect(fs.statSync(file).isFile() && fs.readFileSync(file, 'utf8')).toBe(JSON.stringify({ v: 1 }, null, 2)));
       expect((console.warn as any).mock.calls.filter((c: unknown[]) => String(c[0]).startsWith(`[Shared] Moved ${file} to `))).toHaveLength(1);
       expect(errorsWith('could not write')).toHaveLength(0);
       expect(sent).toContainEqual({ type: 'maintenance:mode', data: { mode: 'held', held: { unsavedGuilds: 1, unsavedFiles: 0, unansweredGuilds: 0 } } });

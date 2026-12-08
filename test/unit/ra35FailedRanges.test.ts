@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import {
   cancelQueued,
@@ -27,7 +28,7 @@ function append(p: string, text: string): FileTicket {
 }
 
 async function until(what: string, done: () => boolean) {
-  for (let i = 0; i < 400 && !done(); i++) await sleep(5);
+  for (const end = Date.now() + WAIT_MS; Date.now() < end && !done();) await sleep(5);
   if (!done()) throw new Error(`timed out waiting for ${what}`);
 }
 

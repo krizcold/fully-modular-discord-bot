@@ -227,7 +227,7 @@ describe('G8-14: the leave waits while counted work runs', () => {
 
     call.open(providerState(false));
     await running;
-    await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { interval: 20 });
     expect(waits()).toHaveLength(1);
     expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active.autoRenew).toBe(false);
   });
@@ -315,7 +315,7 @@ describe('G8-14: the content-refusal leave waits while counted work runs', () =>
     await vi.waitFor(() => expect(seen).toEqual(['sub1']));
     m.startLeave('The hook says running');
     const waits = () => logged(spies.warn).filter(l => l.includes('refuses for their content') && l.includes('work this process accepted still runs'));
-    await vi.waitFor(() => expect(waits().length + restarts().length).toBeGreaterThan(0), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(waits().length + restarts().length).toBeGreaterThan(0), { interval: 20 });
     expect(restarts()).toEqual([]);
     expect(waits()).toHaveLength(1);
     expect(waits()[0]).toContain(`guild ${guildId} (SQLSTATE 23505`);
@@ -326,7 +326,7 @@ describe('G8-14: the content-refusal leave waits while counted work runs', () =>
 
     call.open(providerState(false));
     await running;
-    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { interval: 20 });
     expect(waits()).toHaveLength(1);
     expect(logged(spies.error).filter(l => l.includes('saves in a row left changes the database refuses for their content')
       && l.endsWith('the bot process asks for its restart, which drops these changes'))).toHaveLength(1);
@@ -359,13 +359,13 @@ describe('G8-14: the content-refusal leave waits while counted work runs', () =>
     addHeldSaver(saver);
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { interval: 20 });
       const modes = sent.filter(s => s.type === 'maintenance:mode');
       expect(modes.at(-1)).toMatchObject({ data: { mode: 'held', held: { unsavedGuilds: 1, unsavedFiles: 0 } } });
       expect(maintenance.maintenanceMode()).toBe('held');
       expect(sent.filter(s => s.type === 'control:restart-bot')).toEqual([]);
       work = null;
-      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { interval: 20 });
     } finally {
       removeHeldSaver(saver);
     }
@@ -384,16 +384,16 @@ describe('G8-14: the content-refusal leave waits while counted work runs', () =>
     try {
       m.startLeave('The hook says running');
       const retries = () => logged(spies.warn).filter(l => l.includes('the bot process keeps them and tries again'));
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { interval: 20 });
       const before = retries().length;
       files = ['premium-tiers.json'];
-      await vi.waitFor(() => expect(retries().length).toBeGreaterThan(before), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(retries().length).toBeGreaterThan(before), { interval: 20 });
       files = [];
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(2), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(2), { interval: 20 });
       expect(contentWaits()[1]).toContain(W);
       expect(sent.filter(s => s.type === 'control:restart-bot')).toEqual([]);
       work = null;
-      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { interval: 20 });
     } finally {
       removeHeldSaver(saver);
     }
@@ -410,16 +410,16 @@ describe('G8-14: the content-refusal leave waits while counted work runs', () =>
     addHeldSaver(saver);
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { interval: 20 });
       expect(maintenance.maintenanceMode()).toBe('held');
       flush.mockRestore();
-      await vi.waitFor(() => expect(nothingHeldWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(nothingHeldWaits()).toHaveLength(1), { interval: 20 });
       const modes = sent.filter(s => s.type === 'maintenance:mode');
       expect(modes.at(-1)).toEqual({ type: 'maintenance:mode', data: { mode: 'maintenance' } });
       expect(maintenance.maintenanceMode()).toBe('maintenance');
       expect(sent.filter(s => s.type === 'control:restart-bot')).toEqual([]);
       work = null;
-      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { interval: 20 });
     } finally {
       removeHeldSaver(saver);
     }
@@ -436,16 +436,16 @@ describe('G8-14: the content-refusal leave waits while counted work runs', () =>
     addHeldSaver(saver);
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { interval: 20 });
       flush.mockRestore();
-      await vi.waitFor(() => expect(nothingHeldWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(nothingHeldWaits()).toHaveLength(1), { interval: 20 });
       refuse();
       expect(ws.save(guildId, 'm', 'refused.json', '2')).toBe('accepted');
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(2), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(2), { interval: 20 });
       expect(contentWaits()[1]).toContain(W);
       expect(sent.filter(s => s.type === 'control:restart-bot')).toEqual([]);
       work = null;
-      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { interval: 20 });
     } finally {
       removeHeldSaver(saver);
     }
@@ -473,7 +473,7 @@ describe('G8-14: a maintenance boot\'s leave waits while counted work runs', () 
     await vi.waitFor(() => expect(seen).toEqual(['sub1']));
     writeMaintenanceFile('running', 'm');
     const waits = () => logged(spies.warn).filter(l => l.includes('[Maintenance] Nothing is held, but work this process accepted still runs'));
-    await vi.waitFor(() => expect(waits().length + restarts().length).toBeGreaterThan(0), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(waits().length + restarts().length).toBeGreaterThan(0), { interval: 20 });
     expect(restarts()).toEqual([]);
     expect(waits()[0]).toContain('premium: 1 change(s) waiting for a payment provider');
     await new Promise(resolve => setTimeout(resolve, 150));
@@ -481,7 +481,7 @@ describe('G8-14: a maintenance boot\'s leave waits while counted work runs', () 
 
     call.open(providerState(false));
     await running;
-    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { interval: 20 });
   });
 
   it('the hook in a maintenance boot while premium\'s provider call runs: saved null with the work named, then saved true once the call answered', async () => {

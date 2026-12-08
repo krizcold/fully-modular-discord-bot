@@ -76,8 +76,8 @@ describe('the bot replays the journal', () => {
     const pm = getPremiumManager();
     expect(pm.cacheState()).toBe('replaying');
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 10 });
     const skipped = logged(spies.warn).filter(l => l.startsWith('[PremiumManager] Skipped a line of premium-tiers.events.jsonl'));
     expect(skipped).toEqual([`[PremiumManager] Skipped a line of premium-tiers.events.jsonl that cannot be read (cut short or damaged): ${WRITER_NUMBER}`]);
   });

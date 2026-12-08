@@ -168,7 +168,7 @@ describe('P8: a file-route delete that lands', () => {
       return rename(from, to);
     }) as any);
     expect(dm.saveDataTracked('m/a/x.json', { guildId }, 1).outcome).toBe('saved');
-    await vi.waitFor(() => expect(fs.existsSync(path.dirname(target)) && fs.readdirSync(path.dirname(target)).length === 0).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(fs.existsSync(path.dirname(target)) && fs.readdirSync(path.dirname(target)).length === 0).toBe(true));
     await new Promise(resolve => setTimeout(resolve, 400));
     expect(fs.readdirSync(path.dirname(target)).filter(n => n.endsWith('.tmp'))).toEqual([]);
     failing = false;

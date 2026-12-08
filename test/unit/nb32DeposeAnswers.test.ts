@@ -51,7 +51,7 @@ async function deposeWith(name: string, fail: boolean) {
   freshWriterLock('webui', new Set([process.pid, OTHER]));
   expect(takeWriterLock().kind).toBe('taken');
   expect(saveDataTracked(name, where, { v: name }).outcome).toBe('saved');
-  await vi.waitFor(() => expect(gate.reached).toBe(true), { timeout: 5_000, interval: 10 });
+  await vi.waitFor(() => expect(gate.reached).toBe(true), { interval: 10 });
   holding = true;
   errors = [];
   fs.writeFileSync(writerLockPath(), JSON.stringify({ pid: OTHER, start: null, role: 'bot', at: Date.now() }));
@@ -63,7 +63,7 @@ async function deposeWith(name: string, fail: boolean) {
 
 async function endTry(gate: { open: () => void }) {
   gate.open();
-  await vi.waitFor(() => expect(fileFlushOnTheWire()).toBe(false), { timeout: 5_000, interval: 10 });
+  await vi.waitFor(() => expect(fileFlushOnTheWire()).toBe(false), { interval: 10 });
 }
 
 beforeAll(() => {
@@ -98,7 +98,7 @@ beforeAll(() => {
 afterEach(async () => {
   release();
   h.answerEnded = true;
-  await vi.waitFor(() => expect(fileFlushOnTheWire()).toBe(false), { timeout: 5_000, interval: 10 });
+  await vi.waitFor(() => expect(fileFlushOnTheWire()).toBe(false), { interval: 10 });
 });
 
 afterAll(() => {

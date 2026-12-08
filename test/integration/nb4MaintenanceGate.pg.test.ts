@@ -31,7 +31,10 @@ import { maintenanceFilePath, writeMaintenanceFile } from '../../src/utils/maint
 // for one restart.
 
 const ROLE = 'smdb_gate_role';
-const T = claimTimings(6);
+// claimTimings(6) bounds a claim statement at 500 ms, which a busy machine passed, so the claims lapsed after the login
+// returned; at 18 s a statement has the product's largest bound, 1.5 s.
+const TAKEOVER_S = 18;
+const T = claimTimings(TAKEOVER_S);
 const A = me('a');
 const bounded = async <V>(work: Promise<V>, ms: number, what: string): Promise<V> => {
   let timer: NodeJS.Timeout | undefined;
@@ -105,14 +108,14 @@ describe('NOLOGIN under either gate cause (sheet [pg] 9)', () => {
     const backend = new PostgresBackend(fixedDatabase(roleUrl()));
     backend.start();
     teardown = () => backend.stop();
-    await until(() => backend.connectionState().state === 'ready', 30_000, 'the backend to be ready');
+    await until(() => backend.connectionState().state === 'ready', PG_READY_MS, 'the backend to be ready');
     setBackendKind('postgres');
     const ws = initWorkingSet(backend);
     const watcher = watchDataBackend(backend, { retryMs: 300 })!;
     const store = new ClaimStore(roleUrl(), T, () => backend.notifyLoginRefused());
     const gatewayStop = vi.fn();
     const claims = new ShardClaims({
-      store, me: A, timings: T, capacity: 4, takeoverSeconds: 6, returns: true, restartable: true, startedAt: Date.now(),
+      store, me: A, timings: T, capacity: 4, takeoverSeconds: TAKEOVER_S, returns: true, restartable: true, startedAt: Date.now(),
       fitness: maintenanceUnfit, gateClosed: isMaintenanceGateClosed, isStopping: () => false,
       stopServingStep: gatewayStop, noteLapsed: noteClaimsLapsed, noteLost: () => undefined,
       restartForShards: reason => restartForShards(reason, maintenanceUnfit),
@@ -181,5 +184,5 @@ describe('NOLOGIN under either gate cause (sheet [pg] 9)', () => {
     expect(sent.filter(m => m.type === 'control:restart-bot')).toHaveLength(1);
     expect(gatewayStop).not.toHaveBeenCalled();
     expect(claims.stoppedServing()).toBe(false);
-  }, 120_000);
+  }, PG_READY_MS + 120_000 * TIME_SCALE);
 });

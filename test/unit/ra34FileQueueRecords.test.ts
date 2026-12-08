@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const chain = vi.hoisted(() => ({
   calls: [] as string[],
@@ -59,7 +60,7 @@ function append(p: string, text: string): FileTicket {
 }
 
 async function until(done: () => boolean) {
-  for (let i = 0; i < 400 && !done(); i++) await sleep(5);
+  for (const end = Date.now() + WAIT_MS; Date.now() < end && !done();) await sleep(5);
   expect(done()).toBe(true);
 }
 
@@ -133,7 +134,7 @@ describe('the counts of queued and unconfirmed files', () => {
     const before = unconfirmedFiles();
     const unsavedBefore = unsavedFilePaths();
     enqueueAppend(p, 'L1\n');
-    for (let i = 0; i < 400 && !stub.appendCloses.includes(p); i++) await sleep(5);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && !stub.appendCloses.includes(p);) await sleep(5);
     await sleep(10);
     expect(read(p)).toBe('L1');
     expect(getPending(p)).toMatchObject({ op: 'append', content: '' });
@@ -228,7 +229,7 @@ describe('failed ranges of an append queue', () => {
     await hs2.reached;
     let t3: FileTicket | null = null;
     const cancelled = cancelQueued([p], async ms => {
-      for (let i = 0; i < 400 && !(t3 && fileTicketState(t3) === 'unconfirmed'); i++) await sleep(5);
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && !(t3 && fileTicketState(t3) === 'unconfirmed');) await sleep(5);
       await sleep(ms);
     });
     stub.failSync(p, 'EROFS');

@@ -476,7 +476,7 @@ describe('test 68 (part 10): a web UI row op on its own session, behind the chec
     const ticket = { kind: 'row', key: KEY, op: op()!, seq: 1 } as const;
     expect(rowCommitOwed(ticket)).toBe(true);
     await primeOwnChoice();
-    await vi.waitFor(() => expect(rowTicketState(ticket)).toBe('landed'), { timeout: 5000 });
+    await vi.waitFor(() => expect(rowTicketState(ticket)).toBe('landed'));
     const second = s.sent.filter(q => q.session === 2).map(q => q.sql);
     expect(second[0]).toBe('BEGIN; SET LOCAL statement_timeout = 30000');
     expect(second).toContain(OPS_READ);

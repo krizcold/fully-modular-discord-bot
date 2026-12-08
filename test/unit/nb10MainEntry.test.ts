@@ -81,7 +81,7 @@ describe('src/index.ts main()', () => {
     const held = gate();
     heldRename(ROOT_CONFIG_PATH, held.promise, 'config.json');
     await import('../../src/index');
-    await vi.waitFor(() => expect(ctl.order).toContain('bot start'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(ctl.order).toContain('bot start'), { interval: 5 });
     expect(ctl.order.indexOf('startWebUI')).toBeGreaterThanOrEqual(0);
     expect(fs.existsSync(writerLockPath())).toBe(true);
     expect(logs.some(l => l.startsWith('[Main] config.json populate'))).toBe(false);

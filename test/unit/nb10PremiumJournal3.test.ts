@@ -184,8 +184,8 @@ describe('NB10 test 41, the remaining cases', () => {
     aheadBy(6_000);
     expect(pm.getAllTiers()).toBeTruthy();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-    await vi.waitFor(() => expect(jsonOf(PREMIUM)?.eventsApplied).toBeTruthy(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM)?.eventsApplied).toBeTruthy(), { interval: 20 });
     const marks = jsonOf(PREMIUM).eventsApplied;
     expect(Object.values(marks)).toEqual([1]);
     expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active).toBeUndefined();
@@ -197,7 +197,7 @@ describe('NB10 test 41, the remaining cases', () => {
 
     const next = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(next.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(next.cacheState()).toBe('normal'), { interval: 20 });
     await settleQueue();
     expect(notices.sent).toEqual(['paid.sub.expired:guild:70000000000000001']);
     expect(jsonOf(PREMIUM).subscriptions).toEqual(JSON.parse(after!).subscriptions);
@@ -211,9 +211,9 @@ describe('NB10 test 41, the remaining cases', () => {
     aheadBy(6_000);
     expect(pm.getAllTiers()).toBeTruthy();
     startPremiumTickers();
-    await vi.waitFor(() => expect(jsonOf(PREMIUM)?.eventsApplied).toBeTruthy(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM)?.eventsApplied).toBeTruthy(), { interval: 20 });
     expect(Object.values(jsonOf(PREMIUM).eventsApplied)).toEqual([3]);
-    await vi.waitFor(() => expect(allLogs().some(l => l.startsWith('[PremiumManager] premium-tiers.events.jsonl could not be deleted'))).toBe(true), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(allLogs().some(l => l.startsWith('[PremiumManager] premium-tiers.events.jsonl could not be deleted'))).toBe(true), { interval: 20 });
     await dies(pm, JOURNAL, PREMIUM);
     expect(linesOf(JOURNAL).map(l => l.n)).toEqual([1, 2]);
     const saved = rawOf(PREMIUM);
@@ -223,8 +223,8 @@ describe('NB10 test 41, the remaining cases', () => {
     inject.deleteThrows = false;
     const next = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(next.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(next.cacheState()).toBe('normal'), { interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     await settleQueue();
     expect([...notices.sent].sort()).toEqual(sent);
     const now = jsonOf(PREMIUM);
@@ -241,15 +241,15 @@ describe('NB10 test 41, the remaining cases', () => {
     inject.saveThrowsOnce = true;
     let pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(inject.saveThrowsOnce).toBe(false), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(inject.saveThrowsOnce).toBe(false), { interval: 20 });
     await dies(pm, JOURNAL, PREMIUM, AUDIT);
     expect(rawOf(PREMIUM)).toBe(before);
     expect(linesOf(JOURNAL)).toHaveLength(2);
 
     pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     await settleQueue();
     const saved = jsonOf(PREMIUM);
     expect(saved.subscriptions['guild:70000000000000004'].active.providerSubId).toBe('ent1');
@@ -264,15 +264,15 @@ describe('NB10 test 41, the remaining cases', () => {
     const pm = newProcess();
     vi.spyOn(pm, 'settled').mockRejectedValueOnce(new Error('injected settle failure'));
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('unreadable'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('unreadable'), { interval: 10 });
     expect(pm.unreadableText()).toBe('premium-tiers.events.jsonl cannot be read (injected settle failure); nothing was saved. Make that file readable (premium-tiers.json itself is fine), then try again.');
     expect(linesOf(JOURNAL)).toHaveLength(2);
     expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active).toBeTruthy();
 
     aheadBy(6_000);
     expect(pm.getAllTiers()).toBeTruthy();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     await settleQueue();
     const saved = jsonOf(PREMIUM);
     expect(saved.subscriptions['guild:70000000000000001'].active).toBeUndefined();
@@ -290,7 +290,7 @@ describe('NB10 test 41, the remaining cases', () => {
     const renames = countRenames();
     const pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('replaying'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('replaying'), { interval: 10 });
     const op: any = await applySharedOp({ op: 'premium.setTier', args: { args: ['low', { displayName: 'L', priority: 1, overrides: {}, offerings: [] }] } });
     expect(op).toMatchObject({ ok: false });
     expect(op.error).toContain('Premium is applying provider events');
@@ -301,8 +301,8 @@ describe('NB10 test 41, the remaining cases', () => {
     expect(command.ok).toBe(false);
     expect(command.verdict).toMatchObject({ ok: false });
     pause.open();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     await settleQueue();
     expect(renames.count).toBe(1);
     const saved = jsonOf(PREMIUM);

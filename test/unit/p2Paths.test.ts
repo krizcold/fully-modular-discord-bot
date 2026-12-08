@@ -92,7 +92,7 @@ describe.each([['json'], ['rig']] as const)('%s', backend => {
       expect(resumed).toMatchObject({ providerSubId: low, status: 'active' });
       expect(w.recordOf(k.who).paused).toEqual([]);
       expect(Math.abs(Date.parse(resumed.startDate) - Date.now())).toBeLessThan(5 * 60_000);
-      await vi.waitFor(() => expect(record(driver, low)).toMatchObject({ status: 'active', endDate: resumed.endDate }), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(record(driver, low)).toMatchObject({ status: 'active', endDate: resumed.endDate }), { interval: 20 });
 
       expect(await w.cancelNow(k.who)).toMatchObject({ ok: true, result: true });
       expect(w.recordOf(k.who)).toBeNull();

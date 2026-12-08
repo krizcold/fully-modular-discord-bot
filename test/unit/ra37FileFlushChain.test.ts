@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 type Answer = { failed: false } | { failed: true; kind: 'sync'; dir: string; errno: string; error: unknown };
 type Step = () => Answer | Promise<Answer>;
@@ -54,7 +55,7 @@ const wholeLine = (p: string) =>
 const linesOf = (p: string) => errors.filter(e => e.includes(p) && e.includes('written whole')).length;
 
 async function until(what: () => boolean, label: string): Promise<void> {
-  const end = Date.now() + 3000;
+  const end = Date.now() + WAIT_MS;
   while (!what()) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${label}`);
     await new Promise(resolve => setTimeout(resolve, 2));

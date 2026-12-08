@@ -133,12 +133,12 @@ describe('the report order of a bot process (NB10 tests 8 and 23)', () => {
     const decision = gate<any>();
     ctl.decide = () => decision.promise;
     void (await import('../../src/bot/internalSetup/clientInitializer')).main().catch(console.error);
-    await vi.waitFor(() => expect(ctl.order).toContain('decideBoot started'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(ctl.order).toContain('decideBoot started'), { interval: 5 });
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(reports()).toEqual([]);
     expect(ctl.order).not.toContain('setupSharedOpsIPC');
     decision.open({ mode: 'normal' });
-    await vi.waitFor(() => expect(reports()).toEqual(['report shared', 'report guild']), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(reports()).toEqual(['report shared', 'report guild']), { interval: 5 });
     expect(at('decideBoot resolved')).toBeLessThan(at('report shared'));
     expect(at('setupSharedOpsIPC')).toBeLessThan(at('report shared'));
     expect(at('report shared')).toBeLessThan(at('bootShards'));
@@ -158,10 +158,10 @@ describe('the report order of a bot process (NB10 tests 8 and 23)', () => {
       throw new Error('Discord unreachable');
     };
     void (await import('../../src/bot/internalSetup/clientInitializer')).main().catch(console.error);
-    await vi.waitFor(() => expect(ctl.order).toContain('decideBoot started'), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(ctl.order).toContain('decideBoot started'), { interval: 5 });
     expect(reports()).toEqual([]);
     decision.open({ mode: 'maintenance', cause: 'hook', message: 'Back soon.' });
-    await vi.waitFor(() => expect(tries).toBeGreaterThan(2), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(tries).toBeGreaterThan(2), { interval: 5 });
     expect(reports()).toEqual(['report shared', 'report guild']);
     expect(at('runMaintenanceBoot')).toBeLessThan(at('markMaintenanceBoot'));
     expect(at('markMaintenanceBoot')).toBeLessThan(at('report shared'));

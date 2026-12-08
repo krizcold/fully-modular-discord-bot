@@ -64,7 +64,7 @@ afterEach(async () => {
 async function ask(type: string, data: object, requestId = `${type}-${sent.length}`): Promise<any> {
   const before = sent.length;
   process.emit('message' as any, { type, requestId, data } as any);
-  await vi.waitFor(() => expect(sent.slice(before).some(m => m.requestId === requestId)).toBe(true), { timeout: 5000 });
+  await vi.waitFor(() => expect(sent.slice(before).some(m => m.requestId === requestId)).toBe(true));
   return sent.find(m => m.requestId === requestId).data;
 }
 

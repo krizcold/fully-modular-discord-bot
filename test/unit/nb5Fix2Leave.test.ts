@@ -96,7 +96,7 @@ describe('C test 3 (a) and (d) over the real maintenance.ts', () => {
     const { guilds } = await flagged(40);
     setStepLayers({ databaseStopWhy: () => WHY });
     startLeave('R');
-    await vi.waitFor(() => expect(heldReports()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldReports()).toHaveLength(1));
     await new Promise(resolve => setTimeout(resolve, 200));
     expect(restarts()).toEqual([]);
     expect(heldReports()[0].data.held).toEqual({ unsavedGuilds: 0, unsavedFiles: 0, unansweredGuilds: 0, resaveGuilds: 40 });
@@ -119,7 +119,7 @@ describe('C test 3 (a) and (d) over the real maintenance.ts', () => {
     };
     setStepLayers({ databaseStopWhy: () => WHY });
     startLeave('R');
-    await vi.waitFor(() => expect(heldReports().length).toBeGreaterThan(0), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldReports().length).toBeGreaterThan(0));
     await new Promise(resolve => setTimeout(resolve, 300));
     expect(restarts()).toEqual([]);
     const line = errors.find(l => l.startsWith('[Maintenance] 2 saves in a row'))!;
@@ -136,7 +136,7 @@ describe('C5: standing() after the step ran', () => {
     ws.flagEpoch(store.epoch);
     setStepLayers({ databaseStopWhy: () => WHY });
     startLeave('R');
-    await vi.waitFor(() => expect(heldReports()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldReports()).toHaveLength(1));
     const line = errors.find(l => l.startsWith('[Maintenance] ') && l.includes('re-saved on'))!;
     expect(line).toContain(`the bot process stays off Discord (${WHY}) and does not restart until`);
     expect(line).not.toContain('keeps running');
@@ -157,7 +157,7 @@ describe("C9: round 3's NB5-R3-HOLD-NO-HELD-REPORT", () => {
     const watcher = watchDataBackend(store as never, { retryMs: 20, probeTimeoutMs: 20 });
     await watcher!.probeNow();
     startLeave('R');
-    await vi.waitFor(() => expect(heldReports()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldReports()).toHaveLength(1));
     expect(restarts()).toEqual([]);
     const line = errors.find(l => l.startsWith('[Maintenance] 2 saves in a row'))!;
     expect(line).toContain("the bot process keeps its changes unsaved until it can confirm that a:5432/bot is still the main (HTTP 403 (Missing Access))");

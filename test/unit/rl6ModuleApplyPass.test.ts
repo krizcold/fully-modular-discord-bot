@@ -133,7 +133,7 @@ describe('the pass on a module with no row', () => {
     };
     try {
       const passing = rig.pass();
-      await vi.waitFor(() => { if (fakeLoader.unloads.length === 0) throw new Error('the unload did not start'); }, { timeout: 5_000, interval: 5 });
+      await vi.waitFor(() => { if (fakeLoader.unloads.length === 0) throw new Error('the unload did not start'); }, { interval: 5 });
       const webui = rig.apply('m', 'absent', { reason: 'uninstall' });
       release();
       expect(await webui).toMatchObject({ outcome: 'applied', reason: null });
@@ -179,7 +179,7 @@ describe('the pass while an apply of the module runs', () => {
     };
     fakeLoader.loads = [];
     const first = rig.apply('m', u, { source: 'rows' });
-    await vi.waitFor(() => { if (!held) throw new Error('the fetch did not start'); }, { timeout: 5_000, interval: 5 });
+    await vi.waitFor(() => { if (!held) throw new Error('the fetch did not start'); }, { interval: 5 });
     let passDone = false;
     const passing = rig.pass().then(() => { passDone = true; });
     try {

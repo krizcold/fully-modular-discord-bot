@@ -277,7 +277,7 @@ async function endProcess(w: World, p: Proc, how: 'leave' | 'stop'): Promise<voi
     });
     if (how === 'leave') m.startLeave(p.leaving ? 'Maintenance ended' : 'The claims lapsed');
     else await handler();
-    await vi.waitFor(() => expect(p.exitCodes.length).toBeGreaterThan(0), { timeout: 5_000, interval: 1 });
+    await vi.waitFor(() => expect(p.exitCodes.length).toBeGreaterThan(0), { interval: 1 });
   } finally {
     (process as { send?: unknown }).send = realSend;
     exitTarget = null;
@@ -331,10 +331,10 @@ async function refuseAtBoot(w: World, q: Proc): Promise<void> {
     q.lastAttemptAt = w.now;
     expect([gate.isMaintenanceGateClosed(), gate.maintenanceCause()]).toEqual([true, 'login-refused']);
     if (q.webUi) {
-      await vi.waitFor(() => expect(real.sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { timeout: 5_000, interval: 1 });
+      await vi.waitFor(() => expect(real.sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { interval: 1 });
       return;
     }
-    await vi.waitFor(() => expect(q.exitCodes.length).toBeGreaterThan(0), { timeout: 5_000, interval: 1 });
+    await vi.waitFor(() => expect(q.exitCodes.length).toBeGreaterThan(0), { interval: 1 });
   } finally {
     (process as { send?: unknown }).send = realSend;
     exitTarget = null;

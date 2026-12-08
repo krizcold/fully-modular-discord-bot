@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 test 8 (the entry's ends): the bot process releases the writer lock at exit, and a boot that fails logs why and
 // exits with 1.
@@ -41,7 +42,7 @@ describe('the bot process entry', () => {
     }) as typeof process.on);
     try {
       await import('../../src/bot/index');
-      for (let i = 0; i < 100 && exitHandlers.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && exitHandlers.length === 0;) await new Promise(resolve => setTimeout(resolve, 5));
       expect(exitHandlers).toHaveLength(1);
       expect(ctl.released).toBe(0);
       exitHandlers[0](0);
@@ -59,7 +60,7 @@ describe('the bot process entry', () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     try {
       await import('../../src/bot/index');
-      for (let i = 0; i < 100 && exit.mock.calls.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && exit.mock.calls.length === 0;) await new Promise(resolve => setTimeout(resolve, 5));
       expect(errors).toHaveBeenCalledWith('[Main] The bot process could not start:', failure);
       expect(exit.mock.calls).toEqual([[1]]);
     } finally {

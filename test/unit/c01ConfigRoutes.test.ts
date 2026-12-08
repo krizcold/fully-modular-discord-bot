@@ -3,6 +3,7 @@ import { syncBuiltinESMExports } from 'module';
 import path from 'path';
 import fc from 'fast-check';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // C01 (wip-fireproof/PLAN.md batch 3; lanes/C01/sheet.md): the Config tab's routes act on their own exact target,
 // read the serving process queue first, and keep durable, parseable backups.
@@ -368,7 +369,7 @@ describe("the child's queue-first global read (data:global-read)", () => {
 describe('review round 1', () => {
   const STAMP_NAME = (stem: string) => `${stem}_2026-01-01T00-00-00-000Z.json`;
   const settle = async (file: string) => {
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + WAIT_MS;
     while ((!flushFailing([file]) || fileFlushOnTheWire()) && Date.now() < deadline) await new Promise(r => setTimeout(r, 2));
   };
   type Answer = Awaited<ReturnType<typeof call>>;

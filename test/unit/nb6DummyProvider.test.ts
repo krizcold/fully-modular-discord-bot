@@ -346,7 +346,7 @@ describe("the tick's reconcile (94, 96, 102)", () => {
         await vi.waitFor(async () => {
           await r.settle();
           expect(r.pm().cacheState()).toBe('normal');
-        }, { timeout: 5000 });
+        });
       };
     }],
     ['a Dummy op open', async () => {
@@ -371,7 +371,7 @@ describe("the tick's reconcile (94, 96, 102)", () => {
         await vi.waitFor(async () => {
           await r.settle();
           expect(d.stored().variants.v_x).toBeDefined();
-        }, { timeout: 5000 });
+        });
         await d.settle();
       };
     }],

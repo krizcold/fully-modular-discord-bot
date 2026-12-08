@@ -150,7 +150,7 @@ describe('G8-10: a subsystem\'s held file at the leave', () => {
 
     m.noteSaveOrder(null);
     const line = () => logged(spies.error).find(l => l.includes('saves in a row left changes unsaved'));
-    await vi.waitFor(() => expect(line()).toBeDefined(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(line()).toBeDefined(), { interval: 20 });
     expect(line()).toContain(`file ${PREMIUM}`);
     expect(line()).toContain(`file ${DUMMY_STATE}`);
     expect(line()).toContain('does not restart until they are saved or the operator restarts it, which drops them');
@@ -158,7 +158,7 @@ describe('G8-10: a subsystem\'s held file at the leave', () => {
     expect(restarts()).toHaveLength(0);
 
     recover();
-    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { interval: 20 });
     expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001']?.active?.tierId).toBe('high');
     expect(Object.keys(jsonOf(DUMMY_STATE)?.variants ?? {})).toContain('v9');
   });

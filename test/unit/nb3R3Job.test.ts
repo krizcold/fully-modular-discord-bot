@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import {
   insertRows, jobSessionSettings, MAX_BATCH_BYTES, normalizeAddress, probeBackend, statementBytes, watchSession, type PgSession,
 } from '../../src/bot/internalSetup/utils/dataMigration';
@@ -379,7 +380,7 @@ describe('NB3-R3-4: the watchdog counts progress both ways and asks the database
     const started = Date.now();
     expect(await probeBackend(late, { pid: 7, started: '1' }, 30)).toBe(false);
     expect(Date.now() - started).toBeLessThan(800);
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + WAIT_MS;
     while (!ended && Date.now() < deadline) await new Promise(r => setTimeout(r, 2));
     expect(ended).toBe(true);
   });

@@ -66,7 +66,7 @@ describe("the replay's install line and the bot's real stop", () => {
     const pm = getPremiumManager();
     flush.failing = true;
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 20 });
     await settleQueue();
     expect(logged(spies.error).filter(l => l.includes('installAsyncSubscription failed'))).toEqual([]);
     expect(pm.getAllSubscriptions()['guild:70000000000000004']?.active?.providerSubId).toBe('j1');

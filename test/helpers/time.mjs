@@ -12,8 +12,9 @@ export const TIME_SCALE = Math.max(1, Number(process.env.SMDB_TEST_TIME_SCALE) |
 // steps a step that hangs fails by this bound before the test's own limit.
 export const STEP_MS = 20_000 * TIME_SCALE;
 
-// The bound of a vi.waitFor or vi.waitUntil that names no timeout (setup.ts).
-export const WAIT_MS = 5_000 * TIME_SCALE;
+// The bound of a vi.waitFor or vi.waitUntil that names no timeout (setup.ts), and of a test's own wait for real work
+// (a write and its fsyncs, a copy, a flush): a busy machine took longer than 5 s to land one write.
+export const WAIT_MS = 20_000 * TIME_SCALE;
 
 // The reply gate's window (replyGate.ts _setConfirmWindowForTests) for a test world's ops and for every test of a file
 // that calls useTestConfirmWindow (gateWindow.ts), in place of the product's 8 s CONFIRM_MS: a busy machine can take

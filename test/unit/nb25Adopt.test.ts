@@ -153,7 +153,7 @@ const active = (guildId = '70000000000000001') => r.row()?.subscriptions?.[gh(gu
 const adoptLines = () => r.lines(AUDIT_KEY).filter(l => l.action === 'subscription.adopt.orphan');
 const logged = (text: string) => r.m.state.lines.filter(l => l.includes(text));
 const near = (iso: string | null | undefined, ms: number) => expect(Math.abs(Date.parse(iso as string) - (Date.now() + ms))).toBeLessThan(10_000);
-const until = async (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { timeout: 5000, interval: 5 });
+const until = async (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { interval: 5 });
 const pause = () => new Promise(resolve => setTimeout(resolve, 50));
 const track = (p: Promise<unknown>) => {
   const s = { done: false };

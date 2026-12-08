@@ -102,11 +102,11 @@ describe("C8: the leave's hand-over forms (H1 to H4) and its end", () => {
     markDiscordStarted();
     await watcher.probeNow();
     startLeave(L8, { attempt: AT });
-    await vi.waitFor(() => expect(heldLine('left changes unsaved')).toBeDefined(), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldLine('left changes unsaved')).toBeDefined());
     code = '23503';
-    await vi.waitFor(() => expect(heldLine('refuses these for their content')).toBeDefined(), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldLine('refuses these for their content')).toBeDefined());
     expect(heldLine('refuses these for their content')!.endsWith('the database refuses these for their content; the bot process keeps running, and after 2 saves in a row that fail this way it stops for the hand-over and drops them')).toBe(true);
-    await vi.waitFor(() => expect(sent.some(m => m.type === 'control:reshard-retire')).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(sent.some(m => m.type === 'control:reshard-retire')).toBe(true));
     const h2 = heldLine('refuses for their content')!;
     expect(h2.startsWith(`[Maintenance] 2 saves in a row left changes the database refuses for their content: guild ${g} (`)).toBe(true);
     expect(h2.endsWith('; the bot process stops for the hand-over, which drops these changes')).toBe(true);
@@ -116,7 +116,7 @@ describe("C8: the leave's hand-over forms (H1 to H4) and its end", () => {
     const r = storeRig();
     await dirty(r);
     startLeave(L8, { attempt: AT });
-    await vi.waitFor(() => expect(heldLine('left changes unsaved')).toBeDefined(), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldLine('left changes unsaved')).toBeDefined());
     expect(heldLine('left changes unsaved')!.endsWith('the bot process keeps running and does not stop for the hand-over until they are saved or the operator stops it, which drops them')).toBe(true);
     expect(sent.some(m => m.type === 'control:reshard-retire')).toBe(false);
   });
@@ -125,7 +125,7 @@ describe("C8: the leave's hand-over forms (H1 to H4) and its end", () => {
     const r = storeRig();
     await unansweredOnly(r);
     startLeave(L8, { attempt: AT });
-    await vi.waitFor(() => expect(heldLine('holding only a save')).toBeDefined(), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldLine('holding only a save')).toBeDefined());
     expect(heldLine('holding only a save')!.endsWith('the bot process keeps running and does not stop for the hand-over until they are saved or found stored or the operator stops it, which drops every change not stored')).toBe(true);
     r.store.checkMode = 'answer';
   });
@@ -135,7 +135,7 @@ describe("C8: the leave's hand-over forms (H1 to H4) and its end", () => {
     await unansweredOnly(r);
     expect(restartForShards('take shard 1', () => null)).toBe(true);
     startLeave(L8, { attempt: AT });
-    await vi.waitFor(() => expect(heldLine('holding only a save')).toBeDefined(), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldLine('holding only a save')).toBeDefined());
     expect(heldLine('holding only a save')!.endsWith('does not stop for the hand-over until they are saved or found stored or the operator stops it, which drops every change not stored; a restart this process asked for earlier may still stop it, which drops every change not stored')).toBe(true);
     r.store.checkMode = 'answer';
   });
@@ -147,7 +147,7 @@ describe("C8: the leave's hand-over forms (H1 to H4) and its end", () => {
     await dirty(r);
     startLeave(L8, { attempt: AT });
     expect(logs[0]).toBe(`[Maintenance] ${L8}; saving what this process holds before it stops (no web UI process runs to restart it)`);
-    await vi.waitFor(() => expect(heldLine('left changes unsaved')).toBeDefined(), { timeout: 5000 });
+    await vi.waitFor(() => expect(heldLine('left changes unsaved')).toBeDefined());
     expect(heldLine('left changes unsaved')!.endsWith('the bot process keeps running and does not stop until they are saved or the operator stops it, which drops them')).toBe(true);
   });
 });

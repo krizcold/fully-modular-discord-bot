@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import type { RunBotOptions } from '../../src/bot/internalSetup/fleet/standbyBoot';
 import type { StandbyTaken } from '../../src/bot/internalSetup/fleet/shardBoot';
@@ -46,7 +47,7 @@ afterEach(() => {
 
 async function sigterm(): Promise<void> {
   await Promise.all((signals.get('SIGTERM') ?? []).map(fn => fn()));
-  for (let i = 0; i < 200 && h.exits.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  for (const end = Date.now() + WAIT_MS; Date.now() < end && h.exits.length === 0;) await new Promise(resolve => setTimeout(resolve, 5));
 }
 
 /** A standby with its rows taken and logged in (login stubbed), its stop handler the real one. */

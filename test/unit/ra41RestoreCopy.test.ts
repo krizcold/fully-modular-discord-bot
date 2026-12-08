@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import {
   enqueueWrite,
   flushAll,
@@ -79,15 +80,15 @@ function watchRm(fail?: (p: string) => unknown): Promise<unknown>[] {
   return calls;
 }
 const settled = async (calls: Promise<unknown>[]) => {
-  await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0), { timeout: 1000, interval: 2 });
+  await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0), { interval: 2 });
   await Promise.allSettled(calls);
   await new Promise<void>(resolve => setImmediate(resolve));
 };
-/** Runs a promise under fake setTimeout, advancing the clock until it settles. */
+/** Runs a promise under fake setTimeout, advancing the clock until it settles or WAIT_MS of real time passed. */
 async function drive<T>(promise: Promise<T>): Promise<T> {
   let result: { ok: true; value: T } | { ok: false; error: unknown } | null = null;
   promise.then(value => { result = { ok: true, value }; }, error => { result = { ok: false, error }; });
-  for (let i = 0; i < 5000 && !result; i++) {
+  for (const end = performance.now() + WAIT_MS; !result && performance.now() < end;) {
     await vi.advanceTimersByTimeAsync(25);
     await new Promise<void>(resolve => setImmediate(resolve));
   }

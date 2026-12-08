@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import { dropPendingForGuild } from '../../src/bot/internalSetup/utils/dataBackends/fileBackend';
 import { noteScopeRefusal, noteScopeTicket, pendingFor, setLeft } from '../../src/bot/internalSetup/utils/dataBackends/scopeRecord';
@@ -389,7 +390,7 @@ describe('confirmSaved over the file queue', () => {
       await tick(300);
       vi.mocked(fs.promises.open).mockRestore();
       expect(saveData('blocked.json', { guildId, category: 'm' }, { b: 2 })).toBe(true);
-      for (let i = 0; i < 100 && !fs.existsSync(blocked); i++) await tick(20);
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && !fs.existsSync(blocked);) await tick(20);
       expect(fs.existsSync(blocked)).toBe(true);
       holds.open(onTheWire);
       expect(await outcome).toBe('ok');

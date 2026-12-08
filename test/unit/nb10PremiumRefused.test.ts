@@ -98,8 +98,8 @@ describe('a refused save in the bot is held and retried', () => {
     expect(getPremiumManager().resolveActiveTier('70000000000000001').tierId).toBe('high');
     expect(notices.sent).toContain('manual.grant.added:guild:70000000000000001');
     recover();
-    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active.tierId).toBe('high'), { timeout: 5000, interval: 50 });
-    await vi.waitFor(() => expect(linesOf(AUDIT).map(l => l.action)).toEqual(['subscription.grant.manual']), { timeout: 5000, interval: 50 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001'].active.tierId).toBe('high'), { interval: 50 });
+    await vi.waitFor(() => expect(linesOf(AUDIT).map(l => l.action)).toEqual(['subscription.grant.manual']), { interval: 50 });
   });
 
   it("a Discord command's refused premium save answers held the same way", async () => {
@@ -133,9 +133,9 @@ describe('a refused save in the bot is held and retried', () => {
     const stricter = { ...jsonOf(PREMIUM).tiers.high, overrides: {} };
     expect(await applySharedOp({ op: 'premium.setTier', args: { args: ['high', stricter] } })).toMatchObject({ answer: 'held' });
     recover();
-    await vi.waitFor(() => expect(linesOf(AUDIT)).toHaveLength(3), { timeout: 5000, interval: 50 });
+    await vi.waitFor(() => expect(linesOf(AUDIT)).toHaveLength(3), { interval: 50 });
     expect(linesOf(AUDIT).map(l => l.action)).toEqual(['subscription.grant.manual', 'subscription.cancel.paid', 'tier.update']);
-    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001']?.active?.tierId).toBe('high'), { timeout: 5000, interval: 50 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001']?.active?.tierId).toBe('high'), { interval: 50 });
     const saved = jsonOf(PREMIUM);
     expect(saved.subscriptions['guild:70000000000000001'].active.tierId).toBe('high');
     expect(saved.subscriptions['guild:70000000000000002']).toBeUndefined();
@@ -153,8 +153,8 @@ describe('a refused save in the bot is held and retried', () => {
     expect(notices.sent).toEqual(['tier.config-change-affecting-subscriber:guild:70000000000000001']);
     expect(linesOf(AUDIT)).toEqual([]);
     recover();
-    await vi.waitFor(() => expect(linesOf(AUDIT).map(l => l.action)).toEqual(['tier.update']), { timeout: 5000, interval: 50 });
-    await vi.waitFor(() => expect(jsonOf(PREMIUM).tiers.high.overrides).toEqual({}), { timeout: 5000, interval: 50 });
+    await vi.waitFor(() => expect(linesOf(AUDIT).map(l => l.action)).toEqual(['tier.update']), { interval: 50 });
+    await vi.waitFor(() => expect(jsonOf(PREMIUM).tiers.high.overrides).toEqual({}), { interval: 50 });
     expect(jsonOf(PREMIUM).tiers.high.overrides).toEqual({});
     expect(notices.sent).toEqual(['tier.config-change-affecting-subscriber:guild:70000000000000001']);
   });
@@ -166,7 +166,7 @@ describe('a refused save in the bot is held and retried', () => {
     const reply = await applySharedOp({ op: 'dummy.adminSetVariant', args: { args: [{ variantId: 'v9', label: 'V9', amount: 1, currency: 'USD', durationDays: 1, recurring: false, active: true }] } });
     expect(reply).toMatchObject({ ok: false, code: 'unconfirmed', answer: 'held' });
     recover();
-    await vi.waitFor(() => expect(Object.keys(jsonOf(DUMMY_STATE)?.variants ?? {})).toContain('v9'), { timeout: 5000, interval: 50 });
+    await vi.waitFor(() => expect(Object.keys(jsonOf(DUMMY_STATE)?.variants ?? {})).toContain('v9'), { interval: 50 });
   });
 });
 
@@ -363,7 +363,7 @@ describe('events kept in memory while premium-tiers.json cannot be read (NB10 te
     expect(pm.resolveActiveTier('70000000000000001').tierId).toBe('low');
     expect(pm.cacheState()).toBe('replaying');
     startPremiumTickers();
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     const saved = jsonOf(PREMIUM);
     expect(saved.subscriptions['guild:70000000000000001'].active).toBeUndefined();
     expect(Object.values(saved.eventsApplied)).toEqual([1]);

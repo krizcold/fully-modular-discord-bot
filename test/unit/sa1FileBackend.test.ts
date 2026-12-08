@@ -207,7 +207,7 @@ describe('a deposition cancel whose wait stops', () => {
     const stopped = cancelQueued([file], async () => { throw new Error('[Test] the wait was stopped'); }, { freeze: true, onAnswer: a => answers.push(a) });
     await expect(stopped).rejects.toThrow('[Test] the wait was stopped');
     held.release();
-    await vi.waitFor(() => expect(pathOnTheWire(file)).toBe(false), { timeout: 5000, interval: 5 });
+    await vi.waitFor(() => expect(pathOnTheWire(file)).toBe(false), { interval: 5 });
     answerEndedTries();
     expect(answers).toEqual([]);
     expect(getPending(file)).toMatchObject({ op: 'write', content: '{"a":1}' });

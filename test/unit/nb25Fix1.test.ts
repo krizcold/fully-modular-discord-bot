@@ -75,7 +75,7 @@ const paid = (providerSubId: string, tierId: string) => ({
 
 const orphans = () => r.pm().findOrphansFor('guild:70000000000000001');
 const planOf = async () => (await orphans()).find(o => o.ref.providerSubId === 'orph')?.plan;
-const until = async (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { timeout: 5000, interval: 5 });
+const until = async (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { interval: 5 });
 const RUNNING = "Subscription 'orph' was not adopted: another adoption of it is already running; reload the page when it has finished.";
 
 beforeEach(async () => {

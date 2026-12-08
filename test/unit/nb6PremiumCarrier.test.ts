@@ -343,7 +343,7 @@ describe('row 88: a gateway event whose save another machine refused is handed a
     await vi.waitFor(async () => {
       await r.settle();
       expect(r.row().subscriptions['guild:70000000000000001'].active.resumesAtHint).toBe('2027-01-01T00:00:00.000Z');
-    }, { timeout: 5000 });
+    });
     expect(writes()).toBe(1);
     expect(r.row().messages.moduleBlocked).toBe('from BRAVO 1');
     expect(r.logged('could not be applied')).toEqual([]);
@@ -356,7 +356,7 @@ describe('row 88: a gateway event whose save another machine refused is handed a
     await vi.waitFor(async () => {
       await r.settle();
       expect(r.logged('[PremiumManager] A subscription.paused event from nb6p (subscription ps1, guild 70000000000000001) could not be applied: premium-tiers.json kept changing on other machines (3 tries); it is lost: {')).toHaveLength(1);
-    }, { timeout: 5000 });
+    });
     await r.settle();
     expect(writes()).toBe(3);
     expect(r.row().subscriptions['guild:70000000000000001'].active.resumesAtHint).toBeUndefined();
@@ -417,7 +417,7 @@ describe('row 241: a dropped notice marks nothing', () => {
     await vi.waitFor(async () => {
       await r.settle();
       expect(r.logged('request not delivered to guild 70000000000000001: guild not reachable')).toHaveLength(1);
-    }, { timeout: 5000 });
+    });
     await r.settle();
     expect(r.row().migrations[0].decisions[0].notifiedAt).toBeUndefined();
     expect(r.pm().getFullConfig().migrations[0].decisions[0].notifiedAt).toBeUndefined();
@@ -430,7 +430,7 @@ describe('row 241: a dropped notice marks nothing', () => {
     await vi.waitFor(async () => {
       await r.settle();
       expect(r.logged(`request not delivered to guild 70000000000000001: the change it announces was not saved (${ELSEWHERE})`)).toHaveLength(1);
-    }, { timeout: 5000 });
+    });
     await r.settle();
     expect(notices.sent).toEqual([]);
     expect(r.row().migrations ?? []).toEqual([]);
@@ -442,7 +442,7 @@ describe('row 241: a dropped notice marks nothing', () => {
     await vi.waitFor(async () => {
       await r.settle();
       expect(r.row().migrations[0].decisions[0].notifiedAt).toEqual(expect.any(String));
-    }, { timeout: 5000 });
+    });
   });
 });
 
@@ -461,7 +461,7 @@ describe('rows 284 and 285: the replay of a stopped writer', () => {
     await vi.waitFor(async () => {
       await r.settle();
       expect(r.row().eventsApplied).toEqual({ 'p-dead': 1 });
-    }, { timeout: 5000 });
+    });
     await vi.waitFor(() => expect(notices.sent).toEqual(['paid.sub.expired:guild:70000000000000001']));
     expect(r.row().subscriptions['guild:70000000000000001']?.active).toBeUndefined();
     const tx = txWith(isLineOf('subscription.expire.paid'));
@@ -484,7 +484,7 @@ describe('rows 284 and 285: the replay of a stopped writer', () => {
     });
     r.m.state.rows.putLine(JOURNAL_KEY, 'j1', expiredLine('p-dead', 1));
     await runSharedPass();
-    await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(1));
     await r.settle();
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(r.logged('was not written')).toEqual([]);

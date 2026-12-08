@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // L5 survivors, chunk 13: the bot process is forked with its output piped to the web UI, so the operator's log view
 // holds what the bot prints and the start sees the bot log in. The fork stand-in follows Node's fork: without silent
@@ -61,7 +62,7 @@ describe("the bot process's output", () => {
     };
     const begun = Date.now();
     const started = manager.start();
-    for (let i = 0; i < 200 && manager.getLogs().current.length < 3; i++) await tick(5);
+    for (const end = Date.now() + WAIT_MS; Date.now() < end && manager.getLogs().current.length < 3;) await tick(5);
     expect(out.terminal).toEqual([]);
     expect(manager.getLogs().current).toEqual(['Logged in as test#0001!\n', '[Module] sa13 hello\n', '[ERROR] [Module] sa13 boom\n']);
     expect(await started).toEqual({ success: true });

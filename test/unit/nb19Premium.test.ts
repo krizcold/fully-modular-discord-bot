@@ -157,7 +157,7 @@ describe.skipIf(!POSIX)('row 75: premium\'s exit lines', () => {
       const held = stub.holdSync(AUDIT);
       const delivered = deliver(created('ps1'));
       await held.reached;
-      await vi.waitFor(() => expect(closes()).toBeGreaterThan(before), { timeout: 5000, interval: 5 });
+      await vi.waitFor(() => expect(closes()).toBeGreaterThan(before), { interval: 5 });
       stub.rejectDirOpen(GLOBAL, 'EMFILE', 1);
       held.release();
       await delivered;
@@ -182,7 +182,7 @@ describe.skipIf(!POSIX)('row 75: premium\'s exit lines', () => {
     hooks.confirm = () => new Promise<string>(() => undefined);
     const pm = newProcess();
     startPremiumTickers();
-    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
     await flushAll();
     return pm;
   }

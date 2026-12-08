@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONFIRM_WINDOW_MS, HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => (await import('../helpers/longConfirm')).longConfirm(await orig<any>()));
 
 const reloader = vi.hoisted(() => ({ calls: [] as string[] }));
@@ -61,7 +62,7 @@ afterEach(() => {
 async function ask(type: string, data: object, requestId = `${type}-${sent.length}`): Promise<any> {
   const before = sent.length;
   process.emit('message' as any, { type, requestId, data } as any);
-  await vi.waitFor(() => expect(sent.slice(before).some(m => m.requestId === requestId)).toBe(true), { timeout: 5000 });
+  await vi.waitFor(() => expect(sent.slice(before).some(m => m.requestId === requestId)).toBe(true));
   return sent.find(m => m.requestId === requestId).data;
 }
 
@@ -102,9 +103,9 @@ describe('ruling H: operator data writes', () => {
     const guildId = freshGuild();
     process.emit('message' as any, { type: 'data:guild-write', requestId: 'tracked', data: { guildId, module: 'm', filename: 'a.json', op: 'write', contentJson: '{"v":1}' } } as any);
     expect(handlersInFlight()).toBe(1);
-    await vi.waitFor(() => expect(sent.some(m => m.requestId === 'tracked')).toBe(true));
+    await vi.waitFor(() => expect(sent.some(m => m.requestId === 'tracked')).toBe(true), { timeout: CONFIRM_WINDOW_MS + WAIT_MS });
     expect(handlersInFlight()).toBe(0);
-  });
+  }, HEAVY_TEST_MS);
 
   it('a namespace delete admitted before the gate closed moves nothing once it is closed', async () => {
     setBackendKind('file');

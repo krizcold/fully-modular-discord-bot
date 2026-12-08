@@ -23,6 +23,7 @@ import { maintenanceFilePath, writeMaintenanceFile } from '../../src/utils/maint
 import { FakeStore, tokenFor } from '../helpers/fakeStore';
 import { freshGuild } from '../helpers/gateRig';
 import { setBackendKind } from '../helpers/backendKind';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { ME, MESSAGE, OrderStore, entry, fakeSession, order, orderRow, pgError, settle, world } from '../helpers/nx5Rig';
 
 const sessions = { made: 0 };
@@ -128,13 +129,13 @@ describe('the nothing-held wait', () => {
   });
 
   it('the work ends long before the retry interval: the restart follows at once, not after the interval', async () => {
-    maintenance._setMaintenanceTiming({ leaveRetryMs: 20_000 });
+    maintenance._setMaintenanceTiming({ leaveRetryMs: 4 * WAIT_MS });
     const saver = workSaver();
     try {
       m.startLeave('The hook says running');
       await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { timeout: 3000, interval: 20 });
       saver.work = null;
-      await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(restarts()).toHaveLength(1), { interval: 20 });
     } finally {
       removeHeldSaver(saver);
     }
@@ -145,7 +146,7 @@ describe('the nothing-held wait', () => {
     const saver = workSaver();
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(saver.resaves).toBeGreaterThanOrEqual(4), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(saver.resaves).toBeGreaterThanOrEqual(4), { interval: 20 });
       expect(nothingHeld()).toHaveLength(1);
       expect(modes()).toEqual([]);
       expect(restarts()).toEqual([]);
@@ -268,9 +269,9 @@ describe('the content-refusal wait', () => {
     const saver = workSaver();
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { interval: 20 });
       const second = await add();
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(2), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(2), { interval: 20 });
       expect(contentWaits()[1]).toContain(`guild ${first} (SQLSTATE 23505`);
       expect(contentWaits()[1]).toContain(`guild ${second} (SQLSTATE 23505`);
       expect(restarts()).toEqual([]);
@@ -285,9 +286,9 @@ describe('the content-refusal wait', () => {
     const saver = workSaver();
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { interval: 20 });
       saver.work = W2;
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(2), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(2), { interval: 20 });
       expect(contentWaits()[1]).toContain(`(${W2})`);
     } finally {
       removeHeldSaver(saver);
@@ -300,7 +301,7 @@ describe('the content-refusal wait', () => {
     const saver = workSaver();
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { timeout: 5000, interval: 20 });
+      await vi.waitFor(() => expect(contentWaits()).toHaveLength(1), { interval: 20 });
       maintenance._resetMaintenance();
       const passes = saver.resaves;
       await pause(400);

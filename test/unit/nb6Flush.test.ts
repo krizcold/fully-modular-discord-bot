@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { dataPath } from '../../src/utils/dataRoot';
 import * as dm from '../../src/bot/internalSetup/utils/dataManager';
 import { processId } from '../../src/bot/internalSetup/fleet/processId';
@@ -363,7 +364,7 @@ describe('row 81: COMMIT answered, the mirror write fails', () => {
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(/\(EACCES\); this machine keeps using the saved version and tries again$/);
     failing.mockRestore();
-    const until = Date.now() + 5000;
+    const until = Date.now() + WAIT_MS;
     while (ticket.op.state === 'mirror' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 50); });
     expect(ticket.op.state).toBe('landed');
     expect(fs.readFileSync(file('r81.json'), 'utf8')).toBe(text({ v: 1 }));
