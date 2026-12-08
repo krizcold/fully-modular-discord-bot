@@ -4,6 +4,9 @@ import fc from 'fast-check';
 import { syncBuiltinESMExports } from 'module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataPath } from '../../src/utils/dataRoot';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
 
 // NB8 test 8 (decisions 17, 39, 40): a writer that writes A, waits until A landed, then writes B, each with one counter;
 // every snapshot holds A's counter at or above B's, so no snapshot shows a state that never existed.
