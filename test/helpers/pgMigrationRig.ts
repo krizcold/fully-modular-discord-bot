@@ -106,11 +106,17 @@ export async function schemas(rig: PgRig): Promise<string[]> {
 /** A TCP hop in front of the container that can drop the traffic of every connection. */
 export class Hop {
   private readonly sockets = new Set<net.Socket>();
+  private readonly heldEnds = new Set<net.Socket>();
   private stalled = false;
   private muted = false;
-  private readonly server = net.createServer(client => this.accept(client));
+  private readonly holdFin: boolean;
+  private readonly server: net.Server;
 
-  constructor(private readonly target: { host: string; port: number }) {}
+  /** holdFin: while stalled, a FIN from either side is held too, as a paused container leaves it unanswered. */
+  constructor(private readonly target: { host: string; port: number }, options: { holdFin?: boolean } = {}) {
+    this.holdFin = options.holdFin === true;
+    this.server = net.createServer({ allowHalfOpen: this.holdFin }, client => this.accept(client));
+  }
 
   listen(): Promise<number> {
     return new Promise((resolve, reject) => {
@@ -131,6 +137,8 @@ export class Hop {
   restore(): void {
     this.stalled = false;
     this.muted = false;
+    for (const socket of this.heldEnds) socket.end();
+    this.heldEnds.clear();
   }
 
   close(): Promise<void> {
@@ -139,13 +147,15 @@ export class Hop {
   }
 
   private accept(client: net.Socket): void {
-    const upstream = net.connect(this.target.port, this.target.host);
+    const upstream = net.connect({ port: this.target.port, host: this.target.host, allowHalfOpen: this.holdFin });
     for (const [from, to] of [[client, upstream], [upstream, client]] as const) {
       this.sockets.add(from);
       const answers = from === upstream;
       from.on('data', chunk => { if (!this.stalled && !(answers && this.muted)) to.write(chunk); });
+      if (this.holdFin) from.on('end', () => { if (this.stalled) this.heldEnds.add(to); else to.end(); });
       from.on('close', () => {
         this.sockets.delete(from);
+        this.heldEnds.delete(from);
         to.destroy();
       });
       from.on('error', () => { /* the close that follows ends the other side */ });

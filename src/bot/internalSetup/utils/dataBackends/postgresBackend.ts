@@ -51,7 +51,7 @@ const IDLE_IN_TX_TIMEOUT_MS = 10000;
  * longer; a COMMIT given up here is settled by resolveFlush, whose FOR SHARE waits until that transaction ended.
  */
 export const ANSWER_BOUND_MS = 40_000;
-const KEEPALIVE_DELAY_MS = 30_000;
+export const KEEPALIVE_DELAY_MS = 30_000;
 const BOOTSTRAP_LOCK_POLL_MS = 1000;
 const BOOTSTRAP_LOCK_WAIT_MS = 300_000;
 const MIN_SERVER_VERSION_NUM = 130000;
