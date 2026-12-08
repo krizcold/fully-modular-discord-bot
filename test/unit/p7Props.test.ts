@@ -36,7 +36,7 @@ vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig 
 vi.mock('../../src/bot/internalSetup/utils/premiumNotifications', async () => (await import('../helpers/p1Mocks')).noticeModule());
 
 import { allowDropLines } from '../helpers/p1Guard';
-import { PATREON_USERS, PTIER, readFields, type FakeMember, type FieldName, type PatreonFault, type PatreonSettings, type RouteKind } from '../helpers/p7Patreon';
+import { PATREON_USERS, PTIER, readFields, type FakeMember, type FieldName, type MemberState, type PatreonFault, type PatreonSettings, type RouteKind } from '../helpers/p7Patreon';
 import { GUILDS, heldPatreon, p7World, patreonLinks, PRIORITY, USERS, W_MS, WIRING, type P7TierId, type P7World } from '../helpers/p7World';
 
 type TierName = 'A' | 'A2' | 'B' | 'S' | 'UNWIRED';
@@ -163,8 +163,8 @@ function manualAt(w: P7World, holder: string): any | null {
  * masked member's tier that may install may be held or not (a link's callback proves its user, a round cannot); in a
  * trial or without the install allowance it installs for nobody.
  */
-function transition(w: P7World, m: FakeMember, ptier: string, holder: string): 'set' | 'clear' | 'keep' | 'either' {
-  const read = w.fake.currentRead(m);
+function transition(w: P7World, m: FakeMember, ptier: string, holder: string, state?: MemberState): 'set' | 'clear' | 'keep' | 'either' {
+  const read = w.fake.currentRead(m, state);
   if (!read) return 'keep';
   const reading = readFields(read.data, read.included);
   if (reading.malformed) return 'keep';
@@ -195,9 +195,22 @@ function noteStates(w: P7World, s: RunState): void {
   }
 }
 
+/** The states a read made from now on, lagging `staleReads` (R7), can show of the member from before now. */
+function shownLagging(w: P7World, m: FakeMember): MemberState[] {
+  const asOf = Date.now() - w.fake.settings.staleReads * SEC;
+  const shown: MemberState[] = [];
+  let last: MemberState | null = null;
+  for (const step of m.history) {
+    if (step.at <= asOf) last = step.state;
+    else if (step.state) shown.push(step.state);
+  }
+  return last ? [last, ...shown] : shown;
+}
+
 /**
  * After a link step: an unlink leaves the user's member holding nothing; a move to another holder leaves held only the
- * tiers that holder can take (wired for its kind, no manual plan at its priority), which move as they are.
+ * tiers that holder can take (wired for its kind, no manual plan at its priority), which move as they are. A new or
+ * moved link's holder may also take what a lagging read of a state from before the link leaves.
  */
 function noteLink(w: P7World, s: RunState, p: number, before: { holder: string } | null): void {
   const after = linkOf(w, p);
@@ -209,7 +222,18 @@ function noteLink(w: P7World, s: RunState, p: number, before: { holder: string }
     for (const t of ALL_TIERS) {
       const tierId = after ? WIRING[holderKind(after.holder)][t] : undefined;
       const refused = !tierId || (manual && PRIORITY[tierId] === PRIORITY[manual.tierId as P7TierId]);
-      if (refused) s.possible.set(keyOf(m.id, t), new Set([false]));
+      if (refused) {
+        s.possible.set(keyOf(m.id, t), new Set([false]));
+        continue;
+      }
+      if (!after || m.deleted) continue;
+      const values = s.possible.get(keyOf(m.id, t)) ?? new Set<boolean>([false]);
+      for (const state of shownLagging(w, m)) {
+        const f = transition(w, m, t, after.holder, state);
+        if (f === 'set' || f === 'either') values.add(true);
+        if (f === 'clear' || f === 'either') values.add(false);
+      }
+      s.possible.set(keyOf(m.id, t), values);
     }
   }
 }
@@ -561,9 +585,23 @@ describe('P7 claim 12 on the JSON files: Patreon pledges of linked users, with d
       { t: 'link', p: 0, to: 'me' }, { t: 'startTrial', p: 0, tier: 'A' }, { t: 'deliver' }, { t: 'round' }, { t: 'link', p: 0, to: 'me' }, { t: 'round' },
     ];
     const maskedTrialSettings: Partial<PatreonSettings> = { staleReads: 0, maskUser: 'all', trialFlag: 'stays' };
+    // Seed 1227442824: the link's read lags to the gift, which installs B; the pledge since then keeps it.
+    const giftBeforeLink: Step[] = [
+      { t: 'revoke', p: 0 }, { t: 'roundFail', kind: 'members429' }, { t: 'restart' }, { t: 'pledge', p: 0, tier: 'A' }, { t: 'gift', p: 2, tier: 'UNWIRED', trial: true },
+      { t: 'changeTier', p: 0, to: 'A' }, { t: 'gift', p: 2, tier: 'B', trial: true }, { t: 'drop', pick: 8 }, { t: 'clock', ms: 11 * MIN }, { t: 'pledge', p: 2, tier: 'A' },
+      { t: 'startTrial', p: 0, tier: 'A' }, { t: 'refund', p: 0 }, { t: 'changeTier', p: 0, to: 'B' }, { t: 'link', p: 2, to: 'me' }, { t: 'round' }, { t: 'round' },
+      { t: 'changeTier', p: 0, to: 'B' }, { t: 'link', p: 1, to: 'other' }, { t: 'round' }, { t: 'link', p: 2, to: 'other' }, { t: 'restart' }, { t: 'pledge', p: 0, tier: 'A' },
+      { t: 'clock', ms: 30 * SEC }, { t: 'periodEnd', p: 1 }, { t: 'roundFail', kind: 'member500' }, { t: 'roundFail', kind: 'campaigns500' },
+    ];
+    const giftBeforeLinkSettings: Partial<PatreonSettings> = {
+      retryNon2xx: true, batch: 'array', reorder: true, cancelEnds: 'periodEnd', declinedKeeps: true, refundDrops: false, giftedEntitled: true, lapseEvent: true,
+      pageOrder: 'reverse', skipOnChange: true, dupOnChange: false, staleReads: 300, maskUser: 'all', multiTier: true, trialFlag: 'stays', newMemberOnRenew: true,
+      deliveryTimeout: 3, freeTierListed: false, pauseKeeps: false, refundLowersLifetime: false, partialAsRefunded: true, returningTrial: false, giftCharge: 'never',
+      nullField: new Set<FieldName>(['campaign_lifetime_support_cents', 'last_charge_status']),
+    };
     await fc.assert(fc.asyncProperty(settingsArb, fc.array(fc.oneof(...steps), { minLength: 8, maxLength: 40 }), async (settings, sequence) => {
       expect(await broken(w, settings, sequence), `seed ${seed}`).toEqual([]);
-    }), { numRuns: 200, seed, endOnFailure: true, examples: [[lifecycleSettings, lifecycle], [trialAndGiftSettings, trialAndGift], [picksSettings, picks], [maskedTrialSettings, maskedTrial]] });
+    }), { numRuns: 200, seed, endOnFailure: true, examples: [[lifecycleSettings, lifecycle], [trialAndGiftSettings, trialAndGift], [picksSettings, picks], [maskedTrialSettings, maskedTrial], [giftBeforeLinkSettings, giftBeforeLink]] });
     process.stdout.write(`[p7Props] json seed ${seed}: ${JSON.stringify(tally)}\n`);
     expect({ ...tally, seed, enough: tally.links > 0 && tally.pledges > 0 && tally.delivered > 0 && tally.checkpoints > 0 && tally.required > 0 && tally.heldChecked > 0 && tally.left > 0 && tally.queued > 0 && tally.failedRounds > 0 && tally.picks > 0 && tally.unlinks > 0 }).toMatchObject({ enough: true });
   }, 3_600_000);

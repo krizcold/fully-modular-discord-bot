@@ -1132,11 +1132,11 @@ export class FakePatreon {
     return { type: 'tier', id, attributes };
   }
 
-  /** The member read as Patreon shows it now with no lag, with every field a decision reads (the oracle's view). */
-  currentRead(id: string | FakeMember): { data: Obj; included: Obj[] } | null {
+  /** The member read as Patreon shows it now with no lag (or as it showed `state`), with every field a decision reads (the oracle's view). */
+  currentRead(id: string | FakeMember, state?: MemberState): { data: Obj; included: Obj[] } | null {
     const m = this.member(id);
     if (m.deleted) return null;
-    const rendered = this.renderMember(m, m.state, {
+    const rendered = this.renderMember(m, state ?? m.state, {
       fields: new Set(['patron_status', 'is_free_trial', 'is_gifted', 'campaign_lifetime_support_cents', 'last_charge_status', 'last_charge_date']),
       tierFields: new Set(['amount_cents', 'title']),
       include: new Set(['currently_entitled_tiers', 'user', 'campaign']),
