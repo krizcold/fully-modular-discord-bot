@@ -29,6 +29,7 @@ import { writeMaintenanceFile } from '../../src/utils/maintenanceFile';
 import { ME, OrderStore, order, settle } from '../helpers/nx5Rig';
 import { clearGlobal, gate, jsonOf, paidSub, PREMIUM, quiet, settleQueue, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 
 const m = maintenance as any;
 const role = process.env.BOT_PROCESS_ROLE;
@@ -126,11 +127,15 @@ function slowCancel() {
 /** What runs counted: the operations the process accepted and the subsystems' open work (ruling G8-14). */
 const counted = (): number => acceptedOpsRunning() + openWorkElsewhere().length;
 
+// An answer comes after the save of what the process holds (fsynced writes), bounded by ENTER_BOUNDS.saveBoundMs (13 s):
+// its waits take the default WAIT_MS, and a test that waits for two answers needs HEAVY_TEST_MS.
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
+
 /** The order is read, the answer waits out its bound with the operation still running: not saved true. */
 async function answerWhileRunning(): Promise<OrderStore> {
   expect(counted()).toBeGreaterThan(0);
   const store = await inOrder();
-  await vi.waitFor(() => expect(store.acks).toHaveLength(1), { timeout: 3000, interval: 20 });
+  await vi.waitFor(() => expect(store.acks).toHaveLength(1), { interval: 20 });
   expect(store.acks[0].saved).not.toBe(true);
   expect(hasHeldWrites()).toBe(true);
   return store;
@@ -139,9 +144,9 @@ async function answerWhileRunning(): Promise<OrderStore> {
 /** The operation settled: the next read answers saved true, and its change is on the store. */
 async function answerOnceSettled(store: OrderStore): Promise<void> {
   // The op's member notice is open work of its own until the dispatcher answered.
-  await vi.waitFor(() => expect(counted()).toBe(0), { timeout: 3000, interval: 20 });
+  await vi.waitFor(() => expect(counted()).toBe(0), { interval: 20 });
   m.noteSaveOrder(order());
-  await vi.waitFor(() => expect(store.acks).toHaveLength(2), { timeout: 3000, interval: 20 });
+  await vi.waitFor(() => expect(store.acks).toHaveLength(2), { interval: 20 });
   expect(store.acks[1].saved).toBe(true);
 }
 

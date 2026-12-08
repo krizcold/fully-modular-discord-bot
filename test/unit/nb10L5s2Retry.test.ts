@@ -194,9 +194,12 @@ describe('an audit line the disk refuses in the bot', () => {
   });
 
   it('a later line waits behind the held one: its op answers held under the held cause, and nothing jumps the order', async () => {
+    // The retry is armed on a fake clock that never runs, so a slow run cannot reach the 1 s retry that releases both lines.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pm = loaded();
     refuse('premium-tiers.audit.jsonl');
     expect(pm.setMessages({ moduleBlocked: 'x' })).toBe(true);
+    vi.useRealTimers();
     recover();
     const refused = await runSealed('console', null, 'premium', async ledger => {
       expect(pm.setMessages({ moduleBlocked: 'y' })).toBe(true);

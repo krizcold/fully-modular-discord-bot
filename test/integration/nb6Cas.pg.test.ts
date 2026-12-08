@@ -91,6 +91,8 @@ describe('row 9', () => {
     const first = save('r9.json', { v: 1 });
     await dm.flushAll();
     expect(rowTicketState(first)).toBe('landed');
+    // The first op's notification reaches the listener's own session after its COMMIT; it is cleared once it came.
+    await vi.waitFor(() => expect(listener.heard.map(p => JSON.parse(p).sha)).toEqual([sha(text({ v: 1 }))]));
     await otherWrites(keyOf('r9.json'), text({ v: 'bravo' }));
     listener.heard.length = 0;
     const ticket = save('r9.json', { v: 2 });

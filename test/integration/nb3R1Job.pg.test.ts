@@ -1,9 +1,9 @@
 import fs from 'fs';
 import net from 'net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from 'pg';
-import { insertDoc, listStore, otherSession, provisionedStore, realService, resetDatabase, schemas, sessionsGone, startRig, stopRig, jsonBot, type PgRig } from '../helpers/pgMigrationRig';
-import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
+import { insertDoc, listStore, otherSession, provisionedStore, realService as rigService, resetDatabase, schemas, sessionsGone, startRig, stopRig, jsonBot, type PgRig } from '../helpers/pgMigrationRig';
+import { HEAVY_TEST_MS, PG_READY_MS, TIME_SCALE, WAIT_MS } from '../helpers/time.mjs';
 import { ENV, FakeHost, JOURNAL, MARKER, readJson, seedFile, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 
 // NB3 code review round 1 against a real Postgres: DL-1 (a session count in a transaction sees sessions that connected
@@ -39,6 +39,11 @@ class Hop {
     this.muted = false;
   }
 
+  /** Ends every connection through the hop, so the server ends their sessions; the hop goes on listening. */
+  cut(): void {
+    for (const socket of this.sockets) socket.destroy();
+  }
+
   close(): Promise<void> {
     for (const socket of this.sockets) socket.destroy();
     return new Promise(resolve => { this.server.close(() => resolve()); });
@@ -63,6 +68,12 @@ let rig: PgRig;
 let hop: Hop;
 let hopUrl: string;
 const G = '181818181818181818';
+const services: Array<ReturnType<typeof rigService>> = [];
+const realService = (...args: Parameters<typeof rigService>) => {
+  const service = rigService(...args);
+  services.push(service);
+  return service;
+};
 
 beforeAll(async () => {
   rig = await startRig();
@@ -86,6 +97,19 @@ beforeEach(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+// A job still running after its test (a test that timed out) holds its session and would refuse the next test's jobs:
+// its sessions are ended, it is waited for, and the test fails naming the stage it was at.
+afterEach(async () => {
+  hop.restore();
+  const left = services.splice(0).filter(s => s.running() !== null);
+  if (left.length === 0) return;
+  const stages = left.map(s => `${s.running()?.jobId} at ${s.status().body.job?.stage}`);
+  hop.cut();
+  await rig.admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND application_name LIKE 'smdb-migrate:%'`);
+  await Promise.race([Promise.all(left.map(s => s.idle())), new Promise(resolve => { setTimeout(resolve, WAIT_MS); })]);
+  await sessionsGone(rig);
+  throw new Error(`[NB3] A job still ran after its test: ${stages.join('; ')}`);
 });
 
 describe('NB3-DL-1: the session recheck inside a transaction', () => {
@@ -151,7 +175,7 @@ describe('NB3-RS-1: a silent database', () => {
     expect(again.status().body.job, why(again.status().body.job)).toMatchObject({ jobId: 'job-r1pg-rs1-2', state: 'done' });
     const { rows } = await rig.admin.query(`SELECT doc FROM smdb_data.guild_data WHERE guild_id = $1`, [G]);
     expect(rows.map(r => r.doc)).toEqual(['{"a":1}']);
-  }, 90_000);
+  }, HEAVY_TEST_MS);
 
   it('a ROLLBACK with no answer destroys the socket after the bound, so the job ends and the lock is released', async () => {
     useDatabaseUrl(hopUrl);
@@ -197,7 +221,7 @@ describe('T9: between the committing write and the COMMIT, and a COMMIT whose an
     await again.idle();
     expect(again.status().body.job, why(again.status().body.job)).toMatchObject({ jobId: 'job-r1pg-t9-02', state: 'done' });
     expect(await schemas(rig)).toEqual(['smdb_data']);
-  }, 90_000);
+  }, HEAVY_TEST_MS);
 
   it('S8: the COMMIT lands but its answer is lost; the job ends interrupted at committing and a POST finds case 3, the copy renamed aside', async () => {
     useDatabaseUrl(hopUrl);
@@ -225,7 +249,7 @@ describe('T9: between the committing write and the COMMIT, and a COMMIT whose an
     expect(await storeIdOf(aside[0])).toBe(copyId);
     expect(await storeIdOf('smdb_data')).not.toBe(copyId);
     expect(readJson(MARKER)).toMatchObject({ live: 'postgres', migration: 'job-r1pg-t9-04' });
-  }, 90_000);
+  }, HEAVY_TEST_MS);
 
   it('S9: the retirement COMMIT lands but its answer is lost; the job ends interrupted at retire-source and a POST finds case 2', async () => {
     useDatabaseUrl(hopUrl);
