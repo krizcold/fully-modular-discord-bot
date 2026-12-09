@@ -158,6 +158,26 @@ async function timed<T>(work: () => Promise<T>): Promise<{ value: T; ms: number 
   return { value, ms: Date.now() - from };
 }
 
+/**
+ * The faked time from the callback op's token exchange, its first Patreon call, to its answer. The clock moves `step` ms
+ * per pass of pump, so real work (the op's save, the page) adds a hundred times its real time; 45 s after the request it
+ * moves 1 ms per pass, so the real work after the op's 45 s budget adds no more faked time than it takes in real time.
+ */
+async function budgeted<T>(w: P7World, step: number, work: () => Promise<T>): Promise<{ value: T; ms: number }> {
+  const from = w.fake.calls.length;
+  w.setPumpStep(step);
+  const slower = setTimeout(() => w.setPumpStep(1), 45 * SEC);
+  try {
+    const value = await work();
+    const exchange = w.fake.calls.slice(from).find(c => c.route === 'token');
+    if (!exchange) throw new Error('the callback made no token exchange');
+    return { value, ms: Date.now() - exchange.at };
+  } finally {
+    clearTimeout(slower);
+    w.setPumpStep(step);
+  }
+}
+
 const QUIET: Partial<PatreonSettings> = { maskUser: 'none', staleReads: 0, multiTier: false };
 
 describe.each(BACKENDS)('P7 part 3 on %s: claim 2, the link', (_name, backend) => {
@@ -320,7 +340,7 @@ describe.each(BACKENDS)('P7 part 3 on %s: claim 2, the link', (_name, backend) =
     w.fake.pledge(P1, PTIER.A);
     w.setPumpStep(100);
     for (const route of ['token', 'identity', 'member'] as const) w.fake.slow(route, 20 * SEC);
-    const slow = await timed(() => linkVia(w, 0));
+    const slow = await budgeted(w, 100, () => linkVia(w, 0));
     expect(slow.ms).toBeLessThanOrEqual(45 * SEC + SEC);
     expect([slow.value.status, slow.value.html]).toEqual([200, expect.stringContaining(PAGE.cantConfirm)]);
     expect(slow.value.html).toContain(PAGE.soon);
@@ -356,8 +376,7 @@ describe.each(BACKENDS)('P7 part 3 on %s: claim 2, the link', (_name, backend) =
     const relinkApproved = w.fake.approve(String(relink.redirect), P2);
     w.fake.slow('token', 10 * SEC, 1);
     w.fake.slow('identity', 10 * SEC, 1);
-    const from = Date.now();
-    const busy = w.memberRoute(U2, 'get', '/patreon/callback', { query: relinkApproved.query }).then(page => ({ page, ms: Date.now() - from }));
+    const busy = budgeted(w, 100, () => w.memberRoute(U2, 'get', '/patreon/callback', { query: relinkApproved.query }));
     await w.pump(new Promise<void>(resolve => { setTimeout(resolve, 18 * SEC); }));
     w.fake.fail('members', { status: 500 }, 1);
     w.fake.slow('member', 40 * SEC, 1);
@@ -365,7 +384,7 @@ describe.each(BACKENDS)('P7 part 3 on %s: claim 2, the link', (_name, backend) =
     const answered = await busy;
     await round;
     expect(answered.ms).toBeLessThanOrEqual(45 * SEC + SEC);
-    expect([answered.page.status, answered.page.html]).toEqual([200, expect.stringContaining(PAGE.cantConfirm)]);
+    expect([answered.value.status, answered.value.html]).toEqual([200, expect.stringContaining(PAGE.cantConfirm)]);
   }, 240_000);
 
   it("L-9b: a link whose tier save premium does not confirm answers that the bot can't confirm the link, not 'Patreon link failed'; a member read that throws after the link save answers PT21's can't-confirm sentence with the link kept (fails on a build whose page says the link failed)", async () => {

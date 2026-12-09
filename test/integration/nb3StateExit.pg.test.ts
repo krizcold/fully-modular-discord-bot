@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateRecognitionGuard, verifyStoreIdentity } from '../../src/bot/internalSetup/utils/dataBackends/recognitionGuard';
-import { insertDoc, jsonBot, provisionedStore, realService, resetDatabase, schemas, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
+import { insertDoc, jsonBot, provisionedStore, realService, resetDatabase, schemas, sessionsGone, startRig, stopRig, type PgRig } from '../helpers/pgMigrationRig';
 import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
 import { FakeHost, JOURNAL, MARKER, readJson, root, seedFile, useDatabaseUrl, wipeRoot, writeJson, why } from '../helpers/migrationRig';
 import { setBackendKind } from '../helpers/backendKind';
@@ -39,13 +39,19 @@ async function terminateJobSessions(): Promise<void> {
   await rig.admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name LIKE 'smdb-migrate:%' AND pid <> pg_backend_pid()`);
 }
 
+/** A dead job's sessions ended and gone: pg_terminate_backend only signals each backend, which leaves pg_stat_activity a moment later, and the next POST refuses while the dead job's session shows. */
+async function endDeadJobSessions(): Promise<void> {
+  await terminateJobSessions();
+  await sessionsGone(rig);
+}
+
 describe('E3 on a Postgres source (S4 to S10): the transaction aborts with its session', () => {
   it.each(['S4', 'S5', 'S6', 'S7', 'S8', 'S9'])('at %s the source serves and a POST starts over', async point => {
     await provisionedStore(rig);
     await insertDoc(rig, G, 'm', 'a.json', '{}');
     const first = await run('file', 'job-se-00001', p => { if (p === point) throw die(); });
     expect(first.job?.state, why(first.job)).toBe('interrupted');
-    await terminateJobSessions();
+    await endDeadJobSessions();
     expect(await schemas(rig)).toEqual(['smdb_data']);
     const again = await run('file', 'job-se-00002');
     expect(again.job, why(again.job)).toMatchObject({ jobId: 'job-se-00002', state: 'done' });
@@ -70,10 +76,10 @@ describe('E3 on a Postgres destination at S8', () => {
     seedFile(`${G}/m/a.json`, '{}');
     const first = await run('postgres', 'job-se-00005', p => { if (p === 'before-commit') throw die(); });
     expect(first.job?.state, why(first.job)).toBe('interrupted');
-    await terminateJobSessions();
+    await endDeadJobSessions();
     expect(await schemas(rig)).toEqual([]);
     const committed = await run('postgres', 'job-se-00006', p => { if (p === 'S10') throw die(); });
-    expect(committed.job, why(committed.job)).toMatchObject({ state: 'interrupted', stage: 'switching' });
+    expect(committed.job, why(committed)).toMatchObject({ state: 'interrupted', stage: 'switching' });
     expect(readJson(MARKER).live).toBe('file');
     const again = await run('postgres', 'job-se-00007');
     expect(again.job, why(again.job)).toMatchObject({ jobId: 'job-se-00007', state: 'done' });

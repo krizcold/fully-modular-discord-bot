@@ -2,6 +2,7 @@ import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 // NB8 test 7 (decisions 4, 6, 17, 20, 22, 35, 39 to 42, 52, 53; C20, I1, N5, N6): the take in the bot process.
 
@@ -299,10 +300,12 @@ describe('writes during the take', () => {
     expect(reads).toEqual([]);
   });
 
+  // 1290 fsynced writes and their copies; the copies' removal gets WAIT_MS in place of the take's 5 s, which this test does not test.
   it('more than 128 files landing before every turn fail after 10 rounds with the cap text', async () => {
     writeFixture();
     let round = 0;
     const m = await load({
+      removeMs: WAIT_MS,
       beforeTurn: async () => {
         round += 1;
         for (let i = 0; i < 129; i++) m.fb.enqueueWrite(abs(`123/r${round}-${String(i).padStart(3, '0')}.json`), '{}');
@@ -314,7 +317,7 @@ describe('writes during the take', () => {
     expect(answer).toMatchObject({ ok: false, cause: 'writes' });
     expect((answer as { error: string }).error).toMatch(/^The data kept changing faster than one backup step can copy \(129 files, 0\.0 MiB in the last of 10 catch-up passes, the largest \/data\/123\/r10-\d{3}\.json at 0\.0 MiB; the limit is 128 files and 64\.0 MiB\); the backup was not kept\.$/);
     expect(workFolders()).toEqual([]);
-  });
+  }, HEAVY_TEST_MS);
 
   it('a dirty set under the byte limit cuts, one over it fails after 10 rounds naming the largest path', async () => {
     writeFixture();
@@ -713,6 +716,7 @@ describe('records, the turn reads and the cleanup', () => {
     expect(reads.turns).toEqual([{ files: 128, bytes: 128 * 7 }]);
   });
 
+  // 1290 fsynced writes, as in the cap text's test.
   it('a turn over the file or byte cap reads no file', async () => {
     writeFixture();
     const files = turnReads();
@@ -741,7 +745,7 @@ describe('records, the turn reads and the cleanup', () => {
     expect(await big.take.takeSnapshot({ name: nextName(), kind: 'hourly' })).toMatchObject({ ok: false, cause: 'writes' });
     expect(bytes.turns).toHaveLength(10);
     expect(bytes.turns.every(t => t.files === 0 && t.bytes === 0)).toBe(true);
-  });
+  }, HEAVY_TEST_MS);
 
   it.each([1, 2, 3])("V9: another process deletes and re-takes the lock inside the turn's read %i: no attempt", async k => {
     writeFixture();

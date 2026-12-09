@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { check, render } from '../oracle/check.mjs';
 import { actionListing, buildActions, judgeActions } from '../oracle/actions.mjs';
 import { ACTION_DOC, actionNonce, actionsSql, main, parseLog } from '../oracle/oracle.mjs';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const GUILD = '123456789012345678';
 const PANEL = 'oracle-panel';
@@ -69,6 +70,10 @@ async function standIn(store: Store, seen: Seen[], effectOf: (nonce: string) => 
 
 const numberOf = (nonce: string) => Number(nonce.split('_').pop());
 
+// A run ends once each lane has sent this many actions (a "stop" line in its marks file), so how many it sends does not
+// depend on how fast a busy machine answers; its --duration only bounds a run that never gets there.
+const SENDS_PER_LANE = 8;
+
 describe('the act writer, its listing and the checker (NB15 test 12)', () => {
   let root: string;
   beforeAll(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'smdb-nb15-oracle-')); });
@@ -78,12 +83,23 @@ describe('the act writer, its listing and the checker (NB15 test 12)', () => {
   async function run(id: string, effectOf: (nonce: string) => Effect) {
     const store: Store = new Map();
     const seen: Seen[] = [];
-    const a = await standIn(store, seen, effectOf);
-    const c = await standIn(store, seen, effectOf);
+    const marks = file(`${id}.marks`);
+    fs.writeFileSync(marks, '');
+    const full = new Set<string>();
+    const counted = (nonce: string): Effect => {
+      if (numberOf(nonce) >= SENDS_PER_LANE && !full.has(nonce.split('_')[2])) {
+        full.add(nonce.split('_')[2]);
+        if (full.size === 2) fs.appendFileSync(marks, 'stop\n');
+      }
+      return effectOf(nonce);
+    };
+    const a = await standIn(store, seen, counted);
+    const c = await standIn(store, seen, counted);
     const log = file(`${id}.jsonl`);
     try {
       await main(['act', '--run', id, '--guild', GUILD, '--lane', `a=${a.url}`, '--lane', `c=${c.url}`, '--panel', PANEL, '--button', BUTTON,
-        '--command', COMMAND, '--limiter', 'off', '--rate', '40', '--duration', '1', '--seed', '7', '--log', log]);
+        '--command', COMMAND, '--limiter', 'off', '--rate', '40', '--duration', String(WAIT_MS / 1000), '--marks', marks, '--marks-every', '10',
+        '--seed', '7', '--log', log]);
     } finally {
       await a.close();
       await c.close();

@@ -241,9 +241,10 @@ describe('a COMMIT whose answer is missing', () => {
     const seen = hop.armCommit('hold', 2000);
     const flushing = backend.flushGuild(guildId, batch, A);
     await seen;
+    // The hold's 2 s run from here: the UPDATE's own time is part of them.
+    const started = Date.now();
     if (released) await direct.query('UPDATE smdb_data.shard_claims SET released = true WHERE shard_count = 101 AND shard_id = 0');
     try {
-      const started = Date.now();
       expect(await other.resolveFlush(guildId, batch.flushId!, 1, A)).toEqual({ fate: 'landed' });
       expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
       expect(await flushing).toEqual({ ok: true });
