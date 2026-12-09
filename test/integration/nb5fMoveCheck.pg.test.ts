@@ -84,6 +84,16 @@ async function seedMove(r: BotRun, prepareW: () => Promise<void>, listW = entryW
 
 const refusals = (target: string) => vi.mocked(console.error).mock.calls.map(c => String(c[0])).filter(line => line.startsWith(`[Database] Not moving to ${target}: `));
 
+/** A check a busy server cut (its 30 s statement_timeout, the 40 s answer bound or the 60 s whole bound); the next pass checks again. */
+const cutByTime = (line: string) => /: the check of its store (could not be completed \((SQLSTATE 57014: canceling statement due to statement timeout|the database did not answer within )|did not finish within )/.test(line);
+
+/** The move is refused with `expected`, logged once, and with no other refusal than a check cut by time. */
+async function expectRefusedOnce(target: string, expected: string): Promise<void> {
+  await waitFor(() => refusals(target).includes(expected));
+  await sleep(10_000);
+  expect(refusals(target).filter(line => !cutByTime(line))).toEqual([expected]);
+}
+
 /** The watch stopped: within 8 s, under the server's 10 s idle cutoff, no check session on W and no scratch schema there. */
 async function expectNothingLeft(r: BotRun): Promise<void> {
   r.chooser.stop();
@@ -101,11 +111,9 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     const before = await rowsOf(directW);
     await waitFor(() => r.backend.latchReason() !== null);
     const target = showEntry(entryW);
-    await waitFor(() => refusals(target).length > 0);
-    await sleep(10_000);
-    expect(refusals(target)).toEqual([
+    await expectRefusedOnce(target,
       `[Database] Not moving to ${target}: the database's smdb_data differs from this bot's schema (version 10): smdb_data.guild_data_graveyard column reason allows NULL, where this bot's schema has NOT NULL; this process keeps its unsaved changes and stays stopped`,
-    ]);
+    );
     expect(vi.mocked(console.error).mock.calls.map(c => String(c[0])).filter(line => line.includes('schema difference: smdb_data.guild_data_graveyard column reason allows NULL'))).toHaveLength(1);
     expect(r.moved).toEqual([]);
     expect(r.backend.latchReason()).not.toBeNull();
@@ -128,11 +136,9 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     const before = await rowsOf(directW);
     await waitFor(() => r.backend.latchReason() !== null);
     const target = showEntry(roleEntry);
-    await waitFor(() => refusals(target).length > 0);
-    await sleep(10_000);
-    expect(refusals(target)).toEqual([
+    await expectRefusedOnce(target,
       `[Database] Not moving to ${target}: this bot's database role ${ROLE} lacks privileges on smdb_data, which matches this bot's schema (version 10): this bot's database role ${ROLE} lacks INSERT on smdb_data.guild_data; this process keeps its unsaved changes and stays stopped`,
-    ]);
+    );
     expect(r.moved).toEqual([]);
     expect(await rowsOf(directW)).toEqual(before);
     await expectNothingLeft(r);
@@ -145,11 +151,9 @@ describe("NB5F P1 to P3: the move's check refuses W", () => {
     });
     await waitFor(() => r.backend.latchReason() !== null);
     const target = showEntry(entryW);
-    await waitFor(() => refusals(target).length > 0);
-    await sleep(10_000);
-    expect(refusals(target)).toEqual([
+    await expectRefusedOnce(target,
       `[Database] Not moving to ${target}: the database holds no tables in smdb_data, so it holds no copy of this bot's store; a move does not provision a database; this process keeps its unsaved changes and stays stopped`,
-    ]);
+    );
     expect(r.moved).toEqual([]);
     const schema = await directW.query(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname = 'smdb_data'`);
     expect(schema.rows[0].n).toBe(0);

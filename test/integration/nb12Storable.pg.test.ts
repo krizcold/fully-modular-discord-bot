@@ -8,7 +8,7 @@ import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { initWorkingSet, type WorkingSetManager } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { appendDataTracked, saveData, saveDataTracked } from '../../src/bot/internalSetup/utils/dataManager';
-import { flushBoundMs, textRefusal } from '../../src/bot/internalSetup/utils/storableData';
+import { FLUSH_BASE_TIMEOUT_MS, flushBoundMs, textRefusal } from '../../src/bot/internalSetup/utils/storableData';
 import { setBackendKind } from '../helpers/backendKind';
 import { takeShard } from '../helpers/pgClaims';
 import { untilReady } from '../helpers/pgReady';
@@ -203,9 +203,11 @@ describe('the real backend and working set', () => {
     for (const q of recorder.sent) console.log(`[NB12] ${q.text.split('\n')[0]}: ${q.bytes} B in ${Math.round(q.ms)} ms`);
     expect(recorder.sent.filter(q => q.text.startsWith('BEGIN; SET LOCAL statement_timeout'))).toHaveLength(1);
     expect(recorder.sent.filter(q => q.text === 'COMMIT')).toHaveLength(1);
+    // Each statement takes under a tenth of the flush's base bound; the COMMIT writes the whole transaction to disk, so
+    // it gets the base bound itself, still without the upload allowance.
     for (const q of recorder.sent) {
       expect(q.bytes).toBeLessThanOrEqual(4 * MIB + 4096);
-      expect(q.ms).toBeLessThan(3000);
+      expect(q.ms).toBeLessThan(q.text === 'COMMIT' ? FLUSH_BASE_TIMEOUT_MS : FLUSH_BASE_TIMEOUT_MS / 10);
     }
     const stored = await direct.query('SELECT filename, doc FROM smdb_data.guild_data WHERE guild_id = $1 AND module = $2', [guildId, 'big']);
     expect(stored.rows).toHaveLength(16);
