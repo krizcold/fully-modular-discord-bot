@@ -159,7 +159,7 @@ describe('NB58: the recognition guard decides before the maintenance order is re
     const markerBefore = fs.readFileSync(MARKER, 'utf-8');
     await runBot();
     expect(h.lines).toContain(`[Data] REFUSING to serve: ${REASON}`);
-    expect(h.lines).toContain('[Data] Gates stay closed; fix DATA_BACKEND/DATA_BACKEND_URL in the web UI env editor');
+    expect(h.lines).toContain('[Data] Gates stay closed; fix DATA_BACKEND/DATA_BACKEND_URL in the env editor of the bot manager (or /data/.env on a bot without a manager)');
     expect(h.maintenanceBoots).toEqual([]);
     expect(h.lines.some(l => l.startsWith('[Maintenance]'))).toBe(false);
     expect(sessionLog).toEqual([]);
