@@ -1,6 +1,8 @@
+import dns from 'dns';
 import net from 'net';
 import os from 'os';
 import nodePath from 'path';
+import { performance } from 'perf_hooks';
 import type { ClientConfig } from 'pg';
 import { parseIntoClientConfig } from 'pg-connection-string';
 import { loadCredentials } from './envLoader';
@@ -57,7 +59,102 @@ export function pgConfig(entry: string): ClientConfig {
       config.ssl = { ...config.ssl, host } as ClientConfig['ssl'];
     }
   }
+  config.stream = databaseSocket;
   return config;
+}
+
+export const LOOKUP_BOUND_MS = 5_000;
+let lookupBoundMs = LOOKUP_BOUND_MS;
+
+export function _setLookupBoundMs(ms: number | null): void {
+  lookupBoundMs = ms ?? LOOKUP_BOUND_MS;
+}
+
+type LookupDone = (error: NodeJS.ErrnoException | null, addresses?: dns.LookupAddress[]) => void;
+interface Lookup { started: number; waiters: Set<LookupDone> }
+
+const MAX_UNANSWERED = 2;
+const lookupsInFlight = new Map<string, Lookup[]>();
+
+export function _waitersInFlight(): { lookups: number; waiters: number } {
+  let lookups = 0;
+  let waiters = 0;
+  for (const list of lookupsInFlight.values()) {
+    for (const lookup of list) {
+      lookups++;
+      waiters += lookup.waiters.size;
+    }
+  }
+  return { lookups, waiters };
+}
+
+function lookupError(code: string, hostname: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`getaddrinfo ${code} ${hostname}`), { code, syscall: 'getaddrinfo', hostname });
+}
+
+// At most two unanswered dns.lookup calls per name, family and hints, so a dead name holds at most two of libuv's four threads.
+export function boundedLookup(
+  hostname: string,
+  options: dns.LookupOptions | number | ((...args: any[]) => void),
+  callback?: (error: NodeJS.ErrnoException | null, address?: string | dns.LookupAddress[], family?: number) => void,
+): void {
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  const opts: dns.LookupOptions = typeof options === 'number' ? { family: options } : (options ?? {});
+  const done = callback!;
+  const family = opts.family ?? 0;
+  const hints = opts.hints ?? 0;
+  const all = opts.all === true;
+  const key = JSON.stringify([hostname, family, hints]);
+  const now = performance.now();
+  const list = lookupsInFlight.get(key) ?? [];
+  const newest = list[list.length - 1];
+  const joining = newest !== undefined && (now - newest.started < lookupBoundMs || list.length >= MAX_UNANSWERED);
+  const lookup: Lookup = joining ? newest : { started: now, waiters: new Set<LookupDone>() };
+  const waiters = lookup.waiters;
+  let settled = false;
+  const finish: LookupDone = (error, addresses) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    waiters.delete(finish);
+    if (error) return done(error);
+    const list = addresses as dns.LookupAddress[];
+    if (all) done(null, list);
+    else done(null, list[0].address, list[0].family);
+  };
+  const timer = setTimeout(() => finish(lookupError(dns.TIMEOUT, hostname)), lookupBoundMs);
+  waiters.add(finish);
+  if (joining) return;
+  list.push(lookup);
+  lookupsInFlight.set(key, list);
+  const answer = (error: NodeJS.ErrnoException | null, addresses?: dns.LookupAddress[]) => {
+    const at = list.indexOf(lookup);
+    if (at < 0) return;
+    list.splice(at, 1);
+    if (list.length === 0 && lookupsInFlight.get(key) === list) lookupsInFlight.delete(key);
+    const failure = error ?? (Array.isArray(addresses) && addresses.length > 0 ? null : lookupError(dns.NOTFOUND, hostname));
+    for (const waiter of [...waiters]) waiter(failure, failure ? undefined : addresses);
+  };
+  try {
+    dns.lookup(hostname, { family, hints, all: true }, (error, addresses) => answer(error, addresses as dns.LookupAddress[]));
+  } catch (error) {
+    answer(error as NodeJS.ErrnoException);
+  }
+}
+
+export function databaseSocket(): net.Socket {
+  const socket = new net.Socket();
+  const connect = socket.connect;
+  socket.connect = function (this: net.Socket, ...args: unknown[]) {
+    if (args.length >= 2 && (typeof args[0] === 'number' || typeof args[0] === 'string') && typeof args[1] === 'string') {
+      return (connect as (...a: unknown[]) => net.Socket).call(this, { port: args[0], host: args[1], lookup: boundedLookup }, ...args.slice(2));
+    }
+    return (connect as (...a: unknown[]) => net.Socket).apply(this, args);
+  } as net.Socket['connect'];
+  return socket;
 }
 
 /**
