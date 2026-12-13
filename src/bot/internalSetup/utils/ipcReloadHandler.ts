@@ -12,6 +12,7 @@ import { getModuleRegistry } from './moduleRegistry';
 import { reRegisterSlashCommands } from './commandUtils';
 import { maintenanceIpcRefusal } from './maintenance';
 import { applyModuleChange, type ModuleChange } from './moduleApply';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 let clientRef: Client | null = null;
 
@@ -28,7 +29,7 @@ export function setupReloadIPCHandlers(client: Client): void {
   clientRef = client;
   console.log('[IPCReloadHandler] Setting up IPC handlers for module hot-reload');
 
-  process.on('message', async (message: any) => {
+  onIpcMessage(async (message: any) => {
     if (!message || typeof message !== 'object') return;
     if (!clientRef) return;
 

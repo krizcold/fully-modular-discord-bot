@@ -19,6 +19,7 @@ import { LoadedModule } from '../../types/moduleTypes';
 import { maintenanceIpcRefusal } from './maintenance';
 import { componentConfigPath, getLastAppliedDisabledCommands, readConfigFile, setLastAppliedDisabledCommands } from './appStoreConfigFile';
 import { onSharedApplied } from './dataManager';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 const componentConfigKey = 'global/appstore/component-config.json';
 
@@ -283,7 +284,7 @@ export function setupToggleIPCHandlers(client: Client): void {
   clientRef = client;
   console.log('[IPCToggleHandler] Setting up IPC handlers for component toggle');
 
-  process.on('message', (message: any) => {
+  onIpcMessage((message: any) => {
     if (!message || typeof message !== 'object') return;
     if (!clientRef) return;
 

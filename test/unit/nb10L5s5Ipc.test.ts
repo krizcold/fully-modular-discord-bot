@@ -28,6 +28,8 @@ vi.mock('../../src/bot/internalSetup/utils/maintenance', async orig => ({
 }));
 
 import * as sharedOps from '../../src/bot/internalSetup/utils/sharedOps';
+// Each handler on a process listener of its own, so a case can await the one handler it set up.
+vi.mock('../../src/utils/ipcRouter', () => ({ onIpcMessage: (handler: (message: any) => unknown) => { process.on('message', handler); } }));
 
 type Listener = (message: unknown) => Promise<void>;
 

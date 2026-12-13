@@ -7,6 +7,7 @@
 
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, MessageFlags } from 'discord.js';
 import { getConfigProperty } from './configManager';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 const BTN_SHUTDOWN_BOT = 'seclog:shutdown-bot';
 const BTN_STOP_WEBUI = 'seclog:stop-webui';
@@ -64,7 +65,7 @@ export async function postAccessLog(client: Client, info: AccessLogInfo): Promis
 
 export function setupAccessLogChannel(client: Client): void {
   if (process.send) {
-    process.on('message', (message: unknown) => {
+    onIpcMessage((message: unknown) => {
       if (!message || typeof message !== 'object') return;
       const m = message as { type?: string; data?: AccessLogInfo };
       if (m.type !== 'security:access-log') return;

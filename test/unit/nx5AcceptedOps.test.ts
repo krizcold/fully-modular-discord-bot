@@ -30,6 +30,8 @@ import { ME, OrderStore, order, settle } from '../helpers/nx5Rig';
 import { clearGlobal, gate, jsonOf, paidSub, PREMIUM, quiet, settleQueue, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
 import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+// Each handler on a process listener of its own, so a case can await the one handler it set up.
+vi.mock('../../src/utils/ipcRouter', () => ({ onIpcMessage: (handler: (message: any) => unknown) => { process.on('message', handler); } }));
 
 const m = maintenance as any;
 const role = process.env.BOT_PROCESS_ROLE;

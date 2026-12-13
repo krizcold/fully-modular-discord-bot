@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { IDENTIFY_SPACING_MS } from './constants';
 import { ClaimPausedError, classifyFailure, identifyAborted as aborted, type FailureClass } from './claimStore';
 import { describeFailureClass } from './shardClaims';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 export type SlotMode = 'database' | 'parent' | 'local';
 
@@ -121,22 +122,37 @@ interface ParentChannel {
   off(event: 'message', fn: (message: any) => void): unknown;
 }
 
-/** 'parent': 'identify:slot' `{ nonce, bucket }` to the web UI; its answer `{ nonce, waitMs }`, or null after 5 s. */
-export function parentSlotAsker(channel: ParentChannel = process as unknown as ParentChannel): (bucket: number) => Promise<number | null> {
-  return bucket => new Promise(resolve => {
+/**
+ * 'parent': 'identify:slot' `{ nonce, bucket }` to the web UI; its answer `{ nonce, waitMs }`, or null after 5 s.
+ * On the process, one asker adds one IPC router handler that answers its open asks by nonce; `open()` counts them.
+ */
+export function parentSlotAsker(channel: ParentChannel = process as unknown as ParentChannel): ((bucket: number) => Promise<number | null>) & { open(): number } {
+  const onProcess = channel === (process as unknown);
+  const asks = new Map<string, (message: any) => void>();
+  if (onProcess) {
+    onIpcMessage(message => {
+      if (message?.type === 'identify:slot') asks.get(message.data?.nonce)?.(message);
+    });
+  }
+  const ask = (bucket: number) => new Promise<number | null>(resolve => {
     const nonce = randomUUID();
     let timer: NodeJS.Timeout | null = null;
     const finish = (value: number | null) => {
       if (timer) clearTimeout(timer);
-      channel.off('message', onMessage);
+      if (onProcess) asks.delete(nonce);
+      else channel.off('message', onMessage);
       resolve(value);
     };
-    const onMessage = (message: any) => {
-      if (message?.type !== 'identify:slot' || message.data?.nonce !== nonce) return;
+    const answer = (message: any) => {
       const waitMs = Number(message.data.waitMs);
       finish(Number.isFinite(waitMs) && waitMs > 0 ? waitMs : 0);
     };
-    channel.on('message', onMessage);
+    const onMessage = (message: any) => {
+      if (message?.type !== 'identify:slot' || message.data?.nonce !== nonce) return;
+      answer(message);
+    };
+    if (onProcess) asks.set(nonce, answer);
+    else channel.on('message', onMessage);
     timer = setTimeout(() => finish(null), PARENT_ANSWER_MS);
     timer.unref?.();
     try {
@@ -145,6 +161,7 @@ export function parentSlotAsker(channel: ParentChannel = process as unknown as P
       finish(null);
     }
   });
+  return Object.assign(ask, { open: () => asks.size });
 }
 
 function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {

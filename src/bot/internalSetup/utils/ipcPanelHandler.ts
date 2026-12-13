@@ -17,6 +17,7 @@ import { shardOfGuild } from './panelRequestShape';
 import { toTransport } from './transportJson';
 import { liveAnswer, registerInterest } from '../fleet/panelLive';
 import { resolveDataBackend } from '../../../utils/envLoader';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 export type AnswerFrom = 'ipc' | 'request';
 
@@ -107,7 +108,7 @@ export function setupPanelIPCHandlers(): void {
 
   console.log('[IPCPanelHandler] Setting up IPC handlers for panel system');
 
-  process.on('message', async (message: any) => {
+  onIpcMessage(async (message: any) => {
     if (message && typeof message === 'object' && message.type === 'control:guild-webui') {
       noteGuildWebUi(message.data?.enabled);
       return;

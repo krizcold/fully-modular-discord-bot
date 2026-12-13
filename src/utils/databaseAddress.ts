@@ -6,6 +6,7 @@ import { performance } from 'perf_hooks';
 import type { ClientConfig } from 'pg';
 import { parseIntoClientConfig } from 'pg-connection-string';
 import { loadCredentials } from './envLoader';
+import { onIpcMessage } from './ipcRouter';
 
 /** host lowercased, port 5432 when absent, the database name without a trailing slash. */
 export interface DatabaseAddress {
@@ -320,7 +321,7 @@ export function hookListInUse(): string | null {
 export function setupAddressesIpc(): void {
   if (ipcInstalled) return;
   ipcInstalled = true;
-  process.on('message', (message: unknown) => {
+  onIpcMessage((message: unknown) => {
     const m = message as { type?: unknown; data?: { id?: unknown; url?: unknown } } | null;
     if (!m || m.type !== 'data:addresses') return;
     const id = m.data?.id;

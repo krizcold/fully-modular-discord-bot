@@ -22,6 +22,7 @@ import type { PaymentProvider } from './payment/paymentTypes';
 import { invalidateDummyCaches } from './payment/dummyProvider';
 import { refreshShared, sharedBootCause, sharedBootCauseLocal, sharedBootDone } from './sharedMirror';
 import { getDataBootStatus } from './dataBackends/boot';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 export interface SharedOpRequest {
   op: string;
@@ -545,7 +546,7 @@ let handlerInstalled = false;
 export function setupSharedOpsIPC(): void {
   if (handlerInstalled || !process.send) return;
   handlerInstalled = true;
-  process.on('message', async (message: unknown) => {
+  onIpcMessage(async (message: unknown) => {
     if (!message || typeof message !== 'object') return;
     const { type, requestId, data } = message as { type?: string; requestId?: string; data?: any };
     if ((type !== 'shared:op' && type !== 'data:global-read') || !requestId) return;

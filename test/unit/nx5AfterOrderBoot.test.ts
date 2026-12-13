@@ -22,6 +22,8 @@ import * as maintenance from '../../src/bot/internalSetup/utils/maintenance';
 import { writeMaintenanceFile } from '../../src/utils/maintenanceFile';
 import { setBackendKind } from '../helpers/backendKind';
 import { MESSAGE, entry, fakeSession, orderRow, settle, world } from '../helpers/nx5Rig';
+// Each handler on a process listener of its own, so a case can await the one handler it set up.
+vi.mock('../../src/utils/ipcRouter', () => ({ onIpcMessage: (handler: (message: any) => unknown) => { process.on('message', handler); } }));
 
 (globalThis as any).__nx5Session = fakeSession;
 type Listener = (message: unknown) => Promise<void>;

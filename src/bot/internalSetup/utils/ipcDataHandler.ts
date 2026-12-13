@@ -45,6 +45,7 @@ import { truthText } from './dataBackends/replyGate';
 import { checkWriterLock, deposedHolder, deposedText } from './writerLock';
 import { monoNow } from './dataBackends/postgresBackend';
 import { resolveDataBackend } from '../../../utils/envLoader';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 type DataOpCode = 'frozen' | 'not-owner' | 'backend-unavailable' | 'bot-down' | 'invalid' | 'io-error' | 'maintenance' | 'changed' | 'changed-since-open' | 'held-elsewhere' | 'not-held';
 
@@ -427,7 +428,7 @@ export function setupDataIPCHandlers(): void {
   }
   console.log('[IPCDataHandler] Setting up IPC handlers for guild data ops');
 
-  process.on('message', async (message: unknown) => {
+  onIpcMessage(async (message: unknown) => {
     if (!message || typeof message !== 'object') return;
     const { type, requestId, data } = message as { type?: string; requestId?: string; data?: any };
     if ((type !== 'data:guild-write' && type !== 'data:guild-read') || !requestId) return;

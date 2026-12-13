@@ -17,6 +17,7 @@ import { maintenanceIpcRefusal } from './maintenance';
 import { runTracked } from './maintenanceGate';
 import { NOT_HELD, type AnswerFrom } from './ipcPanelHandler';
 import { toTransport } from './transportJson';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 interface InvokePayload {
   command?: string;
@@ -141,7 +142,7 @@ export function setupCommandIPCHandlers(): void {
   }
   console.log('[IPCCommandHandler] Setting up IPC handler for cmd invoke');
 
-  process.on('message', async (message: unknown) => {
+  onIpcMessage(async (message: unknown) => {
     if (!message || typeof message !== 'object') return;
     const { type, requestId, data } = message as { type?: string; requestId?: string; data?: InvokePayload };
     if (type !== 'command:invoke' || !requestId) return;

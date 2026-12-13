@@ -1,6 +1,7 @@
 import { addStopStep, isStopping } from './dataManager';
 import { containerPath, onFolderSyncFlag } from './folderChain';
 import { abortRunningTake, takeSnapshot, type TakeAnswer, type TakeKind } from './backups/snapshotTake';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 let installed = false;
 
@@ -29,7 +30,7 @@ export function setupBackupIPC(): void {
       console.error('[Backup] Could not report the disk error to the web UI:', error);
     }
   });
-  process.on('message', (message: unknown) => {
+  onIpcMessage((message: unknown) => {
     if (!message || typeof message !== 'object') return;
     const { type, requestId, data } = message as { type?: unknown; requestId?: unknown; data?: unknown };
     if (type !== 'backup:take' || typeof requestId !== 'string' || !requestId) return;

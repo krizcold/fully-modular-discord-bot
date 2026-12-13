@@ -6,6 +6,7 @@
 
 import { getMetricsCollector } from './metrics/metricsCollector';
 import { getModuleRegistry } from './moduleRegistry';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 function annotateHeavyLoad(leaderboard: any): any {
   if (!leaderboard || !Array.isArray(leaderboard.modules)) return leaderboard;
@@ -58,7 +59,7 @@ export function setupMetricsIPCHandlers(): void {
 
   console.log('[IPCMetricsHandler] Setting up IPC handlers for metrics');
 
-  process.on('message', async (message: any) => {
+  onIpcMessage(async (message: any) => {
     if (!message || typeof message !== 'object') return;
     const { type, requestId, data } = message;
     if (typeof type !== 'string' || !type.startsWith('metrics:') || !requestId) return;

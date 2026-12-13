@@ -15,6 +15,7 @@
 
 import { getSubscriptionNotifier, NotificationType, NotificationPayload } from './subscriptionNotifier';
 import { notHolderText, parseHolder } from './premiumHolder';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 export function setupIPCNotificationHandler(): void {
   if (process.env.BOT_PROCESS_ROLE !== 'bot') {
@@ -24,7 +25,7 @@ export function setupIPCNotificationHandler(): void {
     return;
   }
 
-  process.on('message', async (message: any) => {
+  onIpcMessage(async (message: any) => {
     if (!message || typeof message !== 'object') return;
     const { type, requestId, data } = message;
     if (typeof type !== 'string') return;

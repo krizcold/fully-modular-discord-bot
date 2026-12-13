@@ -38,6 +38,7 @@ import { getPremiumManager } from './premiumManager';
 import { getSubscriptionNotifier } from './subscriptionNotifier';
 import { getMetricsCollector } from './metrics/metricsCollector';
 import { readShardRecord, type ShardRecord } from '../fleet/shardRecord';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 /** The web UI waits 20 seconds for the answer to maintenance:enter; both bounds together stay inside it. */
 export const ENTER_BOUNDS = { handlerWaitMs: 5_000, saveBoundMs: 13_000 };
@@ -679,7 +680,7 @@ export async function handleMaintenanceIpc(message: unknown): Promise<{ requestI
 
 export function setupMaintenanceIPC(): void {
   if (!process.send) return;
-  process.on('message', (message: unknown) => {
+  onIpcMessage((message: unknown) => {
     void handleMaintenanceIpc(message).then(reply => {
       if (reply) send(reply);
     }, error => console.error('[Maintenance] An IPC request failed:', error));

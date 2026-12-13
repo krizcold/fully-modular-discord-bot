@@ -29,6 +29,8 @@ import { bootShared, sharedBootCause, _resetSharedMirror } from '../../src/bot/i
 import { setBackendKind } from '../helpers/backendKind';
 import { mirrorRig } from '../helpers/nb6Mirror';
 import { lost } from '../helpers/sharedRows';
+// Each handler on a process listener of its own, so a case can await the one handler it set up.
+vi.mock('../../src/utils/ipcRouter', () => ({ onIpcMessage: (handler: (message: any) => unknown) => { process.on('message', handler); } }));
 
 type Listener = (message: unknown) => Promise<void>;
 

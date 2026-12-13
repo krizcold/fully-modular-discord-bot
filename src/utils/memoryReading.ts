@@ -1,3 +1,5 @@
+import { onIpcMessage } from './ipcRouter';
+
 // NB9 19, 37, 51 and 60: the manager's memory reading. The web UI's hook checks the body with checkMemoryReading; the
 // bot process (and a standby) checks the message the web UI pushes with checkMemoryMessage and keeps the last good one
 // for its heartbeat.
@@ -88,7 +90,7 @@ let ipcInstalled = false;
 export function setupMemoryIpc(): void {
   if (ipcInstalled) return;
   ipcInstalled = true;
-  process.on('message', (message: unknown) => {
+  onIpcMessage((message: unknown) => {
     const m = message as { type?: unknown; data?: unknown } | null;
     if (!m || typeof m !== 'object' || m.type !== 'memory:reading') return;
     keepMemoryMessage(m.data);

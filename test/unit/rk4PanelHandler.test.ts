@@ -13,6 +13,8 @@ vi.mock('../../src/bot/internalSetup/utils/configManager', async importOriginal 
   const real = await importOriginal<typeof import('../../src/bot/internalSetup/utils/configManager')>();
   return { ...real, getConfigProperty: (p: string) => (cfg.values.has(p) ? cfg.values.get(p) : real.getConfigProperty(p)) };
 });
+// Each handler on a process listener of its own, so a case can await the one handler it set up.
+vi.mock('../../src/utils/ipcRouter', () => ({ onIpcMessage: (handler: (message: any) => unknown) => { process.on('message', handler); } }));
 
 import { setMaintenanceGate } from '../../src/bot/internalSetup/utils/maintenanceGate';
 import { setStoppedServingHook } from '../../src/bot/internalSetup/utils/servingGate';

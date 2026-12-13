@@ -5,6 +5,7 @@
 
 import { getFleetState } from '../fleet/state';
 import { getJsonReshard, getReshard } from '../fleet/shardBoot';
+import { onIpcMessage } from '../../../utils/ipcRouter';
 
 /** Unsolicited push, carried by the metrics 5s sample tick (no own timer). */
 export function pushFleetStatus(): void {
@@ -32,7 +33,7 @@ export function setupFleetIPCHandlers(): void {
 
   console.log('[IPCFleetHandler] Setting up IPC handlers for fleet');
 
-  process.on('message', (message: any) => {
+  onIpcMessage((message: any) => {
     if (!message || typeof message !== 'object') return;
     const { type, requestId } = message;
     if (type === 'reshard:standby-state' || type === 'reshard:retire') {
