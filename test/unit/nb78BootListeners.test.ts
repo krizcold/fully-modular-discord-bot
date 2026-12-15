@@ -17,11 +17,18 @@ vi.mock('dotenv/config', () => ({}));
 vi.mock('tsconfig-paths', () => ({ register: () => undefined }));
 vi.mock('../../src/utils/ipcRouter', async orig => {
   const real = await orig<typeof import('../../src/utils/ipcRouter')>();
+  const path = await import('path');
+  const { fileURLToPath } = await import('url');
+  const repo = path.resolve(__dirname, '..', '..');
+  // A stack frame's file from the repo root, so a checkout under a dir named src still reads src/bot/...
+  const fileOf = (line: string) => {
+    const at = /\(([^()]+):\d+:\d+\)$/.exec(line)?.[1] ?? /^\s*at (?:async )?(.+):\d+:\d+$/.exec(line)?.[1];
+    return at ? path.relative(repo, at.startsWith('file:') ? fileURLToPath(at) : at).replace(/\\/g, '/') : '';
+  };
   return {
     ...real,
     onIpcMessage: (handler: (message: unknown) => unknown) => {
-      const frame = (new Error().stack ?? '').split('\n').slice(2).find(line => /[\\/]src[\\/]/.test(line)) ?? '';
-      const file = (frame.match(/src[\\/][^:()]+\.ts/)?.[0] ?? '?').replace(/\\/g, '/');
+      const file = (new Error().stack ?? '').split('\n').slice(2).map(fileOf).find(name => name.startsWith('src/') && name.endsWith('.ts')) ?? '?';
       const area = { file, got: [] as unknown[] };
       h.areas.push(area);
       real.onIpcMessage((message: unknown) => { area.got.push(message); return handler(message); });

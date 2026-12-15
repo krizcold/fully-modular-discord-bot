@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig } from 'vitest/config';
+import { defaultExclude, defineConfig } from 'vitest/config';
 import { HEAVY_TEST_MS, STEP_MS, TIME_SCALE } from './helpers/time.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -9,11 +9,14 @@ const repo = path.resolve(here, '..');
 const src = path.join(repo, 'src');
 
 // The tiers are projects so a run can pick one (the mutation passes do, see
-// mutation/README.md): fast takes every test file outside the other two, so a
-// new directory is never left out; integration needs Docker; child runs real
+// mutation/README.md): fast takes every test file outside integration/ and
+// child/, so a new directory is never left out; integration needs Docker; gate
+// holds the mutation gate's own integration files; child runs real
 // processes on a dist that its globalSetup rebuilds unless it holds a build of
 // exactly this src (helpers/build.cjs).
 const SLOW = ['integration/**', 'child/**'];
+// The mutation gate's own integration files, the gate project.
+const GATE = ['integration/mutationBite.test.ts', 'integration/mutationResumeGate.test.ts'];
 
 // The exact test files a mutation gate run takes (mutation/runner.mjs names a
 // JSON list of paths relative to test/ in SMDB_MUTATION_INCLUDE): vitest's own
@@ -30,7 +33,7 @@ if (process.env.SMDB_MUTATION_INCLUDE) {
 const listed = processState[LISTED] as string[] | undefined;
 // Each name as a glob that matches only itself, by tinyglobby's own escapes for the platform.
 const exact = (file: string) => file.replace(process.platform === 'win32' ? /([()[\]{}]|^!|[!+@](?=\())/g : /([()[\]{}*?|]|^!|[!+@](?=\())/g, '\\$1');
-const tierOf = (file: string) => (file.startsWith('integration/') ? 'integration' : file.startsWith('child/') ? 'child' : 'fast');
+const tierOf = (file: string) => (GATE.includes(file) ? 'gate' : file.startsWith('integration/') ? 'integration' : file.startsWith('child/') ? 'child' : 'fast');
 const include = (tier: string, globs: string[]) => (listed ? listed.filter(file => tierOf(file) === tier).map(exact) : globs);
 
 // Mirrors the paths of the root tsconfig.json; the exact @bot/types entry
@@ -58,14 +61,17 @@ export default defineConfig({
     pool: 'forks',
     testTimeout: 30_000 * TIME_SCALE,
     hookTimeout: 180_000 * TIME_SCALE,
+    // Projects with different maxWorkers must run in separate groups, one after another.
     projects: [
-      { extends: true, test: { name: 'fast', include: include('fast', ['**/*.test.ts']), exclude: ['node_modules/**', ...SLOW] } },
+      { extends: true, test: { name: 'fast', sequence: { groupOrder: 0 }, include: include('fast', ['**/*.test.ts']), exclude: ['node_modules/**', ...SLOW] } },
       // Four files at once: each starts its own Postgres containers, and more at once leave a busy machine's Docker
       // too far behind. A test that sets no limit of its own gets HEAVY_TEST_MS, as its queries run on a container's
       // real clock.
-      { extends: true, test: { name: 'integration', include: include('integration', ['integration/**/*.test.ts']), maxWorkers: 4, testTimeout: HEAVY_TEST_MS } },
+      { extends: true, test: { name: 'integration', sequence: { groupOrder: 1 }, include: include('integration', ['integration/**/*.test.ts']), exclude: [...defaultExclude, ...GATE], maxWorkers: 4, testTimeout: HEAVY_TEST_MS } },
+      // One worker: each gate file changes the tree and the package locks that every gate run of the other compares.
+      { extends: true, test: { name: 'gate', sequence: { groupOrder: 2 }, include: include('gate', GATE), maxWorkers: 1, testTimeout: HEAVY_TEST_MS } },
       // A child test may run up to 14 steps: one that hangs fails by its own bound first.
-      { extends: true, test: { name: 'child', include: include('child', ['child/**/*.test.ts']),globalSetup: ['./helpers/childBuild.ts'], testTimeout: 15 * STEP_MS } },
+      { extends: true, test: { name: 'child', sequence: { groupOrder: 3 }, include: include('child', ['child/**/*.test.ts']),globalSetup: ['./helpers/childBuild.ts'], testTimeout: 15 * STEP_MS } },
     ],
   },
 });

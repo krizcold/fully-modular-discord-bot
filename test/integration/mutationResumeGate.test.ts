@@ -54,15 +54,18 @@ function removeTree(dir: string) {
  * SMDB_STANDIN_CALLS names; in pass A it fails every mutant but an EqualityOperator one, which survives to pass B,
  * where every run passes. A run with no mutant of a set of files fails only in the stage SMDB_STANDIN_FAIL_ALONE
  * names (its own dir or a resume's -r<n> form of it), and takes SMDB_STANDIN_SET_MS there. In pass A a mutant of the
- * mutator SMDB_STANDIN_SLOW_A names runs 20 s, past the runner's bound on it; with SMDB_STANDIN_KILL_B=1 every mutant
- * fails in pass B; with SMDB_STANDIN_CONFIRM set, a rerun alone (a2, b2) fails exactly when it is 1. With
+ * mutator SMDB_STANDIN_SLOW_A names runs 60 s, past the runner's bound on it and past Stryker's limit, which grows
+ * by twice the SMDB_STANDIN_DRY_A_MS that pass A's run with no mutant waits before its clock starts (the files'
+ * costs, and so the runner's bound, stay as they are: with the first describe's 15 s wait and bound start, a bound of
+ * about 15 s from the runner's start and a limit of at least 40 s from Stryker's); with SMDB_STANDIN_KILL_B=1 every mutant fails in pass B; with SMDB_STANDIN_CONFIRM set, a rerun alone (a2, b2) fails exactly when it is 1. With
  * SMDB_STANDIN_REACH=1 each run with no mutant that records reach lists its tier's files and leaves a record dir per
  * file, as helpers/reachRecorder.cjs writes them: in pass A unit/x.test.ts reaches the even mutant ids and
  * unit/y.test.ts the odd ones, so a mutant's run in pass A and in a2 takes one of them, and the a2 results' sets are
  * checked in alone-a2 one per file; in pass B integration/p.test.ts reaches every id but the one
  * SMDB_STANDIN_UNREACHED_B names in b/ itself (not in a resume's b-r<n>), which no file reaches, and
- * integration/q.test.ts and child/r.test.ts reach none, so a mutant's run there takes p alone or no file. Every report gives each file a start and an end, so the run with no mutant of pass A
- * and of a2 leaves what each file cost. Mutant runs take 500 ms in pass A and 1500 ms in pass B, so a run can be
+ * integration/q.test.ts and child/r.test.ts reach none, so a mutant's run there takes p alone or no file. Every report gives each file a start and an end, the last of them no later than
+ * the report's write, so the runner's clock after the exit is past them and the run with no mutant of pass A and of
+ * a2 leaves what each file cost (a last file that ends after that clock reading leaves no costs, and so no bound). Mutant runs take 500 ms in pass A and 1500 ms in pass B, so a run can be
  * stopped in either.
  */
 function setUp(cleanUp: (fn: () => void) => void) {
@@ -82,6 +85,7 @@ function setUp(cleanUp: (fn: () => void) => void) {
     "const fs = require('fs');",
     "const path = require('path');",
     "const { createHash } = require('crypto');",
+    "if (process.env.__STRYKER_ACTIVE_MUTANT__ === 'none' && !process.env.SMDB_MUTATION_INCLUDE && process.env.SMDB_STANDIN_DRY_A_MS && path.basename(process.env.SMDB_MUTATION_OUT).replace(/-r\\d+$/, '') === 'a') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.SMDB_STANDIN_DRY_A_MS));",
     'const started = Date.now();',
     "const outputFile = (process.argv.find(arg => arg.startsWith('--outputFile=')) ?? '').slice('--outputFile='.length);",
     'const out = process.env.SMDB_MUTATION_OUT;',
@@ -98,7 +102,7 @@ function setUp(cleanUp: (fn: () => void) => void) {
     "const slow = Boolean(mutant) && inA && !rerun && Boolean(entry) && entry.mutator === process.env.SMDB_STANDIN_SLOW_A;",
     "const fail = set || (Boolean(mutant) && (rerun ? process.env.SMDB_STANDIN_CONFIRM === '1'",
     "  : inA ? (!entry || entry.mutator !== 'EqualityOperator') : process.env.SMDB_STANDIN_KILL_B === '1'));",
-    'if (mutant) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slow ? 20000 : inA ? 500 : 1500);',
+    'if (mutant) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slow ? 60000 : inA ? 500 : 1500);',
     "if (set && process.env.SMDB_STANDIN_SET_MS) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.SMDB_STANDIN_SET_MS));",
     "const test = { status: fail ? 'failed' : 'passed', fullName: 'reads', duration: 1, failureMessages: fail ? ['AssertionError: expected the mutant to fail'] : [] };",
     "const project = process.argv.includes('--project') ? process.argv[process.argv.indexOf('--project') + 1] : 'fast';",
@@ -117,8 +121,8 @@ function setUp(cleanUp: (fn: () => void) => void) {
     '  });',
     '}',
     "const files = include ?? (reach ? tiers[project] ?? [] : ['unit/x.test.ts']);",
-    'const at = Date.now();',
-    'if (outputFile) fs.writeFileSync(outputFile, JSON.stringify({ startTime: started, testResults: files.map((name, n) => ({',
+    'const at = Date.now() - 2 * files.length;',
+    'if (outputFile) fs.writeFileSync(outputFile, JSON.stringify({ startTime: Math.min(started, at), testResults: files.map((name, n) => ({',
     '  name, status: test.status, startTime: at + 2 * n, endTime: at + 2 * n + 1, assertionResults: [test] })) }));',
     'process.exit(fail ? 1 : 0);',
     '',
@@ -207,7 +211,7 @@ describe('a gate run that stops and is resumed', () => {
   // the one no file reached survives and the others die, and again alone in b2-1.
   const env = {
     SMDB_STANDIN_SLOW_A: 'ConditionalExpression', SMDB_STANDIN_CONFIRM: '1', SMDB_STANDIN_KILL_B: '1', SMDB_STANDIN_REACH: '1',
-    SMDB_STANDIN_UNREACHED_B: '2', SMDB_MUTATION_BOUND_START_MS: '4000',
+    SMDB_STANDIN_UNREACHED_B: '2', SMDB_MUTATION_BOUND_START_MS: '15000', SMDB_STANDIN_DRY_A_MS: '15000',
     SMDB_STANDIN_FAIL_ALONE: 'alone-a2', SMDB_STANDIN_SET_MS: '2000', SMDB_TEST_SEED: '4242',
   };
   const cleanups: (() => void)[] = [];
@@ -217,7 +221,9 @@ describe('a gate run that stops and is resumed', () => {
 
   /** The mutants whose pass A run the runner ended at its bound, each with the mark it left in that run's dir. */
   const boundedInA = (report: string, mutants: MutantRecord[]) => mutants.filter(m => m.mutator === env.SMDB_STANDIN_SLOW_A).map(m => {
-    expect(m.passes.a, keyOf(m)).toMatchObject({ status: 'Timeout', bounded: true, statusReason: expect.stringMatching(/^the gate's bound on the run ended it after \d+ s$/) });
+    const timing = text(path.join(report, m.passes.a?.dir ?? 'a', 'dry-timing.json'));
+    const costs = readReach(path.join(report, m.passes.a?.dir ?? 'a'))?.costs;
+    expect(m.passes.a, `${keyOf(m)} in ${m.passes.a?.dir}/, Stryker's time for its run with no mutant ${timing}, the files' costs ${JSON.stringify(costs ?? null)}`).toMatchObject({ status: 'Timeout', bounded: true, statusReason: expect.stringMatching(/^the gate's bound on the run ended it after \d+ s$/) });
     const mark = readJson<{ ms: number; files: number }>(path.join(report, m.passes.a!.dir!, `${m.passes.a!.id}-bound.json`));
     // Three times what the one file it took cost in that dir's run with no mutant, plus the stand-in's start.
     const reach = readReach(path.join(report, m.passes.a!.dir!))!;
@@ -236,7 +242,8 @@ describe('a gate run that stops and is resumed', () => {
     // The stand-in reaches every stage, so a stop can land in each.
     expect(Object.values(whole.outcomes).sort()).toEqual(expect.arrayContaining(['Killed', 'Inconclusive', 'Survived']));
     for (const dir of ['a', 'alone-a', 'a2', 'control-a2', 'alone-a2', 'b', 'b2-1', 'control-b2']) expect(fs.existsSync(path.join(run.report!, dir, 'done.json')), dir).toBe(true);
-    expect(sets(run.report!, 'alone-a2').length).toBeGreaterThan(1);
+    const slow = whole.mutants.filter(m => m.mutator === env.SMDB_STANDIN_SLOW_A).map(m => ({ key: keyOf(m), a: m.passes.a, a2: m.passes.a2, reach: text(path.join(run.report!, m.passes.a?.dir ?? 'a', `${m.passes.a?.id}-reach.json`)) }));
+    expect(sets(run.report!, 'alone-a2').length, JSON.stringify({ sets: sets(run.report!, 'alone-a2'), slow })).toBeGreaterThan(1);
     expect(results(run.report!, 'b2-1').length).toBeGreaterThan(1);
     expect(boundedInA(run.report!, whole.mutants).length).toBeGreaterThan(1);
     expect(readReach(path.join(run.report!, 'b'))?.files).toEqual(['integration/p.test.ts', 'integration/q.test.ts', 'child/r.test.ts']);

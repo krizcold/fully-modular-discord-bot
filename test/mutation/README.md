@@ -1097,14 +1097,21 @@ removed source file.
 
 ## Proven locally
 
+The two files below that run the gate itself are vitest's project `gate` (test/vitest.config.ts), with one worker, as
+each changes the tree and the package locks that every gate run of the other prints and compares: `node test/run.cjs
+--project gate` from the bot root runs them, one after the other; `npm test` runs them after the integration project
+and before the child one. Both refuse in a worktree, whose test/node_modules is a link.
+
 - The bite, integration/mutationBite.test.ts: one gate run on one line of each of two files whose related tests are
   few. Every mutant of PayPal's environment line in src/bot/internalSetup/utils/payment/paypalProvider.ts, which only
   a few unit tests import (the payment registry loads it by a lazy require), dies in pass A to those tests except one:
   `''` in place of the default `'sandbox'` leaves the sandbox URL, since only `'live'` picks another, so no test can
   kill it and the run also shows the FAIL verdict and how a survivor is listed. In src/bot/index.ts, the bot process's entry,
-  which no src file imports, the base the entry registers the path aliases on, which every in-process test mocks away
-  and only a real process that loads an aliased import uses, survives pass A and dies in pass B to
-  child/nb10Scenarios.test.ts, again when rerun alone, and the run with no mutant after that rerun passes. Each of its
+  which no src file imports, the base the entry registers the path aliases on (`'..'` made `''`), which every
+  in-process test mocks away and only a real process that loads an aliased import uses, survives pass A and dies in
+  pass B to child/nb10Scenarios.test.ts: the NB10 bot process (scenarios/nb10Child.cjs) loads the writer lock through
+  the `@internal/` alias, as an installed module imports, so with the base wrong it does not boot. It dies again when
+  rerun alone, and the run with no mutant after that rerun passes. Each of its
   real passes leaves
   Stryker's own time for its run with no mutant and runner.mjs's monotonic one, and the two agree, so a sound run is
   never taken for a clock step. The same file checks that an unknown
@@ -1119,12 +1126,16 @@ removed source file.
   and when the target (a throwaway untracked file) gains a way to `/data` during pass A, which pass A2's run with no
   mutant refuses, or during pass A2's reruns, which the run with no mutant after them refuses. Each is run with a
   mutant id left in the env, which the gate ignores.
-- integration/mutationResumeGate.test.ts (in the integration tier, as its gate runs take a quarter of an hour and
+- integration/mutationResumeGate.test.ts (in the gate project, out of the fast tier, as its gate runs take a quarter of an hour and
   every fast test file whose processes reach mutated src runs in pass A of each such mutant) runs the gate on a
   stand-in for vitest on a throwaway untracked file, in a run that reaches every stage. The stand-in's runs with no
   mutant leave reach as record dirs, one per test file, and reports that time each file, so each mutant run takes the
   files that reached it: pass A kills, and runs that go past the runner's bound built from their file's cost end as
-  timeouts with the bound mark; each a2 rerun kills, each set of files those reruns took fails with no mutant in
+  timeouts with the bound mark (the stand-in's pass A run with no mutant waits 15 s before its clock starts, so
+  Stryker's own limit on a mutant's run, twice that run plus 10 s, is at least 40 s, about 25 s past the runner's bound
+  of 3 times the file's cost of a few ms plus 15 s; a slow run lasts 60 s, past both, and an ordinary one 500 ms; each
+  report's file times end before the stand-in writes it, as a real report's do, since a last file that ends after the
+  runner's clock reading leaves no costs and so no bound); each a2 rerun kills, each set of files those reruns took fails with no mutant in
   `alone-a2/`; in pass B, which runs by reach on integration files, the mutant no file reached survives as unreached
   and the others die, and their kills repeat in `b2-1/`. A whole run gives the reference. Then four runs are each
   killed, one inside pass A, one inside `alone-a2/` after a set failed and before the next set ran, one inside `b/`

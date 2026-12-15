@@ -1,7 +1,9 @@
 // The bot process of the NB10 scenarios, forked by nb10Parent.cjs through BotManager: the compiled dist/bot/index.js
-// itself, with its clientInitializer replaced by the module below. So the real entry takes the writer lock, installs
-// the stop handler and its deposition listener, and no Discord client is made. NB10_CHILD_MODE picks what the
-// replacement does:
+// itself, with its clientInitializer replaced by the module below. So the real entry registers its path aliases, takes
+// the writer lock, installs the stop handler and its deposition listener, and no Discord client is made; the
+// replacement loads the writer lock through the `@internal/` alias, as an installed module imports (DEV.md), so a child
+// whose aliases do not resolve does not boot.
+// NB10_CHILD_MODE picks what the replacement does:
 //   two-writers   on {type:'nb10:go'} increments /data/global/nb10two/counter.json 200 times through the facade, one
 //                 every 2 ms, each marking 'c' in the file's log and keeping the operator's ids; with NB10_STALL_MS,
 //                 the first rename of counter.json that carries a new operator id after the log reads c+p+c waits
@@ -87,7 +89,7 @@ function replacement() {
 }
 
 async function run() {
-  const writerLock = require(path.join(utils, 'writerLock.js'));
+  const writerLock = require('@internal/utils/writerLock');
   const dataManager = require(path.join(utils, 'dataManager.js'));
   const sharedOps = require(path.join(utils, 'sharedOps.js'));
 

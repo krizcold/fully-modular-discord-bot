@@ -19,9 +19,10 @@ import { PASSES } from '../mutation/passes.mjs';
 // bot/index.ts, which no src file imports: the base the entry registers the
 // path aliases on matters only to a real process that loads an aliased import,
 // which no in-process test makes (each mocks tsconfig-paths), so its mutants
-// survive pass A and must die in pass B through the NB10 child scenarios:
-// proof that the active mutant reaches a child process and that the child
-// loads the sandbox's own build.
+// survive pass A and must die in pass B through the NB10 child scenarios, whose
+// bot process loads the writer lock through the `@internal/` alias and so does
+// not boot when the base is wrong: proof that the active mutant reaches a child
+// process and that the child loads the sandbox's own build.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TARGET = 'src/bot/index.ts';
@@ -122,7 +123,7 @@ describe('the touched-line mutation gate', () => {
     for (const m of killed.filter(m => !survivor(m))) {
       expect(m.passes.a, `${m.mutator} ${m.original}`).toMatchObject({ status: 'Killed', killedBy: expect.stringMatching(/^unit\/\w+\.test\.ts > /) });
     }
-    for (const m of killed.filter(survivor)) expect(m).toMatchObject({ passes: { a: { status: 'Survived' }, b: { status: 'Survived' } } });
+    for (const m of killed.filter(survivor)) expect(m, `${JSON.stringify(m.passes)}\n${run.stdout}`).toMatchObject({ passes: { a: { status: 'Survived' }, b: { status: 'Survived' } } });
 
     expect(restartOnly.length).toBeGreaterThan(0);
     for (const m of restartOnly) {
@@ -245,7 +246,7 @@ describe('the touched-line mutation gate', () => {
     })();
 
     const reran = mutants.filter(m => m.passes.a2);
-    expect(reran.length).toBeGreaterThan(0);
+    expect(reran.length, run.stdout).toBeGreaterThan(0);
     for (const m of reran) expect(m.passes.a2).toMatchObject({ voided: 'the run with no mutant after pass a2 failed' });
     expect(run.status).toBe(2);
     expect(run.stdout).toMatch(/^Verdict: NO RESULT \(vitest was replaced by a test's stand-in /m);
@@ -284,7 +285,7 @@ describe('the touched-line mutation gate', () => {
     })();
     expect(run.stdout).not.toContain('Changed during the run');
     const reran = mutants.filter(m => m.passes.a2);
-    expect(reran.length).toBeGreaterThan(0);
+    expect(reran.length, run.stdout).toBeGreaterThan(0);
     for (const m of reran) expect(m.passes.a2).toMatchObject({ voided: 'the run with no mutant after pass a2 failed' });
     expect(run.status).toBe(2);
     expect(run.stdout).toMatch(/^Stopped:\n {2}the run with no mutant after pass a2 failed \(it took \d+ s, past the 4 s Stryker gave each rerun, so the machine was too slow then to tell a slow mutant from a slow run\)/m);

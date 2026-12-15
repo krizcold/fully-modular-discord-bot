@@ -958,7 +958,7 @@ describe('the test files a run names', () => {
     vi.resetModules();
   });
 
-  it('are taken exactly, each in its tier, and leave no list for a vitest a test starts, each in its tier, and leave no list for a vitest a test starts', async () => {
+  it('are taken exactly, each in its tier, and leave no list for a vitest a test starts', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smdb-include-'));
     const listed = Symbol.for('smdb.mutationInclude');
     onTestFinished(() => {
@@ -966,12 +966,12 @@ describe('the test files a run names', () => {
       delete (globalThis as Record<PropertyKey, unknown>)[listed];
     });
     const list = path.join(dir, 'files.json');
-    fs.writeFileSync(list, JSON.stringify(['unit/a.test.ts', 'unit/(x).test.ts', 'integration/s.test.ts', 'child/c.test.ts']));
+    fs.writeFileSync(list, JSON.stringify(['unit/a.test.ts', 'unit/(x).test.ts', 'integration/s.test.ts', 'integration/mutationBite.test.ts', 'child/c.test.ts']));
     vi.stubEnv('SMDB_MUTATION_INCLUDE', list);
     vi.resetModules();
     type Projects = { test: { projects: { test: { name: string; include: string[] } }[] } };
     const includes = async () => Object.fromEntries(((await import('../vitest.config')).default as Projects).test.projects.map(p => [p.test.name, p.test.include]));
-    expect(await includes()).toEqual({ fast: ['unit/a.test.ts', 'unit/\\(x\\).test.ts'], integration: ['integration/s.test.ts'], child: ['child/c.test.ts'] });
+    expect(await includes()).toEqual({ fast: ['unit/a.test.ts', 'unit/\\(x\\).test.ts'], integration: ['integration/s.test.ts'], child: ['child/c.test.ts'], gate: ['integration/mutationBite.test.ts'] });
     expect(process.env.SMDB_MUTATION_INCLUDE).toBeUndefined();
     // vitest may load the config again for a project, in the same process.
     vi.resetModules();
