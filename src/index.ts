@@ -1,24 +1,8 @@
 import * as path from 'path';
-import { register } from 'tsconfig-paths';
+import { registerAliasPaths } from './aliasPaths';
 
 const isProduction = process.env.NODE_ENV !== 'development';
-const basePath = isProduction ? path.resolve('/app/dist') : path.resolve(__dirname, '..');
-
-const pathPrefix = isProduction ? '' : 'src/';
-
-register({
-  baseUrl: basePath,
-  paths: {
-    '@/updater': [`${pathPrefix}updater`],
-    '@/updater/*': [`${pathPrefix}updater/*`],
-    '@/*': [`${pathPrefix}*`],
-    '@bot/*': [`${pathPrefix}bot/*`],
-    '@modules/*': [`${pathPrefix}bot/modules/*`],
-    '@internal/*': [`${pathPrefix}bot/internalSetup/*`],
-    '@bot/types': [`${pathPrefix}bot/types`],
-    '@webui/*': [`${pathPrefix}webui/*`]
-  }
-});
+registerAliasPaths(isProduction ? path.resolve('/app/dist') : path.resolve(__dirname, '..'), isProduction ? '' : 'src/');
 
 import { initLogCapture } from './webui/utils/logCapture';
 initLogCapture();

@@ -7,40 +7,12 @@
 // standalone runs (directly node-executing this file) still correct.
 process.env.BOT_PROCESS_ROLE = 'bot';
 
-// Register TypeScript path aliases for production (must be first)
-import * as tsConfigPaths from 'tsconfig-paths';
+// Register TypeScript path aliases (must be first)
 import * as path from 'path';
+import { registerAliasPaths } from '../aliasPaths';
 
-const isProd = process.env.NODE_ENV !== 'development';
-
-if (isProd) {
-  // In production, resolve paths from /app/dist/ instead of /app/src/
-  const baseUrl = path.join(__dirname, '..');
-  tsConfigPaths.register({
-    baseUrl,
-    paths: {
-      '@/*': ['*'],
-      '@bot/*': ['bot/*'],
-      '@modules/*': ['bot/modules/*'],
-      '@internal/*': ['bot/internalSetup/*'],
-      '@bot/types': ['bot/types'],
-      '@webui/*': ['webui/*']
-    }
-  });
-} else {
-  // In development, use default tsconfig.json paths
-  tsConfigPaths.register({
-    baseUrl: path.join(__dirname, '..', '..'),
-    paths: {
-      '@/*': ['src/*'],
-      '@bot/*': ['src/bot/*'],
-      '@modules/*': ['src/bot/modules/*'],
-      '@internal/*': ['src/bot/internalSetup/*'],
-      '@bot/types': ['src/bot/types'],
-      '@webui/*': ['src/webui/*']
-    }
-  });
-}
+if (process.env.NODE_ENV !== 'development') registerAliasPaths(path.join(__dirname, '..'), '');
+else registerAliasPaths(path.join(__dirname, '..', '..'), 'src/');
 
 // Load environment variables
 import 'dotenv/config';
