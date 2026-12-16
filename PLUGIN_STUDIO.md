@@ -102,7 +102,7 @@ Engine tests: `npm run test:install` once, then `cd test && npx vitest run unit/
 ## What I could and could not check
 
 - The whole bot type-checks cleanly (`tsc --noEmit -p tsconfig.json`) and `npm run build:webui` builds the admin bundle with the new tab.
-- The fast test suite: 18,174 tests pass, including the 19 new engine tests. Four tests fail in my workspace on untouched `main` too (`a11-1`, `buildStamp`, `mutationRanges`, `mutationRunner`). They need network access to discord.com, a non-root user and a full git clone, so they are not caused by this branch.
+- The fast test suite: 18,171 tests pass, including the 19 new engine tests. Four tests fail in my workspace on untouched `main` too (`a11-1`, `buildStamp`, `mutationRanges`, `mutationRunner`). They need network access to discord.com, a non-root user and a full git clone, so they are not caused by this branch.
 - Not checked: a run against a live Discord bot. Expect a few small fixes on the first real run.
 
 ## How to merge
