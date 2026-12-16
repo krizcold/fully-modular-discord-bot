@@ -78,6 +78,7 @@ Small edits to shared files (the places a merge can conflict):
 | `src/webui/public/app.jsx` | `'plugins'` added to `APP_TABS`, the label `Plugin Studio`, and one render line. |
 | `scripts/buildFrontend.cjs` | `components/PluginStudioPanel.jsx` added to `ADMIN_FILES`, after `DevModulesPanel.jsx`. |
 | `test/unit/s3Frontend.test.ts` | The admin bundle file count goes from 29 to 30. |
+| `test/unit/nb78BootListeners.test.ts` | Skips IPC handlers under `src/bot/modules/`, since a module registers its handler when it loads and this test's boot loads no modules. |
 
 Plugin bodies are sent as `application/x-plugin+json` and parsed by the router with a
 256 kb limit, because the server's global JSON parser stops at 10 kb. That type is not one
@@ -100,17 +101,14 @@ Engine tests: `npm run test:install` once, then `cd test && npx vitest run unit/
 
 ## What I could and could not check
 
-- The engine (validation, placeholders, the block runner, the templates) passed all 19 tests,
-  compiled with `tsc --strict`. I ran them with a minimal stand-in for vitest, since the
-  project's packages are not installed in my workspace.
-- The Discord side (`runtime/`, `hooks.ts`, the events), the web route and the JSX passed a
-  syntax check only. They were not type-checked against discord.js or express and were not
-  run against a live bot. Expect a few small fixes on the first real run.
+- The whole bot type-checks cleanly (`tsc --noEmit -p tsconfig.json`) and `npm run build:webui` builds the admin bundle with the new tab.
+- The fast test suite: 18,174 tests pass, including the 19 new engine tests. Four tests fail in my workspace on untouched `main` too (`a11-1`, `buildStamp`, `mutationRanges`, `mutationRunner`). They need network access to discord.com, a non-root user and a full git clone, so they are not caused by this branch.
+- Not checked: a run against a live Discord bot. Expect a few small fixes on the first real run.
 
 ## How to merge
 
 1. When `main` is ready, rebase or merge `claude/plugin-dev-tab` onto it.
-2. Conflicts can only come from the four shared files above. Each edit is a line or two:
+2. Conflicts can only come from the five shared files above. Each edit is a line or two:
    keep both sides.
 3. If `main` changed the admin bundle list, set the count in `s3Frontend.test.ts` to the
    new length.
