@@ -8,7 +8,7 @@ class Exit extends Error {
   constructor(public code: number | undefined) { super(`exit ${code}`); }
 }
 
-async function list(body: unknown, flags: Record<string, unknown> = {}): Promise<{ out: string; code: number | undefined }> {
+async function list(body: unknown, flags: Record<string, string | boolean> = {}): Promise<{ out: string; code: number | undefined }> {
   let out = '';
   let code: number | undefined;
   const client: any = { request: async () => ({ status: 200, ok: true, body }) };
