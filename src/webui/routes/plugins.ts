@@ -40,6 +40,7 @@ export function createPluginRoutes(botManager: BotManager): Router {
 
   router.get('/catalog', (_req, res) => forward(res, 'plugins:catalog', {}));
   router.get('/', (_req, res) => forward(res, 'plugins:list', {}));
+  router.get('/guild-info', (_req, res) => forward(res, 'plugins:guildInfo', {}));
 
   router.get('/:id', (req, res) => {
     if (!PLUGIN_ID.test(req.params.id)) return res.status(400).json({ success: false, error: 'That is not a plugin id.' });

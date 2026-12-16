@@ -1,14 +1,258 @@
 /**
  * Plugin Studio - build no-code plugins that the plugin-runtime module runs.
  *
- * The forms are drawn from the catalog the bot sends (plugins:catalog), so a new
- * trigger or block type needs no change here.
+ * The block forms are drawn from the catalog the bot sends (plugins:catalog), so a new
+ * trigger or block type needs no change here. Plugins keep their text as Discord
+ * markdown with {placeholders}; the editor shows placeholders as chips.
  */
-var { useState, useEffect, useRef } = React;
+var { useState, useEffect, useRef, useLayoutEffect } = React;
 
 const PS_CONTENT_TYPE = 'application/x-plugin+json';
-const PS_BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger', 'link'];
-const PS_OPTION_TYPES = ['string', 'integer', 'number', 'boolean', 'user', 'channel', 'role'];
+const PS_TOKEN_RE = /\{([a-zA-Z0-9_.:-]+)\}/g;
+const PS_GROUP_COLORS = { Trigger: '#1abc9c', Messages: '#5865F2', Members: '#3ba55d', Data: '#f0a020', Logic: '#eb459e', Other: '#888' };
+const PS_BUTTON_STYLES = [
+  { value: 'primary', label: 'Blue' },
+  { value: 'secondary', label: 'Grey' },
+  { value: 'success', label: 'Green' },
+  { value: 'danger', label: 'Red' },
+  { value: 'link', label: 'Link' },
+];
+const PS_OPTION_TYPES = [
+  { value: 'string', label: 'Text', sample: 'some text' },
+  { value: 'integer', label: 'Whole number', sample: '3' },
+  { value: 'number', label: 'Number', sample: '2.5' },
+  { value: 'boolean', label: 'Yes or no', sample: 'true' },
+  { value: 'user', label: 'Member', sample: '@maya' },
+  { value: 'channel', label: 'Channel', sample: '#general' },
+  { value: 'role', label: 'Role', sample: '@Members' },
+];
+const PS_SCOPE_LABELS = { user: 'One per user', guild: 'One per server', global: 'One for the whole bot' };
+
+const PS_CSS = `
+.ps-root{--ps-bg:#202225;--ps-card:#2b2d31;--ps-line:#3f4147;--ps-muted:#949ba4;--ps-accent:#5865F2}
+.ps-root *{box-sizing:border-box}
+.ps-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.ps-head h2{margin:0;font-size:1.3rem;color:#fff}
+.ps-sub{color:var(--ps-muted);font-size:.9rem}
+.ps-section{background:#2a2a2a;border:1px solid #333;border-radius:8px;padding:16px;margin-bottom:14px}
+.ps-section h3{margin:0 0 10px;font-size:1rem;color:#fff}
+.ps-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.ps-tcard{display:block;background:var(--ps-card);border:1px solid var(--ps-line);border-radius:8px;padding:12px;cursor:pointer;text-align:left;color:inherit;font:inherit}
+.ps-tcard:hover,.ps-tcard:focus-visible{border-color:var(--ps-accent);outline:none}
+.ps-tcard strong{display:flex;align-items:center;gap:6px;color:#fff;margin-bottom:2px}
+.ps-tcard span{color:var(--ps-muted);font-size:.85rem}
+.ps-plist{display:grid;gap:8px}
+.ps-pitem{display:flex;gap:12px;align-items:center;background:var(--ps-card);border:1px solid var(--ps-line);border-radius:8px;padding:10px 12px}
+.ps-pitem .ps-grow{flex:1;min-width:0}
+.ps-pitem strong{color:#fff}
+.ps-badge{display:inline-flex;align-items:center;gap:4px;font-size:.75rem;padding:1px 7px;border-radius:10px;background:#3a3c42;color:#dbdee1;margin-right:4px;white-space:nowrap}
+.ps-badge.test{background:#2d3a5c;color:#b9c4ff}
+.ps-badge.global{background:#244a33;color:#9fe0b4}
+.ps-badge.off{background:#4a2b2b;color:#f0b0b0}
+.ps-badge.warnb{background:#4a3c18;color:#f3d38a}
+.ps-warn{display:flex;gap:12px;background:#3a3018;border:1px solid #6b5520;border-radius:8px;padding:12px;margin-bottom:10px;color:#f3e2b3}
+.ps-warn>.ps-ico{color:#f0b232;flex:none;margin-top:2px}
+.ps-warn strong{color:#fff}
+.ps-warn ol{margin:6px 0 0;padding-left:20px}
+.ps-warn li{margin:6px 0}
+.ps-warn code,.ps-code-inline{background:#1e1f22;padding:1px 5px;border-radius:4px;font-size:.85em}
+.ps-warn pre{background:#1e1f22;border-radius:6px;padding:6px 8px;margin:4px 0 0;font-size:.8rem;overflow-x:auto}
+.ps-ok{color:#7fd69a}
+.ps-todo{color:#f0b232}
+.ps-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#2a2a2a;border:1px solid #333;border-radius:8px;padding:8px 10px;margin-bottom:10px}
+.ps-bar .ps-name{flex:1;min-width:160px;background:transparent!important;border:1px solid transparent!important;color:#fff!important;font-size:1.1rem!important;font-weight:600;padding:4px 6px}
+.ps-bar .ps-name:hover,.ps-bar .ps-name:focus{border-color:var(--ps-line)!important}
+.ps-seg{display:inline-flex;border:1px solid var(--ps-line);border-radius:6px;overflow:hidden}
+.ps-seg button{background:transparent;border:0;color:#b5bac1;padding:5px 12px;cursor:pointer;font:inherit;font-size:.85rem}
+.ps-seg button.on{background:var(--ps-accent);color:#fff}
+.ps-switch{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:.85rem;color:#b5bac1}
+.ps-switch input{accent-color:#3ba55d;width:16px;height:16px}
+.ps-dirty{font-size:.8rem;color:#f0b232}
+.ps-work{display:grid;grid-template-columns:210px minmax(0,1fr) 400px;gap:10px;align-items:start}
+@media(max-width:1250px){.ps-work{grid-template-columns:190px minmax(0,1fr)}.ps-insp{grid-column:1/-1;position:static!important}}
+@media(max-width:760px){.ps-work{grid-template-columns:minmax(0,1fr)}.ps-pal{position:static!important;max-height:none!important}}
+.ps-pane{background:#2a2a2a;border:1px solid #333;border-radius:8px;padding:10px}
+.ps-pal{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
+.ps-pal input[type=search]{width:100%;margin-bottom:4px}
+.ps-paltip{font-size:.75rem;color:var(--ps-muted);margin-bottom:6px}
+.ps-palgroup{font-size:.72rem;color:var(--ps-muted);margin:10px 0 4px;font-weight:700}
+.ps-palitem{display:flex;align-items:center;gap:8px;width:100%;background:var(--ps-card);border:1px solid var(--ps-line);border-left:3px solid var(--c);border-radius:6px;padding:6px 8px;margin-bottom:4px;color:#dbdee1;cursor:grab;font:inherit;font-size:.85rem;text-align:left}
+.ps-palitem:hover{border-color:var(--c)}
+.ps-palitem .ps-ico{color:var(--c);flex:none}
+.ps-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.ps-ttab{display:inline-flex;align-items:center;gap:6px;background:var(--ps-card);border:1px solid var(--ps-line);border-radius:16px;padding:4px 12px;color:#dbdee1;cursor:pointer;font:inherit;font-size:.85rem}
+.ps-ttab .ps-ico{color:#1abc9c}
+.ps-ttab.on{border-color:#1abc9c;background:#1d3b36;color:#fff}
+.ps-ttab.add{border-style:dashed;color:var(--ps-muted)}
+.ps-ttab.add .ps-ico{color:var(--ps-muted)}
+.ps-ttab .ps-tw{color:#f0b232}
+.ps-canvas{background-color:var(--ps-bg);background-image:radial-gradient(#33363c 1px,transparent 1px);background-size:18px 18px;border:1px solid #333;border-radius:8px;padding:18px 14px;min-height:440px;overflow-x:auto}
+.ps-stack{display:flex;flex-direction:column;align-items:center;min-width:240px;width:100%}
+.ps-node{position:relative;width:100%;max-width:440px;background:var(--ps-card);border:1px solid var(--ps-line);border-left:4px solid var(--c);border-radius:8px;padding:8px 64px 8px 10px;cursor:pointer;color:#dbdee1;text-align:left;font:inherit}
+.ps-node:hover{border-color:var(--c)}
+.ps-node.sel{box-shadow:0 0 0 2px var(--c)}
+.ps-node.drag{opacity:.4}
+.ps-node.bad{border-color:#f23f43!important}
+.ps-node.bad .ps-nt::after{content:'';width:8px;height:8px;border-radius:50%;background:#f23f43;margin-left:auto;margin-right:4px}
+.ps-nt{display:flex;align-items:center;gap:8px;font-weight:600;font-size:.9rem;color:#fff}
+.ps-nt .ps-ico{color:var(--c);flex:none}
+.ps-ns{font-size:.82rem;color:#b5bac1;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ps-nact{position:absolute;top:7px;right:6px;display:none;gap:3px}
+.ps-node:hover .ps-nact,.ps-node.sel .ps-nact{display:flex}
+.ps-iconbtn{background:#1e1f22;border:1px solid var(--ps-line);color:#b5bac1;border-radius:4px;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.ps-iconbtn:hover{color:#fff;border-color:#777}
+.ps-trignode{background:#1d3b36}
+.ps-slot{width:2px;height:24px;background:var(--ps-line);position:relative;display:flex;align-items:center;justify-content:center;flex:none}
+.ps-slot.end{height:34px}
+.ps-plus{position:absolute;width:22px;height:22px;border-radius:50%;background:#1e1f22;border:1px solid var(--ps-line);color:var(--ps-muted);display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;z-index:2}
+.ps-slot:hover .ps-plus,.ps-slot.end .ps-plus,.ps-slot.over .ps-plus{display:flex}
+.ps-slot.over{background:var(--ps-accent)}
+.ps-slot.over .ps-plus{border-color:var(--ps-accent);color:#fff}
+.ps-branches{display:flex;gap:14px;width:100%;justify-content:center;align-items:flex-start}
+.ps-branch{flex:1;min-width:220px;max-width:440px;display:flex;flex-direction:column;align-items:center;border:1px dashed #4a4d55;border-radius:8px;padding:8px 6px 2px}
+.ps-blabel{font-size:.75rem;font-weight:700;padding:1px 10px;border-radius:10px}
+.ps-branch.yes .ps-blabel{background:#244a33;color:#9fe0b4}
+.ps-branch.no .ps-blabel{background:#4a2b2b;color:#f0b0b0}
+.ps-empty{font-size:.8rem;color:var(--ps-muted);border:1px dashed #4a4d55;border-radius:6px;padding:8px 12px;text-align:center;width:100%;max-width:440px}
+.ps-empty.over{border-color:var(--ps-accent);color:#fff}
+.ps-insp{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
+.ps-insp h3{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:1rem;color:#fff}
+.ps-insp h3 .ps-ico{color:var(--c)}
+.ps-desc{color:var(--ps-muted);font-size:.85rem;margin-bottom:12px}
+.ps-f{margin-bottom:14px}
+.ps-flabel{display:block;font-size:.8rem;font-weight:600;color:#b5bac1;margin-bottom:4px}
+.ps-help{font-size:.78rem;color:var(--ps-muted);margin-top:3px}
+.ps-root input[type=text],.ps-root input[type=number],.ps-root input[type=search],.ps-root select,.ps-root textarea{background:#1e1f22;border:1px solid var(--ps-line);color:#dbdee1;border-radius:5px;padding:6px 8px;font:inherit;font-size:.9rem;max-width:100%}
+.ps-root input:focus,.ps-root select:focus,.ps-root textarea:focus{outline:none;border-color:var(--ps-accent)}
+.ps-wide{width:100%}
+.ps-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
+.ps-row>*{min-width:0}
+.ps-card2{background:#232428;border:1px solid var(--ps-line);border-radius:6px;padding:8px;margin-bottom:6px}
+.ps-rt{border:1px solid var(--ps-line);border-radius:6px;background:#1e1f22}
+.ps-rt:focus-within{border-color:var(--ps-accent)}
+.ps-tool{display:flex;gap:2px;flex-wrap:wrap;align-items:center;padding:4px;border-bottom:1px solid var(--ps-line)}
+.ps-tool button,.ps-tool select{background:transparent;border:0;color:#b5bac1;border-radius:4px;min-width:26px;height:26px;padding:0 6px;cursor:pointer;font:inherit;font-size:.85rem}
+.ps-tool select{border:0!important;padding:0 4px!important}
+.ps-tool button:hover{background:#35373c;color:#fff}
+.ps-tool button.on{background:#3c4270;color:#fff}
+.ps-tool .ps-sep{width:1px;height:18px;background:var(--ps-line);margin:0 4px}
+.ps-tool .ps-sp{flex:1}
+.ps-ce{min-height:30px;padding:7px 9px;outline:none;color:#dbdee1;white-space:pre-wrap;word-break:break-word;line-height:1.45;cursor:text}
+.ps-ce.multi{min-height:90px}
+.ps-ce:empty::before{content:attr(data-placeholder);color:#6d717a}
+.ps-ce blockquote,.ps-msg blockquote{border-left:4px solid #4e5058;margin:2px 0;padding-left:8px}
+.ps-ce h1,.ps-msg h1{font-size:1.4em;margin:4px 0;color:#fff}.ps-ce h2,.ps-msg h2{font-size:1.2em;margin:4px 0;color:#fff}.ps-ce h3,.ps-msg h3{font-size:1.05em;margin:4px 0;color:#fff}
+.ps-ce ul,.ps-msg ul{margin:2px 0;padding-left:22px}
+.ps-ce code,.ps-msg code{background:#2b2d31;border-radius:3px;padding:0 3px;font-family:Consolas,monospace;font-size:.88em}
+.ps-spoiler{background:#4e5058;border-radius:3px;padding:0 2px}
+.ps-msg .ps-spoiler{background:#1e1f22;color:transparent}
+.ps-msg .ps-spoiler:hover{color:inherit;background:#3a3c42}
+.ps-chip{display:inline-block;background:#3c4270;color:#c9cdfb;border-radius:4px;padding:0 6px;margin:0 1px;font-size:.88em;line-height:1.5;white-space:nowrap;cursor:default;vertical-align:baseline}
+.ps-chip.unknown{background:#5a3030;color:#f3c0c0}
+.ps-rawta{display:block;width:100%;border:0!important;border-top:1px solid var(--ps-line)!important;border-radius:0 0 6px 6px!important;font-family:Consolas,monospace!important;font-size:.85rem!important;min-height:70px;resize:vertical}
+.ps-rawta.alone{border-top:0!important}
+.ps-single{display:flex;align-items:stretch;border:1px solid var(--ps-line);border-radius:6px;background:#1e1f22}
+.ps-single:focus-within{border-color:var(--ps-accent)}
+.ps-single .ps-ce{flex:1;min-width:0;white-space:nowrap;overflow-x:auto;min-height:32px}
+.ps-insbtn{display:inline-flex;align-items:center;gap:4px;border:0;border-left:1px solid var(--ps-line);background:transparent;color:#b5bac1;padding:0 9px;cursor:pointer;font:inherit;font-size:.8rem;white-space:nowrap}
+.ps-tool .ps-insbtn{border:1px solid var(--ps-line);border-radius:4px;height:26px}
+.ps-insbtn:hover{color:#fff;background:#35373c}
+.ps-menuwrap{position:relative;display:inline-flex}
+.ps-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:60;width:290px;max-height:360px;overflow:auto;background:#111214;border:1px solid var(--ps-line);border-radius:8px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.5);text-align:left}
+.ps-menu.left{left:0;right:auto}
+.ps-menu input[type=search]{width:100%;margin-bottom:6px}
+.ps-mg{font-size:.7rem;font-weight:700;color:var(--ps-muted);margin:8px 6px 2px}
+.ps-mi{display:flex;gap:8px;align-items:flex-start;width:100%;text-align:left;background:transparent;border:0;color:#dbdee1;padding:5px 8px;border-radius:4px;cursor:pointer;font:inherit;font-size:.85rem}
+.ps-mi:hover,.ps-mi:focus{background:#35373c;outline:none}
+.ps-mi small{display:block;color:var(--ps-muted);font-size:.75rem}
+.ps-mi .ps-ico{color:var(--c,#b5bac1);margin-top:2px;flex:none}
+.ps-prevhead{display:flex;align-items:center;justify-content:space-between;margin-top:10px}
+.ps-msg{background:#313338;border-radius:8px;padding:10px 12px;display:flex;gap:10px;margin-top:6px}
+.ps-avatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#5865F2,#eb459e);flex:none}
+.ps-mbody{flex:1;min-width:0;color:#dbdee1;font-size:.92rem;line-height:1.4}
+.ps-mname{color:#fff;font-weight:600;font-size:.92rem}
+.ps-app{background:#5865F2;color:#fff;font-size:.62rem;font-weight:700;border-radius:3px;padding:0 4px;margin-left:4px;vertical-align:middle}
+.ps-mtime{color:var(--ps-muted);font-size:.72rem;margin-left:6px}
+.ps-mtext{white-space:pre-wrap;word-break:break-word}
+.ps-mtext div{min-height:1.4em}
+.ps-mention{background:rgba(88,101,242,.3);color:#c9cdfb;border-radius:3px;padding:0 2px}
+.ps-embed{border-left:4px solid var(--ec,#5865F2);background:#2b2d31;border-radius:4px;padding:8px 12px;margin-top:6px;max-width:440px}
+.ps-et{color:#fff;font-weight:600;margin-bottom:2px}
+.ps-ef{color:var(--ps-muted);font-size:.75rem;margin-top:6px}
+.ps-eimg{margin-top:8px;height:90px;border-radius:4px;background:#1e1f22;color:var(--ps-muted);display:flex;align-items:center;justify-content:center;font-size:.75rem}
+.ps-mbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ps-mbtn{font-size:.85rem;padding:4px 14px;border-radius:4px;color:#fff;background:#4e5058}
+.ps-mbtn.primary{background:#5865F2}.ps-mbtn.success{background:#248046}.ps-mbtn.danger{background:#da373c}
+.ps-eph{font-size:.75rem;color:var(--ps-muted);margin-top:6px}
+.ps-scope{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.ps-scope button{text-align:left;background:#1e1f22;border:1px solid var(--ps-line);border-radius:6px;padding:8px;color:#b5bac1;cursor:pointer;font:inherit;font-size:.8rem}
+.ps-scope button strong{display:block;color:#fff;font-size:.88rem;margin-bottom:2px}
+.ps-scope button.on{border-color:var(--ps-accent);background:#262a4a}
+.ps-issues{background:#2a2a2a;border:1px solid #333;border-radius:8px;padding:8px 12px;margin-bottom:10px}
+.ps-issue{display:flex;gap:8px;align-items:flex-start;padding:3px 0;font-size:.88rem;background:none;border:0;color:#dbdee1;text-align:left;cursor:pointer;font-family:inherit;width:100%}
+.ps-issue.err .ps-ico{color:#f23f43;flex:none;margin-top:3px}.ps-issue.wrn .ps-ico{color:#f0b232;flex:none;margin-top:3px}
+.ps-issue:hover span{text-decoration:underline}
+.ps-allgood{display:flex;gap:8px;align-items:center;color:#7fd69a;font-size:.9rem}
+.ps-runs{display:grid;gap:6px}
+.ps-run{background:var(--ps-card);border:1px solid var(--ps-line);border-radius:8px;padding:8px 10px}
+.ps-rt1{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:.88rem}
+.ps-dot{width:9px;height:9px;border-radius:50%;background:#3ba55d;flex:none}
+.ps-dot.bad{background:#f23f43}
+.ps-run ol{margin:6px 0 0;padding-left:22px;font-size:.82rem;color:#b5bac1}
+.ps-devtabs{display:flex;gap:4px;margin-bottom:12px;border-bottom:1px solid #333}
+.ps-devtabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:#999;padding:8px 14px;cursor:pointer;font:inherit;font-size:.92rem}
+.ps-devtabs button.on{color:#fff;border-bottom-color:#5865F2}
+.ps-modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px}
+.ps-modal>div{background:#2b2d31;border:1px solid var(--ps-line);border-radius:10px;padding:16px;width:min(680px,100%);max-height:90vh;overflow:auto}
+.ps-modal h3{margin:0 0 10px;color:#fff}
+.ps-color{display:flex;gap:6px;align-items:center}
+.ps-color input[type=color]{width:34px;height:30px;padding:0;border:1px solid var(--ps-line);border-radius:5px;background:#1e1f22}
+.ps-link{background:none;border:0;color:#00a8fc;cursor:pointer;padding:0;font:inherit;font-size:.8rem}
+.ps-link:hover{text-decoration:underline}
+`;
+
+(function psInjectStyles() {
+  if (typeof document === 'undefined' || document.getElementById('ps-styles')) return;
+  const el = document.createElement('style');
+  el.id = 'ps-styles';
+  el.textContent = PS_CSS;
+  document.head.appendChild(el);
+})();
+
+const PS_ICON_PATHS = {
+  slash: 'M10.5 2.5 5.5 13.5',
+  message: 'M2.5 3.5h11v7.5H7L4 13.5V11H2.5z',
+  userPlus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M12.5 5v4M10.5 7h4',
+  userMinus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M10.5 7h4',
+  button: 'M4 5h8a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM6 8h4',
+  reply: 'M6 4 2 8l4 4M2 8h7a4 4 0 0 1 4 4v1',
+  send: 'M2 8 14 2l-4 12-2-5zM8 9l6-7',
+  mail: 'M2.5 3.5h11v9h-11zM2.5 4.5 8 9l5.5-4.5',
+  database: 'M3 4c0-1.1 2.2-2 5-2s5 .9 5 2-2.2 2-5 2-5-.9-5-2zM3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2',
+  tag: 'M2 2h6l6 6-6 6-6-6zM5.5 5.5h.01',
+  shuffle: 'M2 4h3l6 8h3M2 12h3l1.5-2M9.5 6 11 4h3M12 2l2 2-2 2M12 10l2 2-2 2',
+  branch: 'M4 2.5v11M4 6c0 2 8 1 8 4.5V13.5M12 2.5v1',
+  clock: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 4.5V8l2.5 1.5',
+  stop: 'M3.5 3.5h9v9h-9z',
+  note: 'M3 2h7l3 3v9H3zM5.5 7h5M5.5 10h5',
+  warning: 'M8 2 1.5 13.5h13zM8 6.5V10M8 12v.01',
+  error: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM5.5 5.5l5 5M10.5 5.5l-5 5',
+  plus: 'M8 3v10M3 8h10',
+  trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 9h6l.5-9',
+  copy: 'M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3',
+  back: 'M10 3 5 8l5 5',
+  bolt: 'M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z',
+  check: 'M3 8.5 6.5 12 13 4.5',
+  insert: 'M5 3H3v10h2M11 3h2v10h-2M8 5.5v5M5.5 8h5',
+};
+
+function PsIcon({ name, size = 16 }) {
+  return (
+    <svg className="ps-ico" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={PS_ICON_PATHS[name] || PS_ICON_PATHS.bolt} />
+    </svg>
+  );
+}
 
 async function psSend(endpoint, body) {
   const res = await fetch(`/api/plugins${endpoint}`, {
@@ -26,7 +270,7 @@ async function psSend(endpoint, body) {
 }
 
 function psClone(value) {
-  return JSON.parse(JSON.stringify(value));
+  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
 function psNextId(prefix, taken) {
@@ -40,251 +284,1181 @@ function psFieldVisible(field, value) {
   return field.showWhen.in.includes(String(value?.[field.showWhen.key] ?? ''));
 }
 
-function PsField({ field, value, onChange, ctx }) {
-  const v = value?.[field.key];
-  const set = next => onChange({ ...value, [field.key]: next });
-  const label = (
-    <label title={field.help || ''}>
-      {field.label}
-      {field.help && <span style={{ opacity: 0.6, fontWeight: 'normal' }}> ({field.help})</span>}
-    </label>
-  );
+function psEsc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
-  switch (field.kind) {
-    case 'text':
-      return <div className="form-group">{label}<input type="text" value={v ?? ''} placeholder={field.placeholder || ''} onChange={e => set(e.target.value)} /></div>;
-    case 'textarea':
-      return <div className="form-group">{label}<textarea rows={3} value={v ?? ''} placeholder={field.placeholder || ''} onChange={e => set(e.target.value)} /></div>;
-    case 'number':
-      return <div className="form-group">{label}<input type="number" value={v ?? ''} onChange={e => set(e.target.value === '' ? '' : Number(e.target.value))} /></div>;
-    case 'boolean':
-      return (
-        <div className="form-group">
-          <label><input type="checkbox" checked={!!v} onChange={e => set(e.target.checked)} /> {field.label}</label>
-          {field.help && <div style={{ opacity: 0.6, fontSize: '0.85em' }}>{field.help}</div>}
-        </div>
-      );
-    case 'select':
-      return (
-        <div className="form-group">{label}
-          <select value={v ?? ''} onChange={e => set(e.target.value)}>
-            {(field.choices || []).map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-          </select>
-        </div>
-      );
-    case 'variable':
-      return (
-        <div className="form-group">{label}
-          <select value={v ?? ''} onChange={e => set(e.target.value)}>
-            <option value="">Pick a variable</option>
-            {ctx.plugin.variables.map(vr => <option key={vr.name} value={vr.name}>{vr.name} ({vr.scope})</option>)}
-          </select>
-        </div>
-      );
-    case 'choices':
-      return (
-        <div className="form-group">{label}
-          <textarea rows={3} value={(v || []).join('\n')} placeholder="One choice per line" onChange={e => set(e.target.value.split('\n'))} />
-        </div>
-      );
-    case 'embed':
-      return <PsEmbed label={field.label} value={v} onChange={set} />;
-    case 'buttons':
-      return <PsButtons label={field.label} help={field.help} value={v || []} onChange={set} />;
-    case 'options':
-      return <PsOptions label={field.label} help={field.help} value={v || []} onChange={set} />;
-    case 'blocks':
-      return (
-        <div className="form-group">
-          {label}
-          <PsBlockList blocks={v || []} onChange={set} ctx={ctx} />
-        </div>
-      );
-    default:
-      return null;
+// ---- Block paths: [index] or [index, 'then', index, ...]; a list path drops the last index.
+
+function psListAt(root, listPath) {
+  let list = root;
+  for (let k = 0; k < listPath.length; k += 2) list = (list[listPath[k]] || {})[listPath[k + 1]] || [];
+  return list;
+}
+
+function psUpdateList(root, listPath, fn) {
+  if (listPath.length === 0) return fn(root);
+  const [i, key, ...rest] = listPath;
+  return root.map((b, j) => (j === i ? { ...b, [key]: psUpdateList(b[key] || [], rest, fn) } : b));
+}
+
+function psGetBlock(root, path) {
+  return psListAt(root, path.slice(0, -1))[path[path.length - 1]];
+}
+
+function psSetBlock(root, path, next) {
+  const last = path[path.length - 1];
+  return psUpdateList(root, path.slice(0, -1), list => list.map((b, j) => (j === last ? next : b)));
+}
+
+function psRemoveBlock(root, path) {
+  const last = path[path.length - 1];
+  return psUpdateList(root, path.slice(0, -1), list => list.filter((_, j) => j !== last));
+}
+
+function psInsertBlock(root, listPath, index, block) {
+  return psUpdateList(root, listPath, list => [...list.slice(0, index), block, ...list.slice(index)]);
+}
+
+function psSamePath(a, b) {
+  return !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+function psStartsWith(path, prefix) {
+  return prefix.length <= path.length && prefix.every((x, i) => x === path[i]);
+}
+
+/** Moves a block and answers [newRoot, newPath], or null when it would land inside itself. */
+function psMoveBlock(root, from, toList, toIndex) {
+  if (psStartsWith(toList, from)) return null;
+  const block = psGetBlock(root, from);
+  const fromList = from.slice(0, -1);
+  const fromIndex = from[from.length - 1];
+  const target = toList.slice();
+  let index = toIndex;
+  if (psSamePath(fromList, toList) && fromIndex < toIndex) index -= 1;
+  // A list inside a later sibling of the moved block moves up by one once the block is gone.
+  if (target.length > fromList.length && psStartsWith(target, fromList) && target[fromList.length] > fromIndex) {
+    target[fromList.length] -= 1;
   }
+  const next = psInsertBlock(psRemoveBlock(root, from), target, index, block);
+  return [next, [...target, index]];
 }
 
-function PsEmbed({ label, value, onChange }) {
-  if (!value) {
-    return <div className="form-group"><button className="btn btn-secondary btn-sm" onClick={() => onChange({ title: '', description: '', color: '#5865F2' })}>Add {label.toLowerCase()}</button></div>;
+/** "triggers[0].actions[1].then[0].content" to { trigger: 0, path: [1, 'then', 0] }. */
+function psIssueTarget(issuePath) {
+  const m = /^triggers\[(\d+)\](.*)$/.exec(issuePath || '');
+  if (!m) return null;
+  const path = [];
+  const re = /\.(actions|then|else)\[(\d+)\]/g;
+  let x;
+  while ((x = re.exec(m[2]))) {
+    if (x[1] !== 'actions') path.push(x[1]);
+    path.push(Number(x[2]));
   }
-  const set = (key, v) => onChange({ ...value, [key]: v });
-  return (
-    <div className="card" style={{ padding: '8px', marginBottom: '8px' }}>
-      <div className="form-row">
-        <div className="form-group"><label>Embed title</label><input type="text" value={value.title || ''} onChange={e => set('title', e.target.value)} /></div>
-        <div className="form-group"><label>Color</label><input type="text" value={value.color || ''} placeholder="#5865F2" onChange={e => set('color', e.target.value)} /></div>
-      </div>
-      <div className="form-group"><label>Embed text</label><textarea rows={3} value={value.description || ''} onChange={e => set('description', e.target.value)} /></div>
-      <div className="form-row">
-        <div className="form-group"><label>Footer</label><input type="text" value={value.footer || ''} onChange={e => set('footer', e.target.value)} /></div>
-        <div className="form-group"><label>Image link</label><input type="text" value={value.imageUrl || ''} onChange={e => set('imageUrl', e.target.value)} /></div>
-      </div>
-      <button className="btn btn-danger btn-sm" onClick={() => onChange(undefined)}>Remove embed</button>
-    </div>
-  );
+  return { trigger: Number(m[1]), path };
 }
 
-function PsButtons({ label, help, value, onChange }) {
-  const setAt = (i, patch) => onChange(value.map((b, j) => (j === i ? { ...b, ...patch } : b)));
-  return (
-    <div className="form-group">
-      <label>{label}{help && <span style={{ opacity: 0.6, fontWeight: 'normal' }}> ({help})</span>}</label>
-      {value.map((b, i) => (
-        <div className="form-row" key={i}>
-          <input type="text" value={b.label || ''} placeholder="Label" onChange={e => setAt(i, { label: e.target.value })} />
-          <select value={b.style || 'primary'} onChange={e => setAt(i, { style: e.target.value })}>
-            {PS_BUTTON_STYLES.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-          {b.style === 'link'
-            ? <input type="text" value={b.url || ''} placeholder="https://..." onChange={e => setAt(i, { url: e.target.value, buttonId: undefined })} />
-            : <input type="text" value={b.buttonId || ''} placeholder="Button id" onChange={e => setAt(i, { buttonId: e.target.value, url: undefined })} />}
-          <button className="btn btn-danger btn-sm" onClick={() => onChange(value.filter((_, j) => j !== i))}>Remove</button>
-        </div>
-      ))}
-      <button className="btn btn-secondary btn-sm" onClick={() => onChange([...value, { label: 'Click me', style: 'primary', buttonId: '' }])}>Add button</button>
-    </div>
-  );
+function psIssuePlace(issuePath, plugin, catalog) {
+  const t = psIssueTarget(issuePath);
+  if (!t) {
+    if (/^variables/.test(issuePath)) return 'Saved values';
+    if (/^(id|name|description)/.test(issuePath)) return 'Plugin details';
+    return '';
+  }
+  const trigger = plugin.triggers[t.trigger];
+  if (!trigger) return '';
+  const where = psTriggerTitle(trigger, catalog);
+  if (t.path.length === 0) return where;
+  const block = psGetBlock(trigger.actions || [], t.path);
+  const entry = block && catalog.blocks.find(b => b.type === block.type);
+  return `${where}, ${entry ? entry.label : 'a block'}`;
 }
 
-function PsOptions({ label, help, value, onChange }) {
-  const setAt = (i, patch) => onChange(value.map((o, j) => (j === i ? { ...o, ...patch } : o)));
-  return (
-    <div className="form-group">
-      <label>{label}{help && <span style={{ opacity: 0.6, fontWeight: 'normal' }}> ({help})</span>}</label>
-      {value.map((o, i) => (
-        <div className="form-row" key={i}>
-          <input type="text" value={o.name || ''} placeholder="name" onChange={e => setAt(i, { name: e.target.value.toLowerCase() })} />
-          <input type="text" value={o.description || ''} placeholder="Description" onChange={e => setAt(i, { description: e.target.value })} />
-          <select value={o.type || 'string'} onChange={e => setAt(i, { type: e.target.value })}>
-            {PS_OPTION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-          </select>
-          <label><input type="checkbox" checked={!!o.required} onChange={e => setAt(i, { required: e.target.checked })} /> Required</label>
-          <button className="btn btn-danger btn-sm" onClick={() => onChange(value.filter((_, j) => j !== i))}>Remove</button>
-        </div>
-      ))}
-      <button className="btn btn-secondary btn-sm" onClick={() => onChange([...value, { name: '', description: '', type: 'string', required: false }])}>Add option</button>
-    </div>
-  );
+// ---- Placeholders
+
+/** Every value the Insert menu offers for this trigger. */
+function psTokens(catalog, plugin, trigger) {
+  const list = (catalog.placeholders || [])
+    .filter(p => !p.triggers || (trigger && p.triggers.includes(trigger.type)))
+    .map(p => ({ ...p }));
+  if (trigger && trigger.type === 'slashCommand') {
+    for (const o of trigger.options || []) {
+      if (!o.name) continue;
+      const type = PS_OPTION_TYPES.find(t => t.value === o.type) || PS_OPTION_TYPES[0];
+      const ref = ['user', 'channel', 'role'].includes(o.type);
+      list.push({ token: `option.${o.name}`, label: o.name, group: 'Command options', meaning: `What the user filled in for "${o.name}"`, sample: type.sample, mention: ref });
+      if (ref) {
+        list.push({ token: `option.${o.name}.name`, label: `${o.name} (name)`, group: 'Command options', meaning: 'Its name, without a mention', sample: type.sample.replace(/^[@#]/, '') });
+        list.push({ token: `option.${o.name}.id`, label: `${o.name} (ID)`, group: 'Command options', meaning: 'Its Discord ID', sample: '456789012345678901' });
+      }
+    }
+  }
+  for (const v of plugin.variables || []) {
+    if (v.name) list.push({ token: `var.${v.name}`, label: v.name, group: 'Saved values', meaning: PS_SCOPE_LABELS[v.scope] || '', sample: String(v.default ?? '0') });
+  }
+  const temps = new Map();
+  const walk = blocks => (blocks || []).forEach(b => {
+    if ((b.type === 'setTemp' || b.type === 'randomChoice') && b.name && !temps.has(b.name)) {
+      temps.set(b.name, b.type === 'randomChoice' ? ((b.choices || [])[0] || '') : (b.value || ''));
+    }
+    if (b.type === 'if') { walk(b.then); walk(b.else); }
+  });
+  if (trigger) walk(trigger.actions);
+  for (const [name, sample] of temps) list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'Set earlier in this run', sample });
+  return list;
 }
 
-function PsBlockList({ blocks, onChange, ctx }) {
-  const [adding, setAdding] = useState('');
-  const groups = {};
-  for (const entry of ctx.catalog.blocks) (groups[entry.group || 'Other'] = groups[entry.group || 'Other'] || []).push(entry);
-
-  const move = (i, d) => {
-    const j = i + d;
-    if (j < 0 || j >= blocks.length) return;
-    const next = blocks.slice();
-    [next[i], next[j]] = [next[j], next[i]];
-    onChange(next);
-  };
-
-  return (
-    <div style={{ borderLeft: '3px solid var(--border-color, #444)', paddingLeft: '8px' }}>
-      {blocks.length === 0 && <div style={{ opacity: 0.6 }}>No actions yet.</div>}
-      {blocks.map((block, i) => {
-        const entry = ctx.catalog.blocks.find(b => b.type === block.type);
-        return (
-          <div className="card" key={i} style={{ padding: '8px', marginBottom: '6px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-              <strong title={entry?.description || ''}>{i + 1}. {entry?.label || block.type}</strong>
-              <span>
-                <button className="btn btn-secondary btn-sm" onClick={() => move(i, -1)} disabled={i === 0}>Up</button>{' '}
-                <button className="btn btn-secondary btn-sm" onClick={() => move(i, 1)} disabled={i === blocks.length - 1}>Down</button>{' '}
-                <button className="btn btn-danger btn-sm" onClick={() => onChange(blocks.filter((_, j) => j !== i))}>Remove</button>
-              </span>
-            </div>
-            {entry
-              ? entry.fields.filter(f => psFieldVisible(f, block)).map(f => (
-                <PsField key={f.key} field={f} value={block} ctx={ctx} onChange={next => onChange(blocks.map((b, j) => (j === i ? next : b)))} />
-              ))
-              : <div style={{ color: 'var(--danger, #e55)' }}>This bot does not know the block type "{block.type}".</div>}
-          </div>
-        );
-      })}
-      <div className="form-row">
-        <select value={adding} onChange={e => setAdding(e.target.value)}>
-          <option value="">Add an action...</option>
-          {Object.keys(groups).map(g => (
-            <optgroup key={g} label={g}>
-              {groups[g].map(b => <option key={b.type} value={b.type}>{b.label}</option>)}
-            </optgroup>
-          ))}
-        </select>
-        <button className="btn btn-primary btn-sm" disabled={!adding} onClick={() => {
-          const entry = ctx.catalog.blocks.find(b => b.type === adding);
-          onChange([...blocks, { type: adding, ...psClone(entry.defaults) }]);
-          setAdding('');
-        }}>Add</button>
-      </div>
-    </div>
-  );
+function psTokenInfo(token, tokens) {
+  const found = tokens.find(t => t.token === token);
+  if (found) return found;
+  const r = /^random:(-?\d+)-(-?\d+)$/.exec(token);
+  if (r) return { token, label: `Random ${r[1]} to ${r[2]}`, meaning: 'A random whole number', sample: r[1] };
+  return { token, label: token, meaning: 'This plugin has no value with this name', sample: `{${token}}`, unknown: true };
 }
 
-function PsTrigger({ trigger, onChange, onRemove, ctx }) {
-  const entry = ctx.catalog.triggers.find(t => t.type === trigger.type);
-  const [open, setOpen] = useState(true);
-  const title = trigger.type === 'slashCommand' ? `/${trigger.name || '...'}`
-    : trigger.type === 'button' ? `Button "${trigger.buttonId || '...'}"`
-    : trigger.type === 'message' ? `Message ${trigger.mode || ''} "${trigger.text || '...'}"`
-    : entry?.label || trigger.type;
+function psChipHtml(token, tokens) {
+  const info = psTokenInfo(token, tokens);
+  return `<span class="ps-chip${info.unknown ? ' unknown' : ''}" contenteditable="false" data-token="${psEsc(token)}" title="${psEsc(info.meaning || '')}">${psEsc(info.label)}</span>`;
+}
+
+function psSampleHtml(token, tokens) {
+  const info = psTokenInfo(token, tokens);
+  const s = info.sample ?? '';
+  const mention = info.mention || ((token === 'user' || token === 'channel') && /^[@#]/.test(s));
+  return mention ? `<span class="ps-mention">${psEsc(s)}</span>` : psEsc(s);
+}
+
+// ---- Discord markdown <-> editor HTML
+
+const PS_MARKS = [['**', 'b'], ['__', 'u'], ['~~', 's'], ['||', 'spoiler'], ['*', 'i']];
+
+function psInlineHtml(s, renderToken) {
+  let out = '';
+  let i = 0;
+  outer:
+  while (i < s.length) {
+    if (s[i] === '`') {
+      const j = s.indexOf('`', i + 1);
+      if (j > i + 1) {
+        out += `<code>${psEsc(s.slice(i + 1, j))}</code>`;
+        i = j + 1;
+        continue;
+      }
+    }
+    if (s[i] === '{') {
+      const m = /^\{([a-zA-Z0-9_.:-]+)\}/.exec(s.slice(i));
+      if (m) {
+        out += renderToken(m[1]);
+        i += m[0].length;
+        continue;
+      }
+    }
+    for (const [mk, tag] of PS_MARKS) {
+      if (!s.startsWith(mk, i)) continue;
+      const j = s.indexOf(mk, i + mk.length);
+      if (j > i + mk.length) {
+        const inner = psInlineHtml(s.slice(i + mk.length, j), renderToken);
+        out += tag === 'spoiler' ? `<span class="ps-spoiler">${inner}</span>` : `<${tag}>${inner}</${tag}>`;
+        i = j + mk.length;
+        continue outer;
+      }
+    }
+    out += psEsc(s[i]);
+    i++;
+  }
+  return out;
+}
+
+function psMdToHtml(md, renderToken, multiline) {
+  const text = String(md || '');
+  if (!multiline) return psInlineHtml(text.replace(/\n/g, ' '), renderToken);
+  if (text === '') return '';
+  const lines = text.split('\n');
+  let html = '';
+  for (let k = 0; k < lines.length; k++) {
+    const line = lines[k];
+    if (/^> /.test(line) || line === '>') {
+      const quoted = [];
+      while (k < lines.length && (/^> /.test(lines[k]) || lines[k] === '>')) quoted.push(lines[k++].replace(/^> ?/, ''));
+      k--;
+      html += `<blockquote>${quoted.map(q => `<div>${psInlineHtml(q, renderToken) || '<br>'}</div>`).join('')}</blockquote>`;
+      continue;
+    }
+    if (/^- /.test(line)) {
+      const items = [];
+      while (k < lines.length && /^- /.test(lines[k])) items.push(lines[k++].slice(2));
+      k--;
+      html += `<ul>${items.map(it => `<li>${psInlineHtml(it, renderToken) || '<br>'}</li>`).join('')}</ul>`;
+      continue;
+    }
+    const h = /^(#{1,3}) (.*)$/.exec(line);
+    if (h) {
+      html += `<h${h[1].length}>${psInlineHtml(h[2], renderToken) || '<br>'}</h${h[1].length}>`;
+      continue;
+    }
+    html += `<div>${psInlineHtml(line, renderToken) || '<br>'}</div>`;
+  }
+  return html;
+}
+
+const PS_BLOCK_TAGS = new Set(['DIV', 'P', 'H1', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'PRE']);
+
+function psHtmlToMd(root, multiline) {
+  function wrap(mark, inner) {
+    if (!inner.trim()) return inner;
+    const lead = inner.match(/^\s*/)[0];
+    const trail = inner.match(/\s*$/)[0];
+    return lead + mark + inner.trim() + mark + trail;
+  }
+  function inline(el) {
+    let s = '';
+    for (const c of el.childNodes) s += serialize(c);
+    return s;
+  }
+  function onlyBreak(el) {
+    return el.childNodes.length === 0 || (el.childNodes.length === 1 && el.firstChild.nodeName === 'BR');
+  }
+  function children(el) {
+    let out = '';
+    for (const c of el.childNodes) {
+      const isBlock = c.nodeType === 1 && PS_BLOCK_TAGS.has(c.nodeName);
+      const piece = serialize(c);
+      if (isBlock) {
+        if (out && !out.endsWith('\n')) out += '\n';
+        out += piece + '\n';
+      } else out += piece;
+    }
+    return out;
+  }
+  function serialize(node) {
+    if (node.nodeType === 3) return node.nodeValue.replace(/​/g, '').replace(/ /g, ' ');
+    if (node.nodeType !== 1) return '';
+    const el = node;
+    if (el.dataset && el.dataset.token) return `{${el.dataset.token}}`;
+    const tag = el.nodeName;
+    if (tag === 'BR') return '\n';
+    if (tag === 'B' || tag === 'STRONG') return wrap('**', inline(el));
+    if (tag === 'I' || tag === 'EM') return wrap('*', inline(el));
+    if (tag === 'U') return wrap('__', inline(el));
+    if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') return wrap('~~', inline(el));
+    if (tag === 'CODE') return '`' + el.textContent.replace(/​/g, '') + '`';
+    if (tag === 'SPAN' && el.classList.contains('ps-spoiler')) return wrap('||', inline(el));
+    if (tag === 'SPAN' || tag === 'FONT' || tag === 'A') {
+      let s = inline(el);
+      const st = el.style || {};
+      if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) s = wrap('**', s);
+      if (st.fontStyle === 'italic') s = wrap('*', s);
+      const deco = (st.textDecoration || '') + ' ' + (st.textDecorationLine || '');
+      if (deco.includes('underline')) s = wrap('__', s);
+      if (deco.includes('line-through')) s = wrap('~~', s);
+      return s;
+    }
+    if (!multiline) return inline(el).replace(/\n/g, ' ');
+    if (/^H[1-4]$/.test(tag)) return '#'.repeat(Math.min(3, Number(tag[1]))) + ' ' + inline(el).replace(/\n/g, ' ').trim();
+    if (tag === 'BLOCKQUOTE') {
+      const inner = children(el).replace(/\n$/, '');
+      return inner.split('\n').map(l => '> ' + l).join('\n');
+    }
+    if (tag === 'UL' || tag === 'OL') {
+      return [...el.children].map((li, n) => (tag === 'OL' ? `${n + 1}. ` : '- ') + inline(li).replace(/\n/g, ' ').trim()).join('\n');
+    }
+    if (PS_BLOCK_TAGS.has(tag)) return onlyBreak(el) ? '' : children(el).replace(/\n$/, '');
+    return inline(el);
+  }
+  const md = children(root);
+  return multiline ? md.replace(/\n$/, '') : md.replace(/\n/g, ' ');
+}
+
+/** One line for the canvas: markdown marks dropped, values as chips. */
+function PsInlineValues({ text, tokens }) {
+  const plain = String(text || '').replace(/\*\*|__|~~|\|\||`/g, '').replace(/^#{1,3} |^> |^- /gm, '').split('\n').find(l => l.trim()) || '';
+  const parts = [];
+  let last = 0;
+  let m;
+  const re = new RegExp(PS_TOKEN_RE.source, 'g');
+  while ((m = re.exec(plain))) {
+    if (m.index > last) parts.push(plain.slice(last, m.index));
+    const info = psTokenInfo(m[1], tokens);
+    parts.push(<span key={m.index} className={`ps-chip${info.unknown ? ' unknown' : ''}`}>{info.label}</span>);
+    last = m.index + m[0].length;
+  }
+  if (last < plain.length) parts.push(plain.slice(last));
+  return <>{parts}</>;
+}
+
+// ---- Insert menu
+
+function psUseOutsideClose(open, setOpen, ref) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const onKey = e => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+}
+
+function PsInsertMenu({ tokens, onPick, label = 'Insert value', left }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const wrap = useRef(null);
+  psUseOutsideClose(open, setOpen, wrap);
+  const needle = q.trim().toLowerCase();
+  const shown = tokens.filter(t => !needle || `${t.label} ${t.meaning} ${t.group}`.toLowerCase().includes(needle));
+  const groups = [];
+  for (const t of shown) {
+    let g = groups.find(x => x.name === t.group);
+    if (!g) groups.push((g = { name: t.group, items: [] }));
+    g.items.push(t);
+  }
   return (
-    <div className="panel" style={{ marginBottom: '10px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <strong style={{ cursor: 'pointer' }} onClick={() => setOpen(!open)}>{open ? 'v' : '>'} {entry?.label}: {title}</strong>
-        <button className="btn btn-danger btn-sm" onClick={onRemove}>Remove trigger</button>
-      </div>
+    <span className="ps-menuwrap" ref={wrap}>
+      <button type="button" className="ps-insbtn" onMouseDown={e => e.preventDefault()} onClick={() => { setOpen(!open); setQ(''); }} title="Insert a value that changes each time, like the user's name">
+        <PsIcon name="insert" size={14} />{label}
+      </button>
       {open && (
-        <div style={{ marginTop: '8px' }}>
-          {entry && <div style={{ opacity: 0.7, marginBottom: '6px' }}>{entry.description}</div>}
-          {entry && entry.fields.filter(f => psFieldVisible(f, trigger)).map(f => (
-            <PsField key={f.key} field={f} value={trigger} ctx={ctx} onChange={onChange} />
+        <div className={`ps-menu${left ? ' left' : ''}`} role="menu">
+          <input type="search" autoFocus placeholder="Search values" value={q} onChange={e => setQ(e.target.value)} />
+          {groups.length === 0 && <div className="ps-help" style={{ padding: '4px 8px' }}>Nothing matches.</div>}
+          {groups.map(g => (
+            <div key={g.name}>
+              <div className="ps-mg">{g.name}</div>
+              {g.items.map(t => (
+                <button type="button" key={t.token} className="ps-mi" role="menuitem" onMouseDown={e => e.preventDefault()} onClick={() => { setOpen(false); onPick(t.token); }}>
+                  <span>{t.label}<small>{t.meaning}{t.sample ? ` (e.g. ${t.sample})` : ''}</small></span>
+                </button>
+              ))}
+            </div>
           ))}
-          <div className="form-group">
-            <label>Actions</label>
-            <PsBlockList blocks={trigger.actions || []} ctx={ctx} onChange={actions => onChange({ ...trigger, actions })} />
-          </div>
+        </div>
+      )}
+    </span>
+  );
+}
+
+// ---- Rich text: what you see is what Discord shows; the plugin keeps Discord markdown.
+
+if (typeof document !== 'undefined') {
+  try { document.execCommand('styleWithCSS', false, false); } catch (e) { /* older browsers */ }
+}
+
+function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) {
+  const [mode, setMode] = useState('visual');
+  const [active, setActive] = useState({});
+  const ref = useRef(null);
+  const lastMd = useRef(null);
+  const savedRange = useRef(null);
+  const tokenKey = tokens.map(t => t.token + ':' + t.label).join('|');
+  const md = String(value ?? '');
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (lastMd.current === md && el.dataset.tokens === tokenKey) return;
+    el.innerHTML = psMdToHtml(md, t => psChipHtml(t, tokens), multiline);
+    el.dataset.tokens = tokenKey;
+    lastMd.current = md;
+  }, [md, tokenKey, mode]);
+
+  function emit() {
+    const el = ref.current;
+    if (!el) return;
+    const next = psHtmlToMd(el, multiline);
+    lastMd.current = next;
+    if (next !== md) onChange(next);
+  }
+
+  function remember() {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && ref.current && ref.current.contains(sel.anchorNode)) {
+      savedRange.current = sel.getRangeAt(0).cloneRange();
+    }
+    if (multiline) {
+      const st = {};
+      for (const c of ['bold', 'italic', 'underline', 'strikeThrough']) {
+        try { st[c] = document.queryCommandState(c); } catch (e) { st[c] = false; }
+      }
+      setActive(st);
+    }
+  }
+
+  function focusAtSaved() {
+    const el = ref.current;
+    el.focus();
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    if (savedRange.current && el.contains(savedRange.current.startContainer)) sel.addRange(savedRange.current);
+    else {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      r.collapse(false);
+      sel.addRange(r);
+    }
+  }
+
+  function insertToken(token) {
+    if (mode === 'raw') {
+      onChange(md + `{${token}}`);
+      return;
+    }
+    focusAtSaved();
+    document.execCommand('insertHTML', false, psChipHtml(token, tokens) + '​');
+    emit();
+    remember();
+  }
+
+  function exec(cmd, arg) {
+    focusAtSaved();
+    document.execCommand(cmd, false, arg);
+    emit();
+    remember();
+  }
+
+  function wrapWith(tag, cls) {
+    focusAtSaved();
+    const sel = window.getSelection();
+    if (!sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (range.collapsed) return;
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.appendChild(range.extractContents());
+    range.insertNode(node);
+    sel.removeAllRanges();
+    const after = document.createRange();
+    after.setStartAfter(node);
+    after.collapse(true);
+    sel.addRange(after);
+    emit();
+    remember();
+  }
+
+  function onKeyDown(e) {
+    if (!multiline && e.key === 'Enter') { e.preventDefault(); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'b' || k === 'i' || k === 'u') {
+        e.preventDefault();
+        exec(k === 'b' ? 'bold' : k === 'i' ? 'italic' : 'underline');
+      }
+    }
+  }
+
+  function onPaste(e) {
+    e.preventDefault();
+    let text = e.clipboardData.getData('text/plain');
+    if (!multiline) text = text.replace(/\s*\n\s*/g, ' ');
+    document.execCommand('insertText', false, text);
+    emit();
+  }
+
+  function onBlur() {
+    remember();
+    const el = ref.current;
+    if (el && /\{[a-zA-Z0-9_.:-]+\}/.test(el.textContent)) {
+      el.innerHTML = psMdToHtml(lastMd.current || '', t => psChipHtml(t, tokens), multiline);
+    }
+  }
+
+  const editable = (
+    <div
+      ref={ref}
+      className={`ps-ce${multiline ? ' multi' : ''}`}
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-multiline={multiline}
+      data-placeholder={placeholder || (multiline ? 'Write the message...' : '')}
+      onInput={emit}
+      onKeyDown={onKeyDown}
+      onKeyUp={remember}
+      onMouseUp={remember}
+      onBlur={onBlur}
+      onPaste={onPaste}
+    />
+  );
+
+  if (!multiline) {
+    return (
+      <div className="ps-single">
+        {editable}
+        <PsInsertMenu tokens={tokens} onPick={insertToken} label="Insert" />
+      </div>
+    );
+  }
+
+  const tb = (cmd, label, title, style) => (
+    <button type="button" className={active[cmd] ? 'on' : ''} title={title} onMouseDown={e => e.preventDefault()} onClick={() => exec(cmd)} style={style}>{label}</button>
+  );
+
+  return (
+    <div className="ps-rt">
+      <div className="ps-tool">
+        {mode !== 'raw' && (
+          <>
+            {tb('bold', 'B', 'Bold (Ctrl+B)', { fontWeight: 700 })}
+            {tb('italic', 'I', 'Italic (Ctrl+I)', { fontStyle: 'italic' })}
+            {tb('underline', 'U', 'Underline (Ctrl+U)', { textDecoration: 'underline' })}
+            {tb('strikeThrough', 'S', 'Strikethrough', { textDecoration: 'line-through' })}
+            <button type="button" title="Code" onMouseDown={e => e.preventDefault()} onClick={() => wrapWith('code')} style={{ fontFamily: 'monospace' }}>{'</>'}</button>
+            <button type="button" title="Spoiler: hidden until clicked" onMouseDown={e => e.preventDefault()} onClick={() => wrapWith('span', 'ps-spoiler')}>Spoiler</button>
+            <span className="ps-sep" />
+            <select title="Text size" value="" onMouseDown={remember} onChange={e => { if (e.target.value) exec('formatBlock', e.target.value); }}>
+              <option value="">Text size</option>
+              <option value="DIV">Normal</option>
+              <option value="H1">Big heading</option>
+              <option value="H2">Heading</option>
+              <option value="H3">Small heading</option>
+            </select>
+            <button type="button" title="Quote" onMouseDown={e => e.preventDefault()} onClick={() => exec('formatBlock', 'BLOCKQUOTE')}>Quote</button>
+            <button type="button" title="Bulleted list" onMouseDown={e => e.preventDefault()} onClick={() => exec('insertUnorderedList')}>List</button>
+            <span className="ps-sep" />
+          </>
+        )}
+        <PsInsertMenu tokens={tokens} onPick={insertToken} />
+        <span className="ps-sp" />
+        <span className="ps-seg" title="How to edit the text">
+          {[['visual', 'Visual'], ['raw', 'Markdown'], ['both', 'Both']].map(([k, l]) => (
+            <button type="button" key={k} className={mode === k ? 'on' : ''} onClick={() => { lastMd.current = null; setMode(k); }}>{l}</button>
+          ))}
+        </span>
+      </div>
+      {mode !== 'raw' && editable}
+      {mode !== 'visual' && (
+        <textarea
+          className={`ps-rawta${mode === 'raw' ? ' alone' : ''}`}
+          value={md}
+          spellCheck={false}
+          placeholder="Discord markdown: **bold**, *italic*, {user}"
+          onChange={e => onChange(e.target.value)}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---- Pickers
+
+function PsPicker({ value, onChange, options, ctx, customLabel = 'Something else...', customHelp }) {
+  const known = options.some(o => o.value === value);
+  const [custom, setCustom] = useState(!known && value !== undefined && value !== '');
+  const isCustom = custom || (!known && value !== '' && value !== undefined);
+  const groups = [];
+  for (const o of options) {
+    let g = groups.find(x => x.name === (o.group || ''));
+    if (!g) groups.push((g = { name: o.group || '', items: [] }));
+    g.items.push(o);
+  }
+  return (
+    <div>
+      <select className="ps-wide" value={isCustom ? '__custom' : value ?? ''} onChange={e => {
+        if (e.target.value === '__custom') { setCustom(true); onChange(''); } else { setCustom(false); onChange(e.target.value); }
+      }}>
+        {groups.map(g => (g.name
+          ? <optgroup key={g.name} label={g.name}>{g.items.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</optgroup>
+          : g.items.map(o => <option key={o.value} value={o.value}>{o.label}</option>)))}
+        <option value="__custom">{customLabel}</option>
+      </select>
+      {isCustom && (
+        <div style={{ marginTop: 6 }}>
+          <PsRichText multiline={false} value={value} onChange={onChange} tokens={ctx.tokens} placeholder="Paste an ID or insert a value" />
+          {customHelp && <div className="ps-help">{customHelp}</div>}
         </div>
       )}
     </div>
   );
 }
 
-function PsVariables({ variables, onChange }) {
-  const setAt = (i, patch) => onChange(variables.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+function psOptionRefs(ctx, type) {
+  const t = ctx.trigger;
+  if (!t || t.type !== 'slashCommand') return [];
+  return (t.options || []).filter(o => o.type === type && o.name).map(o => ({ value: `{option.${o.name}.id}`, label: `The one picked in "${o.name}"`, group: 'From the command' }));
+}
+
+function PsChannelPicker({ value, onChange, ctx, allowAny }) {
+  const here = ctx.trigger && ctx.trigger.type === 'memberJoin' ? "The server's welcome channel" : 'The channel where it happened';
+  const options = [];
+  if (allowAny) options.push({ value: '', label: 'Any channel' });
+  else options.push({ value: '{channel.id}', label: here });
+  options.push(...psOptionRefs(ctx, 'channel'));
+  for (const c of (ctx.guild && ctx.guild.channels) || []) options.push({ value: c.id, label: `#${c.name}`, group: c.parent ? `Channels in ${c.parent}` : 'Channels' });
+  if (!ctx.guild) options.push({ value: '__none', label: 'Start the bot with GUILD_ID set to list channels', group: 'Channels' });
+  return <PsPicker value={value} onChange={v => onChange(v === '__none' ? value : v)} options={options} ctx={ctx} customLabel="Another channel (ID)..." customHelp="Right-click a channel in Discord with Developer Mode on, then Copy Channel ID." />;
+}
+
+function PsRolePicker({ value, onChange, ctx }) {
+  const options = [{ value: '', label: 'Pick a role' }, ...psOptionRefs(ctx, 'role')];
+  for (const r of (ctx.guild && ctx.guild.roles) || []) {
+    if (!r.managed && r.name !== '@everyone') options.push({ value: r.id, label: `@${r.name}`, group: 'Roles' });
+  }
+  return <PsPicker value={value} onChange={onChange} options={options} ctx={ctx} customLabel="Another role (ID)..." />;
+}
+
+function PsUserPicker({ value, onChange, ctx }) {
+  const options = [{ value: '', label: 'The user who started it' }, ...psOptionRefs(ctx, 'user')];
+  return <PsPicker value={value} onChange={onChange} options={options} ctx={ctx} customLabel="Someone else (ID or value)..." />;
+}
+
+function PsScope({ value, onChange }) {
+  const testOnly = value !== false;
   return (
-    <div className="panel" style={{ marginBottom: '10px' }}>
-      <strong>Saved variables</strong>
-      <div style={{ opacity: 0.7, marginBottom: '6px' }}>Values the bot remembers between runs. Read one with {'{var.name}'}.</div>
-      {variables.map((v, i) => (
-        <div className="form-row" key={i}>
-          <input type="text" value={v.name} placeholder="name" onChange={e => setAt(i, { name: e.target.value })} />
-          <select value={v.scope} onChange={e => setAt(i, { scope: e.target.value })}>
-            <option value="user">One per user</option>
-            <option value="guild">One per server</option>
-            <option value="global">One for the whole bot</option>
-          </select>
-          <input type="text" value={String(v.default ?? '')} placeholder="Starting value" onChange={e => setAt(i, { default: e.target.value })} />
-          <button className="btn btn-danger btn-sm" onClick={() => onChange(variables.filter((_, j) => j !== i))}>Remove</button>
-        </div>
-      ))}
-      <button className="btn btn-secondary btn-sm" onClick={() => onChange([...variables, { name: '', scope: 'user', default: 0 }])}>Add variable</button>
+    <div className="ps-scope">
+      <button type="button" className={testOnly ? 'on' : ''} onClick={() => onChange(true)}>
+        <strong>Test server only</strong>Updates in seconds. Use this while you build.
+      </button>
+      <button type="button" className={!testOnly ? 'on' : ''} onClick={() => onChange(false)}>
+        <strong>All servers</strong>Every server the bot is in. Discord can take up to an hour to show it.
+      </button>
     </div>
   );
 }
 
-function PsIssues({ result }) {
+function PsVariablePicker({ value, onChange, ctx }) {
+  const vars = ctx.plugin.variables || [];
+  return (
+    <div className="ps-row">
+      <select style={{ flex: 1 }} value={vars.some(v => v.name === value) ? value : ''} onChange={e => {
+        if (e.target.value === '__new') {
+          const name = (prompt('Name for the new saved value (letters, numbers, dashes)', '') || '').trim();
+          if (name) { ctx.addVariable(name); onChange(name); }
+        } else onChange(e.target.value);
+      }}>
+        <option value="">Pick a saved value</option>
+        {vars.map(v => <option key={v.name} value={v.name}>{v.name} ({PS_SCOPE_LABELS[v.scope] || v.scope})</option>)}
+        <option value="__new">New saved value...</option>
+      </select>
+    </div>
+  );
+}
+
+function PsChoices({ value, onChange, ctx }) {
+  const list = value || [];
+  return (
+    <div>
+      {list.map((c, i) => (
+        <div className="ps-row" key={i}>
+          <div style={{ flex: 1 }}><PsRichText multiline={false} value={c} tokens={ctx.tokens} onChange={v => onChange(list.map((x, j) => (j === i ? v : x)))} placeholder={`Choice ${i + 1}`} /></div>
+          <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+        </div>
+      ))}
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange([...list, ''])}>Add a choice</button>
+    </div>
+  );
+}
+
+function PsEmbed({ value, onChange, ctx }) {
+  if (!value) return <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange({ title: '', description: '', color: '#5865F2' })}>Add an embed</button>;
+  const set = (k, v) => onChange({ ...value, [k]: v });
+  return (
+    <div className="ps-card2">
+      <div className="ps-f"><span className="ps-flabel">Title</span><PsRichText multiline={false} value={value.title || ''} tokens={ctx.tokens} onChange={v => set('title', v)} /></div>
+      <div className="ps-f"><span className="ps-flabel">Text</span><PsRichText value={value.description || ''} tokens={ctx.tokens} onChange={v => set('description', v)} placeholder="The embed's main text" /></div>
+      <div className="ps-row">
+        <div className="ps-color">
+          <input type="color" value={/^#[0-9a-f]{6}$/i.test(value.color || '') ? value.color : '#5865F2'} onChange={e => set('color', e.target.value)} title="Side color" />
+          <span className="ps-help" style={{ margin: 0 }}>Side color</span>
+        </div>
+      </div>
+      <div className="ps-f"><span className="ps-flabel">Footer</span><PsRichText multiline={false} value={value.footer || ''} tokens={ctx.tokens} onChange={v => set('footer', v)} /></div>
+      <div className="ps-f"><span className="ps-flabel">Image link</span><input type="text" className="ps-wide" placeholder="https://..." value={value.imageUrl || ''} onChange={e => set('imageUrl', e.target.value)} /></div>
+      <button type="button" className="ps-link" onClick={() => onChange(undefined)}>Remove the embed</button>
+    </div>
+  );
+}
+
+function PsButtons({ value, onChange, ctx }) {
+  const list = value || [];
+  const set = (i, b) => onChange(list.map((x, j) => (j === i ? b : x)));
+  const max = (ctx.catalog.limits && ctx.catalog.limits.buttonsMax) || 5;
+  return (
+    <div>
+      {list.map((b, i) => {
+        const hasTrigger = ctx.plugin.triggers.some(t => t.type === 'button' && t.buttonId === b.buttonId);
+        return (
+          <div className="ps-card2" key={i}>
+            <div className="ps-row">
+              <input type="text" style={{ flex: 1 }} placeholder="Button text" value={b.label || ''} onChange={e => set(i, { ...b, label: e.target.value })} />
+              <select value={b.style || 'primary'} onChange={e => set(i, { ...b, style: e.target.value })}>
+                {PS_BUTTON_STYLES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
+              <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+            </div>
+            {b.style === 'link'
+              ? <input type="text" className="ps-wide" placeholder="https://..." value={b.url || ''} onChange={e => set(i, { ...b, url: e.target.value })} />
+              : (
+                <div>
+                  <input type="text" className="ps-wide" placeholder="Button name, e.g. claim" value={b.buttonId || ''} onChange={e => set(i, { ...b, buttonId: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-') })} />
+                  {b.buttonId && !hasTrigger && (
+                    <div className="ps-help">Nothing happens when it is pressed yet. <button type="button" className="ps-link" onClick={() => ctx.addButtonTrigger(b.buttonId)}>Add what happens when it is pressed</button></div>
+                  )}
+                  {b.buttonId && hasTrigger && <div className="ps-help">Pressing it starts the "{b.buttonId}" button trigger.</div>}
+                </div>
+              )}
+          </div>
+        );
+      })}
+      {list.length < max && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+          const id = psNextId('button', ctx.plugin.triggers.filter(t => t.type === 'button').map(t => t.buttonId).concat(list.map(x => x.buttonId)));
+          onChange([...list, { label: 'Click me', style: 'primary', buttonId: id }]);
+        }}>Add a button</button>
+      )}
+    </div>
+  );
+}
+
+function PsOptions({ value, onChange }) {
+  const list = value || [];
+  const set = (i, o) => onChange(list.map((x, j) => (j === i ? o : x)));
+  return (
+    <div>
+      {list.map((o, i) => (
+        <div className="ps-card2" key={i}>
+          <div className="ps-row">
+            <input type="text" style={{ flex: 1 }} placeholder="name" value={o.name || ''} onChange={e => set(i, { ...o, name: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '') })} />
+            <select value={o.type || 'string'} onChange={e => set(i, { ...o, type: e.target.value })}>
+              {PS_OPTION_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+            <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+          </div>
+          <input type="text" className="ps-wide" placeholder="What to fill in (shown in Discord)" value={o.description || ''} onChange={e => set(i, { ...o, description: e.target.value })} />
+          <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={!!o.required} onChange={e => set(i, { ...o, required: e.target.checked })} />Must be filled in</label>
+        </div>
+      ))}
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange([...list, { name: psNextId('option', list.map(x => x.name)).replace('-', ''), description: '', type: 'string', required: false }])}>Add an option</button>
+    </div>
+  );
+}
+
+/** One form field from the catalog. `obj` is the block or trigger the field belongs to. */
+function PsField({ field, obj, onChange, ctx }) {
+  if (field.kind === 'blocks' || !psFieldVisible(field, obj)) return null;
+  const v = obj[field.key];
+  const set = next => onChange({ ...obj, [field.key]: next });
+  let input = null;
+  switch (field.kind) {
+    case 'text':
+      input = <input type="text" className="ps-wide" placeholder={field.placeholder || ''} value={v ?? ''} onChange={e => set(e.target.value)} />;
+      break;
+    case 'number':
+      input = <input type="number" style={{ width: 120 }} value={v ?? ''} onChange={e => set(e.target.value === '' ? '' : Number(e.target.value))} />;
+      break;
+    case 'boolean':
+      return (
+        <div className="ps-f">
+          <label className="ps-switch"><input type="checkbox" checked={field.key === 'ignoreBots' ? v !== false : !!v} onChange={e => set(e.target.checked)} />{field.label}</label>
+          {field.help && <div className="ps-help">{field.help}</div>}
+        </div>
+      );
+    case 'select':
+      input = <select className="ps-wide" value={v ?? ''} onChange={e => set(e.target.value)}>{(field.choices || []).map(c => <option key={c.value} value={c.value}>{c.label}</option>)}</select>;
+      break;
+    case 'richtext':
+      input = <PsRichText value={v ?? ''} tokens={ctx.tokens} onChange={set} placeholder={field.placeholder} />;
+      break;
+    case 'smarttext':
+      if (field.key === 'right' && obj.op === 'hasRole') input = <PsRolePicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      else input = <PsRichText multiline={false} value={v ?? ''} tokens={ctx.tokens} onChange={set} placeholder={field.placeholder} />;
+      break;
+    case 'channel':
+      input = <PsChannelPicker value={v ?? ''} onChange={set} ctx={ctx} allowAny={field.key === 'channelId' && ctx.trigger === obj} />;
+      break;
+    case 'role':
+      input = <PsRolePicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      break;
+    case 'user':
+      input = <PsUserPicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      break;
+    case 'choices':
+      input = <PsChoices value={v} onChange={set} ctx={ctx} />;
+      break;
+    case 'embed':
+      input = <PsEmbed value={v} onChange={set} ctx={ctx} />;
+      break;
+    case 'buttons':
+      input = <PsButtons value={v} onChange={set} ctx={ctx} />;
+      break;
+    case 'options':
+      input = <PsOptions value={v} onChange={set} />;
+      break;
+    case 'variable':
+      input = <PsVariablePicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      break;
+    case 'scope':
+      input = <PsScope value={v} onChange={set} />;
+      break;
+    default:
+      input = <input type="text" className="ps-wide" value={v ?? ''} onChange={e => set(e.target.value)} />;
+  }
+  return (
+    <div className="ps-f">
+      <span className="ps-flabel">{field.label}</span>
+      {input}
+      {field.help && <div className="ps-help">{field.help}</div>}
+    </div>
+  );
+}
+
+// ---- Discord-style preview
+
+function PsMessagePreview({ block, tokens }) {
+  const sampleOf = t => psTokenInfo(t, tokens).sample || '';
+  const html = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), true);
+  const inline = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), false);
+  const embed = block.embed;
+  const buttons = block.buttons || [];
+  const empty = !block.content && !embed && buttons.length === 0;
+  const now = new Date();
+  return (
+    <div className="ps-msg" aria-label="Preview of the message in Discord">
+      <div className="ps-avatar" />
+      <div className="ps-mbody">
+        <div>
+          <span className="ps-mname">{sampleOf('bot.name') || 'Your bot'}</span><span className="ps-app">APP</span>
+          <span className="ps-mtime">Today at {now.getHours()}:{String(now.getMinutes()).padStart(2, '0')}</span>
+        </div>
+        {empty && <div className="ps-mtext" style={{ color: '#6d717a' }}>The message is empty.</div>}
+        {block.content && <div className="ps-mtext" dangerouslySetInnerHTML={{ __html: html(block.content) }} />}
+        {embed && (
+          <div className="ps-embed" style={{ '--ec': embed.color || '#5865F2' }}>
+            {embed.title && <div className="ps-et" dangerouslySetInnerHTML={{ __html: inline(embed.title) }} />}
+            {embed.description && <div className="ps-mtext" dangerouslySetInnerHTML={{ __html: html(embed.description) }} />}
+            {embed.imageUrl && <div className="ps-eimg">Image</div>}
+            {embed.footer && <div className="ps-ef" dangerouslySetInnerHTML={{ __html: inline(embed.footer) }} />}
+          </div>
+        )}
+        {buttons.length > 0 && (
+          <div className="ps-mbtns">{buttons.map((b, i) => <span key={i} className={`ps-mbtn ${b.style || 'primary'}`}>{b.label || 'Button'}{b.style === 'link' ? ' ↗' : ''}</span>)}</div>
+        )}
+        {block.ephemeral && <div className="ps-eph">Only you can see this</div>}
+      </div>
+    </div>
+  );
+}
+
+// ---- Canvas
+
+let psDragging = null;
+
+function psTriggerTitle(trigger, catalog) {
+  if (trigger.type === 'slashCommand') return `/${trigger.name || 'command'}`;
+  if (trigger.type === 'button') return `Button "${trigger.buttonId || '?'}"`;
+  if (trigger.type === 'message') return `Message ${trigger.text ? `"${trigger.text}"` : ''}`.trim();
+  const entry = catalog.triggers.find(t => t.type === trigger.type);
+  return entry ? entry.label : trigger.type;
+}
+
+function psNewBlock(catalog, type) {
+  const entry = catalog.blocks.find(b => b.type === type);
+  return { type, ...psClone(entry ? entry.defaults : {}) };
+}
+
+function psBlockSummary(block, ctx) {
+  const tokens = ctx.tokens;
+  const roleName = id => {
+    const r = ((ctx.guild && ctx.guild.roles) || []).find(x => x.id === id);
+    return r ? `@${r.name}` : id ? <PsInlineValues text={id} tokens={tokens} /> : 'no role picked yet';
+  };
+  switch (block.type) {
+    case 'reply': case 'sendMessage': case 'sendDM': {
+      if (block.content) return <PsInlineValues text={block.content} tokens={tokens} />;
+      if (block.embed) return <>Embed: <PsInlineValues text={block.embed.title || block.embed.description || ''} tokens={tokens} /></>;
+      return 'Empty message';
+    }
+    case 'addRole': return <>Gives {roleName(block.roleId)}</>;
+    case 'removeRole': return <>Takes away {roleName(block.roleId)}</>;
+    case 'setVariable': {
+      const op = { set: 'set to', add: '+', subtract: '-' }[block.op] || block.op;
+      return <>{block.name || 'pick a saved value'} {op} <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
+    }
+    case 'setTemp': return <>{block.name || 'name'} = <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
+    case 'randomChoice': return `${block.name || 'name'}: one of ${(block.choices || []).length} choices`;
+    case 'if': {
+      const field = ctx.catalog.blocks.find(b => b.type === 'if').fields.find(f => f.key === 'op');
+      const op = (field.choices.find(c => c.value === block.op) || {}).label || block.op;
+      const needsRight = !['isEmpty', 'isNotEmpty'].includes(block.op);
+      return <>If <PsInlineValues text={block.left || '?'} tokens={tokens} /> is {op} {needsRight && (block.op === 'hasRole' ? roleName(block.right) : <PsInlineValues text={block.right || '?'} tokens={tokens} />)}</>;
+    }
+    case 'wait': return `${block.seconds || 0} seconds`;
+    case 'log': return <PsInlineValues text={block.text || ''} tokens={tokens} />;
+    case 'stop': return 'Nothing after this runs';
+    default: return '';
+  }
+}
+
+function PsBlockMenu({ catalog, onPick, children, title }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef(null);
+  psUseOutsideClose(open, setOpen, wrap);
+  const groups = [];
+  for (const b of catalog.blocks) {
+    let g = groups.find(x => x.name === (b.group || 'Other'));
+    if (!g) groups.push((g = { name: b.group || 'Other', items: [] }));
+    g.items.push(b);
+  }
+  return (
+    <span className="ps-menuwrap" ref={wrap} style={{ position: 'absolute', display: 'flex', justifyContent: 'center' }} onClick={e => e.stopPropagation()}>
+      <button type="button" className="ps-plus" title={title || 'Add a block here'} onClick={e => { e.stopPropagation(); setOpen(!open); }}>{children || <PsIcon name="plus" size={12} />}</button>
+      {open && (
+        <div className="ps-menu left" style={{ top: 26, left: -130 }}>
+          {groups.map(g => (
+            <div key={g.name}>
+              <div className="ps-mg">{g.name}</div>
+              {g.items.map(b => (
+                <button type="button" key={b.type} className="ps-mi" style={{ '--c': PS_GROUP_COLORS[g.name] || PS_GROUP_COLORS.Other }} onClick={() => { setOpen(false); onPick(b.type); }}>
+                  <PsIcon name={b.icon} /><span>{b.label}<small>{b.description}</small></span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+function PsSlot({ listPath, index, end, ops }) {
+  const [over, setOver] = useState(false);
+  return (
+    <div
+      className={`ps-slot${end ? ' end' : ''}${over ? ' over' : ''}`}
+      onDragOver={e => { if (psDragging) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={e => { e.preventDefault(); setOver(false); ops.drop(listPath, index); }}
+    >
+      <PsBlockMenu catalog={ops.catalog} onPick={type => ops.add(listPath, index, type)} />
+    </div>
+  );
+}
+
+function PsBlockList({ blocks, listPath, ops, ctx }) {
+  const list = blocks || [];
+  if (list.length === 0 && listPath.length > 0) {
+    return <PsEmptyDrop listPath={listPath} ops={ops} />;
+  }
+  return (
+    <>
+      {list.map((block, i) => (
+        <React.Fragment key={i}>
+          <PsSlot listPath={listPath} index={i} ops={ops} />
+          <PsNode block={block} path={[...listPath, i]} ops={ops} ctx={ctx} />
+        </React.Fragment>
+      ))}
+      <PsSlot listPath={listPath} index={list.length} end ops={ops} />
+    </>
+  );
+}
+
+function PsEmptyDrop({ listPath, ops }) {
+  const [over, setOver] = useState(false);
+  return (
+    <div
+      className={`ps-empty${over ? ' over' : ''}`}
+      onDragOver={e => { if (psDragging) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={e => { e.preventDefault(); setOver(false); ops.drop(listPath, 0); }}
+      style={{ position: 'relative', margin: '8px 0' }}
+    >
+      Drag a block here, or
+      <span style={{ position: 'relative', display: 'inline-block', width: 26, height: 22, verticalAlign: 'middle' }}>
+        <PsBlockMenu catalog={ops.catalog} onPick={type => ops.add(listPath, 0, type)} />
+      </span>
+    </div>
+  );
+}
+
+function PsNode({ block, path, ops, ctx }) {
+  const entry = ctx.catalog.blocks.find(b => b.type === block.type) || { label: block.type, group: 'Other' };
+  const color = PS_GROUP_COLORS[entry.group] || PS_GROUP_COLORS.Other;
+  const selected = ops.isSelected(path);
+  const bad = ops.hasIssue(path);
+  const [dragging, setDragging] = useState(false);
+  return (
+    <>
+      <div
+        className={`ps-node${selected ? ' sel' : ''}${dragging ? ' drag' : ''}${bad ? ' bad' : ''}`}
+        style={{ '--c': color }}
+        draggable
+        tabIndex={0}
+        role="button"
+        aria-label={`${entry.label} block`}
+        onDragStart={e => { psDragging = { kind: 'move', path }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', entry.label); setDragging(true); }}
+        onDragEnd={() => { psDragging = null; setDragging(false); }}
+        onClick={e => { e.stopPropagation(); ops.select(path); }}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ops.select(path); } if (e.key === 'Delete' && e.target === e.currentTarget) ops.remove(path); }}
+      >
+        <div className="ps-nt"><PsIcon name={entry.icon} />{entry.label}</div>
+        <div className="ps-ns">{psBlockSummary(block, ctx)}</div>
+        <div className="ps-nact">
+          <button type="button" className="ps-iconbtn" title="Duplicate" onClick={e => { e.stopPropagation(); ops.duplicate(path); }}><PsIcon name="copy" size={13} /></button>
+          <button type="button" className="ps-iconbtn" title="Delete" onClick={e => { e.stopPropagation(); ops.remove(path); }}><PsIcon name="trash" size={13} /></button>
+        </div>
+      </div>
+      {block.type === 'if' && (
+        <>
+          <div className="ps-slot" />
+          <div className="ps-branches">
+            <div className="ps-branch yes">
+              <span className="ps-blabel">Yes</span>
+              <PsBlockList blocks={block.then} listPath={[...path, 'then']} ops={ops} ctx={ctx} />
+            </div>
+            <div className="ps-branch no">
+              <span className="ps-blabel">No</span>
+              <PsBlockList blocks={block.else} listPath={[...path, 'else']} ops={ops} ctx={ctx} />
+            </div>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function PsPalette({ catalog, plugin, onAdd }) {
+  const [q, setQ] = useState('');
+  const needle = q.trim().toLowerCase();
+  const groups = [];
+  for (const b of catalog.blocks) {
+    if (needle && !`${b.label} ${b.description}`.toLowerCase().includes(needle)) continue;
+    let g = groups.find(x => x.name === (b.group || 'Other'));
+    if (!g) groups.push((g = { name: b.group || 'Other', items: [] }));
+    g.items.push(b);
+  }
+  return (
+    <div className="ps-pane ps-pal">
+      <input type="search" placeholder="Find a block" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="ps-paltip">Drag a block onto the canvas, or click it to add it after the selected block.</div>
+      {groups.map(g => (
+        <div key={g.name}>
+          <div className="ps-palgroup">{g.name}</div>
+          {g.items.map(b => (
+            <button
+              type="button"
+              key={b.type}
+              className="ps-palitem"
+              style={{ '--c': PS_GROUP_COLORS[g.name] || PS_GROUP_COLORS.Other }}
+              draggable
+              title={b.description}
+              onDragStart={e => { psDragging = { kind: 'new', type: b.type }; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', b.label); }}
+              onDragEnd={() => { psDragging = null; }}
+              onClick={() => onAdd(b.type)}
+            >
+              <PsIcon name={b.icon} />{b.label}
+            </button>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---- Inspector
+
+function PsVariables({ variables, onChange }) {
+  const list = variables || [];
+  const set = (i, v) => onChange(list.map((x, j) => (j === i ? v : x)));
+  return (
+    <div>
+      {list.length === 0 && <div className="ps-help" style={{ marginBottom: 6 }}>Saved values are numbers or text the bot remembers between runs, like a score.</div>}
+      {list.map((v, i) => (
+        <div className="ps-card2" key={i}>
+          <div className="ps-row">
+            <input type="text" style={{ flex: 1 }} placeholder="name" value={v.name} onChange={e => set(i, { ...v, name: e.target.value.replace(/[^a-zA-Z0-9_-]/g, '') })} />
+            <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+          </div>
+          <div className="ps-row">
+            <select value={v.scope} onChange={e => set(i, { ...v, scope: e.target.value })}>
+              {Object.entries(PS_SCOPE_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <span className="ps-help" style={{ margin: 0 }}>starts at</span>
+            <input type="text" style={{ width: 80 }} value={v.default ?? ''} onChange={e => set(i, { ...v, default: e.target.value !== '' && !isNaN(Number(e.target.value)) ? Number(e.target.value) : e.target.value })} />
+          </div>
+        </div>
+      ))}
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange([...list, { name: psNextId('value', list.map(x => x.name)), scope: 'user', default: 0 }])}>Add a saved value</button>
+    </div>
+  );
+}
+
+function PsDetails({ plugin, isNew, idTouched, onChange, onIdTouched }) {
+  return (
+    <div>
+      <h3 style={{ '--c': '#b5bac1' }}><PsIcon name="note" />Plugin details</h3>
+      <div className="ps-f"><span className="ps-flabel">Name</span><input type="text" className="ps-wide" value={plugin.name} onChange={e => {
+        const name = e.target.value;
+        const next = { ...plugin, name };
+        if (isNew && !idTouched) next.id = name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+        onChange(next);
+      }} /></div>
+      <div className="ps-f">
+        <span className="ps-flabel">ID</span>
+        <input type="text" className="ps-wide" value={plugin.id} disabled={!isNew} onChange={e => { onIdTouched(); onChange({ ...plugin, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') }); }} />
+        <div className="ps-help">{isNew ? 'Lowercase letters, numbers and dashes. It cannot change after the first save.' : 'The ID cannot change after the first save.'}</div>
+      </div>
+      <div className="ps-f"><span className="ps-flabel">What it does</span><input type="text" className="ps-wide" value={plugin.description} onChange={e => onChange({ ...plugin, description: e.target.value })} /></div>
+      <div className="ps-f"><span className="ps-flabel">Saved values</span><PsVariables variables={plugin.variables} onChange={variables => onChange({ ...plugin, variables })} /></div>
+    </div>
+  );
+}
+
+function PsInspector({ sel, plugin, ctx, onTrigger, onBlock, onRemoveTrigger, details }) {
+  if (details) return <div className="ps-pane ps-insp">{details}</div>;
+  const trigger = plugin.triggers[sel.trigger];
+  if (!trigger) return <div className="ps-pane ps-insp"><div className="ps-desc">Add a trigger to choose what starts this plugin.</div></div>;
+  if (!sel.path) {
+    const entry = ctx.catalog.triggers.find(t => t.type === trigger.type) || { label: trigger.type, fields: [] };
+    return (
+      <div className="ps-pane ps-insp">
+        <h3 style={{ '--c': PS_GROUP_COLORS.Trigger }}><PsIcon name={entry.icon} />{entry.label}</h3>
+        <div className="ps-desc">{entry.description}</div>
+        {entry.fields.map(f => <PsField key={f.key} field={f} obj={trigger} onChange={onTrigger} ctx={ctx} />)}
+        <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={onRemoveTrigger}>Delete this trigger and its blocks</button>
+      </div>
+    );
+  }
+  const block = psGetBlock(trigger.actions, sel.path);
+  if (!block) return <div className="ps-pane ps-insp"><div className="ps-desc">Click a block to change it.</div></div>;
+  const entry = ctx.catalog.blocks.find(b => b.type === block.type) || { label: block.type, fields: [], group: 'Other' };
+  const isMessage = ['reply', 'sendMessage', 'sendDM'].includes(block.type);
+  return (
+    <div className="ps-pane ps-insp">
+      <h3 style={{ '--c': PS_GROUP_COLORS[entry.group] || PS_GROUP_COLORS.Other }}><PsIcon name={entry.icon} />{entry.label}</h3>
+      <div className="ps-desc">{entry.description}</div>
+      {entry.fields.map(f => <PsField key={f.key} field={f} obj={block} onChange={onBlock} ctx={ctx} />)}
+      {block.type === 'if' && <div className="ps-help">Put blocks in the Yes and No paths on the canvas.</div>}
+      {isMessage && (
+        <>
+          <div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span><span className="ps-help" style={{ margin: 0 }}>Values show example text</span></div>
+          <PsMessagePreview block={block} tokens={ctx.tokens} />
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---- Issues, runs and JSON
+
+function PsIssues({ result, plugin, catalog, onGo }) {
   if (!result) return null;
   const errors = result.errors || [];
   const warnings = result.warnings || [];
-  if (errors.length === 0 && warnings.length === 0) return <div className="panel" style={{ color: 'var(--success, #4c4)' }}>No problems found.</div>;
+  if (errors.length === 0 && warnings.length === 0) {
+    return <div className="ps-issues"><div className="ps-allgood"><PsIcon name="check" />No problems found.</div></div>;
+  }
+  const row = (it, i, kind) => {
+    const place = psIssuePlace(it.path, plugin, catalog);
+    return (
+      <button type="button" key={kind + i} className={`ps-issue ${kind}`} onClick={() => onGo(it.path)}>
+        <PsIcon name={kind === 'err' ? 'error' : 'warning'} size={14} />
+        <span>{place ? <strong>{place}: </strong> : null}{it.message}</span>
+      </button>
+    );
+  };
   return (
-    <div className="panel">
-      {errors.map((e, i) => <div key={'e' + i} style={{ color: 'var(--danger, #e55)' }}>Error at {e.path}: {e.message}</div>)}
-      {warnings.map((w, i) => <div key={'w' + i} style={{ color: 'var(--warning, #db4)' }}>Warning at {w.path}: {w.message}</div>)}
+    <div className="ps-issues">
+      {errors.map((e, i) => row(e, i, 'err'))}
+      {warnings.map((w, i) => row(w, i, 'wrn'))}
     </div>
   );
 }
@@ -301,44 +1475,162 @@ function PsRuns({ pluginId }) {
   }
   useEffect(() => { load(); }, [pluginId]);
   return (
-    <div className="panel">
-      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-        <strong>Recent runs on this bot process</strong>
+    <div className="ps-section">
+      <div className="ps-row" style={{ justifyContent: 'space-between' }}>
+        <h3 style={{ margin: 0 }}>Recent runs</h3>
         <button className="btn btn-secondary btn-sm" onClick={load}>Refresh</button>
       </div>
+      <div className="ps-help" style={{ marginBottom: 8 }}>The last runs on this bot process, newest first. Restarting the bot clears them.</div>
       {runs === null && <div className="loading">Loading...</div>}
-      {runs && runs.length === 0 && <div style={{ opacity: 0.6 }}>Nothing has run yet.</div>}
-      {runs && runs.map((r, i) => (
-        <div key={i} className="card" style={{ padding: '6px', marginTop: '4px' }}>
-          <div style={{ color: r.ok ? 'inherit' : 'var(--danger, #e55)' }}>
-            {new Date(r.at).toLocaleString()} - {r.triggerId} ({r.triggerType}) - {r.ok ? 'ok' : 'failed'} - {r.steps} steps, {r.ms} ms
+      {runs && runs.length === 0 && <div className="ps-sub">Nothing has run yet. Try the plugin in your test server.</div>}
+      <div className="ps-runs">
+        {(runs || []).map((r, i) => (
+          <div key={i} className="ps-run">
+            <div className="ps-rt1">
+              <span className={`ps-dot${r.ok ? '' : ' bad'}`} />
+              <strong>{r.ok ? 'Worked' : 'Failed'}</strong>
+              <span className="ps-sub">{new Date(r.at).toLocaleString()}</span>
+              <span className="ps-badge">{r.triggerId}</span>
+              <span className="ps-sub">{r.steps} steps in {r.ms} ms</span>
+            </div>
+            {r.error && <div style={{ color: '#f3a0a0', marginTop: 4, fontSize: '.88rem' }}>{r.error}</div>}
+            {r.log && r.log.length > 0 && <ol>{r.log.map((l, j) => <li key={j}>{l}</li>)}</ol>}
           </div>
-          {r.error && <div>{r.error}</div>}
-          {r.log && r.log.length > 0 && <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{r.log.join('\n')}</pre>}
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }
 
-function PsEditor({ initial, isNew, catalog, onSaved, onDeleted, onClose }) {
+// ---- Editor
+
+function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose }) {
   const [plugin, setPlugin] = useState(() => psClone(initial));
   const [dirty, setDirty] = useState(isNew);
   const [issues, setIssues] = useState(null);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState('build');
   const [jsonText, setJsonText] = useState('');
-  const [addingTrigger, setAddingTrigger] = useState('');
+  const [sel, setSel] = useState({ trigger: 0, path: null });
+  const [showDetails, setShowDetails] = useState(isNew || initial.triggers.length === 0);
+  const [idTouched, setIdTouched] = useState(!!initial.id);
+  const [addingTrigger, setAddingTrigger] = useState(false);
+  const checkTimer = useRef(null);
+  const addWrap = useRef(null);
+  psUseOutsideClose(addingTrigger, setAddingTrigger, addWrap);
 
-  const update = next => { setPlugin(next); setDirty(true); };
-  const ctx = { catalog, plugin };
+  const trigger = plugin.triggers[sel.trigger];
+  const tokens = psTokens(catalog, plugin, trigger);
 
-  async function validate() {
+  function update(next) {
+    setPlugin(next);
+    setDirty(true);
+  }
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    clearTimeout(checkTimer.current);
+    checkTimer.current = setTimeout(() => { validate(true); }, 700);
+    return () => clearTimeout(checkTimer.current);
+  }, [plugin]);
+
+  function setTrigger(i, next) {
+    update({ ...plugin, triggers: plugin.triggers.map((t, j) => (j === i ? next : t)) });
+  }
+
+  function setActions(fn) {
+    if (!trigger) return;
+    setTrigger(sel.trigger, { ...trigger, actions: fn(trigger.actions || []) });
+  }
+
+  const ctx = {
+    catalog, plugin, trigger, tokens, guild,
+    addVariable(name) {
+      if ((plugin.variables || []).some(v => v.name === name)) return;
+      update({ ...plugin, variables: [...(plugin.variables || []), { name, scope: 'user', default: 0 }] });
+    },
+    addButtonTrigger(buttonId) {
+      const id = psNextId(`${buttonId}-btn`.replace(/-btn-btn$/, '-btn'), plugin.triggers.map(t => t.id));
+      const entry = catalog.triggers.find(t => t.type === 'button');
+      const next = { id, type: 'button', ...psClone(entry.defaults), buttonId };
+      setPlugin(p => ({ ...p, triggers: [...p.triggers, next] }));
+      setDirty(true);
+      showToast(`Added a "${buttonId}" button trigger. Open it at the top of the canvas.`, 'success');
+    },
+  };
+
+  const issueKeys = new Set();
+  for (const it of (issues && issues.errors) || []) {
+    const t = psIssueTarget(it.path);
+    if (t) issueKeys.add(`${t.trigger}:${t.path.join('.')}`);
+  }
+
+  const ops = {
+    catalog,
+    isSelected: path => !showDetails && sel.path && psSamePath(sel.path, path),
+    hasIssue: path => issueKeys.has(`${sel.trigger}:${path.join('.')}`),
+    select: path => { setShowDetails(false); setSel({ trigger: sel.trigger, path }); },
+    add(listPath, index, type) {
+      setActions(list => psInsertBlock(list, listPath, index, psNewBlock(catalog, type)));
+      setShowDetails(false);
+      setSel({ trigger: sel.trigger, path: [...listPath, index] });
+    },
+    remove(path) {
+      setActions(list => psRemoveBlock(list, path));
+      setSel({ trigger: sel.trigger, path: null });
+    },
+    duplicate(path) {
+      const list = path.slice(0, -1);
+      const index = path[path.length - 1];
+      setActions(l => psInsertBlock(l, list, index + 1, psClone(psGetBlock(l, path))));
+      setSel({ trigger: sel.trigger, path: [...list, index + 1] });
+    },
+    drop(listPath, index) {
+      const d = psDragging;
+      psDragging = null;
+      if (!d) return;
+      if (d.kind === 'new') { ops.add(listPath, index, d.type); return; }
+      const moved = psMoveBlock(trigger.actions || [], d.path, listPath, index);
+      if (!moved) return;
+      setActions(() => moved[0]);
+      setShowDetails(false);
+      setSel({ trigger: sel.trigger, path: moved[1] });
+    },
+  };
+
+  function addFromPalette(type) {
+    if (!trigger) { showToast('Add a trigger first: it decides what starts the plugin.', 'warning'); return; }
+    if (sel.path && !showDetails) {
+      const list = sel.path.slice(0, -1);
+      ops.add(list, sel.path[sel.path.length - 1] + 1, type);
+    } else ops.add([], (trigger.actions || []).length, type);
+  }
+
+  function addTrigger(type) {
+    const entry = catalog.triggers.find(t => t.type === type);
+    const id = psNextId(type.toLowerCase(), plugin.triggers.map(t => t.id));
+    update({ ...plugin, triggers: [...plugin.triggers, { id, type, ...psClone(entry.defaults) }] });
+    setSel({ trigger: plugin.triggers.length, path: null });
+    setShowDetails(false);
+    setAddingTrigger(false);
+  }
+
+  function goToIssue(path) {
+    const t = psIssueTarget(path);
+    setView('build');
+    if (!t) { setShowDetails(true); return; }
+    setShowDetails(false);
+    setSel({ trigger: t.trigger, path: t.path.length ? t.path : null });
+  }
+
+  async function validate(quiet) {
     try {
       const res = await psSend('/validate', { plugin });
-      setIssues(res);
+      const clean = (res.errors || []).length === 0 && (res.warnings || []).length === 0;
+      if (quiet) setIssues(prev => (prev ? (clean ? null : res) : prev));
+      else setIssues(res);
     } catch (err) {
-      showToast('Could not check the plugin: ' + err.message, 'error');
+      if (!quiet) showToast('Could not check the plugin: ' + err.message, 'error');
     }
   }
 
@@ -349,7 +1641,7 @@ function PsEditor({ initial, isNew, catalog, onSaved, onDeleted, onClose }) {
       if (res.success) {
         setPlugin(res.plugin);
         setDirty(false);
-        setIssues({ errors: [], warnings: res.warnings || [] });
+        setIssues((res.warnings || []).length ? { errors: [], warnings: res.warnings } : null);
         showToast(`Saved ${res.plugin.name}`, 'success');
         onSaved(res.plugin, res.unpublished || []);
       } else {
@@ -364,11 +1656,11 @@ function PsEditor({ initial, isNew, catalog, onSaved, onDeleted, onClose }) {
   }
 
   async function remove() {
-    if (!confirm(`Delete the plugin "${plugin.name}"? Its saved variables stay on disk.`)) return;
+    if (!confirm(`Delete the plugin "${plugin.name}"? Its saved values stay on disk.`)) return;
     try {
       const res = await api.delete(`/plugins/${plugin.id}`);
       if (res.success) {
-        showToast('Plugin deleted. Publish commands to remove its slash commands from Discord.', 'success');
+        showToast('Plugin deleted. Publish commands to take its slash commands off Discord.', 'success');
         onDeleted(plugin.id, res.unpublished || []);
       } else showToast(res.error || 'Delete failed', 'error');
     } catch (err) {
@@ -386,11 +1678,6 @@ function PsEditor({ initial, isNew, catalog, onSaved, onDeleted, onClose }) {
     URL.revokeObjectURL(url);
   }
 
-  function showJson() {
-    setJsonText(JSON.stringify(plugin, null, 2));
-    setView('json');
-  }
-
   function applyJson() {
     try {
       const parsed = JSON.parse(jsonText);
@@ -401,91 +1688,198 @@ function PsEditor({ initial, isNew, catalog, onSaved, onDeleted, onClose }) {
     }
   }
 
+  function close() {
+    if (dirty && !confirm('Leave without saving your changes?')) return;
+    onClose();
+  }
+
+  const triggerIssue = i => [...issueKeys].some(k => k.startsWith(`${i}:`));
+
   return (
-    <div>
-      <div className="panel" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <button className="btn btn-secondary btn-sm" onClick={onClose}>Back to list</button>
-        <button className={`btn btn-sm ${view === 'build' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setView('build')}>Build</button>
-        <button className={`btn btn-sm ${view === 'json' ? 'btn-primary' : 'btn-secondary'}`} onClick={showJson}>JSON</button>
-        {!isNew && <button className={`btn btn-sm ${view === 'runs' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setView('runs')}>Runs</button>}
-        <span style={{ flex: 1 }} />
-        <button className="btn btn-secondary btn-sm" onClick={validate}>Check</button>
+    <div className="ps-root">
+      <div className="ps-bar">
+        <button className="btn btn-secondary btn-sm" onClick={close} title="Back to all plugins"><PsIcon name="back" size={14} /></button>
+        <input className="ps-name" type="text" value={plugin.name} placeholder="Name your plugin" onChange={e => update({ ...plugin, name: e.target.value })} aria-label="Plugin name" />
+        <label className="ps-switch" title="When off, nothing in this plugin runs"><input type="checkbox" checked={plugin.enabled} onChange={e => update({ ...plugin, enabled: e.target.checked })} />{plugin.enabled ? 'On' : 'Off'}</label>
+        <span className="ps-seg">
+          <button className={view === 'build' ? 'on' : ''} onClick={() => setView('build')}>Build</button>
+          {!isNew && <button className={view === 'runs' ? 'on' : ''} onClick={() => setView('runs')}>Runs</button>}
+          <button className={view === 'json' ? 'on' : ''} onClick={() => { setJsonText(JSON.stringify(plugin, null, 2)); setView('json'); }}>JSON</button>
+        </span>
+        <button className="btn btn-secondary btn-sm" onClick={() => setShowDetails(true)}>Details</button>
+        <button className="btn btn-secondary btn-sm" onClick={() => validate(false)}>Check</button>
         <button className="btn btn-secondary btn-sm" onClick={exportJson}>Export</button>
         {!isNew && <button className="btn btn-danger btn-sm" onClick={remove}>Delete</button>}
-        <button className="btn btn-success btn-sm" onClick={save} disabled={busy}>{busy ? 'Saving...' : dirty ? 'Save' : 'Saved'}</button>
+        {dirty && <span className="ps-dirty">Not saved</span>}
+        <button className="btn btn-success btn-sm" onClick={save} disabled={busy || !dirty}>{busy ? 'Saving...' : dirty ? 'Save' : 'Saved'}</button>
       </div>
 
-      <PsIssues result={issues} />
+      <PsIssues result={issues} plugin={plugin} catalog={catalog} onGo={goToIssue} />
 
       {view === 'json' && (
-        <div className="panel">
-          <textarea rows={24} style={{ width: '100%', fontFamily: 'monospace' }} value={jsonText} onChange={e => setJsonText(e.target.value)} />
-          <button className="btn btn-primary btn-sm" onClick={applyJson}>Use this JSON</button>
+        <div className="ps-section">
+          <h3>Plugin JSON (advanced)</h3>
+          <div className="ps-help" style={{ marginBottom: 8 }}>The plugin as data. You can edit it here or paste one that someone shared.</div>
+          <textarea rows={24} className="ps-wide" style={{ fontFamily: 'monospace' }} value={jsonText} onChange={e => setJsonText(e.target.value)} />
+          <div style={{ marginTop: 8 }}><button className="btn btn-primary btn-sm" onClick={applyJson}>Use this JSON</button></div>
         </div>
       )}
 
       {view === 'runs' && <PsRuns pluginId={plugin.id} />}
 
       {view === 'build' && (
-        <>
-          <div className="panel">
-            <div className="form-row">
-              <div className="form-group"><label>Name</label><input type="text" value={plugin.name} onChange={e => update({ ...plugin, name: e.target.value })} /></div>
-              <div className="form-group">
-                <label>Id (lowercase and dashes, cannot change later)</label>
-                <input type="text" value={plugin.id} disabled={!isNew} onChange={e => update({ ...plugin, id: e.target.value.toLowerCase() })} />
-              </div>
+        <div className="ps-work">
+          <PsPalette catalog={catalog} plugin={plugin} onAdd={addFromPalette} />
+          <div>
+            <div className="ps-tabs" role="tablist">
+              {plugin.triggers.map((t, i) => {
+                const entry = catalog.triggers.find(x => x.type === t.type) || {};
+                return (
+                  <button key={t.id} type="button" role="tab" aria-selected={i === sel.trigger} className={`ps-ttab${i === sel.trigger ? ' on' : ''}`} onClick={() => { setShowDetails(false); setSel({ trigger: i, path: null }); }}>
+                    <PsIcon name={entry.icon} size={14} />{psTriggerTitle(t, catalog)}
+                    {t.type === 'slashCommand' && <span className={`ps-badge ${t.testOnly === false ? 'global' : 'test'}`} style={{ margin: 0 }}>{t.testOnly === false ? 'All servers' : 'Test'}</span>}
+                    {triggerIssue(i) && <span className="ps-tw"><PsIcon name="warning" size={13} /></span>}
+                  </button>
+                );
+              })}
+              <span className="ps-menuwrap" ref={addWrap}>
+                <button type="button" className="ps-ttab add" onClick={() => setAddingTrigger(!addingTrigger)}><PsIcon name="plus" size={14} />Add a trigger</button>
+                {addingTrigger && (
+                  <div className="ps-menu left">
+                    <div className="ps-mg">What should start it?</div>
+                    {catalog.triggers.map(t => (
+                      <button type="button" key={t.type} className="ps-mi" style={{ '--c': PS_GROUP_COLORS.Trigger }} onClick={() => addTrigger(t.type)}>
+                        <PsIcon name={t.icon} /><span>{t.label}<small>{t.description}</small></span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </span>
             </div>
-            <div className="form-group"><label>Description</label><input type="text" value={plugin.description} onChange={e => update({ ...plugin, description: e.target.value })} /></div>
-            <label><input type="checkbox" checked={plugin.enabled} onChange={e => update({ ...plugin, enabled: e.target.checked })} /> Turned on</label>
+            <div className="ps-canvas" onClick={() => { if (trigger) { setShowDetails(false); setSel({ trigger: sel.trigger, path: null }); } }}>
+              {!trigger && (
+                <div className="ps-stack">
+                  <div className="ps-empty" style={{ padding: 24 }}>
+                    <strong style={{ color: '#fff' }}>Start with a trigger.</strong><br />A trigger is what starts the plugin: a slash command, a message, a new member or a button. Use Add a trigger above.
+                  </div>
+                </div>
+              )}
+              {trigger && (
+                <div className="ps-stack">
+                  <div
+                    className={`ps-node ps-trignode${!showDetails && !sel.path ? ' sel' : ''}${issueKeys.has(`${sel.trigger}:`) ? ' bad' : ''}`}
+                    style={{ '--c': PS_GROUP_COLORS.Trigger }}
+                    role="button"
+                    tabIndex={0}
+                    onClick={e => { e.stopPropagation(); setShowDetails(false); setSel({ trigger: sel.trigger, path: null }); }}
+                  >
+                    <div className="ps-nt"><PsIcon name={(catalog.triggers.find(x => x.type === trigger.type) || {}).icon} />When: {(catalog.triggers.find(x => x.type === trigger.type) || {}).label}</div>
+                    <div className="ps-ns">{psTriggerTitle(trigger, catalog)}{trigger.type === 'slashCommand' && trigger.description ? `: ${trigger.description}` : ''}</div>
+                  </div>
+                  <PsBlockList blocks={trigger.actions} listPath={[]} ops={ops} ctx={ctx} />
+                </div>
+              )}
+            </div>
           </div>
-
-          <PsVariables variables={plugin.variables} onChange={variables => update({ ...plugin, variables })} />
-
-          {plugin.triggers.map((t, i) => (
-            <PsTrigger
-              key={t.id}
-              trigger={t}
-              ctx={ctx}
-              onChange={next => update({ ...plugin, triggers: plugin.triggers.map((x, j) => (j === i ? next : x)) })}
-              onRemove={() => update({ ...plugin, triggers: plugin.triggers.filter((_, j) => j !== i) })}
-            />
-          ))}
-
-          <div className="panel form-row">
-            <select value={addingTrigger} onChange={e => setAddingTrigger(e.target.value)}>
-              <option value="">Add a trigger...</option>
-              {catalog.triggers.map(t => <option key={t.type} value={t.type}>{t.label}</option>)}
-            </select>
-            <button className="btn btn-primary btn-sm" disabled={!addingTrigger} onClick={() => {
-              const entry = catalog.triggers.find(t => t.type === addingTrigger);
-              const id = psNextId(addingTrigger.toLowerCase(), plugin.triggers.map(t => t.id));
-              update({ ...plugin, triggers: [...plugin.triggers, { id, type: addingTrigger, ...psClone(entry.defaults) }] });
-              setAddingTrigger('');
-            }}>Add trigger</button>
-          </div>
-
-          <details className="panel">
-            <summary>Placeholders you can use in any text</summary>
-            {catalog.placeholders.map(p => <div key={p.token}><code>{p.token}</code> {p.meaning}</div>)}
-          </details>
-        </>
+          <PsInspector
+            key={showDetails ? 'details' : `${sel.trigger}:${(sel.path || []).join('.')}`}
+            sel={sel}
+            plugin={plugin}
+            ctx={ctx}
+            details={showDetails ? <PsDetails plugin={plugin} isNew={isNew} idTouched={idTouched} onIdTouched={() => setIdTouched(true)} onChange={update} /> : null}
+            onTrigger={next => setTrigger(sel.trigger, next)}
+            onBlock={next => setActions(list => psSetBlock(list, sel.path, next))}
+            onRemoveTrigger={() => {
+              if (!confirm('Delete this trigger and all its blocks?')) return;
+              update({ ...plugin, triggers: plugin.triggers.filter((_, j) => j !== sel.trigger) });
+              setSel({ trigger: 0, path: null });
+            }}
+          />
+        </div>
       )}
     </div>
   );
+}
+
+// ---- Home
+
+function PsIntentWarnings({ intentNeeds }) {
+  const needs = ((intentNeeds && intentNeeds.needs) || []).filter(n => !n.loggedIn || n.portal === false);
+  if (needs.length === 0) return null;
+  const portalUrl = intentNeeds.portalUrl;
+  return needs.map(n => (
+    <div className="ps-warn" key={n.intent} role="alert">
+      <PsIcon name="warning" size={20} />
+      <div>
+        <strong>{n.usedBy.join(', ')} {n.usedBy.length === 1 ? 'needs' : 'need'} the {n.label} intent.</strong> {n.effect}
+        <ol>
+          <li>
+            Turn on <strong>{n.label} Intent</strong> in the Discord Developer Portal, under Bot, Privileged Gateway Intents.{' '}
+            {n.portal === true && <span className="ps-ok">It is on.</span>}
+            {n.portal === false && <span className="ps-todo">It is off.</span>}
+            {n.portal === null && <span className="ps-sub">The bot could not check this.</span>}
+            {portalUrl && n.portal !== true && <> <a href={portalUrl} target="_blank" rel="noopener noreferrer">Open the Developer Portal</a></>}
+          </li>
+          <li>
+            Have the bot ask for it when it logs in.{' '}
+            {n.loggedIn
+              ? <span className="ps-ok">It does.</span>
+              : <>
+                  <span className="ps-todo">It does not yet.</span> Until the setup system handles intents, add <code>"{n.intent}"</code> to <code>requiredIntents</code> in{' '}
+                  <code>src/bot/modules/plugin-runtime/module.json</code> and restart the bot. Do step 1 first: if the portal setting is off, Discord refuses the login.
+                </>}
+          </li>
+        </ol>
+      </div>
+    </div>
+  ));
+}
+
+function PsTemplateGallery({ templates, onPick, onImport }) {
+  const groups = [];
+  for (const t of templates) {
+    const name = t.group || 'Start';
+    let g = groups.find(x => x.name === name);
+    if (!g) groups.push((g = { name, items: [] }));
+    g.items.push(t);
+  }
+  const iconFor = t => {
+    const trig = (t.plugin.triggers || [])[0];
+    return trig ? ({ slashCommand: 'slash', message: 'message', memberJoin: 'userPlus', button: 'button' }[trig.type] || 'bolt') : 'plus';
+  };
+  return groups.map(g => (
+    <div key={g.name} style={{ marginBottom: 12 }}>
+      <div className="ps-palgroup" style={{ marginTop: 0 }}>{g.name === 'Start' ? 'Start from' : g.name}</div>
+      {g.name !== 'Start' && <div className="ps-help" style={{ marginBottom: 6 }}>No-code versions of the commands in the Example Commands module, to learn from or change.</div>}
+      <div className="ps-gallery">
+        {g.items.map(t => (
+          <button key={t.key} type="button" className="ps-tcard" onClick={() => onPick(t)}>
+            <strong><PsIcon name={t.key === 'blank' ? 'plus' : iconFor(t)} />{t.label}</strong>
+            <span>{t.description}</span>
+          </button>
+        ))}
+        {g.name === 'Start' && (
+          <button type="button" className="ps-tcard" onClick={onImport}>
+            <strong><PsIcon name="copy" />Import</strong>
+            <span>Open a plugin someone exported as JSON.</span>
+          </button>
+        )}
+      </div>
+    </div>
+  ));
 }
 
 function PluginStudioPanel() {
   const [catalog, setCatalog] = useState(null);
   const [plugins, setPlugins] = useState([]);
   const [unpublished, setUnpublished] = useState([]);
-  const [intents, setIntents] = useState(null);
+  const [intentNeeds, setIntentNeeds] = useState(null);
   const [testGuild, setTestGuild] = useState(true);
+  const [guild, setGuild] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
   const [publishing, setPublishing] = useState(false);
-  const [template, setTemplate] = useState('blank');
   const [importText, setImportText] = useState(null);
   const loadedOnce = useRef(false);
 
@@ -497,12 +1891,13 @@ function PluginStudioPanel() {
       setTestGuild(!!cat.testGuild);
       setPlugins(list.plugins || []);
       setUnpublished(list.unpublished || []);
-      setIntents(list.intents || cat.intents || null);
+      setIntentNeeds(list.intentNeeds || null);
       setError('');
+      api.get('/plugins/guild-info').then(r => setGuild(r.guild || null)).catch(() => setGuild(null));
     } catch (err) {
       setError(err.status === 503
         ? 'Start the bot to build plugins. Plugin Studio talks to the running bot.'
-        : err.body?.error || err.message);
+        : (err.body && err.body.error) || err.message);
     } finally {
       setLoading(false);
       loadedOnce.current = true;
@@ -525,9 +1920,14 @@ function PluginStudioPanel() {
     }
   }
 
-  function startNew() {
-    const t = catalog.templates.find(x => x.key === template) || catalog.templates[0];
-    setEditing({ plugin: psClone(t.plugin), isNew: true });
+  function startFrom(t) {
+    const plugin = psClone(t.plugin);
+    const taken = plugins.map(p => p.id);
+    if (plugin.id && taken.includes(plugin.id)) {
+      plugin.id = psNextId(plugin.id, taken);
+      plugin.name = `${plugin.name} (copy)`;
+    }
+    setEditing({ plugin, isNew: true });
   }
 
   function startImport() {
@@ -559,7 +1959,7 @@ function PluginStudioPanel() {
   }
 
   if (loading) return <div className="loading">Loading Plugin Studio...</div>;
-  if (error) return <div className="panel"><h2>Plugin Studio</h2><p>{error}</p><button className="btn btn-secondary" onClick={load}>Try again</button></div>;
+  if (error) return <div className="ps-root ps-section"><h3>Plugin Studio</h3><p>{error}</p><button className="btn btn-secondary" onClick={load}>Try again</button></div>;
   if (!catalog) return null;
 
   if (editing) {
@@ -569,6 +1969,7 @@ function PluginStudioPanel() {
         initial={editing.plugin}
         isNew={editing.isNew}
         catalog={catalog}
+        guild={guild}
         onClose={() => { setEditing(null); load(); }}
         onSaved={(p, changes) => { setEditing({ plugin: p, isNew: false }); setUnpublished(changes); }}
         onDeleted={(id, changes) => { setEditing(null); setUnpublished(changes); load(); }}
@@ -576,63 +1977,107 @@ function PluginStudioPanel() {
     );
   }
 
+  const needy = new Set();
+  for (const n of (intentNeeds && intentNeeds.needs) || []) {
+    if (!n.loggedIn || n.portal === false) n.usedBy.forEach(name => needy.add(name));
+  }
+
   return (
-    <div>
-      <div className="panel">
-        <h2>Plugin Studio</h2>
-        <p style={{ opacity: 0.8 }}>
-          Build bot features without code. Saved changes to a plugin's actions take effect right away.
-          New, renamed or removed slash commands need Publish commands.
-        </p>
-        {!testGuild && <p style={{ color: 'var(--warning, #db4)' }}>GUILD_ID is not set, so test-server commands cannot be published.</p>}
-        {intents && !intents.messageContent && (
-          <p style={{ color: 'var(--warning, #db4)' }}>
-            The bot does not have the Message Content intent, so message triggers only see messages that mention the bot.
-          </p>
-        )}
-        {intents && !intents.guildMembers && (
-          <p style={{ color: 'var(--warning, #db4)' }}>The bot does not have the Server Members intent, so member join triggers will not run.</p>
-        )}
-        <div className="form-row">
-          <select value={template} onChange={e => setTemplate(e.target.value)}>
-            {catalog.templates.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
-          </select>
-          <button className="btn btn-primary" onClick={startNew}>New plugin</button>
-          <button className="btn btn-secondary" onClick={() => setImportText('')}>Import JSON</button>
-          <button className={`btn ${unpublished.length ? 'btn-warning' : 'btn-secondary'}`} onClick={publish} disabled={publishing}>
-            {publishing ? 'Publishing...' : 'Publish commands'}
-          </button>
+    <div className="ps-root">
+      <div className="ps-head">
+        <div style={{ flex: 1 }}>
+          <h2>Plugin Studio</h2>
+          <div className="ps-sub">Build bot features from blocks, without code. Plugins run inside the plugin-runtime module on this bot.</div>
         </div>
-        {unpublished.length > 0 && (
-          <div style={{ marginTop: '6px' }}>
-            Not on Discord yet: {unpublished.join('; ')}
-          </div>
-        )}
       </div>
 
-      {importText !== null && (
-        <div className="panel">
-          <textarea rows={12} style={{ width: '100%', fontFamily: 'monospace' }} placeholder="Paste an exported plugin" value={importText} onChange={e => setImportText(e.target.value)} />
-          <button className="btn btn-primary btn-sm" onClick={startImport}>Open in editor</button>{' '}
-          <button className="btn btn-secondary btn-sm" onClick={() => setImportText(null)}>Cancel</button>
+      <PsIntentWarnings intentNeeds={intentNeeds} />
+      {!testGuild && (
+        <div className="ps-warn">
+          <PsIcon name="warning" size={20} />
+          <div><strong>No test server is set.</strong> Set GUILD_ID in Credentials to try commands in your test server, where they update in seconds.</div>
         </div>
       )}
 
-      <div className="panel">
-        {plugins.length === 0 && <div style={{ opacity: 0.6 }}>No plugins yet. Pick a template and press New plugin.</div>}
-        {plugins.map(p => (
-          <div className="card" key={p.id} style={{ padding: '8px', marginBottom: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <strong>{p.name}</strong> <span style={{ opacity: 0.6 }}>{p.id}</span>{!p.enabled && <span style={{ opacity: 0.6 }}> (off)</span>}
-              <div style={{ opacity: 0.8 }}>{p.description}</div>
-              <div style={{ opacity: 0.6, fontSize: '0.85em' }}>
-                {p.triggers} trigger(s){p.commands.length ? ', commands: ' + p.commands.map(c => '/' + c).join(' ') : ''}
-              </div>
+      <div className="ps-section">
+        <div className="ps-row" style={{ justifyContent: 'space-between', marginBottom: 0 }}>
+          <div>
+            <h3 style={{ marginBottom: 2 }}>Commands on Discord</h3>
+            <div className="ps-sub">
+              {unpublished.length === 0
+                ? 'Discord has every command your plugins define. Block changes work right away, without publishing.'
+                : `Not on Discord yet: ${unpublished.join('; ')}`}
             </div>
-            <button className="btn btn-secondary btn-sm" onClick={() => open(p.id)}>Edit</button>
           </div>
-        ))}
+          <button className={`btn ${unpublished.length ? 'btn-primary' : 'btn-secondary'}`} onClick={publish} disabled={publishing}>
+            {publishing ? 'Publishing...' : 'Publish commands'}
+          </button>
+        </div>
       </div>
+
+      <div className="ps-section">
+        <h3>Your plugins</h3>
+        {plugins.length === 0 && <div className="ps-sub">No plugins yet. Pick a starting point below.</div>}
+        <div className="ps-plist">
+          {plugins.map(p => (
+            <div className="ps-pitem" key={p.id}>
+              <div className="ps-grow">
+                <strong>{p.name || p.id}</strong>{' '}
+                {!p.enabled && <span className="ps-badge off">Off</span>}
+                {needy.has(p.name || p.id) && <span className="ps-badge warnb" title="Needs an intent; see the warning above"><PsIcon name="warning" size={12} />Needs an intent</span>}
+                <div className="ps-sub">{p.description}</div>
+                <div style={{ marginTop: 4 }}>
+                  {(p.commands || []).map(c => {
+                    const name = typeof c === 'string' ? c : c.name;
+                    const testOnly = typeof c === 'string' ? true : c.testOnly !== false;
+                    return <span key={name} className={`ps-badge ${testOnly ? 'test' : 'global'}`} title={testOnly ? 'Only in the test server' : 'In every server'}>/{name} · {testOnly ? 'Test server' : 'All servers'}</span>;
+                  })}
+                  <span className="ps-sub" style={{ fontSize: '.8rem' }}>{p.triggers} trigger{p.triggers === 1 ? '' : 's'}</span>
+                </div>
+              </div>
+              <button className="btn btn-secondary btn-sm" onClick={() => open(p.id)}>Open</button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="ps-section">
+        <h3>New plugin</h3>
+        <PsTemplateGallery templates={catalog.templates} onPick={startFrom} onImport={() => setImportText('')} />
+      </div>
+
+      {importText !== null && (
+        <div className="ps-modal" onClick={() => setImportText(null)}>
+          <div onClick={e => e.stopPropagation()}>
+            <h3>Import a plugin</h3>
+            <textarea rows={14} className="ps-wide" style={{ fontFamily: 'monospace' }} placeholder="Paste an exported plugin" value={importText} onChange={e => setImportText(e.target.value)} />
+            <div className="ps-row" style={{ marginTop: 8 }}>
+              <button className="btn btn-primary btn-sm" onClick={startImport}>Open in the editor</button>
+              <button className="btn btn-secondary btn-sm" onClick={() => setImportText(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The Dev Modules tab: code modules from modulesDev and no-code plugins side by side. */
+function PsDevWorkspace() {
+  const [tab, setTab] = useState(() => {
+    try { return localStorage.getItem('devWorkspaceTab') || 'code'; } catch (e) { return 'code'; }
+  });
+  function pick(next) {
+    setTab(next);
+    try { localStorage.setItem('devWorkspaceTab', next); } catch (e) { /* private mode */ }
+  }
+  return (
+    <div>
+      <div className="ps-devtabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'code'} className={tab === 'code' ? 'on' : ''} onClick={() => pick('code')}>Code modules</button>
+        <button role="tab" aria-selected={tab === 'studio'} className={tab === 'studio' ? 'on' : ''} onClick={() => pick('studio')}>Plugin Studio</button>
+      </div>
+      {tab === 'code' ? <DevModulesPanel /> : <PluginStudioPanel />}
     </div>
   );
 }

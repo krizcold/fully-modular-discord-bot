@@ -1,6 +1,6 @@
 # plugin-runtime
 
-Runs the no-code plugins built in the web UI's **Plugin Studio** tab. A plugin is
+Runs the no-code plugins built in the web UI's **Plugin Studio** (under the Dev Modules tab). A plugin is
 JSON data, not code: this module reads it and acts on it, so saving a plugin needs
 no compile and no module reload.
 

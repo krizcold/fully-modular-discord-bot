@@ -29,6 +29,8 @@ function baseData(guild: Guild, user: User, member: GuildMember | null, channel:
     'server.id': guild.id,
     'server.name': guild.name,
     'server.memberCount': String(guild.memberCount),
+    'bot.name': guild.members.me?.displayName ?? guild.client.user?.username ?? '',
+    'bot.ping': String(Math.max(0, Math.round(guild.client.ws.ping))),
   };
   if (channel) {
     data['channel'] = `<#${channel.id}>`;

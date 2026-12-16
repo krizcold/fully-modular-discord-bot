@@ -274,6 +274,9 @@ export function forEachBlock(blocks: Block[], fn: (b: Block) => void): void {
   }
 }
 
+/** Ids the web UI's routes use as path words. */
+const RESERVED_IDS = ['catalog', 'guild-info'];
+
 export function validatePlugin(input: unknown): ValidationResult {
   const bag: Bag = { errors: [], warnings: [] };
   const raw = isObj(input) ? input : {};
@@ -284,6 +287,7 @@ export function validatePlugin(input: unknown): ValidationResult {
 
   const id = str(raw.id).toLowerCase();
   need(bag, PLUGIN_ID.test(id), 'id', 'Plugin id must be 1 to 32 lowercase letters, digits or dashes, not starting or ending with a dash');
+  need(bag, !RESERVED_IDS.includes(id), 'id', `"${id}" is reserved by Plugin Studio; pick another id`);
   const name = str(raw.name);
   need(bag, name.length > 0, 'name', 'Give the plugin a name');
   maxLen(bag, name, LIMITS.nameMax, 'name', 'Name');

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import fs from 'fs';
+import path from 'path';
 
 import { getCatalog, TEMPLATES } from '../../src/bot/modules/plugin-runtime/engine/catalog';
 import { buttonCustomId, messageMatches, parseButtonCustomId, RunHost, runTrigger } from '../../src/bot/modules/plugin-runtime/engine/executor';
@@ -207,5 +209,40 @@ describe('helpers', () => {
     const catalog = getCatalog();
     expect(catalog.blocks.length).toBeGreaterThan(5);
     expect(catalog.triggers.map(t => t.type).sort()).toEqual(['button', 'memberJoin', 'message', 'slashCommand']);
+  });
+});
+
+describe('editor data', () => {
+  it('refuses plugin ids that the Web-UI routes use', () => {
+    for (const id of ['catalog', 'guild-info']) {
+      const result = validatePlugin({ ...(TEMPLATES[0].plugin as object), id, name: 'Clash' });
+      expect(result.ok).toBe(false);
+      expect(result.errors.map(e => e.message).join(' ')).toContain('reserved');
+    }
+  });
+
+  it('gives templates command names that no other template or built-in command uses', () => {
+    const names = TEMPLATES.flatMap(t => ((t.plugin as unknown as PluginDef).triggers || []))
+      .filter((t): t is Extract<Trigger, { type: 'slashCommand' }> => t.type === 'slashCommand')
+      .map(t => t.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const builtIn of ['ping', 'ping-button', 'dropdown-example', 'modal-example']) expect(names).not.toContain(builtIn);
+  });
+
+  it('only uses field kinds the editor knows how to draw', () => {
+    const panel = fs.readFileSync(path.join(__dirname, '../../src/webui/public/components/PluginStudioPanel.jsx'), 'utf8');
+    const drawn = new Set([...panel.matchAll(/case '([a-z]+)':/g)].map(m => m[1]).concat('blocks'));
+    const catalog = getCatalog();
+    for (const entry of [...catalog.triggers, ...catalog.blocks]) {
+      for (const field of entry.fields) expect(drawn.has(field.kind), `${entry.type}.${field.key} uses ${field.kind}`).toBe(true);
+    }
+  });
+
+  it('describes every placeholder for the Insert menu and the preview', () => {
+    for (const p of getCatalog().placeholders) {
+      expect(p.label && p.group && p.meaning).toBeTruthy();
+      expect(typeof p.sample).toBe('string');
+      expect(p.token.startsWith('{')).toBe(false);
+    }
   });
 });

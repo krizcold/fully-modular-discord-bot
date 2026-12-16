@@ -1,5 +1,5 @@
 /** Answers the web UI's Plugin Studio requests ('plugins:*'). */
-import { Client, GatewayIntentBits, IntentsBitField } from 'discord.js';
+import { ApplicationFlagsBitField, ChannelType, Client, GatewayIntentBits, IntentsBitField } from 'discord.js';
 import { onIpcMessage } from '../../../../utils/ipcRouter';
 import { maintenanceIpcRefusal } from '@internal/utils/maintenance';
 import { getCatalog } from '../engine/catalog';
@@ -24,6 +24,78 @@ function intentStatus(client: Client | null): Record<string, boolean> {
   };
 }
 
+interface IntentNeed {
+  intent: 'MessageContent' | 'GuildMembers';
+  label: string;
+  /** What the plugins lose without it. */
+  effect: string;
+  usedBy: string[];
+  /** The bot asked for it when it logged in. */
+  loggedIn: boolean;
+  /** Turned on in the Developer Portal; null when the bot could not read its application. */
+  portal: boolean | null;
+}
+
+const PRIVILEGED = {
+  MessageContent: {
+    label: 'Message Content',
+    effect: 'Message triggers only see messages that mention the bot.',
+    bit: GatewayIntentBits.MessageContent,
+    flags: [ApplicationFlagsBitField.Flags.GatewayMessageContent, ApplicationFlagsBitField.Flags.GatewayMessageContentLimited],
+    trigger: 'message',
+  },
+  GuildMembers: {
+    label: 'Server Members',
+    effect: 'Member join triggers do not run.',
+    bit: GatewayIntentBits.GuildMembers,
+    flags: [ApplicationFlagsBitField.Flags.GatewayGuildMembers, ApplicationFlagsBitField.Flags.GatewayGuildMembersLimited],
+    trigger: 'memberJoin',
+  },
+} as const;
+
+/** The privileged intents that turned-on plugins need, and where each one stands. */
+export async function intentNeeds(client: Client | null): Promise<{ needs: IntentNeed[]; portalUrl: string | null }> {
+  const bits = new IntentsBitField(client?.options.intents ?? 0);
+  let flags: ApplicationFlagsBitField | null = null;
+  try {
+    if (client?.application) flags = (await client.application.fetch()).flags;
+  } catch {
+    flags = null;
+  }
+  const needs: IntentNeed[] = [];
+  for (const [intent, spec] of Object.entries(PRIVILEGED) as Array<[IntentNeed['intent'], typeof PRIVILEGED[keyof typeof PRIVILEGED]]>) {
+    const usedBy = listPlugins().filter(p => p.enabled && p.triggers.some(t => t.type === spec.trigger)).map(p => p.name || p.id);
+    if (usedBy.length === 0) continue;
+    needs.push({
+      intent,
+      label: spec.label,
+      effect: spec.effect,
+      usedBy,
+      loggedIn: bits.has(spec.bit),
+      portal: flags ? spec.flags.some(f => flags!.has(f)) : null,
+    });
+  }
+  const appId = client?.application?.id;
+  return { needs, portalUrl: appId ? `https://discord.com/developers/applications/${appId}/bot` : null };
+}
+
+/** Channels and roles of the test server, for the editor's pickers. */
+function guildInfo(client: Client) {
+  const id = process.env.GUILD_ID;
+  const guild = id ? client.guilds.cache.get(id) : undefined;
+  if (!guild) return null;
+  const textTypes = new Set([ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice, ChannelType.GuildForum]);
+  const channels = [...guild.channels.cache.values()]
+    .filter(c => textTypes.has(c.type))
+    .sort((a, b) => ('rawPosition' in a ? a.rawPosition : 0) - ('rawPosition' in b ? b.rawPosition : 0))
+    .map(c => ({ id: c.id, name: c.name, parent: c.parent?.name ?? null }));
+  const roles = [...guild.roles.cache.values()]
+    .filter(r => r.id !== guild.id)
+    .sort((a, b) => b.position - a.position)
+    .map(r => ({ id: r.id, name: r.name, color: r.hexColor, managed: r.managed }));
+  return { id: guild.id, name: guild.name, channels, roles };
+}
+
 function summary(plugin: PluginDef) {
   return {
     id: plugin.id,
@@ -31,7 +103,7 @@ function summary(plugin: PluginDef) {
     description: plugin.description,
     enabled: plugin.enabled,
     triggers: plugin.triggers.length,
-    commands: plugin.triggers.filter(t => t.type === 'slashCommand').map(t => (t as any).name),
+    commands: plugin.triggers.filter(t => t.type === 'slashCommand').map(t => ({ name: (t as any).name, testOnly: (t as any).testOnly !== false })),
     updatedAt: plugin.updatedAt,
   };
 }
@@ -67,7 +139,11 @@ async function answer(client: Client, type: string, data: any): Promise<object> 
         unpublished: unpublishedChanges(),
         published: getPublished(),
         intents: intentStatus(client),
+        intentNeeds: await intentNeeds(client),
       };
+
+    case 'plugins:guildInfo':
+      return { success: true, guild: guildInfo(client) };
 
     case 'plugins:get': {
       const plugin = getPlugin(String(data?.id ?? ''));

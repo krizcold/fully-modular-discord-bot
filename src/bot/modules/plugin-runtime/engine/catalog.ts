@@ -7,8 +7,13 @@ import { LIMITS } from './limits';
 import { PLUGIN_FORMAT_VERSION } from './types';
 
 export type FieldKind =
-  | 'text' | 'textarea' | 'number' | 'boolean' | 'select'
-  | 'blocks' | 'embed' | 'buttons' | 'choices' | 'options' | 'variable';
+  | 'text' | 'number' | 'boolean' | 'select' | 'choices'
+  /** Message text with formatting and inserted values. */
+  | 'richtext'
+  /** One line of text that may hold inserted values. */
+  | 'smarttext'
+  | 'channel' | 'role' | 'user'
+  | 'blocks' | 'embed' | 'buttons' | 'options' | 'variable' | 'scope';
 
 export interface FieldSpec {
   key: string;
@@ -26,131 +31,137 @@ export interface CatalogEntry {
   label: string;
   description: string;
   group?: string;
+  /** Icon name the editor draws. */
+  icon?: string;
   fields: FieldSpec[];
   defaults: Record<string, unknown>;
 }
 
 const MESSAGE_FIELDS: FieldSpec[] = [
-  { key: 'content', label: 'Text', kind: 'textarea', placeholder: 'Hello {user}!' },
+  { key: 'content', label: 'Message', kind: 'richtext', placeholder: 'Write the message...' },
   { key: 'embed', label: 'Embed', kind: 'embed' },
-  { key: 'buttons', label: 'Buttons', kind: 'buttons', help: `Up to ${LIMITS.buttonsMax}. A button fires the button trigger with the same id.` },
+  { key: 'buttons', label: 'Buttons', kind: 'buttons', help: `Up to ${LIMITS.buttonsMax}. Each button starts the "Button pressed" trigger with the same button.` },
 ];
 
 export const TRIGGERS: CatalogEntry[] = [
   {
     type: 'slashCommand',
     label: 'Slash command',
-    description: 'Runs when someone uses a /command. Needs Publish commands before Discord shows it.',
+    icon: 'slash',
+    description: 'Runs when someone uses a /command. New or changed commands show up in Discord after Publish commands.',
     fields: [
-      { key: 'name', label: 'Command name', kind: 'text', placeholder: 'hello', help: 'Lowercase, no spaces.' },
+      { key: 'name', label: 'Command name', kind: 'text', placeholder: 'hello', help: 'Lowercase letters, numbers and dashes.' },
       { key: 'description', label: 'Description', kind: 'text', placeholder: 'Says hello' },
-      { key: 'options', label: 'Options', kind: 'options', help: 'Read them with {option.name}. A user option also gives {option.name.id} and {option.name.name}.' },
-      { key: 'testOnly', label: 'Test server only', kind: 'boolean', help: 'Registered in the GUILD_ID server only. Turn off to register it in every server.' },
+      { key: 'options', label: 'Options', kind: 'options', help: 'Things the user fills in when they use the command.' },
+      { key: 'testOnly', label: 'Where it works', kind: 'scope' },
     ],
     defaults: { name: '', description: '', options: [], testOnly: true, actions: [] },
   },
   {
     type: 'message',
     label: 'Message received',
-    description: 'Runs when a message matches. Reading message text needs the Message Content intent.',
+    icon: 'message',
+    description: 'Runs when someone sends a matching message.',
     fields: [
       {
-        key: 'mode', label: 'Match', kind: 'select',
+        key: 'mode', label: 'When the message', kind: 'select',
         choices: [
-          { value: 'contains', label: 'Contains' },
-          { value: 'equals', label: 'Is exactly' },
-          { value: 'startsWith', label: 'Starts with' },
-          { value: 'regex', label: 'Regular expression' },
+          { value: 'contains', label: 'contains' },
+          { value: 'equals', label: 'is exactly' },
+          { value: 'startsWith', label: 'starts with' },
+          { value: 'regex', label: 'matches a pattern (regular expression)' },
         ],
       },
       { key: 'text', label: 'Text', kind: 'text', placeholder: 'good morning' },
-      { key: 'caseSensitive', label: 'Match letter case', kind: 'boolean' },
-      { key: 'ignoreBots', label: 'Ignore bots', kind: 'boolean' },
-      { key: 'channelId', label: 'Only in channel', kind: 'text', placeholder: 'Channel id, or empty for any', help: 'Optional.' },
+      { key: 'caseSensitive', label: 'Match capital letters exactly', kind: 'boolean' },
+      { key: 'ignoreBots', label: 'Ignore messages from bots', kind: 'boolean' },
+      { key: 'channelId', label: 'Only in this channel', kind: 'channel', help: 'Leave on "Any channel" to listen everywhere.' },
     ],
     defaults: { mode: 'contains', text: '', caseSensitive: false, ignoreBots: true, channelId: '', actions: [] },
   },
   {
     type: 'memberJoin',
     label: 'Member joins',
-    description: 'Runs when someone joins a server. Needs the Server Members intent.',
+    icon: 'userPlus',
+    description: 'Runs when someone joins the server.',
     fields: [],
     defaults: { actions: [] },
   },
   {
     type: 'button',
     label: 'Button pressed',
-    description: 'Runs when someone presses a button this plugin sent.',
-    fields: [{ key: 'buttonId', label: 'Button id', kind: 'text', placeholder: 'claim', help: 'Use the same id on the button in a message block.' }],
+    icon: 'button',
+    description: 'Runs when someone presses a button that this plugin sent.',
+    fields: [{ key: 'buttonId', label: 'Button', kind: 'text', placeholder: 'claim', help: 'The same button name you gave the button in a message.' }],
     defaults: { buttonId: '', actions: [] },
   },
 ];
 
 export const BLOCKS: CatalogEntry[] = [
   {
-    type: 'reply', label: 'Reply', group: 'Messages',
-    description: 'Answers the command, button or message that fired the trigger.',
-    fields: [...MESSAGE_FIELDS, { key: 'ephemeral', label: 'Only the user sees it', kind: 'boolean', help: 'Commands and buttons only.' }],
+    type: 'reply', label: 'Reply', group: 'Messages', icon: 'reply',
+    description: 'Answers the command, button or message that started this.',
+    fields: [...MESSAGE_FIELDS, { key: 'ephemeral', label: 'Only the user who used it can see the reply', kind: 'boolean', help: 'Works for commands and buttons.' }],
     defaults: { content: '', ephemeral: false },
   },
   {
-    type: 'sendMessage', label: 'Send message', group: 'Messages',
-    description: 'Posts in a channel.',
-    fields: [{ key: 'channelId', label: 'Channel', kind: 'text', placeholder: 'Channel id or {channel.id}' }, ...MESSAGE_FIELDS],
+    type: 'sendMessage', label: 'Send message', group: 'Messages', icon: 'send',
+    description: 'Posts a message in a channel.',
+    fields: [{ key: 'channelId', label: 'Channel', kind: 'channel' }, ...MESSAGE_FIELDS],
     defaults: { channelId: '{channel.id}', content: '' },
   },
   {
-    type: 'sendDM', label: 'Send DM', group: 'Messages',
-    description: 'Sends a direct message to the user who fired the trigger.',
-    fields: [{ key: 'content', label: 'Text', kind: 'textarea' }, { key: 'embed', label: 'Embed', kind: 'embed' }],
+    type: 'sendDM', label: 'Send DM', group: 'Messages', icon: 'mail',
+    description: 'Sends a private message to the user who started this.',
+    fields: [{ key: 'content', label: 'Message', kind: 'richtext' }, { key: 'embed', label: 'Embed', kind: 'embed' }],
     defaults: { content: '' },
   },
   {
-    type: 'addRole', label: 'Add role', group: 'Members',
-    description: 'Gives a role. The bot needs Manage Roles and a role above it.',
+    type: 'addRole', label: 'Add role', group: 'Members', icon: 'userPlus',
+    description: 'Gives someone a role. The bot needs Manage Roles, and its own role must be above that role.',
     fields: [
-      { key: 'roleId', label: 'Role id', kind: 'text', placeholder: '123456789012345678' },
-      { key: 'userId', label: 'User', kind: 'text', placeholder: 'Empty for the user who fired it, or {option.target.id}' },
+      { key: 'roleId', label: 'Role', kind: 'role' },
+      { key: 'userId', label: 'Give it to', kind: 'user' },
     ],
     defaults: { roleId: '', userId: '' },
   },
   {
-    type: 'removeRole', label: 'Remove role', group: 'Members',
-    description: 'Takes a role away.',
+    type: 'removeRole', label: 'Remove role', group: 'Members', icon: 'userMinus',
+    description: 'Takes a role away from someone.',
     fields: [
-      { key: 'roleId', label: 'Role id', kind: 'text' },
-      { key: 'userId', label: 'User', kind: 'text', placeholder: 'Empty for the user who fired it' },
+      { key: 'roleId', label: 'Role', kind: 'role' },
+      { key: 'userId', label: 'Take it from', kind: 'user' },
     ],
     defaults: { roleId: '', userId: '' },
   },
   {
-    type: 'setVariable', label: 'Change variable', group: 'Data',
-    description: 'Sets, adds to or subtracts from a saved variable.',
+    type: 'setVariable', label: 'Change saved value', group: 'Data', icon: 'database',
+    description: 'Sets, adds to or takes away from a value the bot remembers.',
     fields: [
-      { key: 'name', label: 'Variable', kind: 'variable' },
-      { key: 'op', label: 'Action', kind: 'select', choices: [{ value: 'set', label: 'Set to' }, { value: 'add', label: 'Add' }, { value: 'subtract', label: 'Subtract' }] },
-      { key: 'value', label: 'Value', kind: 'text', placeholder: '1' },
-      { key: 'userId', label: 'For user', kind: 'text', placeholder: 'Empty for the user who fired it', help: 'User-scoped variables only.' },
+      { key: 'name', label: 'Saved value', kind: 'variable' },
+      { key: 'op', label: 'Do this', kind: 'select', choices: [{ value: 'set', label: 'Set it to' }, { value: 'add', label: 'Add' }, { value: 'subtract', label: 'Take away' }] },
+      { key: 'value', label: 'Amount or value', kind: 'smarttext', placeholder: '1' },
+      { key: 'userId', label: 'For', kind: 'user', help: 'Only for values kept per user.' },
     ],
     defaults: { name: '', op: 'set', value: '', userId: '' },
   },
   {
-    type: 'setTemp', label: 'Set temp value', group: 'Data',
-    description: 'Keeps a value for the rest of this run as {temp.name}.',
-    fields: [{ key: 'name', label: 'Name', kind: 'text', placeholder: 'greeting' }, { key: 'value', label: 'Value', kind: 'text' }],
+    type: 'setTemp', label: 'Remember for this run', group: 'Data', icon: 'tag',
+    description: 'Keeps a value until this run ends, so later blocks can insert it.',
+    fields: [{ key: 'name', label: 'Name', kind: 'text', placeholder: 'greeting' }, { key: 'value', label: 'Value', kind: 'smarttext' }],
     defaults: { name: '', value: '' },
   },
   {
-    type: 'randomChoice', label: 'Random choice', group: 'Data',
-    description: 'Picks one of the choices into {temp.name}.',
+    type: 'randomChoice', label: 'Random choice', group: 'Data', icon: 'shuffle',
+    description: 'Picks one of the choices at random, so later blocks can insert it.',
     fields: [{ key: 'name', label: 'Name', kind: 'text', placeholder: 'answer' }, { key: 'choices', label: 'Choices', kind: 'choices' }],
     defaults: { name: '', choices: [] },
   },
   {
-    type: 'if', label: 'If', group: 'Logic',
-    description: 'Runs one list of blocks or the other. Text comparisons ignore letter case.',
+    type: 'if', label: 'Check a condition', group: 'Logic', icon: 'branch',
+    description: 'Runs the Yes blocks or the No blocks. Text comparisons ignore capital letters.',
     fields: [
-      { key: 'left', label: 'Value', kind: 'text', placeholder: '{var.coins}' },
+      { key: 'left', label: 'If', kind: 'smarttext', placeholder: 'Insert a value' },
       {
         key: 'op', label: 'Is', kind: 'select',
         choices: [
@@ -165,56 +176,82 @@ export const BLOCKS: CatalogEntry[] = [
           { value: 'hasRole', label: 'a user with the role' },
         ],
       },
-      { key: 'right', label: 'Compared to', kind: 'text', showWhen: { key: 'op', in: ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'hasRole'] } },
-      { key: 'then', label: 'Then', kind: 'blocks' },
-      { key: 'else', label: 'Otherwise', kind: 'blocks' },
+      { key: 'right', label: 'This', kind: 'smarttext', showWhen: { key: 'op', in: ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'hasRole'] } },
+      { key: 'then', label: 'Yes', kind: 'blocks' },
+      { key: 'else', label: 'No', kind: 'blocks' },
     ],
     defaults: { left: '', op: 'equals', right: '', then: [], else: [] },
   },
   {
-    type: 'wait', label: 'Wait', group: 'Logic',
+    type: 'wait', label: 'Wait', group: 'Logic', icon: 'clock',
     description: `Pauses up to ${LIMITS.waitSecondsMax} seconds (${LIMITS.waitTotalSecondsMax} per run).`,
     fields: [{ key: 'seconds', label: 'Seconds', kind: 'number' }],
     defaults: { seconds: 2 },
   },
   {
-    type: 'stop', label: 'Stop', group: 'Logic',
-    description: 'Ends the run here.',
+    type: 'stop', label: 'Stop', group: 'Logic', icon: 'stop',
+    description: 'Ends the run here; blocks after it do not run.',
     fields: [],
     defaults: {},
   },
   {
-    type: 'log', label: 'Debug log', group: 'Logic',
+    type: 'log', label: 'Note in run log', group: 'Logic', icon: 'note',
     description: 'Writes a line to this plugin\'s run log in Plugin Studio. Nobody in Discord sees it.',
-    fields: [{ key: 'text', label: 'Text', kind: 'text', placeholder: 'coins now {var.coins}' }],
+    fields: [{ key: 'text', label: 'Note', kind: 'smarttext' }],
     defaults: { text: '' },
   },
 ];
 
-export const PLACEHOLDERS: Array<{ token: string; meaning: string }> = [
-  { token: '{user}', meaning: 'Mention of the user who fired it' },
-  { token: '{user.name}', meaning: 'Their display name' },
-  { token: '{user.id}', meaning: 'Their id' },
-  { token: '{server.name}', meaning: 'Server name' },
-  { token: '{server.memberCount}', meaning: 'Member count' },
-  { token: '{channel}', meaning: 'Mention of the channel' },
-  { token: '{channel.id}', meaning: 'Channel id (for member join, the server system channel)' },
-  { token: '{option.NAME}', meaning: 'A slash command option' },
-  { token: '{message.content}', meaning: 'Message text (message triggers)' },
-  { token: '{var.NAME}', meaning: 'A saved variable' },
-  { token: '{temp.NAME}', meaning: 'A temp value from this run' },
-  { token: '{random:1-6}', meaning: 'A random whole number' },
+export interface PlaceholderSpec {
+  token: string;
+  label: string;
+  group: string;
+  meaning: string;
+  /** What the editor's preview shows in its place. */
+  sample: string;
+  /** Trigger types that have it; every trigger when left out. */
+  triggers?: string[];
+}
+
+/** Values the editor offers in its Insert menu. Option, saved and temp values are added per plugin. */
+export const PLACEHOLDERS: PlaceholderSpec[] = [
+  { token: 'user', label: 'User (mention)', group: 'Who started it', meaning: 'Mentions the user who started this', sample: '@maya' },
+  { token: 'user.name', label: 'User name', group: 'Who started it', meaning: 'Their name on the server', sample: 'Maya' },
+  { token: 'user.username', label: 'Username', group: 'Who started it', meaning: 'Their Discord username', sample: 'maya_01' },
+  { token: 'user.id', label: 'User ID', group: 'Who started it', meaning: 'Their Discord ID', sample: '123456789012345678' },
+  { token: 'server.name', label: 'Server name', group: 'Server', meaning: 'The server name', sample: 'Cookie Club' },
+  { token: 'server.memberCount', label: 'Member count', group: 'Server', meaning: 'How many members the server has', sample: '42' },
+  { token: 'server.id', label: 'Server ID', group: 'Server', meaning: 'The server ID', sample: '234567890123456789' },
+  { token: 'channel', label: 'Channel (mention)', group: 'Channel', meaning: 'Mentions the channel it happened in (for a member join, the server\'s welcome channel)', sample: '#general' },
+  { token: 'channel.name', label: 'Channel name', group: 'Channel', meaning: 'The channel name', sample: 'general' },
+  { token: 'channel.id', label: 'Channel ID', group: 'Channel', meaning: 'The channel ID', sample: '345678901234567890' },
+  { token: 'message.content', label: 'Message text', group: 'Message', meaning: 'The text of the message that matched', sample: 'good morning everyone', triggers: ['message'] },
+  { token: 'bot.name', label: 'Bot name', group: 'Bot', meaning: 'The bot\'s name on the server', sample: 'Cookie Bot' },
+  { token: 'bot.ping', label: 'Bot ping (ms)', group: 'Bot', meaning: 'The bot\'s connection delay in milliseconds', sample: '48' },
+  { token: 'random:1-6', label: 'Random number', group: 'Random', meaning: 'A random whole number; change the range in the text', sample: '4' },
 ];
 
 /** Starter plugins offered by New plugin. */
-export const TEMPLATES: Array<{ key: string; label: string; plugin: Record<string, unknown> }> = [
+export interface TemplateSpec {
+  key: string;
+  label: string;
+  group: 'Start' | 'From Example Commands';
+  description: string;
+  plugin: Record<string, unknown>;
+}
+
+export const TEMPLATES: TemplateSpec[] = [
   {
     key: 'blank',
+    group: 'Start',
+    description: 'An empty plugin.',
     label: 'Blank',
     plugin: { formatVersion: PLUGIN_FORMAT_VERSION, id: '', name: '', description: '', enabled: true, variables: [], triggers: [] },
   },
   {
     key: 'hello',
+    group: 'Start',
+    description: 'A command with an option and a condition.',
     label: 'Hello command',
     plugin: {
       formatVersion: PLUGIN_FORMAT_VERSION, id: 'hello', name: 'Hello', description: 'A /hello command that greets someone.', enabled: true, variables: [],
@@ -231,6 +268,8 @@ export const TEMPLATES: Array<{ key: string; label: string; plugin: Record<strin
   },
   {
     key: 'counter',
+    group: 'Start',
+    description: 'A button and a value saved per user.',
     label: 'Cookie counter (buttons and variables)',
     plugin: {
       formatVersion: PLUGIN_FORMAT_VERSION, id: 'cookies', name: 'Cookie counter', description: 'Users collect cookies with a button.', enabled: true,
@@ -252,6 +291,8 @@ export const TEMPLATES: Array<{ key: string; label: string; plugin: Record<strin
   },
   {
     key: 'welcome',
+    group: 'Start',
+    description: 'A message when someone joins.',
     label: 'Welcome message',
     plugin: {
       formatVersion: PLUGIN_FORMAT_VERSION, id: 'welcome', name: 'Welcome', description: 'Greets new members in a channel.', enabled: true, variables: [],
@@ -263,12 +304,57 @@ export const TEMPLATES: Array<{ key: string; label: string; plugin: Record<strin
   },
   {
     key: 'responder',
+    group: 'Start',
+    description: 'Answers a phrase with a random reply.',
     label: 'Auto responder',
     plugin: {
       formatVersion: PLUGIN_FORMAT_VERSION, id: 'responder', name: 'Auto responder', description: 'Answers a phrase.', enabled: true, variables: [],
       triggers: [{
         id: 'gm', type: 'message', mode: 'contains', text: 'good morning', ignoreBots: true,
         actions: [{ type: 'randomChoice', name: 'reply', choices: ['Good morning {user}!', 'Morning! :sunny:', 'Rise and shine {user}'] }, { type: 'reply', content: '{temp.reply}' }],
+      }],
+    },
+  },
+  {
+    key: 'example-ping',
+    group: 'From Example Commands',
+    label: 'Ping',
+    description: 'Like the Example Commands ping: answers with the bot\'s delay.',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'plugin-ping', name: 'Ping', description: 'Answers /plugin-ping with the bot\'s delay. The bot already has its own /ping.', enabled: true, variables: [],
+      triggers: [{
+        id: 'ping-cmd', type: 'slashCommand', name: 'plugin-ping', description: 'Check that the bot answers', testOnly: true, options: [],
+        actions: [{ type: 'reply', content: '**Pong!** {bot.ping} ms' }],
+      }],
+    },
+  },
+  {
+    key: 'example-button',
+    group: 'From Example Commands',
+    label: 'Ping button',
+    description: 'Like the Example Commands ping-button: a message with a button that answers.',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'button-test', name: 'Button test', description: 'A message with a button that answers Pong.', enabled: true, variables: [],
+      triggers: [
+        {
+          id: 'button-test-cmd', type: 'slashCommand', name: 'button-test', description: 'Shows a button to press', testOnly: true, options: [],
+          actions: [{ type: 'reply', content: 'Click the button below to test!', buttons: [{ label: 'Click me!', style: 'primary', buttonId: 'ping' }] }],
+        },
+        { id: 'ping-btn', type: 'button', buttonId: 'ping', actions: [{ type: 'reply', ephemeral: true, content: 'Pong! {bot.ping} ms' }] },
+      ],
+    },
+  },
+  {
+    key: 'example-user',
+    group: 'From Example Commands',
+    label: 'Ping a user',
+    description: 'Like the Example Commands Ping User: mentions someone you pick.',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'ping-someone', name: 'Ping someone', description: 'Mentions the member you pick.', enabled: true, variables: [],
+      triggers: [{
+        id: 'ping-someone-cmd', type: 'slashCommand', name: 'ping-someone', description: 'Mention a member', testOnly: true,
+        options: [{ name: 'member', description: 'Who to ping', type: 'user', required: true }],
+        actions: [{ type: 'reply', content: 'Pong! {option.member} ({bot.ping} ms)' }],
       }],
     },
   },
