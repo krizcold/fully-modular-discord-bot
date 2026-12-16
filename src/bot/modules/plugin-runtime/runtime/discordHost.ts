@@ -173,7 +173,7 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
     async finish() {
       if (!interaction) return;
       if (origin.kind === 'button') {
-        if (!state.answered && !interaction.replied && !interaction.deferred) await interaction.deferUpdate().catch(() => undefined);
+        if (!state.answered && !interaction.replied && !interaction.deferred) await (interaction as ButtonInteraction).deferUpdate().catch(() => undefined);
         return;
       }
       if (state.answered) return;

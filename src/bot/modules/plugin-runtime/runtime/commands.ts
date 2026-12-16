@@ -126,7 +126,7 @@ async function deleteStale(client: Client, before: PublishedCommand[], now: Buil
     try {
       const scope = cmd.testOnly ? guildId : undefined;
       if (cmd.testOnly && !scope) continue;
-      const existing = await application.commands.fetch(scope ? { guildId: scope } : undefined);
+      const existing = scope ? await application.commands.fetch({ guildId: scope }) : await application.commands.fetch();
       const match = existing.find(c => c.name === cmd.name);
       if (match) {
         await application.commands.delete(match.id, scope);
