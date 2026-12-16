@@ -497,8 +497,8 @@ describe('the touched-line mutation gate', () => {
     // The file's first two imports: no mutant can be made there.
     // Spelled the way a shell may complete it (on Windows, in another case too),
     // it is taken under the name it has on disk.
-    const first = lineOf("import * as tsConfigPaths from 'tsconfig-paths';");
-    expect(lineOf("import * as path from 'path';")).toBe(first + 1);
+    const first = lineOf("import * as path from 'path';");
+    expect(lineOf("import { registerAliasPaths } from '../aliasPaths';")).toBe(first + 1);
     const spelled = process.platform === 'win32' ? `.\\${TARGET.replace(/^src/, 'SRC').split('/').join('\\')}` : `./${TARGET}`;
     const nothing = gate('--mutate', `${spelled}:${first}-${first + 1}`, '--concurrency', '1');
     clean(nothing.stdout);

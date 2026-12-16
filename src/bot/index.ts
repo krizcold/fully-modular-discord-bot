@@ -11,8 +11,12 @@ process.env.BOT_PROCESS_ROLE = 'bot';
 import * as path from 'path';
 import { registerAliasPaths } from '../aliasPaths';
 
-if (process.env.NODE_ENV !== 'development') registerAliasPaths(path.join(__dirname, '..'), '');
-else registerAliasPaths(path.join(__dirname, '..', '..'), 'src/');
+if (process.env.NODE_ENV !== 'development') {
+  const baseUrl = path.join(__dirname, '..');
+  registerAliasPaths(baseUrl, '');
+} else {
+  registerAliasPaths(path.join(__dirname, '..', '..'), 'src/');
+}
 
 // Load environment variables
 import 'dotenv/config';
