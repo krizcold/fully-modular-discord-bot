@@ -196,6 +196,25 @@ function installedHuman(b: unknown): void {
   }
 }
 
+interface BackupsAnswer {
+  snapshots?: Record<string, unknown>[];
+  alerts?: Record<string, { text?: unknown } | undefined>;
+  restore?: { line?: unknown } | null;
+  notes?: unknown[];
+}
+
+/** The backups table, then the standing alerts, the restore's line and the notes, as the backups section shows them. */
+function backupsHuman(b: unknown): void {
+  const answer = (b || {}) as BackupsAnswer;
+  table(answer.snapshots || [], ['name', 'kind', 'takenAt', 'files', 'bytes', 'test']);
+  const lines: unknown[] = [
+    ...['snapshot-failed', 'test-failed'].map(key => answer.alerts?.[key]?.text),
+    answer.restore?.line,
+    ...(answer.notes || []),
+  ];
+  for (const line of lines) if (typeof line === 'string' && line !== '') process.stdout.write(`${line}\n`);
+}
+
 /** Query-string builder that only emits present keys. */
 function qs(pairs: Record<string, string | undefined>): string {
   const parts = Object.entries(pairs).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(v as string)}`);
@@ -380,10 +399,7 @@ const HANDLERS: Record<string, Handler> = {
   },
 
   // --- the bot's own JSON backups (NB8) ---
-  'backups list': (c) =>
-    simple(c, 'GET', '/api/backups', undefined, (b) =>
-      table(((b as { snapshots?: Record<string, unknown>[] }).snapshots) || [], ['name', 'kind', 'takenAt', 'files', 'bytes', 'test']),
-    ),
+  'backups list': (c) => simple(c, 'GET', '/api/backups', undefined, backupsHuman),
   'backups restore': (c) => backupsRestore(c),
   'backups export': (c) => backupsExport(c),
   'backups restore-file': (c) => backupsRestoreFile(c),
