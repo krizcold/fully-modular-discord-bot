@@ -1,0 +1,43 @@
+# plugin-runtime
+
+Runs the no-code plugins built in the web UI's **Plugin Studio** tab. A plugin is
+JSON data, not code: this module reads it and acts on it, so saving a plugin needs
+no compile and no module reload.
+
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `engine/` | Pure logic with no discord.js import: the plugin format (`types.ts`), its limits, `validate.ts`, the `{placeholder}` renderer, the block runner (`executor.ts`) and the catalog the editor is drawn from. Unit-tested in `test/unit/pluginRuntimeEngine.test.ts`. |
+| `runtime/store.ts` | Plugins, the published command list and plugin variables, through `dataManager` (JSON or Postgres). |
+| `runtime/discordHost.ts` | The executor's host for Discord: replies, sends, DMs, roles, variables. Keeps every channel, role and member inside the server the trigger fired in. |
+| `runtime/dispatch.ts` | Turns a command, button, message or member join into a run, and records it in the run log. |
+| `runtime/commands.ts` | Builds slash commands from plugin triggers into this module's registry entry, and Publish commands. |
+| `runtime/ipc.ts` | The `plugins:*` IPC requests the web UI sends. |
+| `hooks.ts` | Registers the IPC handler, the `plg_` button prefix and the plugin commands. |
+
+## Triggers and blocks
+
+Triggers: slash command, message received, member joined, button pressed.
+
+Blocks: reply, send message, send DM, add role, remove role, change variable,
+set temp value, random choice, if / otherwise, wait, stop, debug log.
+
+To add a block: add its type to `engine/types.ts`, a check to `engine/validate.ts`,
+a case to `engine/executor.ts` and an entry to `engine/catalog.ts`. The editor
+needs no change, as it draws its forms from the catalog.
+
+## Limits
+
+Set in `engine/limits.ts`: 50 plugins, 25 triggers each, 200 steps per run, 30
+seconds of waits per run, 6 levels of nesting, regexes up to 200 characters.
+Messages ping users only, never roles, `@everyone` or `@here`.
+
+## Intents
+
+The module asks for `Guilds` and `GuildMessages` only. Message triggers need the
+Message Content intent to read message text, and member join triggers need the
+Server Members intent. Both are privileged, so this module does not ask for them:
+the bot has them when another module asks, or when they are added to this
+module's `requiredIntents` after turning them on in the Discord Developer Portal
+(then restart the bot). Plugin Studio shows a warning when either is missing.

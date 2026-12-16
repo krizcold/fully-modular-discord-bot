@@ -19,6 +19,7 @@ import { createGuildPanelRoutes } from './routes/guildPanels';
 import { createGuildSubscriptionRoutes } from './routes/guildSubscriptions';
 import { createUpdateRouter } from './routes/update';
 import { createDevModulesRoutes } from './routes/devmodules';
+import { createPluginRoutes } from './routes/plugins';
 import { createUsageRoutes } from './routes/usage';
 import { createFleetRoutes } from './routes/fleet';
 import { createManagedRoutes } from './routes/managed';
@@ -193,6 +194,7 @@ export async function createServer(botManager: BotManager): Promise<Express> {
   app.use('/api/commands', requireAuth, createCommandRoutes(botManager));
   app.use('/api/update', requireAuth, createUpdateRouter(botManager));
   app.use('/api/devmodules', requireAuth, createDevModulesRoutes(botManager));
+  app.use('/api/plugins', requireAuth, createPluginRoutes(botManager));
   app.use('/api/usage', requireAuth, createUsageRoutes(botManager));
   app.use('/api/fleet', requireAuth, createFleetRoutes(botManager));
   app.use('/api/data/graveyard', requireAuth, createGraveyardRoutes(botManager));

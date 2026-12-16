@@ -34,6 +34,7 @@ const ADMIN_FILES = [
   'components/premium/PremiumComponents.jsx',
   'components/AppStorePanel.jsx',
   'components/DevModulesPanel.jsx',
+  'components/PluginStudioPanel.jsx',
   'components/usage/UsageCharts.jsx',
   'components/usage/FleetView.jsx',
   'components/UsagePanel.jsx',

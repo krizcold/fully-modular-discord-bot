@@ -1,0 +1,16 @@
+{
+  "name": "plugin-runtime",
+  "version": "0.1.0",
+  "displayName": "Plugin Runtime",
+  "description": "Runs the no-code plugins built in the web UI's Plugin Studio tab (slash commands, message replies, welcome messages, buttons)",
+  "author": "kriz_cold",
+  "category": "misc",
+  "requiredIntents": ["Guilds", "GuildMessages"],
+  "requiredPermissions": [],
+  "dependencies": {
+    "required": {},
+    "optional": {}
+  },
+  "enabled": true,
+  "exports": {}
+}

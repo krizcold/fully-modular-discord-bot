@@ -1,7 +1,7 @@
 var { useState, useEffect } = React;
 
 // Top-level tabs that map 1:1 to a URL path. Order drives the tab strip.
-const APP_TABS = ['dashboard', 'panels', 'credentials', 'config', 'logs', 'usage', 'update', 'appstore', 'devmodules'];
+const APP_TABS = ['dashboard', 'panels', 'credentials', 'config', 'logs', 'usage', 'update', 'appstore', 'devmodules', 'plugins'];
 const APP_TAB_LABELS = {
   dashboard: 'Dashboard',
   panels: 'Panels',
@@ -12,6 +12,7 @@ const APP_TAB_LABELS = {
   update: 'Update',
   appstore: 'App Store',
   devmodules: 'Dev Modules',
+  plugins: 'Plugin Studio',
 };
 
 function tabFromPath(pathname, tabs) {
@@ -325,6 +326,8 @@ function App() {
         {currentTab === 'appstore' && <AppStorePanel />}
 
         {currentTab === 'devmodules' && <DevModulesPanel />}
+
+        {currentTab === 'plugins' && <PluginStudioPanel />}
       </div>
     </div>
   );

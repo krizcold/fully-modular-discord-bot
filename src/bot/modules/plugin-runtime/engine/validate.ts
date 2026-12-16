@@ -1,0 +1,348 @@
+import {
+  Block, ButtonDef, CommandOptionDef, EmbedDef, PluginDef, PLUGIN_FORMAT_VERSION, Trigger, ValidationIssue, VariableDef,
+} from './types';
+import { LIMITS } from './limits';
+
+const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const COMMAND_NAME = /^[a-z0-9_-]{1,32}$/;
+const BUTTON_ID = /^[a-z0-9-]{1,32}$/;
+const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
+const HEX_COLOR = /^#?[0-9a-fA-F]{6}$/;
+
+const OPTION_TYPES = ['string', 'integer', 'number', 'boolean', 'user', 'channel', 'role'];
+const MATCH_MODES = ['contains', 'equals', 'startsWith', 'regex'];
+const SCOPES = ['guild', 'user', 'global'];
+const BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger', 'link'];
+const CONDITION_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty', 'hasRole'];
+const SET_OPS = ['set', 'add', 'subtract'];
+
+export interface ValidationResult {
+  ok: boolean;
+  errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+  /** The input with strings trimmed and defaults filled; present even when not ok, for the editor. */
+  plugin: PluginDef;
+}
+
+type Bag = { errors: ValidationIssue[]; warnings: ValidationIssue[] };
+
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const optStr = (v: unknown): string | undefined => {
+  const s = str(v);
+  return s === '' ? undefined : s;
+};
+
+function need(bag: Bag, cond: boolean, path: string, message: string): void {
+  if (!cond) bag.errors.push({ path, message });
+}
+
+function maxLen(bag: Bag, value: string | undefined, max: number, path: string, label: string): void {
+  if (value !== undefined && value.length > max) bag.errors.push({ path, message: `${label} is longer than ${max} characters` });
+}
+
+function normEmbed(raw: unknown, bag: Bag, path: string): EmbedDef | undefined {
+  if (!isObj(raw)) return undefined;
+  const embed: EmbedDef = {
+    title: optStr(raw.title),
+    description: optStr(raw.description),
+    color: optStr(raw.color),
+    footer: optStr(raw.footer),
+    imageUrl: optStr(raw.imageUrl),
+  };
+  maxLen(bag, embed.title, LIMITS.embedTitleMax, `${path}.title`, 'Embed title');
+  maxLen(bag, embed.description, LIMITS.embedDescriptionMax, `${path}.description`, 'Embed description');
+  maxLen(bag, embed.footer, LIMITS.embedTitleMax, `${path}.footer`, 'Embed footer');
+  if (embed.color !== undefined) need(bag, HEX_COLOR.test(embed.color), `${path}.color`, 'Embed color must be a hex color like #5865F2');
+  if (embed.imageUrl !== undefined && !embed.imageUrl.includes('{')) {
+    need(bag, /^https:\/\//.test(embed.imageUrl), `${path}.imageUrl`, 'Image URL must start with https://');
+  }
+  if (!embed.title && !embed.description && !embed.imageUrl) return undefined;
+  return embed;
+}
+
+function normButtons(raw: unknown, bag: Bag, path: string): ButtonDef[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  need(bag, raw.length <= LIMITS.buttonsMax, path, `At most ${LIMITS.buttonsMax} buttons per message`);
+  return raw.slice(0, LIMITS.buttonsMax).map((b, i) => {
+    const p = `${path}[${i}]`;
+    const button: ButtonDef = {
+      label: str(b?.label),
+      style: BUTTON_STYLES.includes(b?.style) ? b.style : 'primary',
+    };
+    need(bag, button.label.length > 0 && button.label.length <= 80, `${p}.label`, 'Button label must be 1 to 80 characters');
+    if (button.style === 'link') {
+      button.url = str(b?.url);
+      need(bag, /^https:\/\//.test(button.url), `${p}.url`, 'A link button needs a URL starting with https://');
+    } else {
+      button.buttonId = str(b?.buttonId);
+      need(bag, BUTTON_ID.test(button.buttonId), `${p}.buttonId`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
+    }
+    return button;
+  });
+}
+
+function normMessageParts(raw: Record<string, any>, bag: Bag, path: string): { content?: string; embed?: EmbedDef; buttons?: ButtonDef[] } {
+  const content = optStr(raw.content);
+  maxLen(bag, content, LIMITS.textMax, `${path}.content`, 'Message text');
+  const embed = normEmbed(raw.embed, bag, `${path}.embed`);
+  const buttons = normButtons(raw.buttons, bag, `${path}.buttons`);
+  need(bag, !!content || !!embed, path, 'A message needs text or an embed');
+  return { content, embed, buttons };
+}
+
+function normBlocks(raw: unknown, bag: Bag, path: string, depth: number): Block[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    bag.errors.push({ path, message: 'Must be a list of blocks' });
+    return [];
+  }
+  if (depth > LIMITS.nestingMax) {
+    bag.errors.push({ path, message: `Blocks nest deeper than ${LIMITS.nestingMax} levels` });
+    return [];
+  }
+  need(bag, raw.length <= LIMITS.blocksPerListMax, path, `At most ${LIMITS.blocksPerListMax} blocks in one list`);
+  const out: Block[] = [];
+  raw.forEach((b, i) => {
+    const p = `${path}[${i}]`;
+    const block = normBlock(b, bag, p, depth);
+    if (block) out.push(block);
+  });
+  return out;
+}
+
+function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block | null {
+  if (!isObj(raw)) {
+    bag.errors.push({ path, message: 'Block must be an object' });
+    return null;
+  }
+  switch (raw.type) {
+    case 'reply':
+      return { type: 'reply', ephemeral: raw.ephemeral === true, ...normMessageParts(raw, bag, path) };
+    case 'sendMessage': {
+      const channelId = str(raw.channelId);
+      need(bag, channelId.length > 0, `${path}.channelId`, 'Pick a channel (an id or a {template})');
+      return { type: 'sendMessage', channelId, ...normMessageParts(raw, bag, path) };
+    }
+    case 'sendDM':
+      return { type: 'sendDM', ...normMessageParts(raw, bag, path) };
+    case 'addRole':
+    case 'removeRole': {
+      const roleId = str(raw.roleId);
+      need(bag, roleId.length > 0, `${path}.roleId`, 'Pick a role (an id or a {template})');
+      return { type: raw.type, roleId, userId: optStr(raw.userId) };
+    }
+    case 'setVariable': {
+      const name = str(raw.name);
+      need(bag, VAR_NAME.test(name), `${path}.name`, 'Pick a variable');
+      const op = SET_OPS.includes(raw.op) ? raw.op : 'set';
+      return { type: 'setVariable', name, op, value: str(raw.value), userId: optStr(raw.userId) };
+    }
+    case 'setTemp': {
+      const name = str(raw.name);
+      need(bag, VAR_NAME.test(name), `${path}.name`, 'Temp name must be letters, digits or _ (starting with a letter)');
+      return { type: 'setTemp', name, value: str(raw.value) };
+    }
+    case 'randomChoice': {
+      const name = str(raw.name);
+      need(bag, VAR_NAME.test(name), `${path}.name`, 'Temp name must be letters, digits or _ (starting with a letter)');
+      const choices = Array.isArray(raw.choices) ? raw.choices.map(str).filter(c => c.length > 0) : [];
+      need(bag, choices.length > 0, `${path}.choices`, 'Add at least one choice');
+      need(bag, choices.length <= LIMITS.choicesMax, `${path}.choices`, `At most ${LIMITS.choicesMax} choices`);
+      return { type: 'randomChoice', name, choices: choices.slice(0, LIMITS.choicesMax) };
+    }
+    case 'if': {
+      const op = CONDITION_OPS.includes(raw.op) ? raw.op : 'equals';
+      const left = str(raw.left);
+      need(bag, left.length > 0 || op === 'isEmpty' || op === 'isNotEmpty', `${path}.left`, 'The condition needs a left side');
+      return {
+        type: 'if',
+        left,
+        op,
+        right: optStr(raw.right),
+        then: normBlocks(raw.then, bag, `${path}.then`, depth + 1),
+        else: normBlocks(raw.else, bag, `${path}.else`, depth + 1),
+      };
+    }
+    case 'wait': {
+      const seconds = Number(raw.seconds);
+      need(bag, Number.isFinite(seconds) && seconds > 0 && seconds <= LIMITS.waitSecondsMax, `${path}.seconds`, `Wait must be between 0 and ${LIMITS.waitSecondsMax} seconds`);
+      return { type: 'wait', seconds: Number.isFinite(seconds) ? seconds : 1 };
+    }
+    case 'log':
+      return { type: 'log', text: str(raw.text) };
+    case 'stop':
+      return { type: 'stop' };
+    default:
+      bag.errors.push({ path, message: `Unknown block type "${String(raw.type)}"` });
+      return null;
+  }
+}
+
+function normOption(raw: unknown, bag: Bag, path: string): CommandOptionDef {
+  const o = isObj(raw) ? raw : {};
+  const option: CommandOptionDef = {
+    name: str(o.name).toLowerCase(),
+    description: str(o.description),
+    type: OPTION_TYPES.includes(o.type) ? o.type : 'string',
+    required: o.required === true,
+  };
+  need(bag, COMMAND_NAME.test(option.name), `${path}.name`, 'Option name must be 1 to 32 lowercase letters, digits, - or _');
+  need(bag, option.description.length > 0 && option.description.length <= 100, `${path}.description`, 'Option description must be 1 to 100 characters');
+  return option;
+}
+
+function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
+  if (!isObj(raw)) {
+    bag.errors.push({ path, message: 'Trigger must be an object' });
+    return null;
+  }
+  const id = str(raw.id);
+  need(bag, LOCAL_ID.test(id), `${path}.id`, 'Trigger id must be 1 to 40 letters, digits, - or _');
+  const actions = normBlocks(raw.actions, bag, `${path}.actions`, 1);
+  if (actions.length === 0) bag.warnings.push({ path: `${path}.actions`, message: 'This trigger does nothing yet' });
+
+  switch (raw.type) {
+    case 'slashCommand': {
+      const name = str(raw.name).toLowerCase();
+      const description = str(raw.description);
+      need(bag, COMMAND_NAME.test(name), `${path}.name`, 'Command name must be 1 to 32 lowercase letters, digits, - or _');
+      const testOnly = raw.testOnly !== false;
+      // registerCommands prefixes "[TEST] " to a test-only command's description.
+      const descMax = testOnly ? 93 : 100;
+      need(bag, description.length > 0 && description.length <= descMax, `${path}.description`, `Command description must be 1 to ${descMax} characters`);
+      const rawOptions = Array.isArray(raw.options) ? raw.options : [];
+      need(bag, rawOptions.length <= LIMITS.optionsMax, `${path}.options`, `At most ${LIMITS.optionsMax} options`);
+      const options = rawOptions.slice(0, LIMITS.optionsMax).map((o: unknown, i: number) => normOption(o, bag, `${path}.options[${i}]`));
+      const names = options.map((o: CommandOptionDef) => o.name);
+      need(bag, new Set(names).size === names.length, `${path}.options`, 'Two options share a name');
+      const firstOptional = options.findIndex((o: CommandOptionDef) => !o.required);
+      const requiredAfter = firstOptional >= 0 && options.slice(firstOptional).some((o: CommandOptionDef) => o.required);
+      need(bag, !requiredAfter, `${path}.options`, 'Discord needs required options listed before optional ones');
+      return { id, type: 'slashCommand', name, description, options, testOnly, actions };
+    }
+    case 'message': {
+      const mode = MATCH_MODES.includes(raw.mode) ? raw.mode : 'contains';
+      const text = str(raw.text);
+      need(bag, text.length > 0, `${path}.text`, 'Enter the text to match');
+      if (mode === 'regex') {
+        need(bag, text.length <= LIMITS.regexMax, `${path}.text`, `A pattern is at most ${LIMITS.regexMax} characters`);
+        try {
+          new RegExp(text);
+        } catch {
+          bag.errors.push({ path: `${path}.text`, message: 'This is not a valid regular expression' });
+        }
+      }
+      return {
+        id, type: 'message', mode, text,
+        caseSensitive: raw.caseSensitive === true,
+        ignoreBots: raw.ignoreBots !== false,
+        channelId: optStr(raw.channelId),
+        actions,
+      };
+    }
+    case 'memberJoin':
+      return { id, type: 'memberJoin', actions };
+    case 'button': {
+      const buttonId = str(raw.buttonId);
+      need(bag, BUTTON_ID.test(buttonId), `${path}.buttonId`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
+      return { id, type: 'button', buttonId, actions };
+    }
+    default:
+      bag.errors.push({ path, message: `Unknown trigger type "${String(raw.type)}"` });
+      return null;
+  }
+}
+
+function normVariable(raw: unknown, bag: Bag, path: string): VariableDef {
+  const v = isObj(raw) ? raw : {};
+  const name = str(v.name);
+  need(bag, VAR_NAME.test(name), `${path}.name`, 'Variable name must be letters, digits or _ (starting with a letter)');
+  const def = typeof v.default === 'number' && Number.isFinite(v.default) ? v.default : str(v.default);
+  return { name, scope: SCOPES.includes(v.scope) ? v.scope : 'guild', default: def };
+}
+
+/** Walks every block list of a trigger, depth first. */
+export function forEachBlock(blocks: Block[], fn: (b: Block) => void): void {
+  for (const b of blocks) {
+    fn(b);
+    if (b.type === 'if') {
+      forEachBlock(b.then, fn);
+      forEachBlock(b.else ?? [], fn);
+    }
+  }
+}
+
+export function validatePlugin(input: unknown): ValidationResult {
+  const bag: Bag = { errors: [], warnings: [] };
+  const raw = isObj(input) ? input : {};
+  if (!isObj(input)) bag.errors.push({ path: '', message: 'A plugin must be a JSON object' });
+
+  const formatVersion = raw.formatVersion === undefined ? PLUGIN_FORMAT_VERSION : Number(raw.formatVersion);
+  need(bag, formatVersion === PLUGIN_FORMAT_VERSION, 'formatVersion', `Only plugin format ${PLUGIN_FORMAT_VERSION} is supported`);
+
+  const id = str(raw.id).toLowerCase();
+  need(bag, PLUGIN_ID.test(id), 'id', 'Plugin id must be 1 to 32 lowercase letters, digits or dashes, not starting or ending with a dash');
+  const name = str(raw.name);
+  need(bag, name.length > 0, 'name', 'Give the plugin a name');
+  maxLen(bag, name, LIMITS.nameMax, 'name', 'Name');
+  const description = str(raw.description);
+  maxLen(bag, description, LIMITS.descriptionMax, 'description', 'Description');
+
+  const rawVars = Array.isArray(raw.variables) ? raw.variables : [];
+  need(bag, rawVars.length <= LIMITS.variablesMax, 'variables', `At most ${LIMITS.variablesMax} variables`);
+  const variables = rawVars.slice(0, LIMITS.variablesMax).map((v: unknown, i: number) => normVariable(v, bag, `variables[${i}]`));
+  const varNames = variables.map((v: VariableDef) => v.name);
+  need(bag, new Set(varNames).size === varNames.length, 'variables', 'Two variables share a name');
+
+  const rawTriggers = Array.isArray(raw.triggers) ? raw.triggers : [];
+  need(bag, rawTriggers.length <= LIMITS.triggersMax, 'triggers', `At most ${LIMITS.triggersMax} triggers`);
+  const triggers = rawTriggers
+    .slice(0, LIMITS.triggersMax)
+    .map((t: unknown, i: number) => normTrigger(t, bag, `triggers[${i}]`))
+    .filter((t: Trigger | null): t is Trigger => t !== null);
+
+  const triggerIds = triggers.map((t: Trigger) => t.id);
+  need(bag, new Set(triggerIds).size === triggerIds.length, 'triggers', 'Two triggers share an id');
+  const commandNames = triggers.filter((t: Trigger) => t.type === 'slashCommand').map((t: any) => t.name);
+  need(bag, new Set(commandNames).size === commandNames.length, 'triggers', 'Two commands share a name');
+  const buttonTriggers = new Set(triggers.filter((t: Trigger) => t.type === 'button').map((t: any) => t.buttonId));
+  need(bag, buttonTriggers.size === triggers.filter((t: Trigger) => t.type === 'button').length, 'triggers', 'Two button triggers share a button id');
+
+  triggers.forEach((t: Trigger, i: number) => {
+    forEachBlock(t.actions, b => {
+      if (b.type === 'setVariable' && b.name && !varNames.includes(b.name)) {
+        bag.errors.push({ path: `triggers[${i}]`, message: `Variable "${b.name}" is not declared` });
+      }
+      if ('buttons' in b && b.buttons) {
+        for (const button of b.buttons) {
+          if (button.buttonId && !buttonTriggers.has(button.buttonId)) {
+            bag.warnings.push({ path: `triggers[${i}]`, message: `Button "${button.buttonId}" has no button trigger, so pressing it does nothing` });
+          }
+        }
+      }
+      if (b.type === 'reply' && t.type === 'memberJoin') {
+        bag.warnings.push({ path: `triggers[${i}]`, message: 'A member join has nothing to reply to; use Send message instead' });
+      }
+    });
+  });
+
+  const plugin: PluginDef = {
+    formatVersion: PLUGIN_FORMAT_VERSION,
+    id,
+    name,
+    description,
+    author: optStr(raw.author),
+    enabled: raw.enabled !== false,
+    variables,
+    triggers,
+    createdAt: optStr(raw.createdAt),
+    updatedAt: optStr(raw.updatedAt),
+  };
+
+  const size = JSON.stringify(plugin).length;
+  need(bag, size <= LIMITS.pluginBytesMax, '', `The plugin is ${size} bytes; the limit is ${LIMITS.pluginBytesMax}`);
+
+  return { ok: bag.errors.length === 0, errors: bag.errors, warnings: bag.warnings, plugin };
+}

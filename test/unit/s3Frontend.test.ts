@@ -161,7 +161,7 @@ describe('the build', () => {
     expect(at('assets/utils/uiHelpers.jsx')).toBe(5);
     expect(at('components/premium/PremiumComponents.jsx')).toBeLessThan(at('components/AppStorePanel.jsx'));
     expect(at('app.jsx')).toBe(frontend.ADMIN_FILES.length - 1);
-    expect(frontend.ADMIN_FILES).toHaveLength(29);
+    expect(frontend.ADMIN_FILES).toHaveLength(30);
   });
 
   it('names no CDN in any output', () => {

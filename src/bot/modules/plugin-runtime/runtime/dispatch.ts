@@ -1,0 +1,174 @@
+/** Turns a Discord event into a plugin run: finds the trigger, builds the placeholder data, runs it, logs it. */
+import {
+  ApplicationCommandOptionType,
+  ButtonInteraction,
+  ChatInputCommandInteraction,
+  Client,
+  Guild,
+  GuildMember,
+  Message,
+  MessageFlags,
+  User,
+} from 'discord.js';
+import { messageMatches, parseButtonCustomId, runTrigger } from '../engine/executor';
+import { TemplateData } from '../engine/template';
+import { PluginDef, SlashCommandTrigger, Trigger } from '../engine/types';
+import { createDiscordHost, Origin } from './discordHost';
+import { getPlugin, listPlugins } from './store';
+import { recordRun } from './runLog';
+
+/** Message triggers one message may fire, across all plugins. */
+const MESSAGE_RUNS_MAX = 5;
+
+function baseData(guild: Guild, user: User, member: GuildMember | null, channel: { id: string; name?: string } | null): TemplateData {
+  const data: TemplateData = {
+    'user': `<@${user.id}>`,
+    'user.id': user.id,
+    'user.name': member?.displayName ?? user.globalName ?? user.username,
+    'user.username': user.username,
+    'server.id': guild.id,
+    'server.name': guild.name,
+    'server.memberCount': String(guild.memberCount),
+  };
+  if (channel) {
+    data['channel'] = `<#${channel.id}>`;
+    data['channel.id'] = channel.id;
+    data['channel.name'] = channel.name ?? '';
+  }
+  return data;
+}
+
+function optionData(interaction: ChatInputCommandInteraction, trigger: SlashCommandTrigger): TemplateData {
+  const data: TemplateData = {};
+  for (const def of trigger.options ?? []) {
+    const key = `option.${def.name}`;
+    const opt = interaction.options.get(def.name);
+    data[key] = '';
+    if (!opt) continue;
+    switch (opt.type) {
+      case ApplicationCommandOptionType.User: {
+        const user = opt.user;
+        if (!user) break;
+        data[key] = `<@${user.id}>`;
+        data[`${key}.id`] = user.id;
+        data[`${key}.name`] = (opt.member as GuildMember | undefined)?.displayName ?? user.globalName ?? user.username;
+        break;
+      }
+      case ApplicationCommandOptionType.Channel: {
+        const channel = opt.channel;
+        if (!channel) break;
+        data[key] = `<#${channel.id}>`;
+        data[`${key}.id`] = channel.id;
+        data[`${key}.name`] = 'name' in channel && channel.name ? channel.name : '';
+        break;
+      }
+      case ApplicationCommandOptionType.Role: {
+        const role = opt.role;
+        if (!role) break;
+        data[key] = `<@&${role.id}>`;
+        data[`${key}.id`] = role.id;
+        data[`${key}.name`] = role.name;
+        break;
+      }
+      default:
+        data[key] = opt.value === undefined || opt.value === null ? '' : String(opt.value);
+    }
+  }
+  return data;
+}
+
+async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guild: Guild, userId: string, data: TemplateData, origin: Origin): Promise<void> {
+  const started = Date.now();
+  const host = createDiscordHost(client, plugin.id, guild, origin);
+  const result = await runTrigger({ plugin, trigger, data, userId }, host);
+  try {
+    if (!result.ok && (origin.kind === 'command' || origin.kind === 'button') && !host.state.answered) {
+      const interaction = origin.interaction;
+      const content = 'This plugin ran into a problem. The bot owner can see why in Plugin Studio.';
+      if (host.state.deferred) await interaction.editReply({ content }).catch(() => undefined);
+      else if (!interaction.replied) await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => undefined);
+      host.state.answered = true;
+    }
+    await host.finish();
+  } catch (error) {
+    console.error(`[PluginRuntime] ${plugin.id}/${trigger.id} could not acknowledge the interaction:`, error);
+  }
+  if (!result.ok) console.warn(`[PluginRuntime] ${plugin.id}/${trigger.id} failed: ${result.error}`);
+  recordRun(plugin.id, {
+    at: new Date(started).toISOString(),
+    triggerId: trigger.id,
+    triggerType: trigger.type,
+    guildId: guild.id,
+    ok: result.ok,
+    steps: result.steps,
+    ms: Date.now() - started,
+    error: result.error,
+    log: result.log,
+  });
+}
+
+export async function runSlashCommand(client: Client, interaction: ChatInputCommandInteraction, pluginId: string, triggerId: string): Promise<void> {
+  const plugin = getPlugin(pluginId);
+  const trigger = plugin?.triggers.find(t => t.id === triggerId);
+  if (!plugin || !plugin.enabled || !trigger || trigger.type !== 'slashCommand') {
+    await interaction.reply({ content: 'This command is not active right now.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (!interaction.inCachedGuild()) {
+    await interaction.reply({ content: 'This command works in servers only.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const data = {
+    ...baseData(interaction.guild, interaction.user, interaction.member, interaction.channel ? { id: interaction.channel.id, name: (interaction.channel as any).name } : null),
+    ...optionData(interaction, trigger),
+  };
+  await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'command', interaction });
+}
+
+export async function runButton(client: Client, interaction: ButtonInteraction): Promise<void> {
+  const parsed = parseButtonCustomId(interaction.customId);
+  const plugin = parsed ? getPlugin(parsed.pluginId) : undefined;
+  const trigger = plugin?.triggers.find(t => t.type === 'button' && t.buttonId === parsed!.buttonId);
+  if (!plugin || !plugin.enabled || !trigger || !interaction.inCachedGuild()) {
+    await interaction.deferUpdate().catch(() => undefined);
+    return;
+  }
+  const data = {
+    ...baseData(interaction.guild, interaction.user, interaction.member, interaction.channel ? { id: interaction.channel.id, name: (interaction.channel as any).name } : null),
+    'message.id': interaction.message.id,
+  };
+  await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'button', interaction });
+}
+
+export async function runMessage(client: Client, message: Message): Promise<void> {
+  if (!message.inGuild() || message.author.id === client.user?.id || message.system) return;
+  let runs = 0;
+  for (const plugin of listPlugins()) {
+    if (!plugin.enabled) continue;
+    for (const trigger of plugin.triggers) {
+      if (trigger.type !== 'message') continue;
+      if (trigger.ignoreBots !== false && (message.author.bot || message.webhookId)) continue;
+      if (trigger.channelId && trigger.channelId !== message.channelId) continue;
+      if (!messageMatches(trigger, message.content)) continue;
+      if (++runs > MESSAGE_RUNS_MAX) return;
+      const data = {
+        ...baseData(message.guild, message.author, message.member, { id: message.channelId, name: (message.channel as any).name }),
+        'message.content': message.content,
+        'message.id': message.id,
+      };
+      await execute(client, plugin, trigger, message.guild, message.author.id, data, { kind: 'message', message });
+    }
+  }
+}
+
+export async function runMemberJoin(client: Client, member: GuildMember): Promise<void> {
+  const system = member.guild.systemChannel;
+  for (const plugin of listPlugins()) {
+    if (!plugin.enabled) continue;
+    for (const trigger of plugin.triggers) {
+      if (trigger.type !== 'memberJoin') continue;
+      const data = baseData(member.guild, member.user, member, system ? { id: system.id, name: system.name } : null);
+      await execute(client, plugin, trigger, member.guild, member.id, data, { kind: 'memberJoin', member });
+    }
+  }
+}

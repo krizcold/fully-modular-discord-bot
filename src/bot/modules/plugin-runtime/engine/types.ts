@@ -1,0 +1,141 @@
+/**
+ * Plugin format, version 1.
+ *
+ * A plugin is data, not code: a list of triggers, each with a list of blocks the
+ * runtime interprets. The engine/ folder imports nothing from discord.js or the
+ * bot core, so it is unit-testable and shared with the Web-UI as plain JSON.
+ */
+
+export const PLUGIN_FORMAT_VERSION = 1;
+
+export type OptionType = 'string' | 'integer' | 'number' | 'boolean' | 'user' | 'channel' | 'role';
+
+export interface CommandOptionDef {
+  name: string;
+  description: string;
+  type: OptionType;
+  required?: boolean;
+}
+
+export interface SlashCommandTrigger {
+  id: string;
+  type: 'slashCommand';
+  name: string;
+  description: string;
+  options?: CommandOptionDef[];
+  /** Registered in the test server (GUILD_ID) only, instead of globally. */
+  testOnly?: boolean;
+  actions: Block[];
+}
+
+export type MessageMatchMode = 'contains' | 'equals' | 'startsWith' | 'regex';
+
+export interface MessageTrigger {
+  id: string;
+  type: 'message';
+  mode: MessageMatchMode;
+  text: string;
+  caseSensitive?: boolean;
+  /** Default true. */
+  ignoreBots?: boolean;
+  /** Only messages in this channel; empty means any channel. */
+  channelId?: string;
+  actions: Block[];
+}
+
+export interface MemberJoinTrigger {
+  id: string;
+  type: 'memberJoin';
+  actions: Block[];
+}
+
+export interface ButtonTrigger {
+  id: string;
+  type: 'button';
+  /** Matches the buttonId of a button this plugin sent. */
+  buttonId: string;
+  actions: Block[];
+}
+
+export type Trigger = SlashCommandTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger;
+export type TriggerType = Trigger['type'];
+
+export type VariableScope = 'guild' | 'user' | 'global';
+
+export interface VariableDef {
+  name: string;
+  scope: VariableScope;
+  default: string | number;
+}
+
+export interface EmbedDef {
+  title?: string;
+  description?: string;
+  /** Hex, e.g. "#5865F2". */
+  color?: string;
+  footer?: string;
+  imageUrl?: string;
+}
+
+export type ButtonStyleName = 'primary' | 'secondary' | 'success' | 'danger' | 'link';
+
+export interface ButtonDef {
+  label: string;
+  style: ButtonStyleName;
+  /** For every style but link: the button trigger it fires. */
+  buttonId?: string;
+  /** For the link style only. */
+  url?: string;
+}
+
+export interface MessageParts {
+  content?: string;
+  embed?: EmbedDef;
+  buttons?: ButtonDef[];
+}
+
+export type ConditionOp =
+  | 'equals' | 'notEquals' | 'contains' | 'startsWith'
+  | 'greaterThan' | 'lessThan' | 'isEmpty' | 'isNotEmpty' | 'hasRole';
+
+export type Block =
+  | ({ type: 'reply'; ephemeral?: boolean } & MessageParts)
+  | ({ type: 'sendMessage'; channelId: string } & MessageParts)
+  | ({ type: 'sendDM' } & MessageParts)
+  | { type: 'addRole'; roleId: string; userId?: string }
+  | { type: 'removeRole'; roleId: string; userId?: string }
+  | { type: 'setVariable'; name: string; op: 'set' | 'add' | 'subtract'; value: string; userId?: string }
+  | { type: 'setTemp'; name: string; value: string }
+  | { type: 'randomChoice'; name: string; choices: string[] }
+  | { type: 'if'; left: string; op: ConditionOp; right?: string; then: Block[]; else?: Block[] }
+  | { type: 'wait'; seconds: number }
+  | { type: 'log'; text: string }
+  | { type: 'stop' };
+
+export type BlockType = Block['type'];
+
+export interface PluginDef {
+  formatVersion: number;
+  id: string;
+  name: string;
+  description: string;
+  author?: string;
+  enabled: boolean;
+  variables: VariableDef[];
+  triggers: Trigger[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** A message ready for the host to send: templates resolved, button ids made into custom ids. */
+export interface OutMessage {
+  content?: string;
+  embed?: { title?: string; description?: string; color?: number; footer?: string; imageUrl?: string };
+  buttons?: Array<{ label: string; style: ButtonStyleName; customId?: string; url?: string }>;
+  ephemeral?: boolean;
+}
+
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
