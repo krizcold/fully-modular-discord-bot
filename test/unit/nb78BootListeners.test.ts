@@ -176,7 +176,8 @@ describe('the message listeners of one bot boot', () => {
     expect(process.listeners('message').filter(fn => !messageBefore.includes(fn))).toHaveLength(1);
     expect(h.areas.length).toBeGreaterThan(10);
     // The identify asker registers when shards boot (bootShards is mocked here); nb78IdentifyAsks covers it.
-    expect(h.areas.map(a => a.file).sort()).toEqual(registeringFiles().filter(f => f !== 'src/bot/internalSetup/fleet/identifySlots.ts'));
+    // A module's own handler registers when its module loads, and this boot loads no modules (getAllFiles is mocked).
+    expect(h.areas.map(a => a.file).sort()).toEqual(registeringFiles().filter(f => f !== 'src/bot/internalSetup/fleet/identifySlots.ts' && !f.startsWith('src/bot/modules/')));
 
     const probe = { type: 'nb78:probe' };
     process.emit('message' as any, probe as any);
