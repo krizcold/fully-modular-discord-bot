@@ -23,7 +23,7 @@ const NOTHING_OUTCOMES: Outcome[] = [
   { k: 'reply', reply: { success: false, code: 'not-held', error: 'x' } },
   { k: 'reply', reply: { ok: false, code: 'not-taken', unapplied: true } },
   { k: 'reply', reply: { success: false, ran: false, code: 'invalid', error: 'The request for this server was malformed (the panel id is not valid); nothing was run.' } },
-  { k: 'reply', reply: { success: false, ran: false, code: 'not-allowed', error: 'This panel runs only from the web panel of its own machine; nothing was run.' } },
+  { k: 'reply', reply: { success: false, ran: false, code: 'not-allowed', error: 'This panel runs only in Discord or from smdb on its own machine; nothing was run.' } },
   { k: 'reply', reply: { success: false, ran: false, code: 'member-panel-off', error: 'The member web panel is turned off for the machine that runs this server; nothing was run.' } },
   { k: 'reply', reply: { success: false, ran: false, code: 'not-ready', error: 'This server is not ready on the bot that runs it yet; nothing was run. Try again in a moment.' } },
 ];
@@ -87,7 +87,7 @@ describe('the request route texts', () => {
     expect(textOf('panel:button', { k: 'reply', reply: { success: false, error: 'Data file not found: settings.json' } }, 'owner')).toBe('On BRAVO: Data file not found: settings.json');
     expect(textOf('panel:button', NOTHING_OUTCOMES[15], 'owner')).toBe('On BRAVO: this server is not ready on the bot that runs it yet; nothing was run. Try again in a moment.');
     expect(textOf('panel:button', NOTHING_OUTCOMES[12], 'owner')).toBe('On BRAVO: the request for this server was malformed (the panel id is not valid); nothing was run.');
-    expect(textOf('panel:button', NOTHING_OUTCOMES[13], 'owner')).toBe('On BRAVO: this panel runs only from the web panel of its own machine; nothing was run.');
+    expect(textOf('panel:button', NOTHING_OUTCOMES[13], 'owner')).toBe('On BRAVO: this panel runs only in Discord or from smdb on its own machine; nothing was run.');
     expect(textOf('command:invoke', { k: 'reply', reply: { success: false, ran: false, code: 'not-allowed', error: '/webui is a developer command and runs only from the console of its own machine; nothing was run.' } }, 'owner'))
       .toBe('On BRAVO: /webui is a developer command and runs only from the console of its own machine; nothing was run.');
     expect(textOf('panel:button', { k: 'reply', reply: { success: false, error: 'Rate limit exceeded. Please wait before trying again.' } }, 'member')).toBe('Rate limit exceeded. Please wait before trying again.');
@@ -109,14 +109,14 @@ describe('the request route texts', () => {
     expect(remotePanelAnswer('panel:execute', NOTHING_OUTCOMES[13], 'member', NAME)).toMatchObject({ status: 403, reply: { error: 'This panel cannot be used from here; nothing was run.' } });
     expect(remotePanelAnswer('panel:execute', NOTHING_OUTCOMES[14], 'member', NAME).status).toBe(403);
     expect(remotePanelAnswer('panel:execute', NOTHING_OUTCOMES[15], 'owner', NAME)).toMatchObject({ status: 503, reply: { code: 'not-ready' } });
-    expect(remotePanelAnswer('guild:channels', { k: 'reply', reply: { success: false, oversize: { bytes: 300 * 1024, reason: 'too-large' } } }, 'owner', NAME)).toMatchObject({ status: 502, reply: { code: 'answer-too-large', error: 'On BRAVO: the channel list is 300 KiB, more than the 256 KiB one machine sends to another; open this panel from the web panel on BRAVO.' } });
+    expect(remotePanelAnswer('guild:channels', { k: 'reply', reply: { success: false, oversize: { bytes: 300 * 1024, reason: 'too-large' } } }, 'owner', NAME)).toMatchObject({ status: 502, reply: { code: 'answer-too-large', error: 'On BRAVO: the channel list is 300 KiB, more than the 256 KiB one machine sends to another; open this panel with `smdb panels exec` on BRAVO, or in Discord.' } });
     expect(remotePanelAnswer('guild:roles', { k: 'reply', reply: { success: false, oversize: { bytes: 300 * 1024, reason: 'too-large' } } }, 'member', NAME).reply.error).toBe('The role list of this server is too large to show here; nothing was changed.');
   });
 
   it('a panel that ran and saved but cannot be shown is 200 with a note, never a failure', () => {
     const owner = remotePanelAnswer('panel:button', { k: 'reply', reply: { success: true, oversize: { bytes: 300 * 1024, reason: 'too-large' } } }, 'owner', NAME);
     expect(owner).toMatchObject({ status: 200, reply: { success: true, data: null, servedBy: NAME } });
-    expect(owner.reply.note).toBe('On BRAVO: the panel action ran and its changes were saved; the panel it returned is 300 KiB, too large to show here. Open the panel from the web panel on BRAVO.');
+    expect(owner.reply.note).toBe('On BRAVO: the panel action ran and its changes were saved; the panel it returned is 300 KiB, too large to show here. Open the panel with `smdb panels exec` on BRAVO, or in Discord.');
     const member = remotePanelAnswer('panel:button', { k: 'reply', reply: { success: true, oversize: { bytes: 0, reason: 'not-serializable' } } }, 'member', NAME);
     expect(member.reply.note).toBe('The panel action ran and its changes were saved, but its result cannot be shown here. Do not run it again; check the result in Discord.');
     const invoke = remotePanelAnswer('command:invoke', { k: 'reply', reply: { success: true, capturedOmitted: { count: 3, bytes: 300 * 1024, reason: 'too-large' } } }, 'owner', NAME);

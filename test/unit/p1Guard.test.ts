@@ -134,7 +134,7 @@ describe('a row that logs none of them passes', () => {
 
 // P2 part 0: the guard knows DL1, the Dummy provider's line for subscription records its load left out (sheet P2,
 // section 3). A row that expects it opts in by name.
-const DL1 = '[DummyProvider] payment-providers/dummy/state.json holds 3 subscription record(s) this version does not read (its holder, buyer, id or status is not one this version writes). They are not loaded, and the next Dummy save writes the file without them. The bot may still hold a subscription for one of them: "Cancel & remove now" on a server\'s subscription page or "End now" under "Test purchase" for a user removes an active one from the bot, and "Cancel & remove" removes a queued one.';
+const DL1 = '[DummyProvider] payment-providers/dummy/state.json holds 3 subscription record(s) this version does not read (its holder, buyer, id or status is not one this version writes). They are not loaded, and the next Dummy save writes the file without them. The bot may still hold a subscription for one of them: "Cancel & remove now" on a server\'s subscription page or smdb api POST /api/appstore/premium/users/<user id>/paid/expire-now for a user removes an active one from the bot, and "Cancel & remove" on a server\'s subscription page or smdb api DELETE /api/appstore/premium/users/<user id>/paused/<subscription id> for a user removes a queued one.';
 
 describe('P2: the guard and DL1', () => {
   it.fails('DL1 through a spy that swallows it fails the row', () => {

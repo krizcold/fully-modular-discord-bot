@@ -32,8 +32,8 @@ import { freshWriterLock, quiet, resetForks } from '../helpers/nb10Rig';
 
 const NAME = 'hourly-2026-11-13T04-00-00-000Z';
 const RUNNING_WRITE = 'A backup restore is running; nothing was saved. Save again once it has finished.';
-const STUCK_WRITE = 'The last backup restore stopped part way; nothing was saved. The Dashboard tab says what to do.';
-const STUCK_START = 'The last backup restore stopped part way, so the bot does not start; the Dashboard tab says what to do.';
+const STUCK_WRITE = "The last backup restore stopped part way; nothing was saved. The Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).";
+const STUCK_START = "The last backup restore stopped part way, so the bot does not start; the Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).";
 const UNKNOWN_WRITE = "can't confirm whether a backup restore is running (/data/_snapshots/restore.json: not valid JSON); nothing was saved. Save again once that file can be read.";
 const UNKNOWN_START = "can't confirm the state of the last backup restore: /data/_snapshots/restore.json cannot be read (not valid JSON). The bot does not start until it can be read; if no restore ran, remove that file.";
 const WORDS = {

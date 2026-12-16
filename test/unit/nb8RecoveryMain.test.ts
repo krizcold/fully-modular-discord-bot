@@ -125,7 +125,7 @@ describe("main()'s recovery", () => {
     vi.mocked(fs.renameSync).mockRestore();
     (await import('module')).syncBuiltinESMExports();
     expect(starts).toHaveLength(0);
-    expect(lines()).toContain('[Main] Bot not started: the backup restore could not finish; the Dashboard tab says what to do');
+    expect(lines()).toContain("[Main] Bot not started: the backup restore could not finish; the Backups section of the bot manager's Bot settings says what to do (smdb backups list on a bot without a manager)");
   });
 
   it("sets the web panel's role first: another boot's record is removed and this boot's sets the flag", async () => {
@@ -254,7 +254,7 @@ describe("main()'s recovery when its step throws", () => {
     expect(fs.readFileSync(dataPath('_snapshots', 'restore.json'), 'utf8')).toBe(before);
     expect(starts).toHaveLength(1);
     expect(forks.children).toHaveLength(0);
-    expect(lines()).toContain('[Main] [Error] Bot failed to start: The last backup restore stopped part way, so the bot does not start; the Dashboard tab says what to do.');
+    expect(lines()).toContain("[Main] [Error] Bot failed to start: The last backup restore stopped part way, so the bot does not start; the Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).");
     expect(restoreOp()).toBeNull();
   });
 
@@ -273,6 +273,6 @@ describe("main()'s recovery when its step throws", () => {
     (await import('module')).syncBuiltinESMExports();
     expect(fatal()).toEqual([]);
     expect(starts).toHaveLength(0);
-    expect(lines()).toContain("[Main] [Warning] Safe mode: the backup restore's recovery ended (the restore stopped part way, and the Dashboard tab says what to do); the bot was not started and waits for a manual start");
+    expect(lines()).toContain("[Main] [Warning] Safe mode: the backup restore's recovery ended (the restore stopped part way, and the Backups section of the bot manager's Bot settings says what to do, or smdb backups list on a bot without a manager); the bot was not started and waits for a manual start");
   });
 });

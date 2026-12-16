@@ -132,7 +132,7 @@ describe('decision 16: the owner channel in the copy set', () => {
     const job = await run(db, 'postgres');
     expect(job.state).toBe('done');
     expect(db.schemas.get('smdb_data')!.ownerChannel).toBeUndefined();
-    const note = "The owner messages channel setting could not be read (the stored value is not a channel ID of 17 to 20 digits), so it was not copied; owner messages go to the owner's DMs until it is set again in the web panel";
+    const note = "The owner messages channel setting could not be read (the stored value is not a channel ID of 17 to 20 digits), so it was not copied; owner messages go to the owner's DMs until it is set again with `smdb api PUT /api/setup/owner-channel`";
     expect(job.notes).toEqual([note]);
     expect(readJson(JOURNAL).notes).toEqual([note]);
     expect(logs.find(l => l.includes('is done:'))).toContain(note);

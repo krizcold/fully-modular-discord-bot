@@ -11,6 +11,10 @@ const OWNER_PAGE_PLACES = [
   'Credentials tab', 'App Store tab', 'Config tab', 'Premium tab', 'Dev tab',
   'main Web-UI', 'Bot Manager Web-UI', 'web UI env editor',
   'Web-UI running for recovery', 'Use Web-UI to', 'credentials via Web-UI',
+  'Dashboard tab', 'the Dashboard', 'Panels tab', 'Logs tab', 'Usage tab', 'Update tab', 'Dev Modules tab',
+  'Discord Bot System Settings', 'Bot Control', 'Data backups', 'System Logs', 'Update Management', 'Browse Modules',
+  'Subscription Migrations', 'Payment Methods', 'Dummy Provider Settings', 'Test purchase', 'the Generate button',
+  "bot's web panel", 'in the web panel', 'web panel on', 'owner page',
 ];
 
 function sources(dir: string, out: string[] = []): string[] {

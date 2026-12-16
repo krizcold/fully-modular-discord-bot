@@ -95,8 +95,8 @@ export function restoreGate(own?: RestoreOp | null): RestoreGateAnswer {
 
 export const RESTORE_RUNNING_START = 'A backup restore is running';
 export const RESTORE_RUNNING_WRITE = 'A backup restore is running; nothing was saved. Save again once it has finished.';
-const STUCK_WRITE = 'The last backup restore stopped part way; nothing was saved. The Dashboard tab says what to do.';
-const STUCK_START = 'The last backup restore stopped part way, so the bot does not start; the Dashboard tab says what to do.';
+const STUCK_WRITE = "The last backup restore stopped part way; nothing was saved. The Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).";
+const STUCK_START = "The last backup restore stopped part way, so the bot does not start; the Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).";
 const journalWords = (): string => containerPath(restoreJournalPath());
 
 /** Decision 15's can't-confirm text: the restore POST's refusal and start()'s. */
@@ -124,14 +124,14 @@ export function gateStartText(answer: Closed): string {
 export function gateOwnerChannelText(answer: Closed): string {
   if (answer.state === 'running') return 'A backup restore is running; change the setting once it has finished; nothing was changed';
   if (answer.state === 'unknown') return `can't confirm whether a backup restore is running (${journalWords()}: ${answer.cause}); change the setting once that file can be read; nothing was changed`;
-  return 'The last backup restore stopped part way (the Dashboard tab says what to do); change the setting once it has finished; nothing was changed';
+  return "The last backup restore stopped part way, and the Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager); change the setting once it has finished; nothing was changed";
 }
 
 /** Decision 62: restart()'s and requestRestart()'s refusal while a child runs; nothing was stopped. */
 export function gateRestartText(answer: Closed): string {
   if (answer.state === 'running') return 'A backup restore is running, so the bot was not restarted; it was not stopped. Restart it once the restore has finished.';
   if (answer.state === 'unknown') return `can't confirm whether a backup restore is running (${journalWords()}: ${answer.cause}), so the bot was not restarted; it was not stopped.`;
-  return 'The last backup restore stopped part way, so the bot was not restarted; it was not stopped. The Dashboard tab says what to do.';
+  return "The last backup restore stopped part way, so the bot was not restarted; it was not stopped. The Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).";
 }
 
 /** Decisions 54 and 62: a take's refusal words (`lastRefusal.words`) for a closed gate. */

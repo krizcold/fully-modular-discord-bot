@@ -133,9 +133,9 @@ describe('L1: an action claimed again answers its first outcome in its own words
   it('the notes of a kept answer say it was not kept, and a pending one says not confirmed as saved', () => {
     const panel = remotePanelAnswer('panel:button', reply({ success: true, oversize: { bytes: 0, reason: 'not-kept' } }), 'owner', NAME);
     expect(panel.status).toBe(200);
-    expect(panel.reply.note).toBe('On BRAVO: the panel action ran and its changes were saved; BRAVO took the request again after a database failover and did not run it twice, so the panel the first run returned is not kept to show here. Open the panel from the web panel on BRAVO.');
+    expect(panel.reply.note).toBe('On BRAVO: the panel action ran and its changes were saved; BRAVO took the request again after a database failover and did not run it twice, so the panel the first run returned is not kept to show here. Open the panel with `smdb panels exec` on BRAVO, or in Discord.');
     const pending = remotePanelAnswer('panel:button', reply({ success: true, pending: true, oversize: { bytes: 300 * 1024, reason: 'too-large' } }), 'owner', NAME);
-    expect(pending.reply.note).toBe('On BRAVO: the panel action ran, and its changes are not confirmed as saved yet; the panel it returned is 300 KiB, too large to show here. Open the panel from the web panel on BRAVO.');
+    expect(pending.reply.note).toBe('On BRAVO: the panel action ran, and its changes are not confirmed as saved yet; the panel it returned is 300 KiB, too large to show here. Open the panel with `smdb panels exec` on BRAVO, or in Discord.');
     const command = remotePanelAnswer('command:invoke', reply({ success: true, ran: true, capturedOmitted: { count: 2, bytes: 0, reason: 'not-kept' } }), 'owner', NAME);
     expect(command.reply.note).toBe('On BRAVO: BRAVO took the command again after a database failover and did not run it twice; the command\'s 2 captured replies from the first run are not kept and are left out.');
   });

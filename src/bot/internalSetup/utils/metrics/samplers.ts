@@ -61,8 +61,8 @@ export function startSamplers(client: Client): void {
       const h = loopHistogram!;
       if (!enabled) {
         h.reset();
-        // One final push on the enabled->disabled transition so the Usage tab
-        // learns about the toggle without a manual refresh
+        // One final push on the enabled->disabled transition so smdb usage
+        // shows the toggle without waiting for another sample
         if (lastEnabled !== false && process.send) {
           process.send({
             type: 'metrics:snapshot',

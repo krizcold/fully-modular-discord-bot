@@ -439,11 +439,10 @@ export function createSetupRoutes(botManager?: Pick<BotManager, 'migrationRunnin
           steps: [
             'Random string used to encrypt user sessions',
             'Must be at least 16 characters (longer is better)',
-            'Use the "Generate" button to create a secure random secret',
-            'Or generate manually with: openssl rand -base64 32',
+            'Generate a secure random secret with: openssl rand -base64 32',
             '⚠️ Keep this secret secure - changing it logs out all users'
           ],
-          example: 'Use the Generate button or: openssl rand -base64 32'
+          example: 'openssl rand -base64 32'
         },
         DATA_BACKEND: {
           title: 'Data Backend (Optional, standalone only)',

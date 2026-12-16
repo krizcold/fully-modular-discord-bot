@@ -435,44 +435,44 @@ describe('the DM texts', () => {
   it('names "Last error" when the failed attempt is newer than the refusal', () => {
     const s = state({ watchingSince: T0 - 10 * H, lastAttempt: failedAttempt(T0 - H), lastRefusal: { at: T0 - 2 * H, words: 'the bot was stopping.' } });
     expect(snapshotFailedText(s, newest)).toBe(
-      `No backup of this bot's data has succeeded since ${stamp(newest)}. Last error: Could not read /data/123/x.json (EIO); the backup was not kept. The Dashboard tab of the bot's web panel lists the backups.`,
+      `No backup of this bot's data has succeeded since ${stamp(newest)}. Last error: Could not read /data/123/x.json (EIO); the backup was not kept. The Backups section of the bot manager's Bot settings lists the backups (\`smdb backups list\` on a bot without a manager).`,
     );
   });
 
   it('names an unknown attempt the same way', () => {
     const s = state({ lastAttempt: { name: 'hourly-x', at: T0 - H, result: 'unknown', error: "can't confirm whether the backup was taken: the bot did not answer within 12 minutes." } });
-    expect(snapshotFailedText(s, newest)).toContain(" Last error: can't confirm whether the backup was taken: the bot did not answer within 12 minutes. The Dashboard");
+    expect(snapshotFailedText(s, newest)).toContain(" Last error: can't confirm whether the backup was taken: the bot did not answer within 12 minutes. The Backups section");
   });
 
   it('names "No backup could be started at" when the refusal is newer', () => {
     const s = state({ lastAttempt: failedAttempt(T0 - 2 * H), lastRefusal: { at: T0 - H, words: 'the bot was stopping.' } });
     expect(snapshotFailedText(s, newest)).toBe(
-      `No backup of this bot's data has succeeded since ${stamp(newest)}. No backup could be started at ${stamp(T0 - H)}: the bot was stopping. The Dashboard tab of the bot's web panel lists the backups.`,
+      `No backup of this bot's data has succeeded since ${stamp(newest)}. No backup could be started at ${stamp(T0 - H)}: the bot was stopping. The Backups section of the bot manager's Bot settings lists the backups (\`smdb backups list\` on a bot without a manager).`,
     );
   });
 
   it('names "The backup started at <time> was not kept:" for a refusal with startedAt', () => {
     const s = state({ lastRefusal: { at: T0 - H, startedAt: T0 - H - 120_000, words: 'the bot began stopping during the backup.' } });
     expect(snapshotFailedText(s, newest)).toBe(
-      `No backup of this bot's data has succeeded since ${stamp(newest)}. The backup started at ${stamp(T0 - H - 120_000)} was not kept: the bot began stopping during the backup. The Dashboard tab of the bot's web panel lists the backups.`,
+      `No backup of this bot's data has succeeded since ${stamp(newest)}. The backup started at ${stamp(T0 - H - 120_000)} was not kept: the bot began stopping during the backup. The Backups section of the bot manager's Bot settings lists the backups (\`smdb backups list\` on a bot without a manager).`,
     );
   });
 
   it('says "No backup was attempted." when neither exists, and an ok attempt does not count', () => {
     const watching = T0 - 5 * H;
     expect(snapshotFailedText(state({ watchingSince: watching }), null)).toBe(
-      `No backup of this bot's data has succeeded since the web panel began backing it up at ${stamp(watching)}. No backup was attempted. The Dashboard tab of the bot's web panel lists the backups.`,
+      `No backup of this bot's data has succeeded since the web panel began backing it up at ${stamp(watching)}. No backup was attempted. The Backups section of the bot manager's Bot settings lists the backups (\`smdb backups list\` on a bot without a manager).`,
     );
     expect(snapshotFailedText(state({ lastAttempt: { name: 'hourly-x', at: T0 - H, result: 'ok' } }), newest)).toContain(' No backup was attempted. ');
   });
 
   it('an error, words or detail ending in a period get one period; one without gets it from the frame', () => {
-    expect(snapshotFailedText(state({ lastAttempt: failedAttempt(T0, 'disk gone.') }), newest)).toContain(' Last error: disk gone. The Dashboard');
-    expect(snapshotFailedText(state({ lastAttempt: failedAttempt(T0, 'disk gone') }), newest)).toContain(' Last error: disk gone. The Dashboard');
-    expect(snapshotFailedText(state({ lastRefusal: { at: T0, words: 'the bot was stopping' } }), newest)).toContain(': the bot was stopping. The Dashboard');
+    expect(snapshotFailedText(state({ lastAttempt: failedAttempt(T0, 'disk gone.') }), newest)).toContain(' Last error: disk gone. The Backups section');
+    expect(snapshotFailedText(state({ lastAttempt: failedAttempt(T0, 'disk gone') }), newest)).toContain(' Last error: disk gone. The Backups section');
+    expect(snapshotFailedText(state({ lastRefusal: { at: T0, words: 'the bot was stopping' } }), newest)).toContain(': the bot was stopping. The Backups section');
     const last = { name: 'daily-2026-11-13T04-00-00-000Z', at: T0, result: 'failed' as const, detail: 'The test was cut short twice (the web panel restarted during it).' };
     expect(testFailedText(last)).toBe(
-      "The daily test restore of this bot's newest backup (daily-2026-11-13T04-00-00-000Z) failed: The test was cut short twice (the web panel restarted during it). That backup may not restore. The Dashboard tab of the bot's web panel shows the details.",
+      "The daily test restore of this bot's newest backup (daily-2026-11-13T04-00-00-000Z) failed: The test was cut short twice (the web panel restarted during it). That backup may not restore. `smdb backups list` shows the details.",
     );
     expect(testFailedText({ ...last, detail: 'no copy' })).toContain('failed: no copy. That backup may not restore.');
   });

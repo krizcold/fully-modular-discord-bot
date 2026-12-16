@@ -151,7 +151,7 @@ export interface ModuleManifest {
   /** Whether module is enabled (default: true) */
   enabled?: boolean;
 
-  /** Marks the module as expensive under load; shed first by the future load-limiter, badged in the Usage tab */
+  /** Marks the module as expensive under load; shed first by the future load-limiter, marked in smdb usage */
   heavyLoad?: boolean;
 
   /**

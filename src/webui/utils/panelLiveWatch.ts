@@ -1,4 +1,4 @@
-// Live changes of a panel another machine runs (NB15 decision 15), the web UI's side, Postgres only. The Panels tab
+// Live changes of a panel another machine runs (NB15 decision 15), the web UI's side, Postgres only. A panels client
 // watches a panel whose answer named another machine; while a watch exists the web UI listens on the main database for
 // 'smdb_panel_changed' and fetches the panel's new state with a 'panel:live' request at each watch call and each
 // notification. A line under the panel says when the view may be out of date, and why.

@@ -188,7 +188,7 @@ function unconfirmedError(reason: string, purchase: HolderKind | null): Error {
   const tail = purchase === 'guild'
     ? ' If the purchase was saved, it is listed under "Subscriptions needing attention" on this server\'s subscription page, where it can be adopted or cancelled.'
     : purchase === 'user'
-      ? " If the purchase was saved, the Dummy provider holds it for this user and the bot does not. A bot dev can adopt or cancel it under \"Test purchase\" in the Dummy Provider Settings."
+      ? " If the purchase was saved, the Dummy provider holds it for this user and the bot does not. A bot dev finds it with `smdb api GET /api/appstore/premium/users/<user id>/orphans`, then adopts it (POST .../orphans/dummy/<subscription id>/adopt) or cancels it (DELETE .../orphans/dummy/<subscription id>)."
       : " If the provider saved it, the Dummy provider puts the subscription back to the bot's copy within about 2 minutes.";
   return Object.assign(new Error(`Can't confirm that the Dummy provider saved this change (${reason}), so the bot did not apply it. Check the subscription before trying again.${tail}`), {
     code: 'unconfirmed',
@@ -376,7 +376,7 @@ export class DummyProvider implements PaymentProvider {
     this.lastSha = raw === null ? 'absent' : shaOf(Buffer.from(raw, 'utf8'));
     if (leftOut > 0 && !this.loggedLeftOut.has(this.lastSha)) {
       this.loggedLeftOut.add(this.lastSha);
-      console.warn(`[DummyProvider] ${STATE_FILE} holds ${leftOut} subscription record(s) this version does not read (its holder, buyer, id or status is not one this version writes). They are not loaded, and the next Dummy save writes the file without them. The bot may still hold a subscription for one of them: "Cancel & remove now" on a server's subscription page or "End now" under "Test purchase" for a user removes an active one from the bot, and "Cancel & remove" removes a queued one.`);
+      console.warn(`[DummyProvider] ${STATE_FILE} holds ${leftOut} subscription record(s) this version does not read (its holder, buyer, id or status is not one this version writes). They are not loaded, and the next Dummy save writes the file without them. The bot may still hold a subscription for one of them: "Cancel & remove now" on a server's subscription page or smdb api POST /api/appstore/premium/users/<user id>/paid/expire-now for a user removes an active one from the bot, and "Cancel & remove" on a server's subscription page or smdb api DELETE /api/appstore/premium/users/<user id>/paused/<subscription id> for a user removes a queued one.`);
     }
     this.loaded = true;
     if (this.unreadable) console.log(`[DummyProvider] ${STATE_FILE} can be read again`);

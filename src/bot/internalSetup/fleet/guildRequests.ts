@@ -475,7 +475,7 @@ export class GuildRequestSweep {
     if ((PANEL_ACTION_OPS as readonly string[]).includes(op) || op === 'panel:live') {
       const panel = hooks.getPanel(String(shaped.panelId));
       if (panel && ((panel.panelScope ?? 'guild') !== 'guild' || panel.devOnly)) {
-        return { refusal: { success: false, ran: false, code: 'not-allowed', error: 'This panel runs only from the web panel of its own machine; nothing was run.' } };
+        return { refusal: { success: false, ran: false, code: 'not-allowed', error: 'This panel runs only in Discord or from smdb on its own machine; nothing was run.' } };
       }
     }
     let lookup: CommandLookup | undefined;

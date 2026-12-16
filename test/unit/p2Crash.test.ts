@@ -60,7 +60,7 @@ const COUPON = { code: 'P2CRASH', percentOff: 10, usedCount: 0, createdAt: '2026
 const T20 = (words: string) => `The Dummy provider did not save this change (${words}), so nothing was changed at the provider.`;
 const T23 = (reason: string) => `Can't confirm that the Dummy provider saved this change (${reason}), so the bot did not apply it. Check the subscription before trying again.`;
 const SERVER_TAIL = ' If the purchase was saved, it is listed under "Subscriptions needing attention" on this server\'s subscription page, where it can be adopted or cancelled.';
-const DT1 = " If the purchase was saved, the Dummy provider holds it for this user and the bot does not. A bot dev can adopt or cancel it under \"Test purchase\" in the Dummy Provider Settings.";
+const DT1 = " If the purchase was saved, the Dummy provider holds it for this user and the bot does not. A bot dev finds it with `smdb api GET /api/appstore/premium/users/<user id>/orphans`, then adopts it (POST .../orphans/dummy/<subscription id>/adopt) or cancels it (DELETE .../orphans/dummy/<subscription id>).";
 const TH1 = 'the disk did not take the write and the Dummy provider is trying again';
 const NOT_FOUND = (id: string) => `Dummy subscription '${id}' not found.`;
 const PL1 = (id: string, words: string) => `[PremiumManager] The Dummy provider holds no record of subscription ${id} (${words}), so nothing was cancelled there; the bot's copy was removed.`;

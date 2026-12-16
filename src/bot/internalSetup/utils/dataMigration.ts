@@ -2698,7 +2698,7 @@ export class MigrationService {
     const counts = tally.counts;
     counts.providerKeys = providerKeys;
     const notes = channel.kind === 'unreadable'
-      ? [`The owner messages channel setting could not be read (${channel.cause}), so it was not copied; owner messages go to the owner's DMs until it is set again in the web panel`]
+      ? [`The owner messages channel setting could not be read (${channel.cause}), so it was not copied; owner messages go to the owner's DMs until it is set again with \`smdb api PUT /api/setup/owner-channel\``]
       : [];
     notes.push(...keyPlanNotes);
     if (keysUnread !== null) {

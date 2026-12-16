@@ -1,4 +1,4 @@
-// The bot's own JSON backups (NB8 decision 13): the list and the state the Dashboard's section shows, a restore, and
+// The bot's own JSON backups (NB8 decision 13): the list and the state smdb backups list shows, a restore, and
 // the schedule's settings; a backup sent as an archive and an archive restored (M7 decisions 11 and 13). Mounted at
 // /api/backups on the bot's socket; the manager does not back up JSON bots.
 

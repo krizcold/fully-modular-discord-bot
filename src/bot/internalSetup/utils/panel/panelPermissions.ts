@@ -36,7 +36,7 @@ export function checkPanelPermissions(panel: PanelOptions, context: PanelContext
 
 /**
  * Check Web-UI specific permissions (no Discord interaction).
- * The owner page's 'web-ui-owner' passes; any other user is the member site's, which opens no system-scope or dev-only
+ * The local socket's 'web-ui-owner' passes; any other user is the member site's, which opens no system-scope or dev-only
  * panel (webui-rework PLAN.md section 1); webMemberRefusal reads the member's own permissions and roles.
  */
 function checkWebUIPermissions(panel: PanelOptions, userId: string, fromRequest: boolean): boolean {
@@ -138,8 +138,8 @@ function holdsOneRole(member: unknown, roleIds: string[]): boolean {
 }
 
 export const MEMBER_PANEL_TEXTS = {
-  system: "This panel changes the bot for every server, so the member site does not open it; the bot's developers open it in the main server in Discord or on the bot's owner page. Nothing was run.",
-  devOnly: "This panel is for the bot's developers and opens only in Discord or on the bot's owner page; nothing was run.",
+  system: "This panel changes the bot for every server, so the member site does not open it; the bot's developers open it in the main server in Discord or with smdb on the bot's machine. Nothing was run.",
+  devOnly: "This panel is for the bot's developers and opens only in Discord or with smdb on the bot's machine; nothing was run.",
   noServer: 'This panel needs a server to run in; nothing was run.',
   notMember: 'Your Discord account is not a member of this server; nothing was run.',
   notAdmin: "Only this server's administrators and its owner open its panels on the web, and the bot does not see Administrator on your account there; nothing was run.",
@@ -174,7 +174,7 @@ function fetchMember(guild: any, userId: string): Promise<any> {
  * The member site's checks of a panel for the acting user, as Discord makes them (webui-rework PLAN.md section 1, D6):
  * no system-scope or dev-only panel; the member read from the bot's own connection, with Administrator (the member
  * site's admin test), every requiredPermissions entry and one of allowedRoles when the panel names any. The refusal
- * text, or null when the panel may run; the owner page's 'web-ui-owner' is not checked here.
+ * text, or null when the panel may run; the local socket's 'web-ui-owner' is not checked here.
  */
 export async function webMemberRefusal(panel: PanelOptions, context: PanelContext): Promise<string | null> {
   if (context.accessMethod !== 'web_ui' || context.userId === 'web-ui-owner') return null;

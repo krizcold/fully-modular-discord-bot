@@ -61,12 +61,12 @@ function lastWords(state: BackupState): string {
 
 export function snapshotFailedText(state: BackupState, newest: number | null): string {
   const since = newest !== null ? timeText(newest) : `the web panel began backing it up at ${timeText(state.watchingSince ?? 0)}`;
-  return `No backup of this bot's data has succeeded since ${since}. ${lastWords(state)} The Dashboard tab of the bot's web panel lists the backups.`;
+  return `No backup of this bot's data has succeeded since ${since}. ${lastWords(state)} The Backups section of the bot manager's Bot settings lists the backups (\`smdb backups list\` on a bot without a manager).`;
 }
 
 export function testFailedText(last: TestResult): string {
   const failed = typeof last.detail === 'string' && last.detail !== '' ? `failed: ${ended(last.detail)}` : 'failed.';
-  return `The daily test restore of this bot's newest backup (${last.name}) ${failed} That backup may not restore. The Dashboard tab of the bot's web panel shows the details.`;
+  return `The daily test restore of this bot's newest backup (${last.name}) ${failed} That backup may not restore. \`smdb backups list\` shows the details.`;
 }
 
 interface Condition {

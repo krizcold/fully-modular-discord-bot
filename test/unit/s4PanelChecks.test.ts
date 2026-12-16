@@ -89,12 +89,12 @@ describe('the member site refuses what Discord or the plan refuses, at open and 
     expect(ran).toEqual([]);
   });
 
-  it("the system refusal says where a developer opens it: Discord's main server or the owner page", async () => {
+  it("the system refusal says where a developer opens it: Discord's main server or smdb", async () => {
     const { adapter } = world(admins());
     const [answer] = await allFour(adapter, 'sys', DEV);
     expect(answer.error).toMatch(/main server in Discord/);
-    expect(answer.error).toMatch(/owner page/);
-    expect(answer.error).not.toMatch(/opens only on the bot's owner page/);
+    expect(answer.error).toMatch(/with smdb on the bot's machine/);
+    expect(answer.error).not.toMatch(/owner page/);
   });
 
   it('a dev-only (raw JSON) panel is refused to a DEVS user who is an admin there', async () => {
