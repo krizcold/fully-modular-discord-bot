@@ -9,7 +9,7 @@ var { useState, useEffect, useRef, useLayoutEffect } = React;
 
 const PS_CONTENT_TYPE = 'application/x-plugin+json';
 const PS_TOKEN_RE = /\{([a-zA-Z0-9_.:-]+)\}/g;
-const PS_GROUP_COLORS = { Trigger: '#1abc9c', Messages: '#5865F2', Members: '#3ba55d', Data: '#f0a020', Logic: '#eb459e', Other: '#888' };
+const PS_GROUP_COLORS = { Trigger: '#1abc9c', Messages: '#5865F2', Members: '#3ba55d', Data: '#f0a020', 'Saved lists': '#e67e22', Logic: '#eb459e', Other: '#888' };
 const PS_BUTTON_STYLES = [
   { value: 'primary', label: 'Blue' },
   { value: 'secondary', label: 'Grey' },
@@ -146,6 +146,8 @@ const PS_CSS = `
 .ps-ce ul,.ps-msg ul{margin:2px 0;padding-left:22px}
 .ps-ce code,.ps-msg code{background:#2b2d31;border-radius:3px;padding:0 3px;font-family:Consolas,monospace;font-size:.88em}
 .ps-spoiler{background:#4e5058;border-radius:3px;padding:0 2px}
+.ps-val{background:#2b2d31;border:1px solid #3f4147;border-radius:4px;padding:0 5px;font-family:Consolas,monospace;font-size:.86em;color:#e3e5e8;white-space:nowrap}
+.ps-tool button.on{background:#4e5058;color:#fff}
 .ps-msg .ps-spoiler{background:#1e1f22;color:transparent}
 .ps-msg .ps-spoiler:hover{color:inherit;background:#3a3c42}
 .ps-chip{display:inline-block;background:#3c4270;color:#c9cdfb;border-radius:4px;padding:0 6px;margin:0 1px;font-size:.88em;line-height:1.5;white-space:nowrap;cursor:default;vertical-align:baseline}
@@ -256,6 +258,11 @@ const PS_ICON_PATHS = {
   bolt: 'M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z',
   check: 'M3 8.5 6.5 12 13 4.5',
   insert: 'M5 3H3v10h2M11 3h2v10h-2M8 5.5v5M5.5 8h5',
+  listadd: 'M2.5 4h7M2.5 8h7M2.5 12h4M12 9.5v5M9.5 12h5',
+  search: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.5 10.5l3.5 3.5',
+  edit: 'M10.5 2.5l3 3-8 8h-3v-3zM9 4l3 3',
+  hash: 'M6 2.5 5 13.5M11 2.5l-1 11M2.5 6h11M2 10h11',
+  list: 'M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01',
 };
 
 function PsIcon({ name, size = 16 }) {
@@ -375,6 +382,7 @@ function psIssuePlace(issuePath, plugin, catalog) {
   const t = psIssueTarget(issuePath);
   if (!t) {
     if (/^variables/.test(issuePath)) return 'Saved values';
+    if (/^collections/.test(issuePath)) return 'Saved lists';
     if (/^(id|name|description)/.test(issuePath)) return 'Plugin details';
     return '';
   }
@@ -412,15 +420,24 @@ function psTokens(catalog, plugin, trigger) {
       }
     }
   }
+  const seenFields = new Set();
+  for (const c of plugin.collections || []) {
+    for (const f of c.fields || []) {
+      if (!f.name || seenFields.has(f.name)) continue;
+      seenFields.add(f.name);
+      const sample = f.type === 'number' ? '5' : f.type === 'user' ? '@maya' : 'Some text';
+      list.push({ token: `record.${f.name}`, label: f.name, group: 'Saved lists', meaning: `The ${f.name} of the record found, added or changed just before`, sample, mention: f.type === 'user' });
+    }
+  }
   for (const v of plugin.variables || []) {
     if (v.name) list.push({ token: `var.${v.name}`, label: v.name, group: 'Saved values', meaning: PS_SCOPE_LABELS[v.scope] || '', sample: String(v.default ?? '0') });
   }
   const temps = new Map();
   const walk = blocks => (blocks || []).forEach(b => {
-    if ((b.type === 'setTemp' || b.type === 'randomChoice') && b.name && !temps.has(b.name)) {
-      temps.set(b.name, b.type === 'randomChoice' ? ((b.choices || [])[0] || '') : (b.value || ''));
+    if ((b.type === 'setTemp' || b.type === 'randomChoice' || b.type === 'countRecords') && b.name && !temps.has(b.name)) {
+      temps.set(b.name, b.type === 'randomChoice' ? ((b.choices || [])[0] || '') : b.type === 'countRecords' ? '3' : (b.value || ''));
     }
-    if (b.type === 'if') { walk(b.then); walk(b.else); }
+    if (b.type === 'if' || b.type === 'findRecords') { walk(b.then); walk(b.else); }
   });
   if (trigger) walk(trigger.actions);
   for (const [name, sample] of temps) list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'Set earlier in this run', sample });
@@ -560,7 +577,20 @@ function psHtmlToMd(root, multiline) {
     if (tag === 'I' || tag === 'EM') return wrap('*', inline(el));
     if (tag === 'U') return wrap('__', inline(el));
     if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') return wrap('~~', inline(el));
-    if (tag === 'CODE') return '`' + el.textContent.replace(/​/g, '') + '`';
+    if (tag === 'CODE') {
+      let s = '';
+      const walk = n => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 3) s += c.nodeValue;
+          else if (c.nodeType === 1 && c.dataset && c.dataset.token) s += `{${c.dataset.token}}`;
+          else if (c.nodeName === 'BR') s += ' ';
+          else if (c.nodeType === 1) walk(c);
+        }
+      };
+      walk(el);
+      s = s.replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
+      return s ? '`' + s + '`' : '';
+    }
     if (tag === 'SPAN' && el.classList.contains('ps-spoiler')) return wrap('||', inline(el));
     if (tag === 'SPAN' || tag === 'FONT' || tag === 'A') {
       let s = inline(el);
@@ -586,6 +616,27 @@ function psHtmlToMd(root, multiline) {
   }
   const md = children(root);
   return multiline ? md.replace(/\n$/, '') : md.replace(/\n/g, ' ');
+}
+
+/** A name the user picked (a plugin, an intent, a trigger) shown as a value, not as prose. */
+function PsVal({ children }) {
+  return <code className="ps-val">{children}</code>;
+}
+
+/** Text with "quoted" names, drawn with the quoted parts as values. */
+function PsQuoted({ text }) {
+  const s = String(text ?? '');
+  const parts = [];
+  const re = /"([^"\n]{1,80})"/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(s))) {
+    if (m.index > last) parts.push(s.slice(last, m.index));
+    parts.push(<PsVal key={m.index}>{m[1]}</PsVal>);
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) parts.push(s.slice(last));
+  return <>{parts}</>;
 }
 
 /** One line for the canvas: markdown marks dropped, values as chips. */
@@ -730,6 +781,10 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
       for (const c of ['bold', 'italic', 'underline', 'strikeThrough']) {
         try { st[c] = document.queryCommandState(c); } catch (e) { st[c] = false; }
       }
+      const node = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+      const inside = node && ref.current && ref.current.contains(node.commonAncestorContainer);
+      st.code = !!inside && (node.collapsed ? !!fmtAncestor(node.startContainer, 'code') : fmtCovers(node, 'code'));
+      st.spoiler = !!inside && (node.collapsed ? !!fmtAncestor(node.startContainer, 'spoiler') : fmtCovers(node, 'spoiler'));
       setActive(st);
     }
   }
@@ -766,27 +821,225 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
     remember();
   }
 
-  function wrapWith(tag, cls) {
+  const FMT = { code: ['CODE', ''], spoiler: ['SPAN', 'ps-spoiler'] };
+
+  function fmtMatch(n, kind) {
+    const [tag, cls] = FMT[kind];
+    return !!n && n.nodeType === 1 && n.nodeName === tag && (!cls || n.classList.contains(cls));
+  }
+
+  function fmtAncestor(node, kind) {
+    const root = ref.current;
+    for (let n = node; n && n !== root; n = n.parentNode) if (fmtMatch(n, kind)) return n;
+    return null;
+  }
+
+  function fmtCovers(range, kind) {
+    const walk = document.createTreeWalker(ref.current, 4);
+    let any = false;
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      if (!range.intersectsNode(t)) continue;
+      if (t === range.startContainer && range.startOffset >= t.nodeValue.length) continue;
+      if (t === range.endContainer && range.endOffset === 0) continue;
+      if (!t.nodeValue.replace(/\u200b/g, '')) continue;
+      if (t.parentNode && t.parentNode.closest && t.parentNode.closest('.ps-chip')) continue;
+      any = true;
+      if (!fmtAncestor(t, kind)) return false;
+    }
+    return any;
+  }
+
+  function isBlank(el) {
+    return !el.textContent.replace(/\u200b/g, '') && !el.querySelector('.ps-chip, .ps-mark');
+  }
+
+  function unwrapEl(el) {
+    const parent = el.parentNode;
+    while (el.firstChild) parent.insertBefore(el.firstChild, el);
+    el.remove();
+  }
+
+  function liftOut(marker, kind) {
+    let a;
+    while ((a = fmtAncestor(marker, kind))) {
+      const r = document.createRange();
+      r.setStartAfter(marker);
+      r.setEnd(a, a.childNodes.length);
+      const tail = a.cloneNode(false);
+      tail.appendChild(r.extractContents());
+      a.parentNode.insertBefore(tail, a.nextSibling);
+      a.parentNode.insertBefore(marker, tail);
+      if (isBlank(a)) a.remove();
+      if (isBlank(tail)) tail.remove();
+    }
+  }
+
+  function mergeSame(kind) {
+    for (const el of [...ref.current.querySelectorAll(kind === 'code' ? 'code' : 'span.ps-spoiler')]) {
+      if (!el.parentNode) continue;
+      let next = el.nextSibling;
+      while (next && fmtMatch(next, kind)) {
+        while (next.firstChild) el.appendChild(next.firstChild);
+        const gone = next;
+        next = next.nextSibling;
+        gone.remove();
+      }
+    }
+  }
+
+  /** Code and spoiler work as switches: on for plain text, off when the selection already has it. */
+  function toggleFmt(kind) {
     focusAtSaved();
     const sel = window.getSelection();
     if (!sel.rangeCount) return;
     const range = sel.getRangeAt(0);
-    if (range.collapsed) return;
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    node.appendChild(range.extractContents());
-    range.insertNode(node);
+    const root = ref.current;
+    if (!root.contains(range.commonAncestorContainer)) return;
+    if (range.collapsed) {
+      const a = fmtAncestor(range.startContainer, kind);
+      if (!a) return;
+      range.selectNodeContents(a);
+    }
+    const on = fmtCovers(range, kind);
+    const mS = document.createElement('span');
+    const mE = document.createElement('span');
+    mS.className = mE.className = 'ps-mark';
+    const rE = range.cloneRange();
+    rE.collapse(false);
+    rE.insertNode(mE);
+    const rS = range.cloneRange();
+    rS.collapse(true);
+    rS.insertNode(mS);
+    liftOut(mS, kind);
+    liftOut(mE, kind);
+    const inner = document.createRange();
+    inner.setStartAfter(mS);
+    inner.setEndBefore(mE);
+    for (const el of [...root.querySelectorAll(kind === 'code' ? 'code' : 'span.ps-spoiler')]) {
+      if (inner.intersectsNode(el)) unwrapEl(el);
+    }
+    if (!on) {
+      inner.setStartAfter(mS);
+      inner.setEndBefore(mE);
+      const node = document.createElement(FMT[kind][0]);
+      if (FMT[kind][1]) node.className = FMT[kind][1];
+      node.appendChild(inner.extractContents());
+      inner.insertNode(node);
+    }
+    const out = document.createRange();
+    out.setStartAfter(mS);
+    out.setEndBefore(mE);
+    mS.remove();
+    mE.remove();
+    mergeSame(kind);
+    root.normalize();
     sel.removeAllRanges();
-    const after = document.createRange();
-    after.setStartAfter(node);
-    after.collapse(true);
-    sel.addRange(after);
+    sel.addRange(out);
+    savedRange.current = out.cloneRange();
     emit();
     remember();
   }
 
+  /** Drops empty code or spoiler boxes and the leftover styling a browser copies onto new text. */
+  function tidy() {
+    const root = ref.current;
+    if (!root) return;
+    const sel = window.getSelection();
+    let caret = sel && sel.rangeCount && sel.isCollapsed && root.contains(sel.anchorNode) ? [sel.anchorNode, sel.anchorOffset] : null;
+    let changed = false;
+    const keepCaret = el => {
+      if (caret && (caret[0] === el || el.contains(caret[0])) && caret[0].nodeType !== 3) {
+        const t = document.createTextNode('');
+        el.parentNode.insertBefore(t, el);
+        caret = [t, 0];
+      }
+    };
+    for (const el of [...root.querySelectorAll('code, span.ps-spoiler')]) {
+      if (!isBlank(el)) continue;
+      if (caret && (caret[0] === el || el.contains(caret[0]))) {
+        const t = document.createTextNode('');
+        el.parentNode.insertBefore(t, el);
+        caret = [t, 0];
+      }
+      el.remove();
+      changed = true;
+    }
+    for (const el of [...root.querySelectorAll('span, font')]) {
+      if (el.classList.contains('ps-spoiler') || el.classList.contains('ps-chip') || el.closest('.ps-chip')) continue;
+      const st = el.style;
+      const deco = (st.textDecoration || '') + ' ' + (st.textDecorationLine || '');
+      const meaningful = st.fontWeight === 'bold' || Number(st.fontWeight) >= 600 || st.fontStyle === 'italic' || deco.includes('underline') || deco.includes('line-through');
+      if (meaningful) {
+        for (const p of ['background-color', 'font-family', 'font-size', 'color', 'padding', 'border-radius']) st.removeProperty(p);
+        continue;
+      }
+      keepCaret(el);
+      unwrapEl(el);
+      changed = true;
+    }
+    if (changed && caret && caret[0].isConnected) {
+      const r = document.createRange();
+      r.setStart(caret[0], Math.min(caret[1], caret[0].nodeType === 3 ? caret[0].nodeValue.length : caret[0].childNodes.length));
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+  }
+
+  function onInput() {
+    tidy();
+    emit();
+  }
+
+  /** Replacing or deleting all of a code or spoiler span removes the span too, so new text starts plain. */
+  function replaceWholeFormat(e) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
+    const typing = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (!typing && e.key !== 'Backspace' && e.key !== 'Delete') return false;
+    const range = sel.getRangeAt(0);
+    let grew = false;
+    for (const kind of ['code', 'spoiler']) {
+      for (const end of [range.startContainer, range.endContainer]) {
+        const a = fmtAncestor(end, kind);
+        if (!a) continue;
+        const whole = document.createRange();
+        whole.selectNodeContents(a);
+        const blank = (n1, o1, n2, o2) => {
+          const r = document.createRange();
+          r.setStart(n1, o1);
+          r.setEnd(n2, o2);
+          return !r.toString().replace(/\u200b/g, '');
+        };
+        const fromStart = range.compareBoundaryPoints(0, whole) <= 0 || blank(whole.startContainer, whole.startOffset, range.startContainer, range.startOffset);
+        const toEnd = range.compareBoundaryPoints(2, whole) >= 0 || blank(range.endContainer, range.endOffset, whole.endContainer, whole.endOffset);
+        if (fromStart && toEnd) {
+          if (range.compareBoundaryPoints(0, whole) >= 0) range.setStartBefore(a);
+          if (range.compareBoundaryPoints(2, whole) <= 0) range.setEndAfter(a);
+          grew = true;
+        }
+      }
+    }
+    if (!grew) return false;
+    e.preventDefault();
+    range.deleteContents();
+    if (typing) {
+      const t = document.createTextNode(e.key);
+      range.insertNode(t);
+      range.setStartAfter(t);
+    }
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    tidy();
+    emit();
+    remember();
+    return true;
+  }
+
   function onKeyDown(e) {
     if (!multiline && e.key === 'Enter') { e.preventDefault(); return; }
+    if (replaceWholeFormat(e)) return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
       const k = e.key.toLowerCase();
       if (k === 'b' || k === 'i' || k === 'u') {
@@ -821,7 +1074,7 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
       role="textbox"
       aria-multiline={multiline}
       data-placeholder={placeholder || (multiline ? 'Write the message...' : '')}
-      onInput={emit}
+      onInput={onInput}
       onKeyDown={onKeyDown}
       onKeyUp={remember}
       onMouseUp={remember}
@@ -852,8 +1105,8 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
             {tb('italic', 'I', 'Italic (Ctrl+I)', { fontStyle: 'italic' })}
             {tb('underline', 'U', 'Underline (Ctrl+U)', { textDecoration: 'underline' })}
             {tb('strikeThrough', 'S', 'Strikethrough', { textDecoration: 'line-through' })}
-            <button type="button" title="Code" onMouseDown={e => e.preventDefault()} onClick={() => wrapWith('code')} style={{ fontFamily: 'monospace' }}>{'</>'}</button>
-            <button type="button" title="Spoiler: hidden until clicked" onMouseDown={e => e.preventDefault()} onClick={() => wrapWith('span', 'ps-spoiler')}>Spoiler</button>
+            <button type="button" title="Code (press again to remove)" className={active.code ? 'on' : ''} onMouseDown={e => e.preventDefault()} onClick={() => toggleFmt('code')} style={{ fontFamily: 'monospace' }}>{'</>'}</button>
+            <button type="button" title="Spoiler: hidden until clicked (press again to remove)" className={active.spoiler ? 'on' : ''} onMouseDown={e => e.preventDefault()} onClick={() => toggleFmt('spoiler')}>Spoiler</button>
             <span className="ps-sep" />
             <select title="Text size" value="" onMouseDown={remember} onChange={e => { if (e.target.value) exec('formatBlock', e.target.value); }}>
               <option value="">Text size</option>
@@ -1043,7 +1296,7 @@ function PsButtons({ value, onChange, ctx }) {
                   {b.buttonId && !hasTrigger && (
                     <div className="ps-help">Nothing happens when it is pressed yet. <button type="button" className="ps-link" onClick={() => ctx.addButtonTrigger(b.buttonId)}>Add what happens when it is pressed</button></div>
                   )}
-                  {b.buttonId && hasTrigger && <div className="ps-help">Pressing it starts the "{b.buttonId}" button trigger.</div>}
+                  {b.buttonId && hasTrigger && <div className="ps-help">Pressing it starts the <PsVal>{b.buttonId}</PsVal> button trigger.</div>}
                 </div>
               )}
           </div>
@@ -1130,7 +1383,7 @@ function PsMenuEditor({ value, onChange, ctx }) {
       {value.menuId && !hasTrigger && (
         <div className="ps-help">Nothing happens on a pick yet. <button type="button" className="ps-link" onClick={() => ctx.addMenuTrigger(value.menuId)}>Add what happens when someone picks</button></div>
       )}
-      {value.menuId && hasTrigger && <div className="ps-help">A pick starts the "{value.menuId}" menu trigger.</div>}
+      {value.menuId && hasTrigger && <div className="ps-help">A pick starts the <PsVal>{value.menuId}</PsVal> menu trigger.</div>}
       <button type="button" className="ps-link" onClick={() => onChange(undefined)}>Remove the menu</button>
     </div>
   );
@@ -1159,7 +1412,7 @@ function PsFormFields({ value, onChange, ctx }) {
             <input type="number" min="1" style={{ width: 90 }} placeholder="Max length" title="Longest answer allowed" value={f.maxLength ?? ''} onChange={e => set(i, { ...f, maxLength: e.target.value === '' ? undefined : Number(e.target.value) })} />
           </div>
           <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={f.required !== false} onChange={e => set(i, { ...f, required: e.target.checked })} />Must be filled in</label>
-          {f.id && <div className="ps-help">Insert the answer as "{f.label || f.id}" from the Form answers group.</div>}
+          {f.id && <div className="ps-help">Insert the answer as <PsVal>{f.label || f.id}</PsVal> from the <strong>Form answers</strong> group.</div>}
         </div>
       ))}
       {list.length < max && (
@@ -1178,8 +1431,109 @@ function PsFormPicker({ value, onChange, ctx }) {
         {forms.map(f => <option key={f.id} value={f.formId}>{f.title || f.formId}</option>)}
       </select>
       <button type="button" className="ps-link" onClick={() => onChange(ctx.addFormTrigger())}>Make a new form</button>
-      {value && !forms.some(f => f.formId === value) && <div className="ps-help">This plugin has no form named "{value}".</div>}
+      {value && !forms.some(f => f.formId === value) && <div className="ps-help">This plugin has no form named <PsVal>{value}</PsVal>.</div>}
     </div>
+  );
+}
+
+const PS_RECORD_TYPES = [
+  { value: 'text', label: 'Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'user', label: 'User' },
+];
+
+const PS_MATCH_OPS = [
+  { value: 'equals', label: 'is' },
+  { value: 'notEquals', label: 'is not' },
+  { value: 'contains', label: 'contains' },
+  { value: 'startsWith', label: 'starts with' },
+  { value: 'greaterThan', label: 'is more than' },
+  { value: 'lessThan', label: 'is less than' },
+  { value: 'isEmpty', label: 'is empty' },
+  { value: 'isNotEmpty', label: 'is not empty' },
+];
+
+function psCollectionOf(ctx, obj) {
+  return (ctx.plugin.collections || []).find(c => c.name === obj.collection) || null;
+}
+
+function PsCollectionPicker({ value, onChange, ctx }) {
+  const lists = ctx.plugin.collections || [];
+  return (
+    <div>
+      <div className="ps-row">
+        <select style={{ flex: 1 }} value={lists.some(c => c.name === value) ? value : ''} onChange={e => {
+          if (e.target.value === '__new') onChange(ctx.addCollection());
+          else onChange(e.target.value);
+        }}>
+          <option value="">Pick a list</option>
+          {lists.map(c => <option key={c.name} value={c.name}>{c.name} ({(c.fields || []).map(f => f.name).join(', ') || 'no fields yet'})</option>)}
+          <option value="__new">Make a new list...</option>
+        </select>
+      </div>
+      {value && !lists.some(c => c.name === value) && <div className="ps-help">This plugin has no list named <PsVal>{value}</PsVal>.</div>}
+      <button type="button" className="ps-link" onClick={ctx.openDetails}>Change the lists and their fields</button>
+    </div>
+  );
+}
+
+function PsRecordValues({ value, onChange, ctx, obj }) {
+  const c = psCollectionOf(ctx, obj);
+  if (!c) return <div className="ps-help">Pick a list first.</div>;
+  const values = value || {};
+  return (
+    <div>
+      {(c.fields || []).map(f => (
+        <div className="ps-f" key={f.name} style={{ marginBottom: 6 }}>
+          <span className="ps-sub"><PsVal>{f.name}</PsVal> {(PS_RECORD_TYPES.find(t => t.value === f.type) || PS_RECORD_TYPES[0]).label.toLowerCase()}</span>
+          <PsRichText multiline={false} value={values[f.name] || ''} tokens={ctx.tokens} placeholder={f.type === 'number' ? '0' : f.type === 'user' ? 'Insert a user' : ''} onChange={v => onChange({ ...values, [f.name]: v })} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PsRecordMatch({ value, onChange, ctx, obj }) {
+  const c = psCollectionOf(ctx, obj);
+  const list = value || [];
+  if (!c) return <div className="ps-help">Pick a list first.</div>;
+  const set = (i, m) => onChange(list.map((x, j) => (j === i ? m : x)));
+  const max = (ctx.catalog.limits && ctx.catalog.limits.recordMatchMax) || 3;
+  return (
+    <div>
+      {list.map((m, i) => (
+        <div className="ps-card2" key={i}>
+          <div className="ps-row">
+            <select value={m.field || ''} onChange={e => set(i, { ...m, field: e.target.value })}>
+              <option value="">Field</option>
+              {(c.fields || []).map(f => <option key={f.name} value={f.name}>{f.name}</option>)}
+            </select>
+            <select value={m.op || 'equals'} onChange={e => set(i, { ...m, op: e.target.value })}>
+              {PS_MATCH_OPS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+          </div>
+          {!['isEmpty', 'isNotEmpty'].includes(m.op) && (
+            <PsRichText multiline={false} value={m.value || ''} tokens={ctx.tokens} placeholder="Value" onChange={v => set(i, { ...m, value: v })} />
+          )}
+        </div>
+      ))}
+      {list.length < max && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange([...list, { field: (c.fields[0] || {}).name || '', op: 'equals', value: '' }])}>Add a filter</button>
+      )}
+    </div>
+  );
+}
+
+function PsRecordField({ value, onChange, ctx, obj, numbersOnly }) {
+  const c = psCollectionOf(ctx, obj);
+  if (!c) return <div className="ps-help">Pick a list first.</div>;
+  const fields = (c.fields || []).filter(f => !numbersOnly || f.type === 'number');
+  return (
+    <select className="ps-wide" value={fields.some(f => f.name === value) ? value : ''} onChange={e => onChange(e.target.value)}>
+      <option value="">Pick a field</option>
+      {fields.map(f => <option key={f.name} value={f.name}>{f.name} ({(PS_RECORD_TYPES.find(t => t.value === f.type) || PS_RECORD_TYPES[0]).label.toLowerCase()})</option>)}
+    </select>
   );
 }
 
@@ -1248,6 +1602,18 @@ function PsField({ field, obj, onChange, ctx }) {
       break;
     case 'scope':
       input = <PsScope value={v} onChange={set} />;
+      break;
+    case 'collection':
+      input = <PsCollectionPicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      break;
+    case 'recordvalues':
+      input = <PsRecordValues value={v} onChange={set} ctx={ctx} obj={obj} />;
+      break;
+    case 'recordmatch':
+      input = <PsRecordMatch value={v} onChange={set} ctx={ctx} obj={obj} />;
+      break;
+    case 'recordfield':
+      input = <PsRecordField value={v ?? ''} onChange={set} ctx={ctx} obj={obj} numbersOnly={field.key === 'sortBy' || (field.key === 'field' && obj.op && obj.op !== 'set')} />;
       break;
     default:
       input = <input type="text" className="ps-wide" value={v ?? ''} onChange={e => set(e.target.value)} />;
@@ -1350,10 +1716,28 @@ function psBlockSummary(block, ctx) {
     case 'removeRole': return <>Takes away {roleName(block.roleId)}</>;
     case 'setVariable': {
       const op = { set: 'set to', add: '+', subtract: '-' }[block.op] || block.op;
-      return <>{block.name || 'pick a saved value'} {op} <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
+      return <>{block.name ? <PsVal>{block.name}</PsVal> : 'pick a saved value'} {op} <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
     }
-    case 'setTemp': return <>{block.name || 'name'} = <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
-    case 'randomChoice': return `${block.name || 'name'}: one of ${(block.choices || []).length} choices`;
+    case 'setTemp': return <><PsVal>{block.name || 'name'}</PsVal> = <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
+    case 'randomChoice': return <><PsVal>{block.name || 'name'}</PsVal>: one of {(block.choices || []).length} choices</>;
+    case 'addRecord': return block.collection ? <>Adds to <PsVal>{block.collection}</PsVal></> : 'no list picked yet';
+    case 'findRecords': case 'countRecords': {
+      if (!block.collection) return 'no list picked yet';
+      const rules = (block.match || []).filter(m => m.field);
+      const opLabel = op => (PS_MATCH_OPS.find(o => o.value === op) || {}).label || op;
+      return (
+        <>
+          {block.type === 'countRecords' ? 'Counts' : `Up to ${block.limit || 10} from`} <PsVal>{block.collection}</PsVal>
+          {rules.map((m, i) => <React.Fragment key={i}>{i === 0 ? ' where ' : ' and '}<PsVal>{m.field}</PsVal> {opLabel(m.op)} {!['isEmpty', 'isNotEmpty'].includes(m.op) && <PsInlineValues text={m.value || '?'} tokens={tokens} />}</React.Fragment>)}
+          {block.type === 'countRecords' && <> as <PsVal>{block.name || 'total'}</PsVal></>}
+        </>
+      );
+    }
+    case 'changeRecord': {
+      const op = { set: 'set to', add: '+', subtract: '-' }[block.op] || block.op;
+      return block.collection ? <><PsVal>{block.collection}</PsVal> <PsInlineValues text={block.recordId || ''} tokens={tokens} />: {block.field ? <PsVal>{block.field}</PsVal> : 'pick a field'} {op} <PsInlineValues text={block.value || ''} tokens={tokens} /></> : 'no list picked yet';
+    }
+    case 'removeRecord': return block.collection ? <>From <PsVal>{block.collection}</PsVal>: <PsInlineValues text={block.recordId || ''} tokens={tokens} /></> : 'no list picked yet';
     case 'if': {
       const field = ctx.catalog.blocks.find(b => b.type === 'if').fields.find(f => f.key === 'op');
       const op = (field.choices.find(c => c.value === block.op) || {}).label || block.op;
@@ -1365,7 +1749,7 @@ function psBlockSummary(block, ctx) {
     case 'stop': return 'Nothing after this runs';
     case 'showForm': {
       const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);
-      return form ? <>Opens "{form.title || form.formId}"</> : 'no form picked yet';
+      return form ? <>Opens <PsVal>{form.title || form.formId}</PsVal></> : 'no form picked yet';
     }
     default: return '';
   }
@@ -1476,16 +1860,16 @@ function PsNode({ block, path, ops, ctx }) {
           <button type="button" className="ps-iconbtn" title="Delete" onClick={e => { e.stopPropagation(); ops.remove(path); }}><PsIcon name="trash" size={13} /></button>
         </div>
       </div>
-      {block.type === 'if' && (
+      {(block.type === 'if' || block.type === 'findRecords') && (
         <>
           <div className="ps-slot" />
           <div className="ps-branches">
             <div className="ps-branch yes">
-              <span className="ps-blabel">Yes</span>
+              <span className="ps-blabel">{block.type === 'if' ? 'Yes' : 'For each record'}</span>
               <PsBlockList blocks={block.then} listPath={[...path, 'then']} ops={ops} ctx={ctx} />
             </div>
             <div className="ps-branch no">
-              <span className="ps-blabel">No</span>
+              <span className="ps-blabel">{block.type === 'if' ? 'No' : 'None found'}</span>
               <PsBlockList blocks={block.else} listPath={[...path, 'else']} ops={ops} ctx={ctx} />
             </div>
           </div>
@@ -1561,6 +1945,36 @@ function PsVariables({ variables, onChange }) {
   );
 }
 
+function PsCollections({ collections, onChange }) {
+  const list = collections || [];
+  const set = (i, c) => onChange(list.map((x, j) => (j === i ? c : x)));
+  return (
+    <div>
+      {list.length === 0 && <div className="ps-help" style={{ marginBottom: 6 }}>A saved list keeps many records, each with the same fields, like a table: tickets, ideas, warnings. Each server has its own records.</div>}
+      {list.map((c, i) => (
+        <div className="ps-card2" key={i}>
+          <div className="ps-row">
+            <PsIcon name="list" size={14} />
+            <input type="text" style={{ flex: 1 }} placeholder="list name" value={c.name} onChange={e => set(i, { ...c, name: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '') })} aria-label="List name" />
+            <button type="button" className="ps-iconbtn" title="Remove the list" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+          </div>
+          {(c.fields || []).map((f, k) => (
+            <div className="ps-row" key={k} style={{ paddingLeft: 18 }}>
+              <input type="text" style={{ flex: 1 }} placeholder="field name" value={f.name} aria-label="Field name" onChange={e => set(i, { ...c, fields: c.fields.map((x, j) => (j === k ? { ...x, name: e.target.value.replace(/[^a-zA-Z0-9_]/g, '') } : x)) })} />
+              <select value={f.type} aria-label="Field type" onChange={e => set(i, { ...c, fields: c.fields.map((x, j) => (j === k ? { ...x, type: e.target.value } : x)) })}>
+                {PS_RECORD_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+              </select>
+              <button type="button" className="ps-iconbtn" title="Remove the field" onClick={() => set(i, { ...c, fields: c.fields.filter((_, j) => j !== k) })}><PsIcon name="trash" size={13} /></button>
+            </div>
+          ))}
+          <button type="button" className="ps-link" style={{ paddingLeft: 18 }} onClick={() => set(i, { ...c, fields: [...(c.fields || []), { name: psNextId('field', (c.fields || []).map(f => f.name)).replace(/-/g, '_'), type: 'text' }] })}>Add a field</button>
+        </div>
+      ))}
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange([...list, { name: psNextId('list', list.map(x => x.name)), fields: [{ name: 'text', type: 'text' }] }])}>Add a saved list</button>
+    </div>
+  );
+}
+
 function PsDetails({ plugin, isNew, idTouched, onChange, onIdTouched }) {
   return (
     <div>
@@ -1578,6 +1992,7 @@ function PsDetails({ plugin, isNew, idTouched, onChange, onIdTouched }) {
       </div>
       <div className="ps-f"><span className="ps-flabel">What it does</span><input type="text" className="ps-wide" value={plugin.description} onChange={e => onChange({ ...plugin, description: e.target.value })} /></div>
       <div className="ps-f"><span className="ps-flabel">Saved values</span><PsVariables variables={plugin.variables} onChange={variables => onChange({ ...plugin, variables })} /></div>
+      <div className="ps-f"><span className="ps-flabel">Saved lists</span><PsCollections collections={plugin.collections} onChange={collections => onChange({ ...plugin, collections })} /></div>
     </div>
   );
 }
@@ -1613,6 +2028,7 @@ function PsInspector({ sel, plugin, ctx, onTrigger, onBlock, onRemoveTrigger, de
       <div className="ps-desc">{entry.description}</div>
       {entry.fields.map(f => <PsField key={f.key} field={f} obj={block} onChange={onBlock} ctx={ctx} />)}
       {block.type === 'if' && <div className="ps-help">Put blocks in the Yes and No paths on the canvas.</div>}
+      {block.type === 'findRecords' && <div className="ps-help">Put blocks in the For each record and None found paths on the canvas. Inside the first path, <PsVal>Record number</PsVal> and the list's fields are in the Saved lists group of Insert.</div>}
       {block.type === 'showForm' && (() => {
         const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);
         return form ? <><div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span></div><PsFormPreview form={form} tokens={ctx.tokens} /></> : null;
@@ -1641,7 +2057,7 @@ function PsIssues({ result, plugin, catalog, onGo }) {
     return (
       <button type="button" key={kind + i} className={`ps-issue ${kind}`} onClick={() => onGo(it.path)}>
         <PsIcon name={kind === 'err' ? 'error' : 'warning'} size={14} />
-        <span>{place ? <strong>{place}: </strong> : null}{it.message}</span>
+        <span>{place ? <strong>{place}: </strong> : null}<PsQuoted text={it.message} /></span>
       </button>
     );
   };
@@ -1683,7 +2099,7 @@ function PsRuns({ pluginId }) {
               <span className="ps-badge">{r.triggerId}</span>
               <span className="ps-sub">{r.steps} steps in {r.ms} ms</span>
             </div>
-            {r.error && <div style={{ color: '#f3a0a0', marginTop: 4, fontSize: '.88rem' }}>{r.error}</div>}
+            {r.error && <div style={{ color: '#f3a0a0', marginTop: 4, fontSize: '.88rem' }}><PsQuoted text={r.error} /></div>}
             {r.log && r.log.length > 0 && <ol>{r.log.map((l, j) => <li key={j}>{l}</li>)}</ol>}
           </div>
         ))}
@@ -1739,6 +2155,15 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     addVariable(name) {
       if ((plugin.variables || []).some(v => v.name === name)) return;
       update({ ...plugin, variables: [...(plugin.variables || []), { name, scope: 'user', default: 0 }] });
+    },
+    addCollection() {
+      const name = psNextId('list', (plugin.collections || []).map(c => c.name));
+      update({ ...plugin, collections: [...(plugin.collections || []), { name, fields: [{ name: 'text', type: 'text' }] }] });
+      showToast(`Added the "${name}" list. Name it and add its fields in Plugin details.`, 'success');
+      return name;
+    },
+    openDetails() {
+      setShowDetails(true);
     },
     addButtonTrigger(buttonId) {
       const id = psNextId(`${buttonId}-btn`.replace(/-btn-btn$/, '-btn'), plugin.triggers.map(t => t.id));
@@ -2015,11 +2440,11 @@ function PsIntentWarnings({ intentNeeds, onRestart, restarting }) {
     <div className="ps-warn" key={n.intent} role="alert">
       <PsIcon name="warning" size={20} />
       <div>
-        <strong>{n.usedBy.join(', ')} {n.usedBy.length === 1 ? 'needs' : 'need'} the {n.label} intent, which the bot does not have yet.</strong> {n.effect}
+        <strong>{n.usedBy.map((u, k) => <React.Fragment key={u}>{k > 0 ? ', ' : ''}<PsVal>{u}</PsVal></React.Fragment>)} {n.usedBy.length === 1 ? 'needs' : 'need'} the <PsVal>{n.label}</PsVal> intent, which the bot does not have yet.</strong> {n.effect}
         <ol>
           {n.portal !== true && (
             <li>
-              {n.label} is a privileged intent, so Discord wants you to switch it on yourself. In the Discord Developer Portal, open <strong>Applications</strong>, pick this bot, open the <strong>Bot</strong> page, and under <strong>Privileged Gateway Intents</strong> switch on <strong>{n.label} Intent</strong>. Then press <strong>Save Changes</strong> at the bottom of the page.{' '}
+              <PsVal>{n.label}</PsVal> is a privileged intent, so Discord wants you to switch it on yourself. In the Discord Developer Portal, open <strong>Applications</strong>, pick this bot, open the <strong>Bot</strong> page, and under <strong>Privileged Gateway Intents</strong> switch on <PsVal>{n.label} Intent</PsVal>. Then press <strong>Save Changes</strong> at the bottom of the page.{' '}
               {n.portal === false && <span className="ps-todo">It is off right now.</span>}
               {n.portal === null && <span className="ps-sub">The bot could not check whether it is on.</span>}
               {portalUrl && <> <a href={portalUrl} target="_blank" rel="noopener noreferrer">Open this bot's Bot page</a></>}

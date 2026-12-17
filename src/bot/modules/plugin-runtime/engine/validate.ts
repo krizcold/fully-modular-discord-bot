@@ -1,5 +1,5 @@
 import {
-  Block, ButtonDef, CommandOptionDef, EmbedDef, FormFieldDef, MenuDef, PluginDef, PLUGIN_FORMAT_VERSION, Trigger, ValidationIssue, VariableDef,
+  Block, ButtonDef, CollectionDef, CommandOptionDef, EmbedDef, FormFieldDef, MenuDef, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
 } from './types';
 import { LIMITS } from './limits';
 
@@ -17,6 +17,12 @@ const BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger', 'link'];
 const CONDITION_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty', 'hasRole'];
 const SET_OPS = ['set', 'add', 'subtract'];
 const FIELD_STYLES = ['short', 'paragraph'];
+const RECORD_FIELD_TYPES = ['text', 'number', 'user'];
+const RECORD_MATCH_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty'];
+const RECORD_SORTS = ['newest', 'oldest', 'highest', 'lowest'];
+const COLLECTION_NAME = /^[a-z0-9_-]{1,32}$/;
+/** {record.id}, {record.by} and {record.number} are always there, so no field may take those names. */
+const RESERVED_FIELDS = ['id', 'by', 'number'];
 /** Trigger types whose interaction can still open a form. */
 const FORM_OPENERS = ['slashCommand', 'button', 'menu'];
 
@@ -151,6 +157,35 @@ function normFormField(raw: unknown, bag: Bag, path: string): FormFieldDef {
   return field;
 }
 
+function normMatch(raw: unknown, bag: Bag, path: string): RecordMatch[] {
+  const list = Array.isArray(raw) ? raw : [];
+  need(bag, list.length <= LIMITS.recordMatchMax, path, `At most ${LIMITS.recordMatchMax} filters`);
+  return list.slice(0, LIMITS.recordMatchMax).map((m: any, i: number) => {
+    const field = str(m?.field);
+    need(bag, field.length > 0, `${path}[${i}].field`, 'Pick a field to filter by');
+    const op = RECORD_MATCH_OPS.includes(m?.op) ? m.op : 'equals';
+    return { field, op, value: op === 'isEmpty' || op === 'isNotEmpty' ? undefined : str(m?.value) };
+  });
+}
+
+function normCollection(raw: unknown, bag: Bag, path: string): CollectionDef {
+  const c = isObj(raw) ? raw : {};
+  const name = str(c.name).toLowerCase();
+  need(bag, COLLECTION_NAME.test(name), `${path}.name`, 'A list name must be 1 to 32 lowercase letters, digits, - or _');
+  const rawFields = Array.isArray(c.fields) ? c.fields : [];
+  need(bag, rawFields.length > 0, `${path}.fields`, `List "${name || '?'}" needs at least one field`);
+  need(bag, rawFields.length <= LIMITS.collectionFieldsMax, `${path}.fields`, `At most ${LIMITS.collectionFieldsMax} fields in a list`);
+  const fields = rawFields.slice(0, LIMITS.collectionFieldsMax).map((f: any, i: number) => {
+    const fname = str(f?.name);
+    need(bag, VAR_NAME.test(fname), `${path}.fields[${i}].name`, 'A field name must be letters, digits or _ (starting with a letter)');
+    need(bag, !RESERVED_FIELDS.includes(fname), `${path}.fields[${i}].name`, `"${fname}" is always there; pick another field name`);
+    return { name: fname, type: RECORD_FIELD_TYPES.includes(f?.type) ? f.type : 'text' };
+  });
+  const names = fields.map((f: { name: string }) => f.name);
+  need(bag, new Set(names).size === names.length, `${path}.fields`, `Two fields of "${name || '?'}" share a name`);
+  return { name, fields };
+}
+
 function normBlocks(raw: unknown, bag: Bag, path: string, depth: number): Block[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
@@ -233,6 +268,48 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
       const formId = str(raw.formId);
       need(bag, BUTTON_ID.test(formId), `${path}.formId`, 'Pick a form');
       return { type: 'showForm', formId };
+    }
+    case 'addRecord': {
+      const collection = str(raw.collection);
+      need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
+      const values: Record<string, string> = {};
+      if (isObj(raw.values)) for (const [k, v] of Object.entries(raw.values)) if (str(v) !== '') values[k] = str(v);
+      return { type: 'addRecord', collection, values };
+    }
+    case 'findRecords': {
+      const collection = str(raw.collection);
+      need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
+      const limit = Number(raw.limit);
+      need(bag, raw.limit === undefined || raw.limit === '' || (Number.isInteger(limit) && limit >= 1 && limit <= LIMITS.findLimitMax), `${path}.limit`, `Show 1 to ${LIMITS.findLimitMax} records`);
+      const sort = RECORD_SORTS.includes(raw.sort) ? raw.sort : 'newest';
+      const sortBy = sort === 'highest' || sort === 'lowest' ? str(raw.sortBy) : '';
+      if (sort === 'highest' || sort === 'lowest') need(bag, sortBy.length > 0, `${path}.sortBy`, 'Pick the field to sort by');
+      return {
+        type: 'findRecords', collection, match: normMatch(raw.match, bag, `${path}.match`), sort, sortBy: sortBy || undefined,
+        limit: Number.isInteger(limit) && limit >= 1 ? Math.min(limit, LIMITS.findLimitMax) : 10,
+        then: normBlocks(raw.then, bag, `${path}.then`, depth + 1),
+        else: normBlocks(raw.else, bag, `${path}.else`, depth + 1),
+      };
+    }
+    case 'countRecords': {
+      const collection = str(raw.collection);
+      need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
+      const name = str(raw.name);
+      need(bag, VAR_NAME.test(name), `${path}.name`, 'Name the count: letters, digits or _ (starting with a letter)');
+      return { type: 'countRecords', collection, match: normMatch(raw.match, bag, `${path}.match`), name };
+    }
+    case 'changeRecord': {
+      const collection = str(raw.collection);
+      need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
+      const field = str(raw.field);
+      need(bag, field.length > 0, `${path}.field`, 'Pick the field to change');
+      const recordId = str(raw.recordId) || '{record.id}';
+      return { type: 'changeRecord', collection, recordId, field, op: SET_OPS.includes(raw.op) ? raw.op : 'set', value: str(raw.value) };
+    }
+    case 'removeRecord': {
+      const collection = str(raw.collection);
+      need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
+      return { type: 'removeRecord', collection, recordId: str(raw.recordId) || '{record.id}' };
     }
     case 'log':
       return { type: 'log', text: str(raw.text) };
@@ -350,7 +427,7 @@ function normVariable(raw: unknown, bag: Bag, path: string): VariableDef {
 export function forEachBlock(blocks: Block[], fn: (b: Block) => void): void {
   for (const b of blocks) {
     fn(b);
-    if (b.type === 'if') {
+    if (b.type === 'if' || b.type === 'findRecords') {
       forEachBlock(b.then, fn);
       forEachBlock(b.else ?? [], fn);
     }
@@ -382,6 +459,12 @@ export function validatePlugin(input: unknown): ValidationResult {
   const variables = rawVars.slice(0, LIMITS.variablesMax).map((v: unknown, i: number) => normVariable(v, bag, `variables[${i}]`));
   const varNames = variables.map((v: VariableDef) => v.name);
   need(bag, new Set(varNames).size === varNames.length, 'variables', 'Two variables share a name');
+
+  const rawCollections = Array.isArray(raw.collections) ? raw.collections : [];
+  need(bag, rawCollections.length <= LIMITS.collectionsMax, 'collections', `At most ${LIMITS.collectionsMax} lists`);
+  const collections = rawCollections.slice(0, LIMITS.collectionsMax).map((c: unknown, i: number) => normCollection(c, bag, `collections[${i}]`));
+  const collectionNames = collections.map((c: CollectionDef) => c.name);
+  need(bag, new Set(collectionNames).size === collectionNames.length, 'collections', 'Two lists share a name');
 
   const rawTriggers = Array.isArray(raw.triggers) ? raw.triggers : [];
   need(bag, rawTriggers.length <= LIMITS.triggersMax, 'triggers', `At most ${LIMITS.triggersMax} triggers`);
@@ -416,6 +499,23 @@ export function validatePlugin(input: unknown): ValidationResult {
       if ('menu' in b && b.menu && b.menu.menuId && !menuTriggers.has(b.menu.menuId)) {
         bag.warnings.push({ path: `triggers[${i}]`, message: `Menu "${b.menu.menuId}" has no menu trigger, so picking a choice does nothing` });
       }
+      if ('collection' in b && b.collection) {
+        const c = collections.find((x: CollectionDef) => x.name === b.collection);
+        if (!c) bag.errors.push({ path: `triggers[${i}]`, message: `List "${b.collection}" is not declared; add it under Saved lists` });
+        else {
+          const has = (f: string) => c.fields.some((x: { name: string }) => x.name === f);
+          const missing = (f: string) => bag.errors.push({ path: `triggers[${i}]`, message: `List "${c.name}" has no field "${f}"` });
+          if (b.type === 'addRecord') Object.keys(b.values).filter(f => !has(f)).forEach(missing);
+          if (b.type === 'findRecords' || b.type === 'countRecords') b.match.filter(m => m.field && !has(m.field)).forEach(m => missing(m.field));
+          if (b.type === 'findRecords' && b.sortBy && !has(b.sortBy)) missing(b.sortBy);
+          if (b.type === 'changeRecord' && b.field) {
+            if (!has(b.field)) missing(b.field);
+            else if (b.op !== 'set' && c.fields.find((x: { name: string; type: string }) => x.name === b.field)?.type !== 'number') {
+              bag.errors.push({ path: `triggers[${i}]`, message: `Only a number field can be added to or taken away from; "${b.field}" is not one` });
+            }
+          }
+        }
+      }
       if (b.type === 'reply' && t.type === 'memberJoin') {
         bag.warnings.push({ path: `triggers[${i}]`, message: 'A member join has nothing to reply to; use Send message instead' });
       }
@@ -443,6 +543,7 @@ export function validatePlugin(input: unknown): ValidationResult {
     author: optStr(raw.author),
     enabled: raw.enabled !== false,
     variables,
+    collections,
     triggers,
     createdAt: optStr(raw.createdAt),
     updatedAt: optStr(raw.updatedAt),

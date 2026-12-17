@@ -141,6 +141,40 @@ export interface MessageParts {
   menu?: MenuDef;
 }
 
+export type RecordFieldType = 'text' | 'number' | 'user';
+
+export interface RecordFieldDef {
+  /** Inserted as {record.<name>}. */
+  name: string;
+  type: RecordFieldType;
+}
+
+/** A list of saved records, kept per server, like a small table. */
+export interface CollectionDef {
+  name: string;
+  fields: RecordFieldDef[];
+}
+
+export type RecordMatchOp = 'equals' | 'notEquals' | 'contains' | 'startsWith' | 'greaterThan' | 'lessThan' | 'isEmpty' | 'isNotEmpty';
+
+export interface RecordMatch {
+  field: string;
+  op: RecordMatchOp;
+  value?: string;
+}
+
+export type RecordSort = 'newest' | 'oldest' | 'highest' | 'lowest';
+
+/** One saved record as the store keeps it. */
+export interface StoredRecord {
+  /** Counts up from 1 in each collection and is never reused. */
+  id: number;
+  createdAt: string;
+  /** User id of the member whose run added it. */
+  by: string;
+  values: Record<string, string | number>;
+}
+
 export type ConditionOp =
   | 'equals' | 'notEquals' | 'contains' | 'startsWith'
   | 'greaterThan' | 'lessThan' | 'isEmpty' | 'isNotEmpty' | 'hasRole';
@@ -157,6 +191,11 @@ export type Block =
   | { type: 'if'; left: string; op: ConditionOp; right?: string; then: Block[]; else?: Block[] }
   | { type: 'wait'; seconds: number }
   | { type: 'showForm'; formId: string }
+  | { type: 'addRecord'; collection: string; values: Record<string, string> }
+  | { type: 'findRecords'; collection: string; match: RecordMatch[]; sort: RecordSort; sortBy?: string; limit: number; then: Block[]; else?: Block[] }
+  | { type: 'changeRecord'; collection: string; recordId: string; field: string; op: 'set' | 'add' | 'subtract'; value: string }
+  | { type: 'removeRecord'; collection: string; recordId: string }
+  | { type: 'countRecords'; collection: string; match: RecordMatch[]; name: string }
   | { type: 'log'; text: string }
   | { type: 'stop' };
 
@@ -170,6 +209,8 @@ export interface PluginDef {
   author?: string;
   enabled: boolean;
   variables: VariableDef[];
+  /** Missing on plugins saved before records existed; read as []. */
+  collections?: CollectionDef[];
   triggers: Trigger[];
   createdAt?: string;
   updatedAt?: string;

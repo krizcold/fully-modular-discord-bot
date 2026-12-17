@@ -22,6 +22,15 @@ export const LIMITS = {
   formPlaceholderMax: 100,
   formAnswerMax: 4000,
   choicesMax: 25,
+  collectionsMax: 10,
+  collectionFieldsMax: 10,
+  /** Records one collection holds in one server. */
+  recordsMax: 1000,
+  /** Characters in one stored field. */
+  recordValueMax: 1000,
+  /** Records one Find records block hands to its blocks. */
+  findLimitMax: 25,
+  recordMatchMax: 3,
   textMax: 2000,
   embedTitleMax: 256,
   embedDescriptionMax: 4000,

@@ -26,7 +26,7 @@ import {
 import { resolveEmojisInText } from '@internal/utils/emojiHandler';
 import { OutForm, OutMessage, VariableDef } from '../engine/types';
 import { RunHost } from '../engine/executor';
-import { changeVar, readVar } from './store';
+import { addRecord, changeRecord, changeVar, listRecords, readVar, removeRecord } from './store';
 
 export type Origin =
   | { kind: 'command'; interaction: ChatInputCommandInteraction }
@@ -195,6 +195,21 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
     async updateVar(def, userId, change) {
       if (def.scope === 'user' && !SNOWFLAKE.test(userId)) throw new Error(`"${userId}" is not a user id`);
       return changeVar(pluginId, def, guild.id, userId, change);
+    },
+
+    records: {
+      async list(collection) {
+        return listRecords(pluginId, guild.id, collection);
+      },
+      async add(collection, by, values) {
+        return addRecord(pluginId, guild.id, collection, by, values);
+      },
+      async change(collection, id, change) {
+        return changeRecord(pluginId, guild.id, collection, id, change);
+      },
+      async remove(collection, id) {
+        return removeRecord(pluginId, guild.id, collection, id);
+      },
     },
 
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),

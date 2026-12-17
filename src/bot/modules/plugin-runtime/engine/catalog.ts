@@ -19,7 +19,15 @@ export type FieldKind =
   /** The fields of a form. */
   | 'formfields'
   /** One of this plugin's forms. */
-  | 'form';
+  | 'form'
+  /** One of this plugin's saved lists. */
+  | 'collection'
+  /** A value for each field of the picked list. */
+  | 'recordvalues'
+  /** Filters on the fields of the picked list. */
+  | 'recordmatch'
+  /** One field of the picked list. */
+  | 'recordfield';
 
 export interface FieldSpec {
   key: string;
@@ -222,6 +230,68 @@ export const BLOCKS: CatalogEntry[] = [
     defaults: { formId: '' },
   },
   {
+    type: 'addRecord', label: 'Add to a list', group: 'Saved lists', icon: 'listadd',
+    description: 'Saves a new record in one of this plugin\'s lists, kept per server. Blocks after it can insert its values.',
+    fields: [
+      { key: 'collection', label: 'List', kind: 'collection' },
+      { key: 'values', label: 'Values', kind: 'recordvalues', help: 'Left empty, a text field stays empty and a number field starts at 0.' },
+    ],
+    defaults: { collection: '', values: {} },
+  },
+  {
+    type: 'findRecords', label: 'Find in a list', group: 'Saved lists', icon: 'search',
+    description: `Finds the records that pass the filters and runs the first blocks once for each, up to ${LIMITS.findLimitMax}. The other blocks run when nothing is found.`,
+    fields: [
+      { key: 'collection', label: 'List', kind: 'collection' },
+      { key: 'match', label: 'Only records where', kind: 'recordmatch', help: 'With no filter, every record counts.' },
+      {
+        key: 'sort', label: 'Order', kind: 'select',
+        choices: [
+          { value: 'newest', label: 'Newest first' },
+          { value: 'oldest', label: 'Oldest first' },
+          { value: 'highest', label: 'Highest number first' },
+          { value: 'lowest', label: 'Lowest number first' },
+        ],
+      },
+      { key: 'sortBy', label: 'Sort by', kind: 'recordfield', showWhen: { key: 'sort', in: ['highest', 'lowest'] } },
+      { key: 'limit', label: 'At most', kind: 'number', help: `1 to ${LIMITS.findLimitMax} records.` },
+      { key: 'then', label: 'For each record', kind: 'blocks' },
+      { key: 'else', label: 'None found', kind: 'blocks' },
+    ],
+    defaults: { collection: '', match: [], sort: 'newest', sortBy: '', limit: 10, then: [], else: [] },
+  },
+  {
+    type: 'changeRecord', label: 'Change a record', group: 'Saved lists', icon: 'edit',
+    description: 'Changes one field of a record. Inside Find in a list, it changes the record being looked at.',
+    fields: [
+      { key: 'collection', label: 'List', kind: 'collection' },
+      { key: 'recordId', label: 'Record number', kind: 'smarttext', placeholder: '{record.id}', help: 'Leave it as Record number to change the record found or added just before.' },
+      { key: 'field', label: 'Field', kind: 'recordfield' },
+      { key: 'op', label: 'Do this', kind: 'select', choices: [{ value: 'set', label: 'Set it to' }, { value: 'add', label: 'Add' }, { value: 'subtract', label: 'Take away' }] },
+      { key: 'value', label: 'Amount or value', kind: 'smarttext' },
+    ],
+    defaults: { collection: '', recordId: '{record.id}', field: '', op: 'set', value: '' },
+  },
+  {
+    type: 'removeRecord', label: 'Remove a record', group: 'Saved lists', icon: 'trash',
+    description: 'Deletes one record from a list. A number that is not there is noted in the run log.',
+    fields: [
+      { key: 'collection', label: 'List', kind: 'collection' },
+      { key: 'recordId', label: 'Record number', kind: 'smarttext', placeholder: '{record.id}' },
+    ],
+    defaults: { collection: '', recordId: '{record.id}' },
+  },
+  {
+    type: 'countRecords', label: 'Count records', group: 'Saved lists', icon: 'hash',
+    description: 'Counts the records that pass the filters and keeps the number for this run.',
+    fields: [
+      { key: 'collection', label: 'List', kind: 'collection' },
+      { key: 'match', label: 'Only records where', kind: 'recordmatch' },
+      { key: 'name', label: 'Keep the count as', kind: 'text', placeholder: 'total' },
+    ],
+    defaults: { collection: '', match: [], name: 'total' },
+  },
+  {
     type: 'stop', label: 'Stop', group: 'Logic', icon: 'stop',
     description: 'Ends the run here; blocks after it do not run.',
     fields: [],
@@ -262,6 +332,10 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'menu.value', label: 'Picked value', group: 'Menu', meaning: 'The value of the choice that was picked (the first, when several were)', sample: 'red', triggers: ['menu'] },
   { token: 'menu.label', label: 'Picked label', group: 'Menu', meaning: 'The label of the choice that was picked', sample: 'Red', triggers: ['menu'] },
   { token: 'menu.values', label: 'All picked values', group: 'Menu', meaning: 'Every picked value, separated by commas', sample: 'red, blue', triggers: ['menu'] },
+  { token: 'record.id', label: 'Record number', group: 'Saved lists', meaning: 'The number of the record found, added or changed just before', sample: '12' },
+  { token: 'record.by', label: 'Added by', group: 'Saved lists', meaning: 'Mentions who added the record', sample: '@maya' },
+  { token: 'record.number', label: 'Position in results', group: 'Saved lists', meaning: 'Inside Find in a list: 1 for the first record, 2 for the next', sample: '1' },
+  { token: 'found.count', label: 'Records found', group: 'Saved lists', meaning: 'How many records the last Find in a list matched', sample: '3' },
   { token: 'bot.name', label: 'Bot name', group: 'Bot', meaning: 'The bot\'s name on the server', sample: 'Cookie Bot' },
   { token: 'bot.ping', label: 'Bot ping (ms)', group: 'Bot', meaning: 'The bot\'s connection delay in milliseconds', sample: '48' },
   { token: 'random:1-6', label: 'Random number', group: 'Random', meaning: 'A random whole number; change the range in the text', sample: '4' },
@@ -300,6 +374,50 @@ export const TEMPLATES: TemplateSpec[] = [
           else: [{ type: 'reply', content: '{user} says hello to {option.who}!' }],
         }],
       }],
+    },
+  },
+  {
+    key: 'suggestions',
+    group: 'Start',
+    description: 'A saved list: people add ideas, see the latest and remove them.',
+    label: 'Suggestion box (saved lists)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'suggestions', name: 'Suggestion box', description: 'Collects ideas from members.', enabled: true, variables: [],
+      collections: [{ name: 'ideas', fields: [{ name: 'idea', type: 'text' }, { name: 'from', type: 'user' }, { name: 'votes', type: 'number' }] }],
+      triggers: [
+        {
+          id: 'suggest-cmd', type: 'slashCommand', name: 'suggest', description: 'Suggest an idea', testOnly: true,
+          options: [{ name: 'idea', description: 'Your idea', type: 'string', required: true }],
+          actions: [
+            { type: 'addRecord', collection: 'ideas', values: { idea: '{option.idea}', from: '{user}' } },
+            { type: 'reply', ephemeral: true, content: 'Thanks {user}! Your idea is saved as **#{record.id}**.' },
+          ],
+        },
+        {
+          id: 'ideas-cmd', type: 'slashCommand', name: 'ideas', description: 'Show the latest ideas', testOnly: true, options: [],
+          actions: [
+            { type: 'setTemp', name: 'list', value: '' },
+            {
+              type: 'findRecords', collection: 'ideas', match: [], sort: 'newest', limit: 5,
+              then: [{ type: 'setTemp', name: 'list', value: '{temp.list}\n**#{record.id}** {record.idea} ({record.votes} votes, from {record.from})' }],
+              else: [{ type: 'reply', content: 'No ideas yet. Add one with /suggest.' }, { type: 'stop' }],
+            },
+            { type: 'reply', content: '**Latest ideas** ({found.count} in all){temp.list}' },
+          ],
+        },
+        {
+          id: 'vote-cmd', type: 'slashCommand', name: 'vote', description: 'Vote for an idea', testOnly: true,
+          options: [{ name: 'number', description: 'The idea number', type: 'integer', required: true }],
+          actions: [
+            { type: 'changeRecord', collection: 'ideas', recordId: '{option.number}', field: 'votes', op: 'add', value: '1' },
+            {
+              type: 'if', left: '{record.id}', op: 'equals', right: '{option.number}',
+              then: [{ type: 'reply', ephemeral: true, content: 'Voted! Idea #{record.id} has {record.votes} votes now.' }],
+              else: [{ type: 'reply', ephemeral: true, content: 'There is no idea #{option.number}.' }],
+            },
+          ],
+        },
+      ],
     },
   },
   {

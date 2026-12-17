@@ -53,7 +53,7 @@ starting over in code. Our design takes a different shape.
 | --- | --- | --- |
 | 1. Quick | Commands, message and join triggers, replies, roles, saved values, conditions | Built |
 | 2. Interactive | Buttons, dropdown menus, forms (modals) | Buttons built, menus and forms built in this round |
-| 3. Records | Named lists of records (add, find, change, remove, count), a bounded "for each" | Designed |
+| 3. Records | Named lists of records (add, find, change, remove, count), a bounded "for each" | Built (text, number and user fields) |
 | 4. Time | "At a time" and "every N minutes" triggers that survive a restart | Designed |
 | 5. Panels | Multi-page panels with list pages and pagination, shown in the admin panel and web UI | Designed |
 | 6. Settings | Per-server settings declared like `settingsSchema.json`, read as `{setting.x}` | Designed |
@@ -89,7 +89,12 @@ Limits that come from Discord, which the validator explains in plain words:
 - A message has at most one menu here, in its own row under the buttons.
 - DMs never carry buttons or menus, as before.
 
-## Layer 3: records
+## Layer 3: records (built)
+
+Built as described below, with text, number and user fields; channel, role and time
+fields wait for Layer 4, where a time field is first useful. In the editor the
+collections are called saved lists.
+
 
 A plugin declares **collections**, each a named list of records with typed fields
 (text, number, user, channel, role, time), scoped per server like variables are.
@@ -177,7 +182,7 @@ frontend, except:
 
 ## Order I suggest
 
-1. Layer 2 (done here), then Layer 3, because records unlock most real plugins.
+1. Layer 2 and Layer 3 (both done), because records unlock most real plugins.
 2. Layer 5 list pages on top of records, since that is where the shared Panel
    system pays off.
 3. Layer 4 timers, then Layer 6 settings.

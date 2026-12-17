@@ -53,13 +53,23 @@ in the UI.
 | Button pressed (buttons made by the plugin's own messages) | Change saved variable (per user, per server or global), set temp value, random choice |
 | Menu choice picked (dropdown menus made by the plugin's own messages) | Open a form (a Discord modal with up to 5 text fields) |
 | Form submitted (defines the form's title and fields; answers insert as `{form.<field>}`) | If / otherwise (equals, contains, greater than, has role and more), wait, stop, debug log |
+| | Saved lists: add to a list, find in a list (filters, order, at most 25, one path per record and one for none found), change a record, remove a record, count records |
 
 Reply and Send message can carry one dropdown menu under their buttons. Picks insert as
 `{menu.value}`, `{menu.label}` and `{menu.values}`. Forms and menus follow Discord's rules,
 which the checker explains: a form must be the first answer to a command, button or menu
 (never after a Reply or Wait, and never from a message or member join), and has at most 5
-fields. PLUGIN_STUDIO_DESIGN.md has the plan beyond this: records, timers, panels with
-pagination and settings, and its limits.
+fields.
+
+A plugin can declare **saved lists** in Plugin details: each list has text, number or
+user fields, and every server keeps its own records (`records-<plugin>.json` under the
+server's `plugin-runtime` data, through dataManager like saved values). A record gets a
+number that counts up from 1 and is never reused. After Add, Find or Change, the record
+inserts as `{record.id}`, `{record.by}` and `{record.<field>}`; inside Find,
+`{record.number}` is its position and `{found.count}` how many matched. Limits: 10 lists
+per plugin, 10 fields per list, 1,000 records per list per server, 1,000 characters per
+field. The "Suggestion box" template shows all of it. PLUGIN_STUDIO_DESIGN.md has the plan
+beyond this: timers, panels with pagination and settings, and their limits.
 
 ### The editor
 
@@ -157,6 +167,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeEngine.test.ts` - 23 tests for the engine and the editor's data.
 - `test/unit/pluginRuntimeIntents.test.ts` - 4 tests for the intents the bot asks for at boot.
 - `test/unit/pluginRuntimeForms.test.ts` - 7 tests for forms, menus and their custom ids.
+- `test/unit/pluginRuntimeRecords.test.ts` - 8 tests for saved lists and the Suggestion box template.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 
 Small edits to shared files (the places a merge can conflict):

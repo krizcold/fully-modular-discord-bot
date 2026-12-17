@@ -9,7 +9,7 @@ no compile and no module reload.
 | Path | What it holds |
 | --- | --- |
 | `engine/` | Pure logic with no discord.js import: the plugin format (`types.ts`), its limits, `validate.ts`, the `{placeholder}` renderer, the block runner (`executor.ts`) and the catalog the editor is drawn from. Unit-tested in `test/unit/pluginRuntimeEngine.test.ts`. |
-| `runtime/store.ts` | Plugins, the published command list and plugin variables, through `dataManager` (JSON or Postgres). |
+| `runtime/store.ts` | Plugins, the published command list and plugin variables and saved-list records, through `dataManager` (JSON or Postgres). |
 | `runtime/discordHost.ts` | The executor's host for Discord: replies, sends, DMs, roles, variables. Keeps every channel, role and member inside the server the trigger fired in. |
 | `runtime/dispatch.ts` | Turns a command, button, message or member join into a run, and records it in the run log. |
 | `runtime/commands.ts` | Builds slash commands from plugin triggers into this module's registry entry, and Publish commands. |

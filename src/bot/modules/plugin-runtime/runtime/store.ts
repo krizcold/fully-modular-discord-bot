@@ -15,7 +15,7 @@ import {
   updateGlobalModuleData,
   updateModuleData,
 } from '@internal/utils/dataManager';
-import { PluginDef, VariableDef } from '../engine/types';
+import { PluginDef, StoredRecord, VariableDef } from '../engine/types';
 import { LIMITS } from '../engine/limits';
 
 export const MODULE_NAME = 'plugin-runtime';
@@ -173,4 +173,89 @@ export function changeVar(
   }
   if (tracked.outcome !== 'saved') throw new Error(`variable "${def.name}" was not saved (${tracked.outcome})`);
   return stored;
+}
+
+const recordsFile = (pluginId: string) => `records-${pluginId}.json`;
+
+interface RecordsDoc {
+  lists: Record<string, { next: number; items: StoredRecord[] }>;
+}
+
+const EMPTY_RECORDS: RecordsDoc = { lists: {} };
+
+function readRecordsDoc(pluginId: string, guildId: string | null): RecordsDoc {
+  const doc = guildId
+    ? loadModuleData<RecordsDoc>(recordsFile(pluginId), guildId, MODULE_NAME, EMPTY_RECORDS)
+    : loadGlobalModuleData<RecordsDoc>(recordsFile(pluginId), MODULE_NAME, EMPTY_RECORDS);
+  return doc && typeof doc.lists === 'object' && doc.lists ? doc : { lists: {} };
+}
+
+function writeRecordsDoc(pluginId: string, guildId: string | null, change: (doc: RecordsDoc) => RecordsDoc): void {
+  const update = (current: RecordsDoc | null) => change(current && typeof current.lists === 'object' && current.lists ? current : { lists: {} });
+  const tracked = guildId
+    ? updateModuleData<RecordsDoc>(recordsFile(pluginId), guildId, MODULE_NAME, EMPTY_RECORDS, update)
+    : updateGlobalModuleData<RecordsDoc>(recordsFile(pluginId), MODULE_NAME, EMPTY_RECORDS, update);
+  if (tracked.outcome !== 'saved') throw new Error(`the saved list was not stored (${tracked.outcome})`);
+}
+
+export function listRecords(pluginId: string, guildId: string | null, collection: string): StoredRecord[] {
+  const list = readRecordsDoc(pluginId, guildId).lists[collection];
+  return Array.isArray(list?.items) ? list.items : [];
+}
+
+export function addRecord(pluginId: string, guildId: string | null, collection: string, by: string, values: Record<string, string | number>): StoredRecord {
+  let added: StoredRecord | null = null;
+  let full = false;
+  writeRecordsDoc(pluginId, guildId, doc => {
+    const list = doc.lists[collection] ?? { next: 1, items: [] };
+    if (list.items.length >= LIMITS.recordsMax) {
+      full = true;
+      return doc;
+    }
+    added = { id: list.next, createdAt: new Date().toISOString(), by, values };
+    return { lists: { ...doc.lists, [collection]: { next: list.next + 1, items: [...list.items, added] } } };
+  });
+  if (full) throw new Error(`list "${collection}" is full (${LIMITS.recordsMax} records); remove some first`);
+  if (!added) throw new Error(`the record was not added to "${collection}"`);
+  return added;
+}
+
+export function changeRecord(
+  pluginId: string,
+  guildId: string | null,
+  collection: string,
+  id: number,
+  change: (values: Record<string, string | number>) => Record<string, string | number>,
+): StoredRecord | null {
+  let changed: StoredRecord | null = null;
+  writeRecordsDoc(pluginId, guildId, doc => {
+    const list = doc.lists[collection];
+    if (!list) return doc;
+    const items = list.items.map(r => {
+      if (r.id !== id) return r;
+      changed = { ...r, values: change({ ...r.values }) };
+      return changed;
+    });
+    return changed ? { lists: { ...doc.lists, [collection]: { ...list, items } } } : doc;
+  });
+  return changed;
+}
+
+export function removeRecord(pluginId: string, guildId: string | null, collection: string, id: number): boolean {
+  let removed = false;
+  writeRecordsDoc(pluginId, guildId, doc => {
+    const list = doc.lists[collection];
+    if (!list) return doc;
+    const items = list.items.filter(r => r.id !== id);
+    removed = items.length !== list.items.length;
+    return removed ? { lists: { ...doc.lists, [collection]: { ...list, items } } } : doc;
+  });
+  return removed;
+}
+
+/** Record counts per list in one server, for the editor. */
+export function recordCounts(pluginId: string, guildId: string | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [name, list] of Object.entries(readRecordsDoc(pluginId, guildId).lists)) out[name] = Array.isArray(list?.items) ? list.items.length : 0;
+  return out;
 }

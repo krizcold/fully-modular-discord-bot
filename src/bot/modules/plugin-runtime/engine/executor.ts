@@ -1,4 +1,6 @@
-import { Block, ButtonDef, ConditionOp, EmbedDef, MenuDef, OutForm, OutMessage, PluginDef, Trigger, VariableDef } from './types';
+import {
+  Block, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, OutForm, OutMessage, PluginDef, RecordMatch, StoredRecord, Trigger, VariableDef,
+} from './types';
 import { renderTemplate, TemplateData } from './template';
 import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
 
@@ -6,6 +8,16 @@ import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
  * What the executor needs from the outside world. The Discord side lives in
  * runtime/discordHost.ts; tests pass a fake.
  */
+/** Saved records for the plugin that runs, in the server it runs in. */
+export interface RecordHost {
+  list(collection: string): Promise<StoredRecord[]>;
+  /** Throws when the collection is full. */
+  add(collection: string, by: string, values: Record<string, string | number>): Promise<StoredRecord>;
+  /** Changes one record in place; null when there is no record with that id. */
+  change(collection: string, id: number, change: (values: Record<string, string | number>) => Record<string, string | number>): Promise<StoredRecord | null>;
+  remove(collection: string, id: number): Promise<boolean>;
+}
+
 export interface RunHost {
   /** Answer what fired the trigger; false when there is nothing to answer (a member join). */
   reply(message: OutMessage): Promise<boolean>;
@@ -22,6 +34,7 @@ export interface RunHost {
   beforeWait?(): Promise<void>;
   /** Opens a form; false when Discord would refuse it (no interaction, or it was already answered). */
   showForm?(form: OutForm): Promise<boolean>;
+  records?: RecordHost;
 }
 
 export interface RunInput {
@@ -83,6 +96,31 @@ const normalizeValue = (v: string): string | number => {
   const n = asNumber(v);
   return n === null ? v : n;
 };
+
+/** Text comparisons used by Check a condition and by record filters; capital letters are ignored. */
+function compare(l: string, op: string, r: string): boolean {
+  const ll = l.toLowerCase();
+  const rl = r.toLowerCase();
+  switch (op) {
+    case 'equals': return ll === rl;
+    case 'notEquals': return ll !== rl;
+    case 'contains': return ll.includes(rl);
+    case 'startsWith': return ll.startsWith(rl);
+    case 'isEmpty': return l === '';
+    case 'isNotEmpty': return l !== '';
+    case 'greaterThan':
+    case 'lessThan': {
+      const a = asNumber(l);
+      const b = asNumber(r);
+      if (a === null || b === null) return false;
+      return op === 'greaterThan' ? a > b : a < b;
+    }
+    default:
+      return false;
+  }
+}
+
+const userIdOf = (text: string): string => text.replace(/[<@!>]/g, '').trim();
 
 class StopRun {}
 
@@ -181,30 +219,67 @@ class Run {
   private async condition(left: string, op: ConditionOp, right: string): Promise<boolean> {
     const l = (await this.render(left)).trim();
     const r = (await this.render(right)).trim();
-    const ll = l.toLowerCase();
-    const rl = r.toLowerCase();
-    switch (op) {
-      case 'equals': return ll === rl;
-      case 'notEquals': return ll !== rl;
-      case 'contains': return ll.includes(rl);
-      case 'startsWith': return ll.startsWith(rl);
-      case 'isEmpty': return l === '';
-      case 'isNotEmpty': return l !== '';
-      case 'greaterThan':
-      case 'lessThan': {
-        const a = asNumber(l);
-        const b = asNumber(r);
-        if (a === null || b === null) return false;
-        return op === 'greaterThan' ? a > b : a < b;
-      }
-      case 'hasRole': {
-        const userId = l.replace(/[<@!>]/g, '');
-        const roleId = r.replace(/[<@&>]/g, '');
-        return userId !== '' && roleId !== '' && (await this.host.hasRole(userId, roleId));
-      }
-      default:
-        return false;
+    if (op === 'hasRole') {
+      const userId = l.replace(/[<@!>]/g, '');
+      const roleId = r.replace(/[<@&>]/g, '');
+      return userId !== '' && roleId !== '' && (await this.host.hasRole(userId, roleId));
     }
+    return compare(l, op, r);
+  }
+
+  private collection(name: string): CollectionDef {
+    const c = (this.input.plugin.collections ?? []).find(x => x.name === name);
+    if (!c) throw new Error(`collection "${name}" is not declared`);
+    return c;
+  }
+
+  private records() {
+    if (!this.host.records) throw new Error('saved records are not available here');
+    return this.host.records;
+  }
+
+  /** A field value as stored: numbers as numbers, users as ids. */
+  private async fieldValue(c: CollectionDef, field: string, raw: string): Promise<string | number> {
+    const f = c.fields.find(x => x.name === field);
+    if (!f) throw new Error(`collection "${c.name}" has no field "${field}"`);
+    const text = (await this.render(raw)).slice(0, LIMITS.recordValueMax);
+    if (f.type === 'number') {
+      if (text.trim() === '') return 0;
+      const n = asNumber(text);
+      if (n === null) throw new Error(`"${field}" needs a number, not "${text.slice(0, 40)}"`);
+      return n;
+    }
+    if (f.type === 'user') return userIdOf(text);
+    return text;
+  }
+
+  /** Puts a record into {record.*} for the blocks that follow. */
+  private show(c: CollectionDef, r: StoredRecord, number?: number): void {
+    this.data['record.id'] = String(r.id);
+    this.data['record.by'] = r.by ? `<@${r.by}>` : '';
+    for (const f of c.fields) {
+      const v = r.values[f.name];
+      if (f.type === 'user') this.data[`record.${f.name}`] = v ? `<@${v}>` : '';
+      else this.data[`record.${f.name}`] = v === undefined ? (f.type === 'number' ? '0' : '') : String(v);
+    }
+    if (number !== undefined) this.data['record.number'] = String(number);
+  }
+
+  private async filter(c: CollectionDef, match: RecordMatch[]): Promise<(r: StoredRecord) => boolean> {
+    const rules = await Promise.all(match.map(async m => {
+      const f = c.fields.find(x => x.name === m.field);
+      if (!f) throw new Error(`collection "${c.name}" has no field "${m.field}"`);
+      let value = (await this.render(m.value ?? '')).trim();
+      if (f.type === 'user') value = userIdOf(value);
+      return { field: f.name, op: m.op, value };
+    }));
+    return r => rules.every(rule => compare(String(r.values[rule.field] ?? '').trim(), rule.op, rule.value));
+  }
+
+  private async recordId(raw: string): Promise<number | null> {
+    const text = (await this.render(raw)).trim().replace(/^#/, '');
+    const n = Number(text);
+    return Number.isInteger(n) && n > 0 ? n : null;
   }
 
   async blocks(list: Block[]): Promise<void> {
@@ -277,6 +352,67 @@ class Run {
         if (!this.host.showForm || !(await this.host.showForm(form))) {
           throw new Error('a form can only open as the first answer to a command, button or menu, before any reply or wait');
         }
+        return;
+      }
+      case 'addRecord': {
+        const c = this.collection(b.collection);
+        const values: Record<string, string | number> = {};
+        for (const f of c.fields) {
+          if (b.values[f.name] !== undefined && b.values[f.name] !== '') values[f.name] = await this.fieldValue(c, f.name, b.values[f.name]);
+        }
+        this.show(c, await this.records().add(c.name, this.input.userId, values));
+        return;
+      }
+      case 'findRecords':
+      case 'countRecords': {
+        const c = this.collection(b.collection);
+        const keep = await this.filter(c, b.match);
+        const found = (await this.records().list(c.name)).filter(keep);
+        if (b.type === 'countRecords') {
+          this.data[`temp.${b.name}`] = String(found.length);
+          return;
+        }
+        if (b.sort === 'oldest') found.sort((x, y) => x.id - y.id);
+        else if (b.sort === 'newest' || !b.sortBy) found.sort((x, y) => y.id - x.id);
+        else {
+          const key = (r: StoredRecord) => asNumber(r.values[b.sortBy as string] ?? '') ?? Number.NEGATIVE_INFINITY;
+          found.sort((x, y) => (b.sort === 'highest' ? key(y) - key(x) : key(x) - key(y)) || x.id - y.id);
+        }
+        this.data['found.count'] = String(found.length);
+        if (found.length === 0) {
+          await this.blocks(b.else ?? []);
+          return;
+        }
+        const limit = Math.max(1, Math.min(b.limit, LIMITS.findLimitMax));
+        for (const [i, r] of found.slice(0, limit).entries()) {
+          this.show(c, r, i + 1);
+          await this.blocks(b.then);
+        }
+        return;
+      }
+      case 'changeRecord': {
+        const c = this.collection(b.collection);
+        const id = await this.recordId(b.recordId);
+        const f = c.fields.find(x => x.name === b.field);
+        if (!f) throw new Error(`collection "${c.name}" has no field "${b.field}"`);
+        const value = b.op === 'set' ? await this.fieldValue(c, f.name, b.value) : asNumber(await this.render(b.value)) ?? 0;
+        const changed = id === null ? null : await this.records().change(c.name, id, current => {
+          const next = { ...current };
+          if (b.op === 'set') next[f.name] = value;
+          else {
+            const base = asNumber(current[f.name] ?? 0) ?? 0;
+            next[f.name] = b.op === 'add' ? base + (value as number) : base - (value as number);
+          }
+          return next;
+        });
+        if (changed) this.show(c, changed);
+        else this.log.push(`No record ${id === null ? 'number was given' : `#${id}`} in "${c.name}" to change`);
+        return;
+      }
+      case 'removeRecord': {
+        const c = this.collection(b.collection);
+        const id = await this.recordId(b.recordId);
+        if (id === null || !(await this.records().remove(c.name, id))) this.log.push(`No record ${id === null ? 'number was given' : `#${id}`} in "${c.name}" to remove`);
         return;
       }
       case 'log':
