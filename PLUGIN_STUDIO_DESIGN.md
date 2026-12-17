@@ -156,12 +156,39 @@ What I read in the repository for this plan:
 ### 5. Rebuilding the existing modules
 
 The goal stays: rebuild every existing module, private ones included, as plugins.
-Private module code never goes into this repository. To check coverage I need a
-plain list from you of what each private module does, such as "a form to create a
-giveaway, an end time, entries by button, a panel to manage running ones". I then
-keep a feature table here. Each row is a capability, the layer that gives it, and
-whether it is built. The time layer (timers that survive a restart) and settings
-are still needed before a giveaway-sized module fits.
+Private module code and texts never go into this repository, so this table names
+capabilities only. It was checked against a plain description of seven modules
+(three public, four private), ordered from the one that asks least to the one that
+asks most: dice and a number game, a text toy with a stored wait, a role for long
+boosters, role assignment, polls with rounds, the giveaway, and a contest between two
+members with role bonuses.
+
+| Capability | Modules that need it | State |
+|---|---|---|
+| Commands with options, private replies, roles, conditions, a random line | all | built |
+| Saved lists: add, find, change, remove, count | 4 | built; a limit per owner (per poll) instead of per server is still open |
+| Buttons that carry a value | 4 | built |
+| Panels: list with states, a page per record, buttons that run a flow | 4 | round 6 step 3 |
+| Settings per server: roles, colours, texts with several variants | 7 | step 4 |
+| Arithmetic on values of the run, the highest of several, limits | 4 | step 5 |
+| Repeat a step N times, build text in a loop | 2 | step 5 |
+| One line per record in a message (lists, standings, bars) | 4 | step 5 |
+| Time: now, a stored time, a wait per member with shorter ones by role | 3 | step 6 |
+| At a time, every N minutes, surviving a restart | 3 | step 6 |
+| Edit, reply to or delete a message sent before; remove its buttons | 4 | step 7 |
+| Buttons, menus and form choices made from a saved list | 3 | step 8 |
+| Forms with round buttons, tick boxes and role, member or channel menus, filled in | 4 | step 8 |
+| Who may use it: a list of roles or a permission | 5 | step 4, with settings |
+| Draw N different records at random; the top N with ties | 2 | step 9 |
+| One step that changes several records, safe against two presses at once | 3 | step 9 |
+| Reaction added or removed, message or channel deleted, member changed, bot started | 4 | step 9 |
+| Right-click commands on a message or a member | 1 | step 9 |
+| A short window that ends without a press (15 seconds) | 1 | step 6 |
+| Mentions that notify only chosen members | 2 | step 9 |
+| A draft that keeps wrong values and names what is missing | 3 | step 8 |
+
+Time values will read what people type ("1.5h", "2 hours and 5 minutes") with the
+bot's shared duration reader once it is on main, instead of a copy here.
 
 ### Trade-offs
 
@@ -182,11 +209,20 @@ are still needed before a giveaway-sized module fits.
 
 1. Flows with several triggers, inputs and the checks across triggers. This covers
    the engine, the validator and the canvas with pages.
-2. The message designer, classic and modern, with button rows, drawn through
-   `PanelRenderer`.
+2. The message designer, classic and modern, with button rows.
 3. Panels as triggers and blocks, with the full panel options and lists through
    `listUtils`.
-4. Settings, then timers.
+4. Settings per server, with role lists and permissions as a setting. Every module
+   above waits for this one.
+5. Arithmetic, repeat N times, and one line per record in a message. Without them
+   no result or standings can be written.
+6. Time: a value for now, stored times, waits per member, schedules that survive a
+   restart, and short windows.
+7. Editing, replying to and deleting a message sent before.
+8. Buttons, menus and form choices made from a saved list, richer forms, and drafts
+   that name what is missing.
+9. The rest of the table: random draws and ties, safe multi-record changes, more
+   triggers, right-click commands, chosen mentions.
 
 ### Round 6 progress
 
