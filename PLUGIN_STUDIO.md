@@ -69,7 +69,20 @@ inserts as `{record.id}`, `{record.by}` and `{record.<field>}`; inside Find,
 `{record.number}` is its position and `{found.count}` how many matched. Limits: 10 lists
 per plugin, 10 fields per list, 1,000 records per list per server, 1,000 characters per
 field. The "Suggestion box" template shows all of it. PLUGIN_STUDIO_DESIGN.md has the plan
-beyond this: timers, panels with pagination and settings, and their limits.
+beyond this: timers and settings, and their limits.
+
+A plugin can also declare **panels** in the editor's Panels tab. A panel is a page for
+admins: it shows in the bot's admin panel list (category Plugins) and in the web UI's
+panel view, and only people with Manage Server can open it. A panel has 1 to 6 pages.
+A page has a title, text and up to 5 buttons that open another page or go back. One
+page per panel can show a saved list: filters, an order, a line per record, and pages of
+records through `listUtils`, so paging, the detailed and compact views and the Open
+dropdown work like module panels. If the list opens a record on another page, that page
+shows the record as `{record.<field>}` and can have a Remove button, which asks for a yes
+first. The editor shows a live preview with example records. Limits: 3 panels per plugin,
+one list per panel. A panel change reaches the process that saved it at once and other
+processes within about 60 seconds. The Suggestion box template has a panel that lists
+ideas by votes, opens one and removes it.
 
 ### The editor
 
@@ -168,6 +181,8 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeIntents.test.ts` - 4 tests for the intents the bot asks for at boot.
 - `test/unit/pluginRuntimeForms.test.ts` - 7 tests for forms, menus and their custom ids.
 - `test/unit/pluginRuntimeRecords.test.ts` - 8 tests for saved lists and the Suggestion box template.
+- `test/unit/pluginRuntimePanels.test.ts` - 8 tests for panel checks, pages and buttons.
+- `test/unit/pluginRuntimePanelHost.test.ts` - 2 tests for registering and drawing plugin panels through the panel system.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 
 Small edits to shared files (the places a merge can conflict):
@@ -236,6 +251,6 @@ Engine tests: `npm run test:install` once, then `cd test && npx vitest run unit/
 
 ## Ideas for later
 
-Scheduled triggers, a saved
+Scheduled triggers, panel buttons that run a button trigger, a saved
 values viewer, permission checks on plugin commands, a test run with a fake event, sharing
 plugins through the App Store.

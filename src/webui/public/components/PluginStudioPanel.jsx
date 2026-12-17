@@ -129,6 +129,15 @@ const PS_CSS = `
 .ps-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
 .ps-row>*{min-width:0}
 .ps-card2{background:#232428;border:1px solid var(--ps-line);border-radius:6px;padding:8px;margin-bottom:6px}
+.ps-pgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,440px);gap:16px;align-items:start}
+@media (max-width:900px){.ps-pgrid{grid-template-columns:1fr}}
+.ps-pnav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.ps-pnav button{background:#2b2d31;border:1px solid var(--ps-line);color:#dbdee1;border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit;font-size:.85rem}
+.ps-pnav button.on{border-color:var(--ps-accent);color:#fff}
+.ps-psub{font-size:.75rem;color:var(--ps-muted);text-transform:uppercase;letter-spacing:.04em;margin:10px 0 4px}
+.ps-pitem{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #3f4147}
+.ps-pitem .ps-mbtn{flex:none}
+.ps-pfoot{font-size:.78rem;color:#949ba4;margin-top:6px}
 .ps-rt{border:1px solid var(--ps-line);border-radius:6px;background:#1e1f22}
 .ps-rt:focus-within{border-color:var(--ps-accent)}
 .ps-tool{display:flex;gap:2px;flex-wrap:wrap;align-items:center;padding:4px;border-bottom:1px solid var(--ps-line)}
@@ -383,6 +392,14 @@ function psIssuePlace(issuePath, plugin, catalog) {
   if (!t) {
     if (/^variables/.test(issuePath)) return 'Saved values';
     if (/^collections/.test(issuePath)) return 'Saved lists';
+    const pm = /^panels\[(\d+)\](?:\.pages\[(\d+)\])?/.exec(issuePath);
+    if (pm) {
+      const panel = (plugin.panels || [])[Number(pm[1])];
+      const page = panel && pm[2] !== undefined ? (panel.pages || [])[Number(pm[2])] : null;
+      const name = panel ? `Panel "${panel.name || panel.id}"` : 'A panel';
+      return page ? `${name}, page "${page.id}"` : name;
+    }
+    if (/^panels/.test(issuePath)) return 'Panels';
     if (/^(id|name|description)/.test(issuePath)) return 'Plugin details';
     return '';
   }
@@ -393,6 +410,48 @@ function psIssuePlace(issuePath, plugin, catalog) {
   const block = psGetBlock(trigger.actions || [], t.path);
   const entry = block && catalog.blocks.find(b => b.type === block.type);
   return `${where}, ${entry ? entry.label : 'a block'}`;
+}
+
+/** Where a panel issue points: the panel and page to open. */
+function psPanelTarget(issuePath) {
+  const m = /^panels\[(\d+)\](?:\.pages\[(\d+)\])?/.exec(issuePath || '');
+  return m ? { panel: Number(m[1]), page: m[2] === undefined ? 0 : Number(m[2]) } : null;
+}
+
+/** The page whose list items open `page`, if any. */
+function psPanelListPage(panel) {
+  return (panel.pages || []).find(p => p.list) || null;
+}
+
+/** Values a panel page can show. `where` is 'page' for its title and text, 'item' for a list line. */
+function psPanelTokens(catalog, plugin, panel, page, where) {
+  const keep = ['user', 'user.name', 'user.username', 'user.id', 'server.name', 'server.memberCount', 'server.id', 'bot.name', 'random:1-6'];
+  const list = (catalog.placeholders || [])
+    .filter(p => keep.includes(p.token))
+    .map(p => (p.group === 'Who started it'
+      ? { ...p, group: 'Who opened it', meaning: (p.meaning || '').replace('the user who started this', 'the person who opened the panel') }
+      : { ...p }));
+  const lp = psPanelListPage(panel);
+  const opened = lp && lp.list.openPage && lp.list.openPage === page.id && lp !== page;
+  const listDef = where === 'item' ? page.list : opened ? lp.list : null;
+  if (where === 'page' && page.list) {
+    list.push({ token: 'found.count', label: 'Records shown', group: 'Saved lists', meaning: 'How many records this list shows', sample: '3' });
+  }
+  const c = listDef && (plugin.collections || []).find(x => x.name === listDef.collection);
+  if (listDef) {
+    list.push({ token: 'record.id', label: 'Record number', group: 'Saved lists', meaning: where === 'item' ? 'The number of this record' : 'The number of the record that was opened', sample: '12' });
+    list.push({ token: 'record.by', label: 'Added by', group: 'Saved lists', meaning: 'Mentions who added the record', sample: '@maya' });
+    if (where === 'item') list.push({ token: 'record.number', label: 'Place in the list', group: 'Saved lists', meaning: '1 for the first line, 2 for the next', sample: '1' });
+    for (const f of (c && c.fields) || []) {
+      if (!f.name) continue;
+      const sample = f.type === 'number' ? '5' : f.type === 'user' ? '@maya' : 'Some text';
+      list.push({ token: `record.${f.name}`, label: f.name, group: 'Saved lists', meaning: `The ${f.name} of the record`, sample, mention: f.type === 'user' });
+    }
+  }
+  for (const v of plugin.variables || []) {
+    if (v.name) list.push({ token: `var.${v.name}`, label: v.name, group: 'Saved values', meaning: PS_SCOPE_LABELS[v.scope] || '', sample: String(v.default ?? '0') });
+  }
+  return list;
 }
 
 // ---- Placeholders
@@ -467,12 +526,74 @@ function psSampleHtml(token, tokens) {
 // ---- Discord markdown <-> editor HTML
 
 const PS_MARKS = [['**', 'b'], ['__', 'u'], ['~~', 's'], ['||', 'spoiler'], ['*', 'i']];
+const PS_ESCAPABLE = '*_~|`\\';
+
+/** Stars outside code spans and escapes, so a closing mark can be checked for balance. */
+function psStars(t) {
+  let n = 0;
+  for (let k = 0; k < t.length; k++) {
+    if (t[k] === '\\' && PS_ESCAPABLE.includes(t[k + 1] || '')) { k++; continue; }
+    if (t[k] === '`') {
+      const e = t.indexOf('`', k + 1);
+      if (e > k + 1) { k = e; continue; }
+    }
+    if (t[k] === '*') n++;
+  }
+  return n;
+}
+
+/** Where a mark opened at `from` closes, skipping code spans, values and escapes. */
+function psFindClose(s, from, mk) {
+  let first = -1;
+  let j = from;
+  while (j < s.length) {
+    const c = s[j];
+    if (c === '\\' && PS_ESCAPABLE.includes(s[j + 1] || '')) { j += 2; continue; }
+    if (c === '`') {
+      const e = s.indexOf('`', j + 1);
+      if (e > j + 1) { j = e + 1; continue; }
+    }
+    if (c === '{') {
+      const m = /^\{([a-zA-Z0-9_.:-]+)\}/.exec(s.slice(j));
+      if (m) { j += m[0].length; continue; }
+    }
+    if (s.startsWith(mk, j)) {
+      if (mk === '*' && s[j + 1] === '*') { j += 2; continue; }
+      if (j > from) {
+        if (mk[0] !== '*') return j;
+        if (first < 0) first = j;
+        if (psStars(s.slice(from, j)) % 2 === 0) return j;
+      }
+    }
+    j++;
+  }
+  return first;
+}
+
+/** Text typed in the visual editor stays text: characters Discord reads as formatting get a backslash. */
+function psEscText(t) {
+  let out = '';
+  for (let k = 0; k < t.length; k++) {
+    const c = t[k];
+    const next = t[k + 1] || '';
+    if (c === '*' || c === '`') out += '\\' + c;
+    else if (c === '\\' && PS_ESCAPABLE.includes(next)) out += '\\\\';
+    else if ((c === '_' || c === '~' || c === '|') && (next === c || t[k - 1] === c)) out += '\\' + c;
+    else out += c;
+  }
+  return out;
+}
 
 function psInlineHtml(s, renderToken) {
   let out = '';
   let i = 0;
   outer:
   while (i < s.length) {
+    if (s[i] === '\\' && PS_ESCAPABLE.includes(s[i + 1] || '')) {
+      out += psEsc(s[i + 1]);
+      i += 2;
+      continue;
+    }
     if (s[i] === '`') {
       const j = s.indexOf('`', i + 1);
       if (j > i + 1) {
@@ -491,7 +612,7 @@ function psInlineHtml(s, renderToken) {
     }
     for (const [mk, tag] of PS_MARKS) {
       if (!s.startsWith(mk, i)) continue;
-      const j = s.indexOf(mk, i + mk.length);
+      const j = psFindClose(s, i + mk.length, mk);
       if (j > i + mk.length) {
         const inner = psInlineHtml(s.slice(i + mk.length, j), renderToken);
         out += tag === 'spoiler' ? `<span class="ps-spoiler">${inner}</span>` : `<${tag}>${inner}</${tag}>`;
@@ -539,9 +660,166 @@ function psMdToHtml(md, renderToken, multiline) {
 
 const PS_BLOCK_TAGS = new Set(['DIV', 'P', 'H1', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'PRE']);
 
-function psHtmlToMd(root, multiline) {
+const PS_FMT_SEL = 'code, b, strong, i, em, u, s, strike, del, span.ps-spoiler';
+
+function psKind(n) {
+  if (!n || n.nodeType !== 1 || (n.dataset && n.dataset.token)) return null;
+  const t = n.nodeName;
+  if (t === 'CODE') return 'code';
+  if (t === 'B' || t === 'STRONG') return 'b';
+  if (t === 'I' || t === 'EM') return 'i';
+  if (t === 'U') return 'u';
+  if (t === 'S' || t === 'STRIKE' || t === 'DEL') return 's';
+  if (t === 'SPAN' && n.classList.contains('ps-spoiler')) return 'spoiler';
+  return null;
+}
+
+function psIsChip(n) {
+  return !!n && n.nodeType === 1 && !!(n.dataset && n.dataset.token);
+}
+
+function psUnwrap(el) {
+  const parent = el.parentNode;
+  while (el.firstChild) parent.insertBefore(el.firstChild, el);
+  el.remove();
+}
+
+function psStyledSpan(el) {
+  if (el.nodeName !== 'SPAN' && el.nodeName !== 'FONT') return null;
+  if (psIsChip(el) || el.classList.contains('ps-spoiler') || el.classList.contains('ps-mark')) return null;
+  const st = el.style || {};
+  const deco = (st.textDecoration || '') + ' ' + (st.textDecorationLine || '');
+  const kinds = [];
+  if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) kinds.push('b');
+  if (st.fontStyle === 'italic') kinds.push('i');
+  if (deco.includes('underline')) kinds.push('u');
+  if (deco.includes('line-through')) kinds.push('s');
+  return kinds;
+}
+
+function psFmtBlank(el) {
+  return !el.textContent.replace(/\u200b/g, '') && !el.querySelector('.ps-chip, .ps-mark, br');
+}
+
+function psWsOnly(el) {
+  return psKind(el) !== 'code' && !el.textContent.replace(/[\s\u200b\u00a0]/g, '') && !el.querySelector('.ps-chip, .ps-mark, br');
+}
+
+function psSameNext(el) {
+  let n = el.nextSibling;
+  while (n && n.nodeType === 3 && n.nodeValue === '') n = n.nextSibling;
+  return n && psKind(n) === psKind(el) ? n : null;
+}
+
+/** True when code holds anything but text and values, a format sits inside itself, or two of a kind touch. */
+function psNeedsCanon(root) {
+  for (const el of root.querySelectorAll(PS_FMT_SEL)) {
+    if (el.closest('.ps-chip')) continue;
+    const k = psKind(el);
+    if (k === 'code' && [...el.querySelectorAll('*')].some(c => !psIsChip(c) && !c.closest('.ps-chip') && c.nodeName !== 'BR')) return true;
+    for (let a = el.parentNode; a && a !== root; a = a.parentNode) if (psKind(a) === k) return true;
+    if (psSameNext(el)) return true;
+    if (psFmtBlank(el) || psWsOnly(el)) return true;
+  }
+  for (const el of root.querySelectorAll('span, font')) {
+    const kinds = psStyledSpan(el);
+    if (kinds && kinds.length && !el.closest('.ps-chip')) return true;
+  }
+  return false;
+}
+
+/**
+ * Puts formatting into the one shape markdown can say: code holds only text and values,
+ * nothing sits inside its own kind, empty boxes go, and touching boxes of a kind join.
+ */
+function psCanon(root) {
+  const doc = root.ownerDocument;
+  for (const el of [...root.querySelectorAll('span, font')]) {
+    const kinds = psStyledSpan(el);
+    if (!kinds || el.closest('.ps-chip')) continue;
+    let inner = el;
+    if (kinds.length) {
+      const tags = { b: 'b', i: 'i', u: 'u', s: 's' };
+      let top = null;
+      for (const k of kinds) {
+        const n = doc.createElement(tags[k]);
+        if (!top) top = n; else inner.appendChild(n);
+        inner = n;
+      }
+      while (el.firstChild) inner.appendChild(el.firstChild);
+      el.parentNode.insertBefore(top, el);
+      el.remove();
+    } else psUnwrap(el);
+  }
+  const wrapLeaves = el => {
+    let run = [];
+    const flush = () => {
+      if (!run.length) return;
+      const code = doc.createElement('code');
+      run[0].parentNode.insertBefore(code, run[0]);
+      for (const n of run) code.appendChild(n);
+      run = [];
+    };
+    for (const c of [...el.childNodes]) {
+      if (c.nodeType === 3 || psIsChip(c)) run.push(c);
+      else {
+        flush();
+        if (c.nodeType === 1 && c.nodeName !== 'BR') wrapLeaves(c);
+      }
+    }
+    flush();
+  };
+  for (const code of [...root.querySelectorAll('code')]) {
+    if (!code.isConnected && !root.contains(code)) continue;
+    if (code.closest('.ps-chip')) continue;
+    const mixed = [...code.querySelectorAll('*')].some(c => !psIsChip(c) && !c.closest('.ps-chip') && c.nodeName !== 'BR');
+    if (!mixed) continue;
+    for (const inner of [...code.querySelectorAll('code')]) psUnwrap(inner);
+    wrapLeaves(code);
+    psUnwrap(code);
+  }
+  for (const el of [...root.querySelectorAll(PS_FMT_SEL)]) {
+    if (el.closest('.ps-chip') || !root.contains(el)) continue;
+    const k = psKind(el);
+    let nested = false;
+    for (let a = el.parentNode; a && a !== root; a = a.parentNode) if (psKind(a) === k) { nested = true; break; }
+    if (nested) psUnwrap(el);
+  }
+  for (const el of [...root.querySelectorAll(PS_FMT_SEL)]) {
+    if (el.closest('.ps-chip') || !root.contains(el)) continue;
+    if (psFmtBlank(el)) el.remove();
+    else if (psWsOnly(el)) psUnwrap(el);
+  }
+  for (let pass = 0; pass < 8; pass++) {
+    let changed = false;
+    for (const el of [...root.querySelectorAll(PS_FMT_SEL)]) {
+      if (!root.contains(el) || el.closest('.ps-chip')) continue;
+      let next;
+      while ((next = psSameNext(el))) {
+        let gap = el.nextSibling;
+        while (gap !== next) { const g = gap; gap = gap.nextSibling; g.remove(); }
+        while (next.firstChild) el.appendChild(next.firstChild);
+        next.remove();
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  root.normalize();
+}
+
+/**
+ * Editor HTML to Discord markdown. With `plain` it gives the visible text only, one character
+ * per value, which the editor uses to keep the caret in place when it redraws.
+ */
+function psHtmlToMd(root, multiline, plain) {
+  if (!plain) {
+    const copy = root.cloneNode(true);
+    psCanon(copy);
+    root = copy;
+  }
   function wrap(mark, inner) {
-    if (!inner.trim()) return inner;
+    if (plain || !inner.trim()) return inner;
     const lead = inner.match(/^\s*/)[0];
     const trail = inner.match(/\s*$/)[0];
     return lead + mark + inner.trim() + mark + trail;
@@ -567,10 +845,13 @@ function psHtmlToMd(root, multiline) {
     return out;
   }
   function serialize(node) {
-    if (node.nodeType === 3) return node.nodeValue.replace(/​/g, '').replace(/ /g, ' ');
+    if (node.nodeType === 3) {
+      const t = node.nodeValue.replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
+      return plain ? t : psEscText(t);
+    }
     if (node.nodeType !== 1) return '';
     const el = node;
-    if (el.dataset && el.dataset.token) return `{${el.dataset.token}}`;
+    if (el.dataset && el.dataset.token) return plain ? '\u0001' : `{${el.dataset.token}}`;
     const tag = el.nodeName;
     if (tag === 'BR') return '\n';
     if (tag === 'B' || tag === 'STRONG') return wrap('**', inline(el));
@@ -582,14 +863,14 @@ function psHtmlToMd(root, multiline) {
       const walk = n => {
         for (const c of n.childNodes) {
           if (c.nodeType === 3) s += c.nodeValue;
-          else if (c.nodeType === 1 && c.dataset && c.dataset.token) s += `{${c.dataset.token}}`;
+          else if (c.nodeType === 1 && c.dataset && c.dataset.token) s += plain ? '\u0001' : `{${c.dataset.token}}`;
           else if (c.nodeName === 'BR') s += ' ';
           else if (c.nodeType === 1) walk(c);
         }
       };
       walk(el);
       s = s.replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
-      return s ? '`' + s + '`' : '';
+      return s && !plain ? '`' + s + '`' : s;
     }
     if (tag === 'SPAN' && el.classList.contains('ps-spoiler')) return wrap('||', inline(el));
     if (tag === 'SPAN' || tag === 'FONT' || tag === 'A') {
@@ -603,13 +884,13 @@ function psHtmlToMd(root, multiline) {
       return s;
     }
     if (!multiline) return inline(el).replace(/\n/g, ' ');
-    if (/^H[1-4]$/.test(tag)) return '#'.repeat(Math.min(3, Number(tag[1]))) + ' ' + inline(el).replace(/\n/g, ' ').trim();
+    if (/^H[1-4]$/.test(tag)) return plain ? inline(el).replace(/\n/g, ' ') : '#'.repeat(Math.min(3, Number(tag[1]))) + ' ' + inline(el).replace(/\n/g, ' ').trim();
     if (tag === 'BLOCKQUOTE') {
       const inner = children(el).replace(/\n$/, '');
-      return inner.split('\n').map(l => '> ' + l).join('\n');
+      return plain ? inner : inner.split('\n').map(l => '> ' + l).join('\n');
     }
     if (tag === 'UL' || tag === 'OL') {
-      return [...el.children].map((li, n) => (tag === 'OL' ? `${n + 1}. ` : '- ') + inline(li).replace(/\n/g, ' ').trim()).join('\n');
+      return [...el.children].map((li, n) => plain ? inline(li).replace(/\n/g, ' ') : (tag === 'OL' ? `${n + 1}. ` : '- ') + inline(li).replace(/\n/g, ' ').trim()).join('\n');
     }
     if (PS_BLOCK_TAGS.has(tag)) return onlyBreak(el) ? '' : children(el).replace(/\n$/, '');
     return inline(el);
@@ -771,6 +1052,82 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
     if (next !== md) onChange(next);
   }
 
+  /** How many visible characters come before a point, with each value as one. */
+  function posOf(node, offset) {
+    const r = document.createRange();
+    r.setStart(ref.current, 0);
+    r.setEnd(node, offset);
+    return psHtmlToMd(r.cloneContents(), multiline, true).length;
+  }
+
+  function caretPoints() {
+    const pts = [];
+    const walk = n => {
+      if (n.nodeType === 3) {
+        for (let k = 0; k <= n.nodeValue.length; k++) pts.push([n, k]);
+        return;
+      }
+      const kids = n.childNodes;
+      for (let k = 0; k <= kids.length; k++) {
+        pts.push([n, k]);
+        if (k < kids.length && !psIsChip(kids[k]) && kids[k].nodeName !== 'BR') walk(kids[k]);
+      }
+    };
+    walk(ref.current);
+    return pts;
+  }
+
+  /** The point at a visible position: the first one there, or the last one there. */
+  function pointAt(pos, which) {
+    const pts = caretPoints();
+    let lo = 0;
+    let hi = pts.length - 1;
+    if (which === 'first') {
+      let ans = pts.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (posOf(pts[mid][0], pts[mid][1]) >= pos) { ans = mid; hi = mid - 1; } else lo = mid + 1;
+      }
+      return pts[ans];
+    }
+    let ans = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (posOf(pts[mid][0], pts[mid][1]) <= pos) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return pts[ans];
+  }
+
+  /** Redraws the editor from its own markdown, so Visual always shows what Markdown says. */
+  function resync() {
+    const root = ref.current;
+    if (!root) return;
+    const sel = window.getSelection();
+    let saved = null;
+    if (sel && sel.rangeCount && root.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      const r = sel.getRangeAt(0);
+      saved = { s: posOf(r.startContainer, r.startOffset), e: posOf(r.endContainer, r.endOffset), c: r.collapsed };
+    }
+    const next = psHtmlToMd(root, multiline);
+    root.innerHTML = psMdToHtml(next, t => psChipHtml(t, tokens), multiline);
+    if (saved) {
+      const r = document.createRange();
+      const a = pointAt(saved.s, saved.c ? 'first' : 'last');
+      r.setStart(a[0], a[1]);
+      if (saved.c) r.collapse(true);
+      else {
+        const b = pointAt(saved.e, 'first');
+        r.setEnd(b[0], b[1]);
+        if (r.collapsed) r.setStart(b[0], b[1]);
+      }
+      sel.removeAllRanges();
+      sel.addRange(r);
+      savedRange.current = r.cloneRange();
+    }
+    lastMd.current = next;
+    if (next !== md) onChange(next);
+  }
+
   function remember() {
     const sel = window.getSelection();
     if (sel && sel.rangeCount && ref.current && ref.current.contains(sel.anchorNode)) {
@@ -817,7 +1174,7 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
   function exec(cmd, arg) {
     focusAtSaved();
     document.execCommand(cmd, false, arg);
-    emit();
+    resync();
     remember();
   }
 
@@ -874,19 +1231,6 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
     }
   }
 
-  function mergeSame(kind) {
-    for (const el of [...ref.current.querySelectorAll(kind === 'code' ? 'code' : 'span.ps-spoiler')]) {
-      if (!el.parentNode) continue;
-      let next = el.nextSibling;
-      while (next && fmtMatch(next, kind)) {
-        while (next.firstChild) el.appendChild(next.firstChild);
-        const gone = next;
-        next = next.nextSibling;
-        gone.remove();
-      }
-    }
-  }
-
   /** Code and spoiler work as switches: on for plain text, off when the selection already has it. */
   function toggleFmt(kind) {
     focusAtSaved();
@@ -901,6 +1245,20 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
       range.selectNodeContents(a);
     }
     const on = fmtCovers(range, kind);
+    if (!on) {
+      const txt = psHtmlToMd(range.cloneContents(), multiline, true);
+      const lead = txt.length - txt.replace(/^\s+/, '').length;
+      if (lead >= txt.length) return;
+      const trail = txt.length - txt.replace(/\s+$/, '').length;
+      if (lead || trail) {
+        const from = posOf(range.startContainer, range.startOffset) + lead;
+        const to = posOf(range.endContainer, range.endOffset) - trail;
+        const a = pointAt(from, 'last');
+        const b = pointAt(to, 'first');
+        range.setStart(a[0], a[1]);
+        range.setEnd(b[0], b[1]);
+      }
+    }
     const mS = document.createElement('span');
     const mE = document.createElement('span');
     mS.className = mE.className = 'ps-mark';
@@ -929,14 +1287,11 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
     const out = document.createRange();
     out.setStartAfter(mS);
     out.setEndBefore(mE);
-    mS.remove();
-    mE.remove();
-    mergeSame(kind);
-    root.normalize();
     sel.removeAllRanges();
     sel.addRange(out);
-    savedRange.current = out.cloneRange();
-    emit();
+    mS.remove();
+    mE.remove();
+    resync();
     remember();
   }
 
@@ -986,9 +1341,11 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
     }
   }
 
-  function onInput() {
+  function onInput(e) {
     tidy();
-    emit();
+    const composing = e && e.nativeEvent && e.nativeEvent.isComposing;
+    if (!composing && ref.current && psNeedsCanon(ref.current)) resync();
+    else emit();
   }
 
   /** Replacing or deleting all of a code or spoiler span removes the span too, so new text starts plain. */
@@ -1032,7 +1389,7 @@ function PsRichText({ value, onChange, tokens, multiline = true, placeholder }) 
     sel.removeAllRanges();
     sel.addRange(range);
     tidy();
-    emit();
+    resync();
     remember();
     return true;
   }
@@ -1997,6 +2354,258 @@ function PsDetails({ plugin, isNew, idTouched, onChange, onIdTouched }) {
   );
 }
 
+// ---- Panels
+
+const PS_PANEL_STYLES = [
+  { value: 'primary', label: 'Blue' },
+  { value: 'secondary', label: 'Grey' },
+  { value: 'success', label: 'Green' },
+  { value: 'danger', label: 'Red' },
+];
+
+const PS_PANEL_ACTIONS = [
+  { value: 'page', label: 'Opens a page' },
+  { value: 'back', label: 'Goes back' },
+  { value: 'removeRecord', label: 'Removes the record' },
+];
+
+const PS_LIST_SORTS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'highest', label: 'Highest number first' },
+  { value: 'lowest', label: 'Lowest number first' },
+];
+
+function psPartId(v) {
+  return v.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 16);
+}
+
+function psNewPanel(plugin) {
+  const id = psNextId('panel', (plugin.panels || []).map(p => p.id));
+  return { id, name: 'New panel', description: '', pages: [{ id: 'main', title: 'New panel', text: 'Write what this panel shows.', buttons: [] }] };
+}
+
+function PsPanelPreview({ panel, page, plugin, catalog }) {
+  const tokens = psPanelTokens(catalog, plugin, panel, page, 'page');
+  const html = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), true);
+  const lp = psPanelListPage(panel);
+  const opened = lp && lp !== page && lp.list.openPage === page.id;
+  const buttons = [...(page.buttons || [])].filter(b => b.action !== 'removeRecord' || opened);
+  if (opened && !buttons.some(b => b.action === 'back')) buttons.push({ label: 'Back', style: 'secondary', action: 'back' });
+  let items = null;
+  if (page.list) {
+    const itemTokens = psPanelTokens(catalog, plugin, panel, page, 'item');
+    items = [1, 2, 3].map(n => {
+      const local = itemTokens.map(t => (t.token === 'record.id' ? { ...t, sample: String(13 - n) } : t.token === 'record.number' ? { ...t, sample: String(n) } : t));
+      return psMdToHtml(page.list.item || '', t => psSampleHtml(t, local), true);
+    });
+  }
+  return (
+    <div className="ps-msg" aria-label="Preview of the panel in Discord">
+      <div className="ps-avatar" />
+      <div className="ps-mbody">
+        <div><span className="ps-mname">{psTokenInfo('bot.name', tokens).sample || 'Your bot'}</span><span className="ps-app">APP</span></div>
+        <div className="ps-embed" style={{ '--ec': '#5865F2', maxWidth: 'none' }}>
+          <div className="ps-et" style={{ fontSize: '1.1rem' }} dangerouslySetInnerHTML={{ __html: html(page.title || 'Untitled page') }} />
+          {page.text && <div className="ps-mtext" dangerouslySetInnerHTML={{ __html: html(page.text) }} />}
+          {items && items.map((h, i) => (
+            <div className="ps-pitem" key={i}>
+              <div className="ps-mtext" dangerouslySetInnerHTML={{ __html: h }} />
+              {page.list.openPage && <span className="ps-mbtn">Open</span>}
+            </div>
+          ))}
+          {items && <div className="ps-pfoot">Example records. The real list pages through every record that matches.</div>}
+          {buttons.length > 0 && <div className="ps-mbtns">{buttons.map((b, i) => <span key={i} className={`ps-mbtn ${b.style || 'secondary'}`}>{b.label || 'Button'}</span>)}</div>}
+        </div>
+        <div className="ps-eph">Only you can see this</div>
+      </div>
+    </div>
+  );
+}
+
+function PsPanelPage({ panel, page, plugin, catalog, ctx, onChange, onRemove, onRename }) {
+  const limits = catalog.limits || {};
+  const tokens = psPanelTokens(catalog, plugin, panel, page, 'page');
+  const itemTokens = page.list ? psPanelTokens(catalog, plugin, panel, page, 'item') : [];
+  const lp = psPanelListPage(panel);
+  const isDetail = !!(lp && lp !== page && lp.list.openPage === page.id);
+  const others = (panel.pages || []).filter(x => x !== page);
+  const listCtx = { ...ctx, tokens };
+  const setList = l => onChange({ ...page, list: l });
+  const setButton = (i, b) => onChange({ ...page, buttons: page.buttons.map((x, j) => (j === i ? b : x)) });
+  const canList = !lp || lp === page;
+  return (
+    <div>
+      <div className="ps-f">
+        <span className="ps-flabel">Page id</span>
+        <input type="text" className="ps-wide" value={page.id} onChange={e => onRename(psPartId(e.target.value))} aria-label="Page id" />
+        <div className="ps-help">Buttons use it to open this page. Lowercase letters, numbers and dashes.</div>
+      </div>
+      <div className="ps-f"><span className="ps-flabel">Title</span><PsRichText multiline={false} value={page.title || ''} tokens={tokens} onChange={v => onChange({ ...page, title: v })} /></div>
+      <div className="ps-f"><span className="ps-flabel">Text</span><PsRichText value={page.text || ''} tokens={tokens} onChange={v => onChange({ ...page, text: v })} placeholder="What the page says" /></div>
+
+      <div className="ps-psub">Saved list</div>
+      {!page.list && canList && (
+        <div>
+          <div className="ps-help" style={{ marginBottom: 6 }}>A page can show the records of one saved list, a few at a time, with buttons to move between pages.</div>
+          {(plugin.collections || []).length === 0
+            ? <div className="ps-help">This plugin has no saved lists yet. Add one in Plugin details first.</div>
+            : <button type="button" className="btn btn-secondary btn-sm" onClick={() => setList({ collection: plugin.collections[0].name, match: [], sort: 'newest', sortBy: '', item: '**#{record.id}**', openPage: '' })}>Show a saved list here</button>}
+        </div>
+      )}
+      {!page.list && !canList && <div className="ps-help">Page "{lp.id}" already shows this panel's list. A panel shows one list.</div>}
+      {page.list && (
+        <div className="ps-card2">
+          <div className="ps-f">
+            <span className="ps-sub">List</span>
+            <select className="ps-wide" value={page.list.collection} onChange={e => setList({ ...page.list, collection: e.target.value, match: [], sortBy: '' })}>
+              {(plugin.collections || []).map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
+            </select>
+          </div>
+          <div className="ps-f"><span className="ps-sub">Only records where</span><PsRecordMatch value={page.list.match} onChange={m => setList({ ...page.list, match: m })} ctx={listCtx} obj={page.list} /></div>
+          <div className="ps-f">
+            <span className="ps-sub">Order</span>
+            <select className="ps-wide" value={page.list.sort} onChange={e => setList({ ...page.list, sort: e.target.value })}>
+              {PS_LIST_SORTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+          {['highest', 'lowest'].includes(page.list.sort) && (
+            <div className="ps-f"><span className="ps-sub">Sort by</span><PsRecordField value={page.list.sortBy || ''} onChange={v => setList({ ...page.list, sortBy: v })} ctx={listCtx} obj={page.list} numbersOnly /></div>
+          )}
+          <div className="ps-f">
+            <span className="ps-sub">Each line shows</span>
+            <PsRichText value={page.list.item || ''} tokens={itemTokens} onChange={v => setList({ ...page.list, item: v })} placeholder="For example the record number and its text" />
+          </div>
+          <div className="ps-f">
+            <span className="ps-sub">Open a record on</span>
+            <select className="ps-wide" value={page.list.openPage || ''} onChange={e => setList({ ...page.list, openPage: e.target.value })}>
+              <option value="">Nothing, only list them</option>
+              {others.map(x => <option key={x.id} value={x.id}>Page "{x.id}"</option>)}
+            </select>
+            <div className="ps-help">{others.length ? 'Each line gets an Open button that shows the record on that page.' : 'Add another page to show one record at a time.'}</div>
+          </div>
+          <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={() => onChange({ ...page, list: undefined })}>Stop showing a list here</button>
+        </div>
+      )}
+      {isDetail && <div className="ps-help">This page shows the record opened from page "{lp.id}". Its values are in the Saved lists group of Insert.</div>}
+
+      <div className="ps-psub">Buttons</div>
+      {(page.buttons || []).map((b, i) => (
+        <div className="ps-card2" key={i}>
+          <div className="ps-row">
+            <input type="text" style={{ flex: 1 }} placeholder="Label" value={b.label} onChange={e => setButton(i, { ...b, label: e.target.value })} aria-label="Button label" />
+            <select value={b.style || 'secondary'} onChange={e => setButton(i, { ...b, style: e.target.value })} aria-label="Button colour">
+              {PS_PANEL_STYLES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <button type="button" className="ps-iconbtn" title="Remove the button" onClick={() => onChange({ ...page, buttons: page.buttons.filter((_, j) => j !== i) })}><PsIcon name="trash" size={13} /></button>
+          </div>
+          <div className="ps-row">
+            <select value={b.action} onChange={e => setButton(i, { ...b, action: e.target.value, page: e.target.value === 'page' ? (b.page || (others[0] || {}).id || '') : undefined })} aria-label="What the button does">
+              {PS_PANEL_ACTIONS.filter(a => a.value !== 'removeRecord' || isDetail || b.action === 'removeRecord').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            {b.action === 'page' && (
+              <select value={b.page || ''} onChange={e => setButton(i, { ...b, page: e.target.value })} aria-label="Page it opens">
+                <option value="">Pick a page</option>
+                {others.map(x => <option key={x.id} value={x.id}>Page "{x.id}"</option>)}
+              </select>
+            )}
+          </div>
+          {b.action === 'removeRecord' && <div className="ps-help">It asks for a yes before the record goes.</div>}
+        </div>
+      ))}
+      {(page.buttons || []).length < (limits.panelButtonsMax || 5) && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange({ ...page, buttons: [...(page.buttons || []), { label: 'Button', style: 'secondary', action: others.length ? 'page' : 'back', page: others.length ? others[0].id : undefined }] })}>Add a button</button>
+      )}
+      {isDetail && !(page.buttons || []).some(b => b.action === 'back') && <div className="ps-help">A Back button is added for you.</div>}
+      {(panel.pages || []).length > 1 && (
+        <div style={{ marginTop: 12 }}><button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={onRemove}>Delete this page</button></div>
+      )}
+    </div>
+  );
+}
+
+function PsPanels({ plugin, catalog, ctx, onChange, focus }) {
+  const panels = plugin.panels || [];
+  const limits = catalog.limits || {};
+  const [sel, setSel] = useState(() => focus || { panel: 0, page: 0 });
+  useEffect(() => { if (focus) setSel(focus); }, [focus]);
+  const panel = panels[Math.min(sel.panel, panels.length - 1)];
+  const pi = panel ? panels.indexOf(panel) : 0;
+  const page = panel ? panel.pages[Math.min(sel.page, panel.pages.length - 1)] : null;
+  const gi = page ? panel.pages.indexOf(page) : 0;
+  const setPanel = next => onChange({ ...plugin, panels: panels.map((x, j) => (j === pi ? next : x)) });
+  const setPage = next => setPanel({ ...panel, pages: panel.pages.map((x, j) => (j === gi ? next : x)) });
+
+  function addPanel() {
+    const next = psNewPanel(plugin);
+    onChange({ ...plugin, panels: [...panels, next] });
+    setSel({ panel: panels.length, page: 0 });
+  }
+
+  function renamePage(id) {
+    const old = page.id;
+    const pages = panel.pages.map((x, j) => {
+      const y = j === gi ? { ...x, id } : { ...x };
+      if (y.list && y.list.openPage === old) y.list = { ...y.list, openPage: id };
+      y.buttons = (y.buttons || []).map(b => (b.action === 'page' && b.page === old ? { ...b, page: id } : b));
+      return y;
+    });
+    setPanel({ ...panel, pages });
+  }
+
+  function removePage() {
+    if (!confirm(`Delete page "${page.id}"?`)) return;
+    const old = page.id;
+    const pages = panel.pages.filter((_, j) => j !== gi).map(x => ({
+      ...x,
+      list: x.list && x.list.openPage === old ? { ...x.list, openPage: '' } : x.list,
+      buttons: (x.buttons || []).filter(b => !(b.action === 'page' && b.page === old)),
+    }));
+    setPanel({ ...panel, pages });
+    setSel({ panel: pi, page: 0 });
+  }
+
+  function addPage() {
+    const id = psNextId('page', panel.pages.map(x => x.id));
+    setPanel({ ...panel, pages: [...panel.pages, { id, title: 'New page', text: '', buttons: [{ label: 'Back', style: 'secondary', action: 'back' }] }] });
+    setSel({ panel: pi, page: panel.pages.length });
+  }
+
+  return (
+    <div className="ps-section">
+      <h3><PsIcon name="list" />Panels</h3>
+      <div className="ps-help" style={{ marginBottom: 10 }}>A panel is a page for server admins in the bot's admin panel and in this web UI. It can show a saved list, open one record at a time and remove records. Only people with Manage Server can open it.</div>
+      <div className="ps-pnav" role="tablist" aria-label="Panels">
+        {panels.map((x, i) => <button type="button" role="tab" key={i} aria-selected={i === pi} className={i === pi ? 'on' : ''} onClick={() => setSel({ panel: i, page: 0 })}>{x.name || x.id}</button>)}
+        {panels.length < (limits.panelsMax || 3) && <button type="button" onClick={addPanel}><PsIcon name="plus" size={13} /> Add a panel</button>}
+      </div>
+      {!panel && <div className="ps-empty" style={{ padding: 16 }}>This plugin has no panels. Add one to give admins a page where they can read and tidy its saved lists.</div>}
+      {panel && (
+        <div className="ps-pgrid">
+          <div>
+            <div className="ps-row">
+              <div className="ps-f" style={{ flex: 2 }}><span className="ps-flabel">Panel name</span><input type="text" className="ps-wide" maxLength={limits.panelNameMax || 45} value={panel.name} onChange={e => setPanel({ ...panel, name: e.target.value })} /></div>
+              <div className="ps-f" style={{ flex: 1 }}><span className="ps-flabel">Panel id</span><input type="text" className="ps-wide" value={panel.id} onChange={e => setPanel({ ...panel, id: psPartId(e.target.value) })} /></div>
+            </div>
+            <div className="ps-f"><span className="ps-flabel">Description</span><input type="text" className="ps-wide" maxLength={limits.panelDescriptionMax || 100} placeholder="Shown in the list of panels" value={panel.description || ''} onChange={e => setPanel({ ...panel, description: e.target.value })} /></div>
+            <div className="ps-psub">Pages</div>
+            <div className="ps-pnav" role="tablist" aria-label="Pages">
+              {panel.pages.map((x, i) => <button type="button" role="tab" key={i} aria-selected={i === gi} className={i === gi ? 'on' : ''} onClick={() => setSel({ panel: pi, page: i })}>{i === 0 ? `${x.id} (first)` : x.id}</button>)}
+              {panel.pages.length < (limits.panelPagesMax || 6) && <button type="button" onClick={addPage}><PsIcon name="plus" size={13} /> Add a page</button>}
+            </div>
+            <PsPanelPage key={`${pi}:${gi}`} panel={panel} page={page} plugin={plugin} catalog={catalog} ctx={ctx} onChange={setPage} onRemove={removePage} onRename={renamePage} />
+            <div style={{ marginTop: 14 }}><button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={() => { if (confirm(`Delete the panel "${panel.name || panel.id}"?`)) { onChange({ ...plugin, panels: panels.filter((_, j) => j !== pi) }); setSel({ panel: 0, page: 0 }); } }}>Delete this panel</button></div>
+          </div>
+          <div>
+            <div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span><span className="ps-help" style={{ margin: 0 }}>Values show example text</span></div>
+            <PsPanelPreview panel={panel} page={page} plugin={plugin} catalog={catalog} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PsInspector({ sel, plugin, ctx, onTrigger, onBlock, onRemoveTrigger, details }) {
   if (details) return <div className="ps-pane ps-insp">{details}</div>;
   const trigger = plugin.triggers[sel.trigger];
@@ -2121,6 +2730,7 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   const [showDetails, setShowDetails] = useState(isNew || initial.triggers.length === 0);
   const [idTouched, setIdTouched] = useState(!!initial.id);
   const [addingTrigger, setAddingTrigger] = useState(false);
+  const [panelFocus, setPanelFocus] = useState(null);
   const checkTimer = useRef(null);
   const addBtn = useRef(null);
   const addMenu = useRef(null);
@@ -2248,6 +2858,9 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   }
 
   function goToIssue(path) {
+    const pt = psPanelTarget(path);
+    if (pt) { setPanelFocus(pt); setView('panels'); return; }
+    if (/^panels/.test(path || '')) { setView('panels'); return; }
     const t = psIssueTarget(path);
     setView('build');
     if (!t) { setShowDetails(true); return; }
@@ -2335,6 +2948,7 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
         <label className="ps-switch" title="When off, nothing in this plugin runs"><input type="checkbox" checked={plugin.enabled} onChange={e => update({ ...plugin, enabled: e.target.checked })} />{plugin.enabled ? 'On' : 'Off'}</label>
         <span className="ps-seg">
           <button className={view === 'build' ? 'on' : ''} onClick={() => setView('build')}>Build</button>
+          <button className={view === 'panels' ? 'on' : ''} onClick={() => setView('panels')}>Panels{(plugin.panels || []).length ? ` (${plugin.panels.length})` : ''}</button>
           {!isNew && <button className={view === 'runs' ? 'on' : ''} onClick={() => setView('runs')}>Runs</button>}
           <button className={view === 'json' ? 'on' : ''} onClick={() => { setJsonText(JSON.stringify(plugin, null, 2)); setView('json'); }}>JSON</button>
         </span>
@@ -2358,6 +2972,8 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
       )}
 
       {view === 'runs' && <PsRuns pluginId={plugin.id} />}
+
+      {view === 'panels' && <PsPanels plugin={plugin} catalog={catalog} ctx={ctx} onChange={update} focus={panelFocus} />}
 
       {view === 'build' && (
         <div className="ps-work">

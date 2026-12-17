@@ -55,7 +55,7 @@ starting over in code. Our design takes a different shape.
 | 2. Interactive | Buttons, dropdown menus, forms (modals) | Buttons built, menus and forms built in this round |
 | 3. Records | Named lists of records (add, find, change, remove, count), a bounded "for each" | Built (text, number and user fields) |
 | 4. Time | "At a time" and "every N minutes" triggers that survive a restart | Designed |
-| 5. Panels | Multi-page panels with list pages and pagination, shown in the admin panel and web UI | Designed |
+| 5. Panels | Multi-page panels with list pages and pagination, shown in the admin panel and web UI | Built (static and list pages, an open page, remove with a confirm) |
 | 6. Settings | Per-server settings declared like `settingsSchema.json`, read as `{setting.x}` | Designed |
 
 A giveaway-sized plugin needs layers 2 to 5: a form to create one, records to hold
@@ -148,6 +148,18 @@ The care this needs, and the limits we accept:
   the example panel, so they follow V2's limits (40 components per message).
 - **No unbounded rendering.** A page renders at most one list, with the page sizes
   `listUtils` already uses.
+
+What the first version builds, and what it leaves for later:
+
+- Pages, buttons that open a page or go back, one list page per panel with filters, an
+  order and an item line, an open page for one record, and a Remove button there that
+  asks for a yes. Buttons that run a button trigger, embed fields and menus on a page,
+  and modals are not built yet.
+- Who can open it: Manage Server only for now, no role or member choice.
+- Ids are short (`plg-<plugin>-<panel>` and `b<page>_<button>_<record>_<listPage>`),
+  so they fit with room to spare; the state is the page, list page, view and record.
+- Other processes pick up panel changes within about 60 seconds; the process that
+  saves a plugin registers its panels at once.
 
 ## Layer 6: settings
 

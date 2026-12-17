@@ -379,11 +379,24 @@ export const TEMPLATES: TemplateSpec[] = [
   {
     key: 'suggestions',
     group: 'Start',
-    description: 'A saved list: people add ideas, see the latest and remove them.',
-    label: 'Suggestion box (saved lists)',
+    description: 'A saved list: people add ideas and vote; admins page through them in a panel.',
+    label: 'Suggestion box (saved lists, panel)',
     plugin: {
       formatVersion: PLUGIN_FORMAT_VERSION, id: 'suggestions', name: 'Suggestion box', description: 'Collects ideas from members.', enabled: true, variables: [],
       collections: [{ name: 'ideas', fields: [{ name: 'idea', type: 'text' }, { name: 'from', type: 'user' }, { name: 'votes', type: 'number' }] }],
+      panels: [{
+        id: 'ideas', name: 'Suggestions', description: 'Page through the ideas and remove the ones that are done.',
+        pages: [
+          {
+            id: 'all', title: 'Suggestions', text: '{found.count} ideas, most votes first.', buttons: [],
+            list: { collection: 'ideas', match: [], sort: 'highest', sortBy: 'votes', item: '**#{record.id}** {record.idea}\n-# {record.votes} votes, from {record.from}', openPage: 'idea' },
+          },
+          {
+            id: 'idea', title: 'Idea #{record.id}', text: '{record.idea}\n\nFrom {record.from}, with **{record.votes}** votes.',
+            buttons: [{ label: 'Remove idea', style: 'danger', action: 'removeRecord' }, { label: 'Back to the list', style: 'secondary', action: 'back' }],
+          },
+        ],
+      }],
       triggers: [
         {
           id: 'suggest-cmd', type: 'slashCommand', name: 'suggest', description: 'Suggest an idea', testOnly: true,

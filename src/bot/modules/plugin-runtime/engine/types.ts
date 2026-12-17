@@ -201,6 +201,45 @@ export type Block =
 
 export type BlockType = Block['type'];
 
+export type PanelButtonAction = 'page' | 'back' | 'removeRecord';
+
+export interface PanelButtonDef {
+  label: string;
+  style: Exclude<ButtonStyleName, 'link'>;
+  /** page: open another page; back: return to the list (or the first page); removeRecord: remove the record a page shows. */
+  action: PanelButtonAction;
+  /** Page id, for action page. */
+  page?: string;
+}
+
+/** A page that lists records from a saved list, a page at a time. */
+export interface PanelListDef {
+  collection: string;
+  match: RecordMatch[];
+  sort: RecordSort;
+  sortBy?: string;
+  /** One line per record, with {record.*} values. */
+  item: string;
+  /** Page an item's Open button shows, with that record in {record.*}. */
+  openPage?: string;
+}
+
+export interface PanelPageDef {
+  id: string;
+  title: string;
+  text: string;
+  list?: PanelListDef;
+  buttons: PanelButtonDef[];
+}
+
+/** A panel admins open from the admin panel or the web UI, built from pages. */
+export interface PanelDef {
+  id: string;
+  name: string;
+  description: string;
+  pages: PanelPageDef[];
+}
+
 export interface PluginDef {
   formatVersion: number;
   id: string;
@@ -211,6 +250,8 @@ export interface PluginDef {
   variables: VariableDef[];
   /** Missing on plugins saved before records existed; read as []. */
   collections?: CollectionDef[];
+  /** Missing on plugins saved before panels existed; read as []. */
+  panels?: PanelDef[];
   triggers: Trigger[];
   createdAt?: string;
   updatedAt?: string;

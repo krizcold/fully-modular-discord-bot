@@ -10,6 +10,7 @@ import { getPlugin, getPublished, listPlugins, putPlugin, removePlugin } from '.
 import { clearRuns, getRuns } from './runLog';
 import { namesOwnedElsewhere, publishCommands, unpublishedChanges } from './commands';
 import { neededIntents, portalAllows, PRIVILEGED, PrivilegedIntent } from './intents';
+import { syncPanels } from './panels';
 
 const PREFIX = 'plugins:';
 const HANDLER_KEY = Symbol.for('smdb.pluginRuntime.ipc');
@@ -151,6 +152,7 @@ async function answer(client: Client, type: string, data: any): Promise<object> 
       const plugin: PluginDef = { ...result.plugin, createdAt: existing?.createdAt ?? now, updatedAt: now };
       const saved = await putPlugin(plugin);
       if (!saved.ok) return { success: false, error: saved.error };
+      syncPanels(client);
       return { success: true, plugin, warnings: result.warnings, unpublished: unpublishedChanges() };
     }
 
@@ -159,6 +161,7 @@ async function answer(client: Client, type: string, data: any): Promise<object> 
       const removed = await removePlugin(id);
       if (!removed.ok) return { success: false, error: removed.error };
       clearRuns(id);
+      syncPanels(client);
       return { success: true, unpublished: unpublishedChanges() };
     }
 

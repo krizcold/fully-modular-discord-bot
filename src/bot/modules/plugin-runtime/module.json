@@ -2,7 +2,7 @@
   "name": "plugin-runtime",
   "version": "0.1.0",
   "displayName": "Plugin Runtime",
-  "description": "Runs the no-code plugins built in the web UI's Plugin Studio tab (slash commands, message replies, welcome messages, buttons, dropdown menus, forms and saved lists)",
+  "description": "Runs the no-code plugins built in the web UI's Plugin Studio tab (slash commands, message replies, welcome messages, buttons, dropdown menus, forms, saved lists and admin panels)",
   "author": "kriz_cold",
   "category": "misc",
   "requiredIntents": ["Guilds", "GuildMessages"],

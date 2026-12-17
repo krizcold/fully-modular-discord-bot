@@ -1,5 +1,5 @@
 import {
-  Block, ButtonDef, CollectionDef, CommandOptionDef, EmbedDef, FormFieldDef, MenuDef, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
+  Block, ButtonDef, CollectionDef, CommandOptionDef, EmbedDef, FormFieldDef, MenuDef, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
 } from './types';
 import { LIMITS } from './limits';
 
@@ -23,6 +23,9 @@ const RECORD_SORTS = ['newest', 'oldest', 'highest', 'lowest'];
 const COLLECTION_NAME = /^[a-z0-9_-]{1,32}$/;
 /** {record.id}, {record.by} and {record.number} are always there, so no field may take those names. */
 const RESERVED_FIELDS = ['id', 'by', 'number'];
+const PANEL_PART_ID = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/;
+const PANEL_BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger'];
+const PANEL_ACTIONS = ['page', 'back', 'removeRecord'];
 /** Trigger types whose interaction can still open a form. */
 const FORM_OPENERS = ['slashCommand', 'button', 'menu'];
 
@@ -184,6 +187,75 @@ function normCollection(raw: unknown, bag: Bag, path: string): CollectionDef {
   const names = fields.map((f: { name: string }) => f.name);
   need(bag, new Set(names).size === names.length, `${path}.fields`, `Two fields of "${name || '?'}" share a name`);
   return { name, fields };
+}
+
+function normPanelPage(raw: unknown, bag: Bag, path: string): PanelPageDef {
+  const p = isObj(raw) ? raw : {};
+  const id = str(p.id).toLowerCase();
+  need(bag, PANEL_PART_ID.test(id), `${path}.id`, 'A page id must be 1 to 16 lowercase letters, digits or dashes');
+  const title = str(p.title);
+  need(bag, title.length > 0, `${path}.title`, 'Give the page a title');
+  maxLen(bag, title, LIMITS.panelTitleMax, `${path}.title`, 'Title');
+  const text = typeof p.text === 'string' ? p.text : '';
+  maxLen(bag, text, LIMITS.textMax, `${path}.text`, 'Text');
+  let list: PanelListDef | undefined;
+  if (isObj(p.list)) {
+    const l = p.list;
+    const collection = str(l.collection);
+    need(bag, collection.length > 0, `${path}.list.collection`, 'Pick the list this page shows');
+    const sort = RECORD_SORTS.includes(l.sort) ? l.sort : 'newest';
+    const sortBy = sort === 'highest' || sort === 'lowest' ? str(l.sortBy) : '';
+    if (sort === 'highest' || sort === 'lowest') need(bag, sortBy.length > 0, `${path}.list.sortBy`, 'Pick the field to sort by');
+    const item = typeof l.item === 'string' ? l.item.trim() : '';
+    need(bag, item.length > 0, `${path}.list.item`, 'Say what each line of the list shows');
+    maxLen(bag, item, LIMITS.panelItemMax, `${path}.list.item`, 'A list line');
+    list = { collection, match: normMatch(l.match, bag, `${path}.list.match`), sort, sortBy: sortBy || undefined, item, openPage: optStr(l.openPage)?.toLowerCase() };
+  }
+  const rawButtons = Array.isArray(p.buttons) ? p.buttons : [];
+  need(bag, rawButtons.length <= LIMITS.panelButtonsMax, `${path}.buttons`, `At most ${LIMITS.panelButtonsMax} buttons on a page`);
+  const buttons = rawButtons.slice(0, LIMITS.panelButtonsMax).map((b: any, i: number): PanelButtonDef => {
+    const label = str(b?.label);
+    need(bag, label.length > 0, `${path}.buttons[${i}].label`, 'Give the button a label');
+    maxLen(bag, label, LIMITS.panelButtonLabelMax, `${path}.buttons[${i}].label`, 'Label');
+    const action = PANEL_ACTIONS.includes(b?.action) ? b.action : 'page';
+    const page = action === 'page' ? str(b?.page).toLowerCase() : '';
+    if (action === 'page') need(bag, page.length > 0, `${path}.buttons[${i}].page`, 'Pick the page this button opens');
+    return { label, style: PANEL_BUTTON_STYLES.includes(b?.style) ? b.style : 'secondary', action, page: page || undefined };
+  });
+  return { id, title, text, list, buttons };
+}
+
+function normPanel(raw: unknown, bag: Bag, path: string): PanelDef {
+  const p = isObj(raw) ? raw : {};
+  const id = str(p.id).toLowerCase();
+  need(bag, PANEL_PART_ID.test(id), `${path}.id`, 'A panel id must be 1 to 16 lowercase letters, digits or dashes');
+  const name = str(p.name);
+  need(bag, name.length > 0, `${path}.name`, 'Give the panel a name');
+  maxLen(bag, name, LIMITS.panelNameMax, `${path}.name`, 'Panel name');
+  const description = str(p.description);
+  maxLen(bag, description, LIMITS.panelDescriptionMax, `${path}.description`, 'Panel description');
+  const rawPages = Array.isArray(p.pages) ? p.pages : [];
+  need(bag, rawPages.length > 0, `${path}.pages`, `Panel "${name || id || '?'}" needs a page`);
+  need(bag, rawPages.length <= LIMITS.panelPagesMax, `${path}.pages`, `At most ${LIMITS.panelPagesMax} pages in a panel`);
+  const pages = rawPages.slice(0, LIMITS.panelPagesMax).map((x: unknown, i: number) => normPanelPage(x, bag, `${path}.pages[${i}]`));
+  const pageIds = pages.map((x: PanelPageDef) => x.id);
+  need(bag, new Set(pageIds).size === pageIds.length, `${path}.pages`, `Two pages of "${name || id}" share an id`);
+  const lists = pages.filter((x: PanelPageDef) => x.list);
+  need(bag, lists.length <= 1, `${path}.pages`, 'A panel shows one list; make a second panel for another list');
+  const list = lists[0]?.list;
+  if (list?.openPage) {
+    need(bag, pageIds.includes(list.openPage), `${path}.pages`, `The list opens page "${list.openPage}", which this panel does not have`);
+    need(bag, list.openPage !== lists[0].id, `${path}.pages`, 'An item cannot open the page that lists it');
+  }
+  pages.forEach((pg: PanelPageDef, i: number) => {
+    pg.buttons.forEach((b, k) => {
+      if (b.action === 'page' && b.page && !pageIds.includes(b.page)) bag.errors.push({ path: `${path}.pages[${i}].buttons[${k}].page`, message: `Button "${b.label}" opens page "${b.page}", which this panel does not have` });
+      if (b.action === 'removeRecord' && (!list?.openPage || list.openPage !== pg.id)) {
+        bag.errors.push({ path: `${path}.pages[${i}].buttons[${k}]`, message: `Button "${b.label}" removes a record, so it belongs on the page a list item opens` });
+      }
+    });
+  });
+  return { id, name, description, pages };
 }
 
 function normBlocks(raw: unknown, bag: Bag, path: string, depth: number): Block[] {
@@ -466,6 +538,26 @@ export function validatePlugin(input: unknown): ValidationResult {
   const collectionNames = collections.map((c: CollectionDef) => c.name);
   need(bag, new Set(collectionNames).size === collectionNames.length, 'collections', 'Two lists share a name');
 
+  const rawPanels = Array.isArray(raw.panels) ? raw.panels : [];
+  need(bag, rawPanels.length <= LIMITS.panelsMax, 'panels', `At most ${LIMITS.panelsMax} panels`);
+  const panels = rawPanels.slice(0, LIMITS.panelsMax).map((x: unknown, i: number) => normPanel(x, bag, `panels[${i}]`));
+  const panelIds = panels.map((x: PanelDef) => x.id);
+  need(bag, new Set(panelIds).size === panelIds.length, 'panels', 'Two panels share an id');
+  panels.forEach((panel: PanelDef, i: number) => {
+    panel.pages.forEach((pg, k) => {
+      if (!pg.list || !pg.list.collection) return;
+      const c = collections.find((x: CollectionDef) => x.name === pg.list!.collection);
+      const at = `panels[${i}].pages[${k}].list`;
+      if (!c) {
+        bag.errors.push({ path: at, message: `List "${pg.list.collection}" is not declared; add it under Saved lists` });
+        return;
+      }
+      const has = (f: string) => c.fields.some(x => x.name === f);
+      for (const m of pg.list.match) if (m.field && !has(m.field)) bag.errors.push({ path: at, message: `List "${c.name}" has no field "${m.field}"` });
+      if (pg.list.sortBy && !has(pg.list.sortBy)) bag.errors.push({ path: at, message: `List "${c.name}" has no field "${pg.list.sortBy}"` });
+    });
+  });
+
   const rawTriggers = Array.isArray(raw.triggers) ? raw.triggers : [];
   need(bag, rawTriggers.length <= LIMITS.triggersMax, 'triggers', `At most ${LIMITS.triggersMax} triggers`);
   const triggers = rawTriggers
@@ -544,6 +636,7 @@ export function validatePlugin(input: unknown): ValidationResult {
     enabled: raw.enabled !== false,
     variables,
     collections,
+    panels,
     triggers,
     createdAt: optStr(raw.createdAt),
     updatedAt: optStr(raw.updatedAt),

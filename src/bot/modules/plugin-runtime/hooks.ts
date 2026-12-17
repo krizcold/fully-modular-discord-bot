@@ -9,13 +9,19 @@ import { runButton, runForm, runMenu } from './runtime/dispatch';
 import { setupPluginIpc, teardownPluginIpc } from './runtime/ipc';
 import { intentsForLogin } from './runtime/intents';
 import { invalidateCache } from './runtime/store';
+import { dropPanels, syncPanels } from './runtime/panels';
 
-function install(stage: string): void {
+/** Other processes of a sharded bot see plugin changes after the store cache; this picks up their panels. */
+const PANEL_SYNC_MS = 60_000;
+let panelTimer: NodeJS.Timeout | null = null;
+
+function install(stage: string, client: Client): void {
   try {
     invalidateCache();
     const { installed, skipped } = installCommands();
     console.log(`[PluginRuntime] ${stage}: ${installed.length} plugin command(s) ready`);
     for (const line of skipped) console.warn(`[PluginRuntime] Skipped: ${line}`);
+    syncPanels(client);
   } catch (error) {
     console.error(`[PluginRuntime] ${stage}: could not read plugins:`, error);
   }
@@ -29,11 +35,20 @@ export async function onLoad(context: ModuleContext): Promise<void> {
     else await interaction.deferUpdate().catch(() => undefined);
   }, null);
   registerModalHandler(context.client, FORM_PREFIX, (client: Client, interaction) => runForm(client, interaction));
-  install('Load');
+  install('Load', context.client);
+  if (panelTimer) clearInterval(panelTimer);
+  panelTimer = setInterval(() => {
+    try {
+      syncPanels(context.client);
+    } catch (error) {
+      console.error('[PluginRuntime] Panel sync failed:', error);
+    }
+  }, PANEL_SYNC_MS);
+  panelTimer.unref?.();
 }
 
-export async function onReady(): Promise<void> {
-  install('Ready');
+export async function onReady(context: ModuleContext): Promise<void> {
+  install('Ready', context.client);
 }
 
 export async function onUnload(context: ModuleContext): Promise<void> {
@@ -41,6 +56,9 @@ export async function onUnload(context: ModuleContext): Promise<void> {
   context.client.dropdownHandlers?.delete(MENU_PREFIX);
   context.client.modalHandlers?.delete(FORM_PREFIX);
   teardownPluginIpc();
+  if (panelTimer) clearInterval(panelTimer);
+  panelTimer = null;
+  dropPanels(context.client);
 }
 
 /** Privileged intents that turned-on plugins need and the Developer Portal allows. */

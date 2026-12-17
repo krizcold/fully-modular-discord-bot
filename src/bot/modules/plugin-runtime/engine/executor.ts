@@ -98,7 +98,7 @@ const normalizeValue = (v: string): string | number => {
 };
 
 /** Text comparisons used by Check a condition and by record filters; capital letters are ignored. */
-function compare(l: string, op: string, r: string): boolean {
+export function compare(l: string, op: string, r: string): boolean {
   const ll = l.toLowerCase();
   const rl = r.toLowerCase();
   switch (op) {
@@ -120,7 +120,37 @@ function compare(l: string, op: string, r: string): boolean {
   }
 }
 
-const userIdOf = (text: string): string => text.replace(/[<@!>]/g, '').trim();
+export const userIdOf = (text: string): string => text.replace(/[<@!>]/g, '').trim();
+
+/** {record.*} values for one record. */
+export function recordData(c: CollectionDef, r: StoredRecord, number?: number): TemplateData {
+  const data: TemplateData = { 'record.id': String(r.id), 'record.by': r.by ? `<@${r.by}>` : '' };
+  for (const f of c.fields) {
+    const v = r.values[f.name];
+    if (f.type === 'user') data[`record.${f.name}`] = v ? `<@${v}>` : '';
+    else data[`record.${f.name}`] = v === undefined ? (f.type === 'number' ? '0' : '') : String(v);
+  }
+  if (number !== undefined) data['record.number'] = String(number);
+  return data;
+}
+
+/** Keeps the records every rule matches; rule values are already filled in. */
+export function matchRecords(c: CollectionDef, records: StoredRecord[], rules: Array<{ field: string; op: string; value: string }>): StoredRecord[] {
+  const ready = rules.map(rule => {
+    const f = c.fields.find(x => x.name === rule.field);
+    if (!f) throw new Error(`collection "${c.name}" has no field "${rule.field}"`);
+    return { field: f.name, op: rule.op, value: f.type === 'user' ? userIdOf(rule.value) : rule.value.trim() };
+  });
+  return records.filter(r => ready.every(rule => compare(String(r.values[rule.field] ?? '').trim(), rule.op, rule.value)));
+}
+
+/** Newest first unless told otherwise; highest and lowest go by a number field, then by age. */
+export function sortRecords(found: StoredRecord[], sort: string | undefined, sortBy?: string): StoredRecord[] {
+  if (sort === 'oldest') return found.sort((x, y) => x.id - y.id);
+  if (sort === 'newest' || !sortBy || (sort !== 'highest' && sort !== 'lowest')) return found.sort((x, y) => y.id - x.id);
+  const key = (r: StoredRecord) => asNumber(r.values[sortBy] ?? '') ?? Number.NEGATIVE_INFINITY;
+  return found.sort((x, y) => (sort === 'highest' ? key(y) - key(x) : key(x) - key(y)) || x.id - y.id);
+}
 
 class StopRun {}
 
@@ -255,25 +285,12 @@ class Run {
 
   /** Puts a record into {record.*} for the blocks that follow. */
   private show(c: CollectionDef, r: StoredRecord, number?: number): void {
-    this.data['record.id'] = String(r.id);
-    this.data['record.by'] = r.by ? `<@${r.by}>` : '';
-    for (const f of c.fields) {
-      const v = r.values[f.name];
-      if (f.type === 'user') this.data[`record.${f.name}`] = v ? `<@${v}>` : '';
-      else this.data[`record.${f.name}`] = v === undefined ? (f.type === 'number' ? '0' : '') : String(v);
-    }
-    if (number !== undefined) this.data['record.number'] = String(number);
+    Object.assign(this.data, recordData(c, r, number));
   }
 
   private async filter(c: CollectionDef, match: RecordMatch[]): Promise<(r: StoredRecord) => boolean> {
-    const rules = await Promise.all(match.map(async m => {
-      const f = c.fields.find(x => x.name === m.field);
-      if (!f) throw new Error(`collection "${c.name}" has no field "${m.field}"`);
-      let value = (await this.render(m.value ?? '')).trim();
-      if (f.type === 'user') value = userIdOf(value);
-      return { field: f.name, op: m.op, value };
-    }));
-    return r => rules.every(rule => compare(String(r.values[rule.field] ?? '').trim(), rule.op, rule.value));
+    const rules = await Promise.all(match.map(async m => ({ field: m.field, op: m.op, value: await this.render(m.value ?? '') })));
+    return r => matchRecords(c, [r], rules).length === 1;
   }
 
   private async recordId(raw: string): Promise<number | null> {
@@ -372,12 +389,7 @@ class Run {
           this.data[`temp.${b.name}`] = String(found.length);
           return;
         }
-        if (b.sort === 'oldest') found.sort((x, y) => x.id - y.id);
-        else if (b.sort === 'newest' || !b.sortBy) found.sort((x, y) => y.id - x.id);
-        else {
-          const key = (r: StoredRecord) => asNumber(r.values[b.sortBy as string] ?? '') ?? Number.NEGATIVE_INFINITY;
-          found.sort((x, y) => (b.sort === 'highest' ? key(y) - key(x) : key(x) - key(y)) || x.id - y.id);
-        }
+        sortRecords(found, b.sort, b.sortBy);
         this.data['found.count'] = String(found.length);
         if (found.length === 0) {
           await this.blocks(b.else ?? []);
