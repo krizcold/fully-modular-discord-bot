@@ -1684,7 +1684,7 @@ function PsOptions({ value, onChange }) {
             <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
           </div>
           <input type="text" className="ps-wide" placeholder="What to fill in (shown in Discord)" value={o.description || ''} onChange={e => set(i, { ...o, description: e.target.value })} />
-          <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={!!o.required} onChange={e => set(i, { ...o, required: e.target.checked })} />Must be filled in</label>
+          <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={!o.required} onChange={e => set(i, { ...o, required: !e.target.checked })} />Optional</label>
         </div>
       ))}
       <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange([...list, { name: psNextId('option', list.map(x => x.name)).replace('-', ''), description: '', type: 'string', required: false }])}>Add an option</button>
@@ -1768,7 +1768,7 @@ function PsFormFields({ value, onChange, ctx }) {
             <input type="text" style={{ flex: 2 }} placeholder="Hint inside the box (optional)" value={f.placeholder || ''} onChange={e => set(i, { ...f, placeholder: e.target.value })} />
             <input type="number" min="1" style={{ width: 90 }} placeholder="Max length" title="Longest answer allowed" value={f.maxLength ?? ''} onChange={e => set(i, { ...f, maxLength: e.target.value === '' ? undefined : Number(e.target.value) })} />
           </div>
-          <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={f.required !== false} onChange={e => set(i, { ...f, required: e.target.checked })} />Must be filled in</label>
+          <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={f.required === false} onChange={e => set(i, { ...f, required: !e.target.checked })} />Optional</label>
           {f.id && <div className="ps-help">Insert the answer as <PsVal>{f.label || f.id}</PsVal> from the <strong>Form answers</strong> group.</div>}
         </div>
       ))}

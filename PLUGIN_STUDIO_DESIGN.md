@@ -47,6 +47,147 @@ starting over in code. Our design takes a different shape.
 5. **Checks before it runs.** Every plugin is validated when saved, with the
    problems pointing at the exact block, and the runtime enforces the same limits.
 
+## Round 6 plan: flows, a message designer, panels in Build
+
+Cristian reviewed round 5 on Dec 17. This section is the plan that answers that
+review. Where it conflicts with the layers below, this section wins.
+
+### What the review found, and where it came from
+
+- **One trigger per tab is BotGhost's shape too.** Their docs describe one tree per
+  command or event, starting from its root block. Our tab per trigger copied that
+  shape without meaning to. We want our own: one chain of blocks that several
+  triggers can start.
+- **Message editing is a sidebar form.** That is enough for a short reply. It is not
+  enough for Discord messages with many rows of buttons, or for the two layouts
+  Discord has: classic messages (text and embeds) and Components V2 (containers,
+  sections, separators, galleries).
+- **Plugin panels skipped most of the Panel system.** I used `registerPanel`,
+  `createV2Response` and `buildListView`, but drew the editor's preview myself. So
+  the preview leaves out what the real system adds. Plugins also cannot set:
+  - the Return and Close row that `injectReturnButtonIfNeeded` adds;
+  - notifications and `closePanel`;
+  - modals through `handleModal`;
+  - `registerAsCommand`, `allowedRoles` and `allowedUsers`, and `requiresChannel`;
+  - persistent panels, the category, the icon and the order;
+  - list Edit buttons that run something.
+  Panels were also a separate editor, not part of Build.
+
+What I read in the repository for this plan:
+
+- `types/panelTypes.ts`, `PanelManager` and `panelResponseUtils.ts`: the injected
+  navigation row, the notification and close helpers, the 40-component budget.
+- `listUtils.ts` (view modes and Edit buttons) and `paginationUtils.ts`.
+- The V2 builders and the examples panel.
+- `panelWebUIAdapter.ts` and `panelSerializer`, and the web UI's shared
+  `PanelRenderer.jsx`, which is in the same admin bundle as Plugin Studio.
+- `settingsTypes.ts` and the examples `settingsSchema.json`.
+
+### 1. Flows: several triggers, one chain
+
+- A **flow** is one chain of blocks plus one or more triggers that start it.
+- A **page** in the editor is only a named group of flows, laid out side by side on
+  one canvas, for tidiness. A page can hold one flow or many. A plugin made before
+  this round opens as one page per trigger, so nothing changes for it.
+- A flow declares **inputs**: named, typed values such as Member (a user), Channel,
+  Role, Text, Number or Yes/No. Blocks use them as `{input.member}`.
+- Each trigger says how it fills each input. Examples:
+  - a slash command fills one from an option;
+  - a button fills one from the person who pressed it, a fixed user, or a value
+    stored on the message that made the button;
+  - any trigger can use a fixed value or a condition, such as "the option if given,
+    otherwise the person who ran it".
+- **Checks across triggers.**
+  - A flow that uses an input one of its triggers leaves empty gets a warning on
+    that trigger, with a one-click fix: "Fill Member from the person who pressed".
+  - A value of the wrong kind is an error.
+  - Trigger-only values like `{option.member}` in a shared flow get a warning that
+    offers to turn them into an input.
+- A value that means "several users" (a role's members, a list) is planned. The
+  first version has single values only.
+
+### 2. Message designer, shared by every message
+
+- One designer for Reply, Send message, Send DM and panel pages. It opens as a wide
+  overlay, not in the sidebar. The preview is the editor: click a part of it to edit
+  it there, and its settings show beside it.
+- **Classic layout:**
+  - content;
+  - up to 10 embeds, each with author, title and link, description, fields that can
+    sit side by side, thumbnail, image, footer, timestamp and colour;
+  - up to 5 rows, each holding 5 buttons or one menu.
+- **Modern layout (Components V2):**
+  - containers with an accent colour;
+  - text, sections with a thumbnail or a button beside them, separators, galleries;
+  - rows of buttons and menus.
+  The designer counts toward Discord's 40-component budget as you build.
+- The preview draws through the web UI's own `PanelRenderer`. So a plugin message
+  looks the way the panel viewer would draw it, and there is no second renderer to
+  keep in step.
+- Buttons and menus are placed in **rows** and can be dragged between them. Each one
+  starts a flow, so it can pass inputs.
+
+### 3. Panels become triggers and blocks in Build
+
+- A panel is declared in Build with the real `PanelOptions` fields:
+  - name, description, category, icon and order;
+  - who can open it: a permission, roles or users;
+  - an optional slash command;
+  - whether it needs a channel;
+  - whether it stays as a persistent message.
+- **Panel opened** and **Panel button pressed** are triggers. **Show panel page**,
+  **Show a list**, **Notify** and **Close panel** are blocks. So a panel button can
+  check a condition, change a record, open a form or show another page, with the
+  same blocks as anything else. Nothing is written twice.
+- A page is a message from the designer. The real panel code renders it, so the
+  Return and Close row, the size budget and the web UI adapter all apply.
+- **Show a list** uses `buildListView` with all four view modes. Its Edit buttons
+  and dropdown start a flow, with the picked record as `{record.*}`.
+- The panels format from round 5 converts to this on load. No data is lost, since
+  it never reached `main`.
+
+### 4. Smaller fixes in this round
+
+- Command options and form fields say **Optional** instead of "Must be filled in",
+  with the meaning flipped. Done.
+- Button rows arrive with the designer (item 2). Until then the old limit of 5
+  stays.
+
+### 5. Rebuilding the existing modules
+
+The goal stays: rebuild every existing module, private ones included, as plugins.
+Private module code never goes into this repository. To check coverage I need a
+plain list from you of what each private module does, such as "a form to create a
+giveaway, an end time, entries by button, a panel to manage running ones". I then
+keep a feature table here. Each row is a capability, the layer that gives it, and
+whether it is built. The time layer (timers that survive a restart) and settings
+are still needed before a giveaway-sized module fits.
+
+### Trade-offs
+
+- **Shared flows make checks harder.** Every input has to be filled by every
+  trigger, or the editor says so. That is why inputs are declared and typed rather
+  than inferred.
+- **Reusing `PanelRenderer`** ties the designer to the web UI's renderer. A change
+  there changes the designer too. I count that as a benefit, but the designer then
+  needs the same serialized shape the adapter produces.
+- **Panels as blocks** means a panel page is drawn by running blocks. A slow block
+  (a wait) is refused there, because Discord expects a panel answer within 3
+  seconds.
+- **Size.** This round replaces the trigger tabs and the message sidebar, so it is
+  big. I build it in the order below and push after each step, so you can stop me
+  at any point.
+
+### Build order
+
+1. Flows with several triggers, inputs and the checks across triggers. This covers
+   the engine, the validator and the canvas with pages.
+2. The message designer, classic and modern, with button rows, drawn through
+   `PanelRenderer`.
+3. Panels as triggers and blocks, with the full panel options and lists through
+   `listUtils`.
+4. Settings, then timers.
+
 ## The layers
 
 | Layer | What it adds | Status |
@@ -55,7 +196,7 @@ starting over in code. Our design takes a different shape.
 | 2. Interactive | Buttons, dropdown menus, forms (modals) | Buttons built, menus and forms built in this round |
 | 3. Records | Named lists of records (add, find, change, remove, count), a bounded "for each" | Built (text, number and user fields) |
 | 4. Time | "At a time" and "every N minutes" triggers that survive a restart | Designed |
-| 5. Panels | Multi-page panels with list pages and pagination, shown in the admin panel and web UI | Built (static and list pages, an open page, remove with a confirm) |
+| 5. Panels | Multi-page panels with list pages and pagination, shown in the admin panel and web UI | A first version is built; it is being rebuilt as triggers and blocks (Round 6 plan) |
 | 6. Settings | Per-server settings declared like `settingsSchema.json`, read as `{setting.x}` | Designed |
 
 A giveaway-sized plugin needs layers 2 to 5: a form to create one, records to hold
