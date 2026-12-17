@@ -84,12 +84,41 @@ one list per panel. A panel change reaches the process that saved it at once and
 processes within about 60 seconds. The Suggestion box template has a panel that lists
 ideas by votes, opens one and removes it.
 
+A plugin's blocks live in **flows**. A flow is one chain of blocks, and any number of
+triggers can start it: a slash command and a button can run the same chain. A flow can
+declare **inputs** (member, channel, role, text, number or yes/no), which its blocks use as
+`{input.<name>}`, and for a member, channel or role also `{input.<name>.id}` and
+`{input.<name>.name}`. Each trigger says where each input comes from: a command option, the
+person who started it, the channel it happened in, a form answer, the picked menu value,
+the value the button carries, or a value you write (which can use other values). A source
+can fall back to another when it is empty. A command option with the same name as an input
+fills it without any setting. A button can **carry a value** of up to 25 letters, digits or
+dashes once its values are filled in, such as `{input.member.id}`, and the button's trigger
+reads it as `{button.value}` or passes it into an input.
+
+The checker compares every trigger of a flow with its inputs: an input that nothing fills
+is a warning on that trigger, and a source the trigger cannot give or of the wrong kind
+(a channel for a member) is an error. A shared flow that uses a value only some of its
+triggers give, such as `{option.member}`, is a warning with a one-click fix that turns the
+value into an input. A trigger written in the old format, with its own blocks, still loads
+and runs; the editor turns it into a flow of its own when it opens. **Pages** are optional
+and only sort flows in the editor; a page can hold one flow or many. Limits: 25 flows,
+10 inputs per flow and 10 pages per plugin. The "Shout-out" template shows a command and a
+button sharing one flow, with the button passing on the member it is about.
+
 ### The editor
 
-- **Canvas.** Each trigger is a tab above the canvas. Its blocks stack under it; a
-  condition splits into Yes and No paths side by side. Blocks are dragged from the palette
-  or between places, added with the + between blocks, duplicated or deleted from the block.
-- **Inspector.** Clicking a block or the trigger opens its settings on the right. Channels,
+- **Canvas.** The canvas shows the flows of the open page side by side. Each flow lists
+  the triggers that start it, what inputs it needs, and its blocks; a condition splits into
+  Yes and No paths side by side. Blocks are dragged from the palette, between places or
+  between flows, added with the + between blocks, duplicated or deleted from the block.
+  Another trigger starts this adds a trigger to a flow; New flow starts a new one. Pages
+  sit above the canvas.
+- **Inspector.** Clicking a block, a trigger, a flow's name or a page opens its settings on
+  the right. A flow's settings hold its name, page and inputs. A trigger's settings hold
+  "What it passes in": where each input comes from, whether it is filled, and buttons that
+  fix a missing input (add a same-named option, use the button's value, use the person who
+  started it, and so on). Channels,
   roles and members are picked from lists of the test server's channels and roles
   (`GET /api/plugins/guild-info`), with "the channel where it happened", the command's own
   options and a custom ID as the other choices.
@@ -183,6 +212,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeRecords.test.ts` - 8 tests for saved lists and the Suggestion box template.
 - `test/unit/pluginRuntimePanels.test.ts` - 8 tests for panel checks, pages and buttons.
 - `test/unit/pluginRuntimePanelHost.test.ts` - 2 tests for registering and drawing plugin panels through the panel system.
+- `test/unit/pluginRuntimeFlows.test.ts` - 12 tests for flows: inputs, the checks across triggers, carried button values and runs from two triggers.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 
 Small edits to shared files (the places a merge can conflict):

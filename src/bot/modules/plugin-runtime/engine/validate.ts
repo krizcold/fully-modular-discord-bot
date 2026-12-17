@@ -1,7 +1,8 @@
 import {
-  Block, ButtonDef, CollectionDef, CommandOptionDef, EmbedDef, FormFieldDef, MenuDef, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
+  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, FormFieldDef, MenuDef, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
 } from './types';
 import { LIMITS } from './limits';
+import { CARRIED_VALUE, checkInputs, INPUT_SOURCES, INPUT_TYPES, triggerGives, triggerTokensUsed } from './flows';
 
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -90,6 +91,12 @@ function normButtons(raw: unknown, bag: Bag, path: string): ButtonDef[] | undefi
     } else {
       button.buttonId = str(b?.buttonId);
       need(bag, BUTTON_ID.test(button.buttonId), `${p}.buttonId`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
+      const value = optStr(b?.value);
+      if (value) {
+        button.value = value;
+        maxLen(bag, value, 100, `${p}.value`, 'A carried value');
+        if (!value.includes('{')) need(bag, CARRIED_VALUE.test(value), `${p}.value`, 'A carried value must be 1 to 25 letters, digits or dashes');
+      }
     }
     return button;
   });
@@ -406,6 +413,75 @@ function normOption(raw: unknown, bag: Bag, path: string): CommandOptionDef {
   return option;
 }
 
+const INPUT_NAME = /^[a-z][a-z0-9_]{0,31}$/;
+
+function normSource(raw: unknown, bag: Bag, path: string, depth = 0): InputSource | undefined {
+  if (!isObj(raw)) return undefined;
+  const from = INPUT_SOURCES.includes(raw.from) ? raw.from : undefined;
+  if (!from) {
+    bag.errors.push({ path, message: `Unknown source "${String(raw.from)}"` });
+    return undefined;
+  }
+  const out: InputSource = { from };
+  if (from === 'option') out.option = str(raw.option).toLowerCase();
+  if (from === 'form') out.field = str(raw.field);
+  if (from === 'value') {
+    out.value = typeof raw.value === 'string' ? raw.value : '';
+    maxLen(bag, out.value, LIMITS.inputValueMax, `${path}.value`, 'A written value');
+  }
+  if (raw.fallback !== undefined && depth < 2) out.fallback = normSource(raw.fallback, bag, `${path}.fallback`, depth + 1);
+  return out;
+}
+
+function normCommon(raw: Record<string, any>, bag: Bag, path: string): TriggerCommon {
+  const out: TriggerCommon = {};
+  const flow = optStr(raw.flow);
+  if (flow) out.flow = flow;
+  const page = optStr(raw.page);
+  if (page) out.page = page;
+  if (isObj(raw.fill)) {
+    const fill: Record<string, InputSource> = {};
+    for (const [k, v] of Object.entries(raw.fill)) {
+      const src = normSource(v, bag, `${path}.fill.${k}`);
+      if (src) fill[k] = src;
+    }
+    if (Object.keys(fill).length) out.fill = fill;
+  }
+  return out;
+}
+
+function normFlow(raw: unknown, bag: Bag, path: string): FlowDef {
+  const f = isObj(raw) ? raw : {};
+  const id = str(f.id);
+  need(bag, LOCAL_ID.test(id), `${path}.id`, 'Flow id must be 1 to 40 letters, digits, - or _');
+  const name = str(f.name);
+  maxLen(bag, name, LIMITS.nameMax, `${path}.name`, 'Flow name');
+  const shown = name || id;
+  const rawInputs = Array.isArray(f.inputs) ? f.inputs : [];
+  need(bag, rawInputs.length <= LIMITS.flowInputsMax, `${path}.inputs`, `At most ${LIMITS.flowInputsMax} inputs`);
+  const inputs: FlowInputDef[] = rawInputs.slice(0, LIMITS.flowInputsMax).map((x: any, i: number) => {
+    const n = str(x?.name).toLowerCase();
+    need(bag, INPUT_NAME.test(n), `${path}.inputs[${i}].name`, 'Input name must be 1 to 32 lowercase letters, digits or _, starting with a letter');
+    const label = optStr(x?.label);
+    return { name: n, type: INPUT_TYPES.includes(x?.type) ? x.type : 'text', ...(label ? { label } : {}) };
+  });
+  const names = inputs.map(x => x.name);
+  need(bag, new Set(names).size === names.length, `${path}.inputs`, 'Two inputs share a name');
+  const actions = normBlocks(f.actions, bag, `${path}.actions`, 1);
+  if (actions.length === 0) bag.warnings.push({ path: `${path}.actions`, message: `Flow "${shown}" does nothing yet` });
+  const page = optStr(f.page);
+  return { id, name, ...(page ? { page } : {}), inputs, actions };
+}
+
+function normPage(raw: unknown, bag: Bag, path: string): PageDef {
+  const p = isObj(raw) ? raw : {};
+  const id = str(p.id);
+  need(bag, LOCAL_ID.test(id), `${path}.id`, 'Page id must be 1 to 40 letters, digits, - or _');
+  const name = str(p.name) || id;
+  maxLen(bag, name, LIMITS.nameMax, `${path}.name`, 'Page name');
+  return { id, name };
+}
+
 function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
   if (!isObj(raw)) {
     bag.errors.push({ path, message: 'Trigger must be an object' });
@@ -413,8 +489,9 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
   }
   const id = str(raw.id);
   need(bag, LOCAL_ID.test(id), `${path}.id`, 'Trigger id must be 1 to 40 letters, digits, - or _');
-  const actions = normBlocks(raw.actions, bag, `${path}.actions`, 1);
-  if (actions.length === 0) bag.warnings.push({ path: `${path}.actions`, message: 'This trigger does nothing yet' });
+  const common = normCommon(raw, bag, path);
+  const actions = common.flow ? [] : normBlocks(raw.actions, bag, `${path}.actions`, 1);
+  if (!common.flow && actions.length === 0) bag.warnings.push({ path: `${path}.actions`, message: 'This trigger does nothing yet' });
 
   switch (raw.type) {
     case 'slashCommand': {
@@ -433,7 +510,7 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
       const firstOptional = options.findIndex((o: CommandOptionDef) => !o.required);
       const requiredAfter = firstOptional >= 0 && options.slice(firstOptional).some((o: CommandOptionDef) => o.required);
       need(bag, !requiredAfter, `${path}.options`, 'Discord needs required options listed before optional ones');
-      return { id, type: 'slashCommand', name, description, options, testOnly, actions };
+      return { id, type: 'slashCommand', name, description, options, testOnly, actions, ...common };
     }
     case 'message': {
       const mode = MATCH_MODES.includes(raw.mode) ? raw.mode : 'contains';
@@ -453,19 +530,20 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
         ignoreBots: raw.ignoreBots !== false,
         channelId: optStr(raw.channelId),
         actions,
+        ...common,
       };
     }
     case 'memberJoin':
-      return { id, type: 'memberJoin', actions };
+      return { id, type: 'memberJoin', actions, ...common };
     case 'button': {
       const buttonId = str(raw.buttonId);
       need(bag, BUTTON_ID.test(buttonId), `${path}.buttonId`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
-      return { id, type: 'button', buttonId, actions };
+      return { id, type: 'button', buttonId, actions, ...common };
     }
     case 'menu': {
       const menuId = str(raw.menuId);
       need(bag, BUTTON_ID.test(menuId), `${path}.menuId`, 'Menu name must be 1 to 32 lowercase letters, digits or dashes');
-      return { id, type: 'menu', menuId, actions };
+      return { id, type: 'menu', menuId, actions, ...common };
     }
     case 'form': {
       const formId = str(raw.formId);
@@ -479,7 +557,7 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
       const fields = rawFields.slice(0, LIMITS.formFieldsMax).map((f: unknown, i: number) => normFormField(f, bag, `${path}.fields[${i}]`));
       const ids = fields.map((f: FormFieldDef) => f.id);
       need(bag, new Set(ids).size === ids.length, `${path}.fields`, 'Two fields share a name');
-      return { id, type: 'form', formId, title, fields, actions };
+      return { id, type: 'form', formId, title, fields, actions, ...common };
     }
     default:
       bag.errors.push({ path, message: `Unknown trigger type "${String(raw.type)}"` });
@@ -558,6 +636,15 @@ export function validatePlugin(input: unknown): ValidationResult {
     });
   });
 
+  const rawFlows = Array.isArray(raw.flows) ? raw.flows : [];
+  need(bag, rawFlows.length <= LIMITS.flowsMax, 'flows', `At most ${LIMITS.flowsMax} flows`);
+  const flows: FlowDef[] = rawFlows.slice(0, LIMITS.flowsMax).map((x: unknown, i: number) => normFlow(x, bag, `flows[${i}]`));
+  const flowIds = flows.map(x => x.id);
+  need(bag, new Set(flowIds).size === flowIds.length, 'flows', 'Two flows share an id');
+  const rawPages = Array.isArray(raw.pages) ? raw.pages : [];
+  need(bag, rawPages.length <= LIMITS.editorPagesMax, 'pages', `At most ${LIMITS.editorPagesMax} pages`);
+  const pages: PageDef[] = rawPages.slice(0, LIMITS.editorPagesMax).map((x: unknown, i: number) => normPage(x, bag, `pages[${i}]`));
+
   const rawTriggers = Array.isArray(raw.triggers) ? raw.triggers : [];
   need(bag, rawTriggers.length <= LIMITS.triggersMax, 'triggers', `At most ${LIMITS.triggersMax} triggers`);
   const triggers = rawTriggers
@@ -577,55 +664,80 @@ export function validatePlugin(input: unknown): ValidationResult {
   need(bag, forms.size === triggers.filter((t: Trigger) => t.type === 'form').length, 'triggers', 'Two forms share a name');
 
   triggers.forEach((t: Trigger, i: number) => {
-    forEachBlock(t.actions, b => {
+    const flowIndex = t.flow ? flows.findIndex(f => f.id === t.flow) : -1;
+    if (t.flow && flowIndex < 0) bag.errors.push({ path: `triggers[${i}].flow`, message: `Flow "${t.flow}" does not exist` });
+    const flow = flowIndex >= 0 ? flows[flowIndex] : undefined;
+    const acts = flow ? flow.actions : t.actions;
+    const at = flow ? `flows[${flowIndex}]` : `triggers[${i}]`;
+    if (flow) {
+      for (const c of checkInputs(t, flow)) {
+        if (c.status === 'ok') continue;
+        const issue = { path: `triggers[${i}].fill.${c.input.name}`, message: c.message ?? 'This input is not filled' };
+        if (c.status === 'missing') bag.warnings.push(issue);
+        else bag.errors.push(issue);
+      }
+      for (const token of triggerTokensUsed(flow.actions)) {
+        if (!triggerGives(t, token)) {
+          bag.warnings.push({ path: `triggers[${i}]`, message: `Flow "${flow.name || flow.id}" uses {${token.kind}.${token.name}}, which this trigger does not give; make it an input so every trigger can fill it` });
+        }
+      }
+    }
+    forEachBlock(acts, b => {
       if (b.type === 'setVariable' && b.name && !varNames.includes(b.name)) {
-        bag.errors.push({ path: `triggers[${i}]`, message: `Variable "${b.name}" is not declared` });
+        bag.errors.push({ path: at, message: `Variable "${b.name}" is not declared` });
       }
       if ('buttons' in b && b.buttons) {
         for (const button of b.buttons) {
           if (button.buttonId && !buttonTriggers.has(button.buttonId)) {
-            bag.warnings.push({ path: `triggers[${i}]`, message: `Button "${button.buttonId}" has no button trigger, so pressing it does nothing` });
+            bag.warnings.push({ path: at, message: `Button "${button.buttonId}" has no button trigger, so pressing it does nothing` });
           }
         }
       }
       if ('menu' in b && b.menu && b.menu.menuId && !menuTriggers.has(b.menu.menuId)) {
-        bag.warnings.push({ path: `triggers[${i}]`, message: `Menu "${b.menu.menuId}" has no menu trigger, so picking a choice does nothing` });
+        bag.warnings.push({ path: at, message: `Menu "${b.menu.menuId}" has no menu trigger, so picking a choice does nothing` });
       }
       if ('collection' in b && b.collection) {
         const c = collections.find((x: CollectionDef) => x.name === b.collection);
-        if (!c) bag.errors.push({ path: `triggers[${i}]`, message: `List "${b.collection}" is not declared; add it under Saved lists` });
+        if (!c) bag.errors.push({ path: at, message: `List "${b.collection}" is not declared; add it under Saved lists` });
         else {
           const has = (f: string) => c.fields.some((x: { name: string }) => x.name === f);
-          const missing = (f: string) => bag.errors.push({ path: `triggers[${i}]`, message: `List "${c.name}" has no field "${f}"` });
+          const missing = (f: string) => bag.errors.push({ path: at, message: `List "${c.name}" has no field "${f}"` });
           if (b.type === 'addRecord') Object.keys(b.values).filter(f => !has(f)).forEach(missing);
           if (b.type === 'findRecords' || b.type === 'countRecords') b.match.filter(m => m.field && !has(m.field)).forEach(m => missing(m.field));
           if (b.type === 'findRecords' && b.sortBy && !has(b.sortBy)) missing(b.sortBy);
           if (b.type === 'changeRecord' && b.field) {
             if (!has(b.field)) missing(b.field);
             else if (b.op !== 'set' && c.fields.find((x: { name: string; type: string }) => x.name === b.field)?.type !== 'number') {
-              bag.errors.push({ path: `triggers[${i}]`, message: `Only a number field can be added to or taken away from; "${b.field}" is not one` });
+              bag.errors.push({ path: at, message: `Only a number field can be added to or taken away from; "${b.field}" is not one` });
             }
           }
         }
       }
       if (b.type === 'reply' && t.type === 'memberJoin') {
-        bag.warnings.push({ path: `triggers[${i}]`, message: 'A member join has nothing to reply to; use Send message instead' });
+        bag.warnings.push({ path: at, message: 'A member join has nothing to reply to; use Send message instead' });
       }
       if (b.type === 'showForm') {
-        if (b.formId && !forms.has(b.formId)) bag.errors.push({ path: `triggers[${i}]`, message: `Form "${b.formId}" is not defined; add a "Form submitted" trigger for it` });
+        if (b.formId && !forms.has(b.formId)) bag.errors.push({ path: at, message: `Form "${b.formId}" is not defined; add a "Form submitted" trigger for it` });
         if (!FORM_OPENERS.includes(t.type)) {
-          bag.errors.push({ path: `triggers[${i}]`, message: t.type === 'form' ? 'A form cannot open another form' : 'Only a command, button or menu can open a form' });
+          bag.errors.push({ path: at, message: t.type === 'form' ? 'A form cannot open another form' : flow ? `Only a command, button or menu can open a form, and trigger "${t.id}" starts this flow` : 'Only a command, button or menu can open a form' });
         }
       }
     });
     if (FORM_OPENERS.includes(t.type)) {
-      const firstAnswer = t.actions.findIndex(b => b.type === 'reply' || b.type === 'wait');
-      const form = t.actions.findIndex(b => b.type === 'showForm');
+      const firstAnswer = acts.findIndex(b => b.type === 'reply' || b.type === 'wait');
+      const form = acts.findIndex(b => b.type === 'showForm');
       if (form >= 0 && firstAnswer >= 0 && firstAnswer < form) {
-        bag.warnings.push({ path: `triggers[${i}].actions[${form}]`, message: 'Open a form must come before any Reply or Wait, or Discord will refuse it' });
+        bag.warnings.push({ path: `${at}.actions[${form}]`, message: 'Open a form must come before any Reply or Wait, or Discord will refuse it' });
       }
     }
   });
+
+  flows.forEach((f, k) => {
+    if (!triggers.some((t: Trigger) => t.flow === f.id)) bag.warnings.push({ path: `flows[${k}]`, message: `No trigger starts flow "${f.name || f.id}"` });
+  });
+  const pageIds = pages.map(x => x.id);
+  [...triggers.map((t: Trigger, i: number) => ({ page: t.page, at: `triggers[${i}].page` })), ...flows.map((f, k) => ({ page: f.page, at: `flows[${k}].page` }))]
+    .forEach(x => { if (x.page && !pageIds.includes(x.page)) bag.warnings.push({ path: x.at, message: `Page "${x.page}" does not exist; it shows on the first page` }); });
 
   const plugin: PluginDef = {
     formatVersion: PLUGIN_FORMAT_VERSION,
@@ -637,6 +749,8 @@ export function validatePlugin(input: unknown): ValidationResult {
     variables,
     collections,
     panels,
+    ...(flows.length ? { flows } : {}),
+    ...(pages.length ? { pages } : {}),
     triggers,
     createdAt: optStr(raw.createdAt),
     updatedAt: optStr(raw.updatedAt),
@@ -645,5 +759,7 @@ export function validatePlugin(input: unknown): ValidationResult {
   const size = JSON.stringify(plugin).length;
   need(bag, size <= LIMITS.pluginBytesMax, '', `The plugin is ${size} bytes; the limit is ${LIMITS.pluginBytesMax}`);
 
-  return { ok: bag.errors.length === 0, errors: bag.errors, warnings: bag.warnings, plugin };
+  const uniq = (list: ValidationIssue[]) => list.filter((x, n) => list.findIndex(y => y.path === x.path && y.message === x.message) === n);
+  const errors = uniq(bag.errors);
+  return { ok: errors.length === 0, errors, warnings: uniq(bag.warnings), plugin };
 }

@@ -102,6 +102,31 @@ const PS_CSS = `
 .ps-iconbtn{background:#1e1f22;border:1px solid var(--ps-line);color:#b5bac1;border-radius:4px;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
 .ps-iconbtn:hover{color:#fff;border-color:#777}
 .ps-trignode{background:#1d3b36}
+.ps-pages{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.ps-flows{display:flex;gap:14px;align-items:flex-start;min-width:min-content}
+.ps-flow{flex:0 0 330px;width:330px;background:rgba(30,31,34,.72);border:1px solid #3a3c42;border-radius:10px;padding:10px 10px 6px}
+.ps-flow.sel{border-color:#5865F2}
+.ps-flow .ps-node{max-width:none}
+.ps-fhead{display:flex;align-items:center;gap:6px;width:100%;background:none;border:0;color:#fff;font:inherit;font-weight:600;cursor:pointer;padding:2px 2px 8px;text-align:left}
+.ps-fhead .ps-ico{color:#8ea1e1}
+.ps-fhead .ps-tw{color:#f0b232;margin-left:auto}
+.ps-starts{display:flex;flex-direction:column;gap:6px;width:100%}
+.ps-starts .ps-trignode{padding-right:10px}
+.ps-starts .ps-tw{position:absolute;right:8px;top:8px;color:#f0b232}
+.ps-addtrig{border:1px dashed var(--ps-line);background:none;color:var(--ps-muted);border-radius:8px;padding:5px 8px;font:inherit;font-size:.82rem;cursor:pointer;text-align:left;display:flex;gap:6px;align-items:center}
+.ps-addtrig:hover{color:#fff;border-color:#1abc9c}
+.ps-inputs{display:flex;gap:4px;flex-wrap:wrap;margin:8px 0 2px;font-size:.78rem;color:var(--ps-muted);align-items:center}
+.ps-inputs .ps-badge{margin:0}
+.ps-newflow{flex:0 0 220px;align-self:stretch;min-height:120px;border:1px dashed var(--ps-line);border-radius:10px;background:none;color:var(--ps-muted);font:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:12px}
+.ps-newflow:hover{color:#fff;border-color:#1abc9c}
+.ps-fill{border:1px solid var(--ps-line);border-radius:8px;padding:8px;margin:6px 0;background:var(--ps-card)}
+.ps-fill.missing{border-color:#a8781c}
+.ps-fill.bad{border-color:#a33}
+.ps-fill .ps-fst{font-size:.8rem;margin-top:4px}
+.ps-fill .ps-fst.ok{color:#3ba55d}
+.ps-fill .ps-fst.wrn{color:#f0b232}
+.ps-fill .ps-fst.err{color:#f3a0a0}
+.ps-fixes{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .ps-slot{width:2px;height:24px;background:var(--ps-line);position:relative;display:flex;align-items:center;justify-content:center;flex:none}
 .ps-slot.end{height:34px}
 .ps-plus{position:absolute;width:22px;height:22px;border-radius:50%;background:#1e1f22;border:1px solid var(--ps-line);color:var(--ps-muted);display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;z-index:2}
@@ -241,6 +266,8 @@ const PS_CSS = `
 })();
 
 const PS_ICON_PATHS = {
+  flow: 'M3 2.5h4v3H3zM9 10.5h4v3H9zM5 5.5v2.5h6v2.5',
+  page: 'M4 2h6l3 3v9H4zM10 2v3h3',
   slash: 'M10.5 2.5 5.5 13.5',
   message: 'M2.5 3.5h11v7.5H7L4 13.5V11H2.5z',
   userPlus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M12.5 5v4M10.5 7h4',
@@ -373,22 +400,128 @@ function psMoveBlock(root, from, toList, toIndex) {
   return [next, [...target, index]];
 }
 
-/** "triggers[0].actions[1].then[0].content" to { trigger: 0, path: [1, 'then', 0] }. */
+/**
+ * "triggers[0].actions[1].then[0].content" to { trigger: 0, path: [1, 'then', 0] },
+ * "flows[2].actions[0]" to { flow: 2, path: [0] } and "triggers[1].fill.member" to { trigger: 1, path: [], fill: 'member' }.
+ */
 function psIssueTarget(issuePath) {
-  const m = /^triggers\[(\d+)\](.*)$/.exec(issuePath || '');
+  const m = /^(triggers|flows)\[(\d+)\](.*)$/.exec(issuePath || '');
   if (!m) return null;
   const path = [];
   const re = /\.(actions|then|else)\[(\d+)\]/g;
   let x;
-  while ((x = re.exec(m[2]))) {
+  while ((x = re.exec(m[3]))) {
     if (x[1] !== 'actions') path.push(x[1]);
     path.push(Number(x[2]));
   }
-  return { trigger: Number(m[1]), path };
+  if (m[1] === 'flows') return { flow: Number(m[2]), path, inputs: /^\.inputs/.test(m[3]) };
+  const fill = /^\.fill\.([a-z0-9_]+)/.exec(m[3]);
+  return fill ? { trigger: Number(m[2]), path, fill: fill[1] } : { trigger: Number(m[2]), path };
+}
+
+// ---- Flows
+
+/** The editor works on flows: a trigger that carries its own blocks becomes a flow of its own. */
+function psToFlows(plugin) {
+  const flows = (plugin.flows || []).map(f => ({ ...f, inputs: f.inputs || [], actions: f.actions || [] }));
+  const ids = flows.map(f => f.id);
+  const triggers = (plugin.triggers || []).map(t => {
+    if (t.flow) return t;
+    const base = String(t.id || 'flow').toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 30) || 'flow';
+    const id = ids.includes(base) ? psNextId(base, ids) : base;
+    ids.push(id);
+    flows.push({ id, name: '', inputs: [], actions: t.actions || [] });
+    const { actions, ...rest } = t;
+    return { ...rest, flow: id };
+  });
+  return { ...plugin, flows, pages: plugin.pages || [], triggers };
+}
+
+function psFlowTriggers(plugin, flow) {
+  return (plugin.triggers || []).map((t, i) => ({ t, i })).filter(x => flow && x.t.flow === flow.id);
+}
+
+function psFlowTitle(flow, plugin, catalog) {
+  if (!flow) return '';
+  if (flow.name) return flow.name;
+  const first = psFlowTriggers(plugin, flow)[0];
+  return first ? psTriggerTitle(first.t, catalog) : 'New flow';
+}
+
+/** The page a flow shows on: its own when it exists, else the first. */
+function psFlowPage(plugin, flow) {
+  const pages = plugin.pages || [];
+  if (pages.length === 0) return null;
+  return pages.some(p => p.id === flow.page) ? flow.page : pages[0].id;
+}
+
+const PS_INPUT_TYPES = [
+  { value: 'user', label: 'Member', sample: '@maya' },
+  { value: 'channel', label: 'Channel', sample: '#general' },
+  { value: 'role', label: 'Role', sample: '@Helpers' },
+  { value: 'text', label: 'Text', sample: 'Some text' },
+  { value: 'number', label: 'Number', sample: '5' },
+  { value: 'boolean', label: 'Yes or no', sample: 'true' },
+];
+
+const PS_OPTION_TO_INPUT = { string: 'text', integer: 'number', number: 'number', boolean: 'boolean', user: 'user', channel: 'channel', role: 'role' };
+const PS_INPUT_TO_OPTION = { text: 'string', number: 'number', boolean: 'boolean', user: 'user', channel: 'channel', role: 'role' };
+
+/** Where a trigger can take a flow input from, for the fill picker. */
+function psFillSources(trigger) {
+  const list = [];
+  if (trigger.type === 'slashCommand') {
+    for (const o of trigger.options || []) if (o.name) list.push({ key: `option:${o.name}`, source: { from: 'option', option: o.name }, label: `Option "${o.name}"`, kind: PS_OPTION_TO_INPUT[o.type] || 'text' });
+  }
+  if (trigger.type === 'form') {
+    for (const f of trigger.fields || []) if (f.id) list.push({ key: `form:${f.id}`, source: { from: 'form', field: f.id }, label: `Answer "${f.label || f.id}"`, kind: 'text' });
+  }
+  if (trigger.type === 'button') list.push({ key: 'carried', source: { from: 'carried' }, label: 'The value the button carries', kind: 'any' });
+  if (trigger.type === 'menu') list.push({ key: 'menu', source: { from: 'menu' }, label: 'The picked menu value', kind: 'text' });
+  list.push({ key: 'actor', source: { from: 'actor' }, label: trigger.type === 'memberJoin' ? 'The member who joined' : 'The person who started it', kind: 'user' });
+  if (trigger.type !== 'memberJoin') list.push({ key: 'here', source: { from: 'here' }, label: 'The channel it happened in', kind: 'channel' });
+  list.push({ key: 'value', source: { from: 'value', value: '' }, label: 'A value I write', kind: 'any' });
+  return list;
+}
+
+function psSourceKey(source) {
+  if (!source) return '';
+  if (source.from === 'option') return `option:${source.option}`;
+  if (source.from === 'form') return `form:${source.field}`;
+  return source.from;
+}
+
+/** The source a trigger uses for an input: its own, or a same-named option or form field. */
+function psFillOf(trigger, input) {
+  const own = (trigger.fill || {})[input.name];
+  if (own) return { source: own, auto: false };
+  if (trigger.type === 'slashCommand' && (trigger.options || []).some(o => o.name === input.name)) return { source: { from: 'option', option: input.name }, auto: true };
+  if (trigger.type === 'form' && (trigger.fields || []).some(f => f.id === input.name)) return { source: { from: 'form', field: input.name }, auto: true };
+  return { source: null, auto: false };
+}
+
+function psFits(kind, type) {
+  return kind === 'any' || kind === type || type === 'text';
+}
+
+/** Puts {input.x} where {option.x}, {form.x} or another trigger-only value was used. */
+function psMakeInput(blocks, kind, name, inputName) {
+  const re = new RegExp(`\\{${kind}\\.${name}(?=[.}])`, 'g');
+  return JSON.parse(JSON.stringify(blocks).replace(re, `{input.${inputName}`));
 }
 
 function psIssuePlace(issuePath, plugin, catalog) {
   const t = psIssueTarget(issuePath);
+  if (t && t.flow !== undefined) {
+    const flow = (plugin.flows || [])[t.flow];
+    if (!flow) return '';
+    const where = flow.name ? `Flow "${flow.name}"` : psFlowTitle(flow, plugin, catalog);
+    if (t.path.length === 0) return where;
+    const block = psGetBlock(flow.actions || [], t.path);
+    const entry = block && catalog.blocks.find(b => b.type === block.type);
+    return `${where}, ${entry ? entry.label : 'a block'}`;
+  }
+  if (/^pages/.test(issuePath || '')) return 'Pages';
   if (!t) {
     if (/^variables/.test(issuePath)) return 'Saved values';
     if (/^collections/.test(issuePath)) return 'Saved lists';
@@ -406,6 +539,7 @@ function psIssuePlace(issuePath, plugin, catalog) {
   const trigger = plugin.triggers[t.trigger];
   if (!trigger) return '';
   const where = psTriggerTitle(trigger, catalog);
+  if (t.fill) return `${where}, what it passes in`;
   if (t.path.length === 0) return where;
   const block = psGetBlock(trigger.actions || [], t.path);
   const entry = block && catalog.blocks.find(b => b.type === block.type);
@@ -457,7 +591,7 @@ function psPanelTokens(catalog, plugin, panel, page, where) {
 // ---- Placeholders
 
 /** Every value the Insert menu offers for this trigger. */
-function psTokens(catalog, plugin, trigger) {
+function psTokens(catalog, plugin, trigger, blocks) {
   const list = (catalog.placeholders || [])
     .filter(p => !p.triggers || (trigger && p.triggers.includes(trigger.type)))
     .map(p => ({ ...p }));
@@ -498,9 +632,35 @@ function psTokens(catalog, plugin, trigger) {
     }
     if (b.type === 'if' || b.type === 'findRecords') { walk(b.then); walk(b.else); }
   });
-  if (trigger) walk(trigger.actions);
+  walk(blocks !== undefined ? blocks : trigger && trigger.actions);
   for (const [name, sample] of temps) list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'Set earlier in this run', sample });
   return list;
+}
+
+/** Values a flow's blocks can use: its inputs, and what every trigger that starts it gives. */
+function psFlowTokens(catalog, plugin, flow) {
+  if (!flow) return psTokens(catalog, plugin, null, []);
+  const starts = psFlowTriggers(plugin, flow).map(x => x.t);
+  let list;
+  if (starts.length === 0) list = psTokens(catalog, plugin, null, []);
+  else {
+    const each = starts.map(t => psTokens(catalog, plugin, t, []));
+    list = each[0].filter(p => each.every(l => l.some(q => q.token === p.token)));
+  }
+  const inputs = [];
+  for (const input of flow.inputs || []) {
+    if (!input.name) continue;
+    const type = PS_INPUT_TYPES.find(x => x.value === input.type) || PS_INPUT_TYPES[3];
+    const label = input.label || input.name;
+    const ref = ['user', 'channel', 'role'].includes(input.type);
+    inputs.push({ token: `input.${input.name}`, label, group: 'Flow inputs', meaning: `${type.label}, filled by each trigger that starts this flow`, sample: type.sample, mention: ref });
+    if (ref) {
+      inputs.push({ token: `input.${input.name}.name`, label: `${label} (name)`, group: 'Flow inputs', meaning: 'Its name, without a mention', sample: type.sample.replace(/^[@#]/, '') });
+      inputs.push({ token: `input.${input.name}.id`, label: `${label} (ID)`, group: 'Flow inputs', meaning: 'Its Discord ID', sample: '456789012345678901' });
+    }
+  }
+  const temps = psTokens(catalog, { collections: [], variables: [] }, null, flow.actions || []).filter(p => /^temp\./.test(p.token));
+  return [...inputs, ...list.filter(p => !/^temp\./.test(p.token)), ...temps];
 }
 
 function psTokenInfo(token, tokens) {
@@ -1532,9 +1692,11 @@ function PsPicker({ value, onChange, options, ctx, customLabel = 'Something else
 }
 
 function psOptionRefs(ctx, type) {
+  const refs = ((ctx.flow && ctx.flow.inputs) || []).filter(x => x.type === type && x.name)
+    .map(x => ({ value: `{input.${x.name}.id}`, label: `The one in input "${x.label || x.name}"`, group: 'Flow inputs' }));
   const t = ctx.trigger;
-  if (!t || t.type !== 'slashCommand') return [];
-  return (t.options || []).filter(o => o.type === type && o.name).map(o => ({ value: `{option.${o.name}.id}`, label: `The one picked in "${o.name}"`, group: 'From the command' }));
+  if (!t || t.type !== 'slashCommand') return refs;
+  return [...refs, ...(t.options || []).filter(o => o.type === type && o.name).map(o => ({ value: `{option.${o.name}.id}`, label: `The one picked in "${o.name}"`, group: 'From the command' }))];
 }
 
 function PsChannelPicker({ value, onChange, ctx, allowAny }) {
@@ -1654,6 +1816,9 @@ function PsButtons({ value, onChange, ctx }) {
                     <div className="ps-help">Nothing happens when it is pressed yet. <button type="button" className="ps-link" onClick={() => ctx.addButtonTrigger(b.buttonId)}>Add what happens when it is pressed</button></div>
                   )}
                   {b.buttonId && hasTrigger && <div className="ps-help">Pressing it starts the <PsVal>{b.buttonId}</PsVal> button trigger.</div>}
+                  <div className="ps-flabel" style={{ marginTop: 6 }}>Value it carries (optional)</div>
+                  <PsRichText value={b.value || ''} onChange={v => set(i, { ...b, value: v || undefined })} tokens={ctx.tokens} multiline={false} placeholder="For example a member's ID" />
+                  <div className="ps-help">The flow it starts can use this, such as which member the button is about. After values are filled in it must be up to 25 letters, digits or dashes; an ID fits.</div>
                 </div>
               )}
           </div>
@@ -2205,7 +2370,7 @@ function PsNode({ block, path, ops, ctx }) {
         tabIndex={0}
         role="button"
         aria-label={`${entry.label} block`}
-        onDragStart={e => { psDragging = { kind: 'move', path }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', entry.label); setDragging(true); }}
+        onDragStart={e => { psDragging = { kind: 'move', path, flow: ops.flow }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', entry.label); setDragging(true); }}
         onDragEnd={() => { psDragging = null; setDragging(false); }}
         onClick={e => { e.stopPropagation(); ops.select(path); }}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ops.select(path); } if (e.key === 'Delete' && e.target === e.currentTarget) ops.remove(path); }}
@@ -2606,30 +2771,257 @@ function PsPanels({ plugin, catalog, ctx, onChange, focus }) {
   );
 }
 
-function PsInspector({ sel, plugin, ctx, onTrigger, onBlock, onRemoveTrigger, details }) {
+function psIssuesAt(issues, prefix) {
+  const hit = it => it.path === prefix || it.path.startsWith(prefix + '.') || it.path.startsWith(prefix + '[');
+  return {
+    errors: ((issues && issues.errors) || []).filter(hit),
+    warnings: ((issues && issues.warnings) || []).filter(hit),
+  };
+}
+
+function PsFillEditor({ trigger, index, flow, issues, onTrigger, ctx }) {
+  const sources = psFillSources(trigger);
+  const setFill = (name, source) => {
+    const fill = { ...(trigger.fill || {}) };
+    if (source) fill[name] = source;
+    else delete fill[name];
+    onTrigger({ ...trigger, fill: Object.keys(fill).length ? fill : undefined });
+  };
+  const pick = (input, key, current) => {
+    if (!key) return null;
+    const found = sources.find(x => x.key === key);
+    if (!found) return null;
+    const next = psClone(found.source);
+    if (current && current.fallback) next.fallback = current.fallback;
+    return next;
+  };
+  return (
+    <div>
+      {flow.inputs.filter(x => x.name).map(input => {
+        const { source, auto } = psFillOf(trigger, input);
+        const path = `triggers[${index}].fill.${input.name}`;
+        const err = ((issues && issues.errors) || []).find(e => e.path === path);
+        const wrn = ((issues && issues.warnings) || []).find(e => e.path === path);
+        const type = PS_INPUT_TYPES.find(x => x.value === input.type) || PS_INPUT_TYPES[3];
+        const key = psSourceKey(source);
+        const label = input.label || input.name;
+        const fixes = [];
+        if (!source) {
+          if (trigger.type === 'slashCommand') {
+            fixes.push({ label: `Add a "${input.name}" option`, run: () => onTrigger({ ...trigger, options: [...(trigger.options || []), { name: input.name, description: label, type: PS_INPUT_TO_OPTION[input.type] || 'string', required: true }] }) });
+          }
+          if (trigger.type === 'button') fixes.push({ label: 'Use the value the button carries', run: () => setFill(input.name, { from: 'carried' }) });
+          if (input.type === 'user') fixes.push({ label: trigger.type === 'button' ? 'Use the person who pressed it' : 'Use the person who started it', run: () => setFill(input.name, { from: 'actor' }) });
+          if (input.type === 'channel' && trigger.type !== 'memberJoin') fixes.push({ label: 'Use the channel it happened in', run: () => setFill(input.name, { from: 'here' }) });
+          if (trigger.type === 'form' && (trigger.fields || []).length < 5) {
+            fixes.push({ label: 'Add a form field for it', run: () => onTrigger({ ...trigger, fields: [...(trigger.fields || []), { id: input.name, label, style: 'short', required: true }] }) });
+          }
+          if (input.type === 'text' || input.type === 'number' || input.type === 'boolean') fixes.push({ label: 'Write a value', run: () => setFill(input.name, { from: 'value', value: '' }) });
+        }
+        if (err && source && !auto) fixes.push({ label: 'Clear it', run: () => setFill(input.name, null) });
+        return (
+          <div key={input.name} className={`ps-fill${err ? ' bad' : !source ? ' missing' : ''}`}>
+            <div className="ps-row" style={{ justifyContent: 'space-between' }}>
+              <strong style={{ color: '#fff' }}>{label}</strong>
+              <span className="ps-badge" style={{ margin: 0 }}>{type.label}</span>
+            </div>
+            <select className="ps-wide" aria-label={`Where "${label}" comes from`} value={key} onChange={e => setFill(input.name, pick(input, e.target.value, (trigger.fill || {})[input.name]))}>
+              <option value="">{auto ? `Option "${input.name}" (same name)` : 'Nothing yet'}</option>
+              {sources.map(x => (
+                <option key={x.key} value={x.key} disabled={!psFits(x.kind, input.type) && x.key !== key}>
+                  {x.label}{psFits(x.kind, input.type) ? '' : ` (not ${type.label.toLowerCase()})`}
+                </option>
+              ))}
+            </select>
+            {source && source.from === 'value' && !auto && (
+              <div style={{ marginTop: 6 }}>
+                <PsRichText value={source.value || ''} onChange={v => setFill(input.name, { ...source, value: v })} tokens={ctx.tokens} multiline={false} placeholder={input.type === 'user' ? 'A mention or an ID' : 'The value'} />
+              </div>
+            )}
+            {source && !auto && (
+              <div className="ps-row" style={{ marginTop: 6 }}>
+                <span className="ps-help" style={{ margin: 0 }}>If that is empty, use</span>
+                <select aria-label={`If "${label}" is empty`} value={psSourceKey(source.fallback)} onChange={e => {
+                  const fb = e.target.value ? psClone((sources.find(x => x.key === e.target.value) || {}).source) : undefined;
+                  setFill(input.name, { ...source, fallback: fb });
+                }}>
+                  <option value="">Nothing</option>
+                  {sources.filter(x => x.key !== key && x.key !== 'value' && psFits(x.kind, input.type)).map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
+                </select>
+              </div>
+            )}
+            {err && <div className="ps-fst err"><PsQuoted text={err.message} /></div>}
+            {!err && !source && <div className="ps-fst wrn">{wrn ? <PsQuoted text={wrn.message} /> : 'Nothing fills it yet when this trigger starts the flow.'}</div>}
+            {!err && source && <div className="ps-fst ok">{auto ? 'Filled by the option with the same name.' : 'Filled.'}</div>}
+            {fixes.length > 0 && <div className="ps-fixes">{fixes.map(f => <button key={f.label} type="button" className="btn btn-secondary btn-sm" onClick={f.run}>{f.label}</button>)}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const PS_TOKEN_FIX = /uses \{(option|form|menu|button)\.([A-Za-z0-9_-]+)\}/;
+
+/** Offers to turn a trigger-only value that a shared flow uses into an input every trigger fills. */
+function PsTokenFixes({ warnings, flow, plugin, onFlowAndTriggers }) {
+  const found = [];
+  for (const w of warnings) {
+    const m = PS_TOKEN_FIX.exec(w.message);
+    if (m && !found.some(x => x.kind === m[1] && x.name === m[2])) found.push({ kind: m[1], name: m[2], message: w.message });
+  }
+  if (found.length === 0) return null;
+  return (
+    <div>
+      {found.map(f => {
+        const inputName = (/^[a-z]/.test(f.name.toLowerCase()) ? f.name.toLowerCase() : `v_${f.name.toLowerCase()}`).replace(/[^a-z0-9_]/g, '_').slice(0, 32);
+        const apply = () => {
+          const starts = psFlowTriggers(plugin, flow).map(x => x.t);
+          let type = 'text';
+          if (f.kind === 'option') {
+            const o = starts.flatMap(t => t.options || []).find(x => x.name === f.name);
+            type = o ? PS_OPTION_TO_INPUT[o.type] || 'text' : 'text';
+          }
+          const inputs = (flow.inputs || []).some(x => x.name === inputName) ? flow.inputs : [...(flow.inputs || []), { name: inputName, type, label: f.name }];
+          const nextFlow = { ...flow, inputs, actions: psMakeInput(flow.actions || [], f.kind, f.name, inputName) };
+          const nextTrigger = t => {
+            if (t.flow !== flow.id) return t;
+            let src = null;
+            if (f.kind === 'option' && t.type === 'slashCommand' && (t.options || []).some(o => o.name === f.name) && f.name !== inputName) src = { from: 'option', option: f.name };
+            if (f.kind === 'form' && t.type === 'form' && (t.fields || []).some(x => x.id === f.name) && f.name !== inputName) src = { from: 'form', field: f.name };
+            if (f.kind === 'menu' && f.name === 'value' && t.type === 'menu') src = { from: 'menu' };
+            if (f.kind === 'button' && f.name === 'value' && t.type === 'button') src = { from: 'carried' };
+            return src ? { ...t, fill: { ...(t.fill || {}), [inputName]: src } } : t;
+          };
+          onFlowAndTriggers(nextFlow, nextTrigger);
+        };
+        return (
+          <div key={`${f.kind}.${f.name}`} className="ps-fill missing">
+            <div className="ps-fst wrn" style={{ marginTop: 0 }}><PsQuoted text={f.message} /></div>
+            <div className="ps-fixes"><button type="button" className="btn btn-secondary btn-sm" onClick={apply}>Make "{f.name}" an input</button></div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PsFlowInputs({ flow, onFlow }) {
+  const list = flow.inputs || [];
+  const set = (i, x) => onFlow({ ...flow, inputs: list.map((y, j) => (j === i ? x : y)) });
+  return (
+    <div>
+      {list.map((x, i) => (
+        <div key={i} className="ps-card2">
+          <div className="ps-row">
+            <input type="text" style={{ flex: 1 }} aria-label="Input name" placeholder="name, e.g. member" value={x.name || ''} onChange={e => set(i, { ...x, name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} />
+            <select aria-label="Input type" value={x.type || 'text'} onChange={e => set(i, { ...x, type: e.target.value })}>
+              {PS_INPUT_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+            <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onFlow({ ...flow, inputs: list.filter((_, j) => j !== i) })}><PsIcon name="trash" size={13} /></button>
+          </div>
+          <input type="text" className="ps-wide" aria-label="Input label" placeholder="Label shown in the editor (optional)" value={x.label || ''} onChange={e => set(i, { ...x, label: e.target.value || undefined })} />
+        </div>
+      ))}
+      {list.length < 10 && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => onFlow({ ...flow, inputs: [...list, { name: psNextId('input', list.map(x => x.name)).replace(/-/g, '_'), type: 'user' }] })}>Add an input</button>
+      )}
+    </div>
+  );
+}
+
+function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onFlowAndTriggers, onPage, onRemoveTrigger, onRemoveFlow, onRemovePage, onSelect, details }) {
   if (details) return <div className="ps-pane ps-insp">{details}</div>;
-  const trigger = plugin.triggers[sel.trigger];
-  if (!trigger) return <div className="ps-pane ps-insp"><div className="ps-desc">Add a trigger to choose what starts this plugin.</div></div>;
-  if (!sel.path) {
-    const entry = ctx.catalog.triggers.find(t => t.type === trigger.type) || { label: trigger.type, fields: [] };
+  const catalog = ctx.catalog;
+  if (sel.kind === 'page') {
+    const page = (plugin.pages || [])[sel.page];
+    if (!page) return <div className="ps-pane ps-insp"><div className="ps-desc">Pick a page.</div></div>;
+    return (
+      <div className="ps-pane ps-insp">
+        <h3 style={{ '--c': '#8ea1e1' }}><PsIcon name="page" />Page</h3>
+        <div className="ps-desc">Pages only sort flows for you. A page can hold one flow or many.</div>
+        <div className="ps-flabel">Name</div>
+        <input type="text" className="ps-wide" aria-label="Page name" value={page.name || ''} onChange={e => onPage({ ...page, name: e.target.value })} />
+        {(plugin.pages || []).length > 1 && <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={onRemovePage}>Delete this page and move its flows to the first page</button>}
+      </div>
+    );
+  }
+  const flow = (plugin.flows || [])[sel.flow];
+  if (!flow) return <div className="ps-pane ps-insp"><div className="ps-desc">Add a flow: pick what starts it, then add blocks under it.</div></div>;
+  const starts = psFlowTriggers(plugin, flow);
+
+  if (sel.kind === 'flow') {
+    const at = psIssuesAt(issues, `flows[${sel.flow}]`);
+    return (
+      <div className="ps-pane ps-insp">
+        <h3 style={{ '--c': '#8ea1e1' }}><PsIcon name="flow" />Flow</h3>
+        <div className="ps-desc">A chain of blocks. Every trigger above it starts the same chain.</div>
+        <div className="ps-flabel">Name</div>
+        <input type="text" className="ps-wide" aria-label="Flow name" placeholder={psFlowTitle({ ...flow, name: '' }, plugin, catalog)} value={flow.name || ''} onChange={e => onFlow({ ...flow, name: e.target.value })} />
+        {(plugin.pages || []).length > 0 && (
+          <>
+            <div className="ps-flabel">Page</div>
+            <select className="ps-wide" aria-label="Page" value={psFlowPage(plugin, flow)} onChange={e => onFlow({ ...flow, page: e.target.value })}>
+              {plugin.pages.map(p => <option key={p.id} value={p.id}>{p.name || p.id}</option>)}
+            </select>
+          </>
+        )}
+        <div className="ps-flabel">Inputs</div>
+        <div className="ps-help">Values every trigger of this flow passes in, such as a member. Blocks use them from the Flow inputs group of Insert. A command option with the same name fills one by itself.</div>
+        <PsFlowInputs flow={flow} onFlow={onFlow} />
+        <div className="ps-flabel">Started by</div>
+        {starts.length === 0 && <div className="ps-help">Nothing starts it yet. Use Another trigger on the canvas.</div>}
+        {starts.map(({ t, i }) => {
+          const n = psIssuesAt(issues, `triggers[${i}]`);
+          const count = n.errors.length + n.warnings.length;
+          return (
+            <button key={t.id} type="button" className="ps-link" style={{ display: 'block' }} onClick={() => onSelect({ kind: 'trigger', flow: sel.flow, trigger: i })}>
+              {psTriggerTitle(t, catalog)}{count ? ` (${count} to fix)` : ''}
+            </button>
+          );
+        })}
+        {at.errors.concat(at.warnings).filter(x => !/^flows\[\d+\]\.actions\[/.test(x.path)).map((x, j) => (
+          <div key={j} className="ps-fill missing"><div className="ps-fst wrn" style={{ marginTop: 0 }}><PsQuoted text={x.message} /></div></div>
+        ))}
+        <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={onRemoveFlow}>Delete this flow, its triggers and its blocks</button>
+      </div>
+    );
+  }
+
+  if (sel.kind === 'trigger') {
+    const trigger = plugin.triggers[sel.trigger];
+    if (!trigger) return <div className="ps-pane ps-insp"><div className="ps-desc">Click a trigger or a block to change it.</div></div>;
+    const entry = catalog.triggers.find(t => t.type === trigger.type) || { label: trigger.type, fields: [] };
+    const tctx = { ...ctx, trigger, flow, tokens: psTokens(catalog, plugin, trigger, []) };
+    const own = psIssuesAt(issues, `triggers[${sel.trigger}]`);
     return (
       <div className="ps-pane ps-insp">
         <h3 style={{ '--c': PS_GROUP_COLORS.Trigger }}><PsIcon name={entry.icon} />{entry.label}</h3>
         <div className="ps-desc">{entry.description}</div>
-        {entry.fields.map(f => <PsField key={f.key} field={f} obj={trigger} onChange={onTrigger} ctx={ctx} />)}
+        {entry.fields.map(f => <PsField key={f.key} field={f} obj={trigger} onChange={onTrigger} ctx={tctx} />)}
         {trigger.type === 'form' && (
           <>
             <div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span></div>
-            <PsFormPreview form={trigger} tokens={ctx.tokens} />
+            <PsFormPreview form={trigger} tokens={tctx.tokens} />
           </>
         )}
-        <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={onRemoveTrigger}>Delete this trigger and its blocks</button>
+        {(flow.inputs || []).length > 0 && (
+          <>
+            <div className="ps-flabel">What it passes in</div>
+            <div className="ps-help">Flow "{psFlowTitle(flow, plugin, catalog)}" needs these. Each trigger can fill them its own way.</div>
+            <PsFillEditor trigger={trigger} index={sel.trigger} flow={flow} issues={issues} onTrigger={onTrigger} ctx={tctx} />
+          </>
+        )}
+        <PsTokenFixes warnings={own.warnings.filter(w => w.path === `triggers[${sel.trigger}]`)} flow={flow} plugin={plugin} onFlowAndTriggers={onFlowAndTriggers} />
+        <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={onRemoveTrigger}>{starts.length > 1 ? 'Remove this trigger from the flow' : 'Delete this trigger'}</button>
       </div>
     );
   }
-  const block = psGetBlock(trigger.actions, sel.path);
+
+  if (sel.kind !== 'block' || !sel.path) return <div className="ps-pane ps-insp"><div className="ps-desc">Click a trigger or a block to change it.</div></div>;
+  const block = psGetBlock(flow.actions || [], sel.path);
   if (!block) return <div className="ps-pane ps-insp"><div className="ps-desc">Click a block to change it.</div></div>;
-  const entry = ctx.catalog.blocks.find(b => b.type === block.type) || { label: block.type, fields: [], group: 'Other' };
+  const entry = catalog.blocks.find(b => b.type === block.type) || { label: block.type, fields: [], group: 'Other' };
   const isMessage = ['reply', 'sendMessage', 'sendDM'].includes(block.type);
   return (
     <div className="ps-pane ps-insp">
@@ -2719,25 +3111,83 @@ function PsRuns({ pluginId }) {
 
 // ---- Editor
 
+function PsFlowColumn({ flow, k, plugin, catalog, sel, ops, ctx, issueKeys, selected, onSelect, onAddTrigger }) {
+  const starts = psFlowTriggers(plugin, flow);
+  const flowBad = [...issueKeys].some(x => x.startsWith(`f${k}:`));
+  return (
+    <div className={`ps-flow${selected ? ' sel' : ''}`} data-flow={flow.id} onClick={e => e.stopPropagation()}>
+      <button type="button" className="ps-fhead" onClick={() => onSelect({ kind: 'flow', flow: k })} aria-label={`Flow ${psFlowTitle(flow, plugin, catalog)}`}>
+        <PsIcon name="flow" size={14} />{psFlowTitle(flow, plugin, catalog)}
+        {flowBad && <span className="ps-tw"><PsIcon name="warning" size={13} /></span>}
+      </button>
+      <div className="ps-starts">
+        {starts.map(({ t, i }) => {
+          const entry = catalog.triggers.find(x => x.type === t.type) || {};
+          const isSel = sel.kind === 'trigger' && sel.trigger === i;
+          const bad = issueKeys.has(`t${i}`);
+          return (
+            <div
+              key={t.id}
+              className={`ps-node ps-trignode${isSel ? ' sel' : ''}${bad ? ' bad' : ''}`}
+              style={{ '--c': PS_GROUP_COLORS.Trigger }}
+              role="button"
+              tabIndex={0}
+              onClick={e => { e.stopPropagation(); onSelect({ kind: 'trigger', flow: k, trigger: i }); }}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect({ kind: 'trigger', flow: k, trigger: i }); } }}
+            >
+              <div className="ps-nt"><PsIcon name={entry.icon} />When: {entry.label}</div>
+              <div className="ps-ns">
+                {psTriggerTitle(t, catalog)}{t.type === 'slashCommand' && t.description ? `: ${t.description}` : ''}
+                {t.type === 'slashCommand' && <span className={`ps-badge ${t.testOnly === false ? 'global' : 'test'}`} style={{ marginLeft: 6 }}>{t.testOnly === false ? 'All servers' : 'Test'}</span>}
+              </div>
+              {bad && <span className="ps-tw"><PsIcon name="warning" size={13} /></span>}
+            </div>
+          );
+        })}
+        <button type="button" className="ps-addtrig" onClick={e => onAddTrigger(e.currentTarget, k)}><PsIcon name="plus" size={13} />{starts.length ? 'Another trigger starts this' : 'Pick what starts this'}</button>
+      </div>
+      {(flow.inputs || []).some(x => x.name) && (
+        <div className="ps-inputs">
+          Needs:
+          {flow.inputs.filter(x => x.name).map(x => <span key={x.name} className="ps-badge">{x.label || x.name}</span>)}
+        </div>
+      )}
+      <div className="ps-stack" style={{ marginTop: 4 }}>
+        <PsBlockList blocks={flow.actions} listPath={[]} ops={ops} ctx={ctx} />
+      </div>
+    </div>
+  );
+}
+
 function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose }) {
-  const [plugin, setPlugin] = useState(() => psClone(initial));
+  const [plugin, setPlugin] = useState(() => psToFlows(psClone(initial)));
   const [dirty, setDirty] = useState(isNew);
   const [issues, setIssues] = useState(null);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState('build');
   const [jsonText, setJsonText] = useState('');
-  const [sel, setSel] = useState({ trigger: 0, path: null });
+  const [sel, setSel] = useState(() => {
+    const p = psToFlows(psClone(initial));
+    const first = p.triggers.findIndex(t => p.flows[0] && t.flow === p.flows[0].id);
+    return p.flows.length ? (first >= 0 ? { kind: 'trigger', flow: 0, trigger: first } : { kind: 'flow', flow: 0 }) : { kind: 'none' };
+  });
+  const [page, setPage] = useState(() => ((initial.pages || [])[0] || {}).id || null);
   const [showDetails, setShowDetails] = useState(isNew || initial.triggers.length === 0);
   const [idTouched, setIdTouched] = useState(!!initial.id);
-  const [addingTrigger, setAddingTrigger] = useState(false);
+  const [adding, setAdding] = useState(null);
   const [panelFocus, setPanelFocus] = useState(null);
   const checkTimer = useRef(null);
   const addBtn = useRef(null);
   const addMenu = useRef(null);
-  psUseOutsideClose(addingTrigger, setAddingTrigger, addBtn, addMenu);
+  psUseOutsideClose(!!adding, () => setAdding(null), addBtn, addMenu);
 
-  const trigger = plugin.triggers[sel.trigger];
-  const tokens = psTokens(catalog, plugin, trigger);
+  const flows = plugin.flows || [];
+  const pages = plugin.pages || [];
+  const flow = flows[sel.flow];
+  const starts = psFlowTriggers(plugin, flow);
+  const tokens = psFlowTokens(catalog, plugin, flow);
+  const currentPage = pages.some(p => p.id === page) ? page : (pages[0] || {}).id || null;
+  const shown = flows.map((f, k) => ({ f, k })).filter(x => !currentPage || psFlowPage(plugin, x.f) === currentPage);
 
   function update(next) {
     setPlugin(next);
@@ -2751,17 +3201,37 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     return () => clearTimeout(checkTimer.current);
   }, [plugin]);
 
+  function select(next) {
+    setShowDetails(false);
+    setSel(next);
+  }
+
   function setTrigger(i, next) {
     update({ ...plugin, triggers: plugin.triggers.map((t, j) => (j === i ? next : t)) });
   }
 
-  function setActions(fn) {
-    if (!trigger) return;
-    setTrigger(sel.trigger, { ...trigger, actions: fn(trigger.actions || []) });
+  function setFlow(k, next) {
+    update({ ...plugin, flows: flows.map((f, j) => (j === k ? next : f)) });
+  }
+
+  function setActionsOf(k, fn) {
+    const f = flows[k];
+    if (!f) return;
+    setFlow(k, { ...f, actions: fn(f.actions || []) });
+  }
+
+  const soleTrigger = starts.length === 1 ? starts[0].t : null;
+
+  function newFlowWith(p, trigger, extra) {
+    const ids = (p.flows || []).map(f => f.id);
+    const base = String(trigger.id).replace(/[^a-z0-9_-]/g, '-').slice(0, 30) || 'flow';
+    const id = ids.includes(base) ? psNextId(base, ids) : base;
+    const f = { id, name: '', inputs: [], actions: [], ...(currentPage ? { page: currentPage } : {}), ...(extra || {}) };
+    return { ...p, flows: [...(p.flows || []), f], triggers: [...p.triggers, { ...trigger, flow: id }] };
   }
 
   const ctx = {
-    catalog, plugin, trigger, tokens, guild,
+    catalog, plugin, trigger: soleTrigger, flow, tokens, guild,
     addVariable(name) {
       if ((plugin.variables || []).some(v => v.name === name)) return;
       update({ ...plugin, variables: [...(plugin.variables || []), { name, scope: 'user', default: 0 }] });
@@ -2778,83 +3248,132 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     addButtonTrigger(buttonId) {
       const id = psNextId(`${buttonId}-btn`.replace(/-btn-btn$/, '-btn'), plugin.triggers.map(t => t.id));
       const entry = catalog.triggers.find(t => t.type === 'button');
-      const next = { id, type: 'button', ...psClone(entry.defaults), buttonId };
-      setPlugin(p => ({ ...p, triggers: [...p.triggers, next] }));
+      setPlugin(p => newFlowWith(p, { id, type: 'button', ...psClone(entry.defaults), buttonId }));
       setDirty(true);
-      showToast(`Added a "${buttonId}" button trigger. Open it at the top of the canvas.`, 'success');
+      showToast(`Added a flow for the "${buttonId}" button. It is next to this one on the canvas.`, 'success');
     },
     addMenuTrigger(menuId) {
       const id = psNextId(`${menuId}-pick`, plugin.triggers.map(t => t.id));
       const entry = catalog.triggers.find(t => t.type === 'menu');
-      setPlugin(p => ({ ...p, triggers: [...p.triggers, { id, type: 'menu', ...psClone(entry.defaults), menuId }] }));
+      setPlugin(p => newFlowWith(p, { id, type: 'menu', ...psClone(entry.defaults), menuId }));
       setDirty(true);
-      showToast(`Added a "${menuId}" menu trigger. Open it at the top of the canvas.`, 'success');
+      showToast(`Added a flow for the "${menuId}" menu. It is next to this one on the canvas.`, 'success');
     },
     addFormTrigger() {
       const formId = psNextId('form', plugin.triggers.filter(t => t.type === 'form').map(t => t.formId));
       const entry = catalog.triggers.find(t => t.type === 'form');
       const id = psNextId(`${formId}-sent`, plugin.triggers.map(t => t.id));
-      setPlugin(p => ({ ...p, triggers: [...p.triggers, { id, type: 'form', ...psClone(entry.defaults), formId, title: 'New form' }] }));
+      setPlugin(p => newFlowWith(p, { id, type: 'form', ...psClone(entry.defaults), formId, title: 'New form' }));
       setDirty(true);
-      showToast(`Added the "${formId}" form. Open it at the top of the canvas to add its fields.`, 'success');
+      showToast(`Added the "${formId}" form and a flow for when it is sent. Click its trigger on the canvas to add fields.`, 'success');
       return formId;
     },
   };
 
   const issueKeys = new Set();
+  for (const it of [...((issues && issues.errors) || []), ...((issues && issues.warnings) || [])]) {
+    const t = psIssueTarget(it.path);
+    if (!t) continue;
+    if (t.flow !== undefined) issueKeys.add(`f${t.flow}:${t.path.join('.')}`);
+    else {
+      issueKeys.add(`t${t.trigger}`);
+      const f = flows.findIndex(x => x.id === (plugin.triggers[t.trigger] || {}).flow);
+      if (f >= 0) issueKeys.add(`f${f}:trigger`);
+    }
+  }
+  const errorKeys = new Set();
   for (const it of (issues && issues.errors) || []) {
     const t = psIssueTarget(it.path);
-    if (t) issueKeys.add(`${t.trigger}:${t.path.join('.')}`);
+    if (t && t.flow !== undefined) errorKeys.add(`f${t.flow}:${t.path.join('.')}`);
   }
 
-  const ops = {
-    catalog,
-    isSelected: path => !showDetails && sel.path && psSamePath(sel.path, path),
-    hasIssue: path => issueKeys.has(`${sel.trigger}:${path.join('.')}`),
-    select: path => { setShowDetails(false); setSel({ trigger: sel.trigger, path }); },
-    add(listPath, index, type) {
-      setActions(list => psInsertBlock(list, listPath, index, psNewBlock(catalog, type)));
-      setShowDetails(false);
-      setSel({ trigger: sel.trigger, path: [...listPath, index] });
-    },
-    remove(path) {
-      setActions(list => psRemoveBlock(list, path));
-      setSel({ trigger: sel.trigger, path: null });
-    },
-    duplicate(path) {
-      const list = path.slice(0, -1);
-      const index = path[path.length - 1];
-      setActions(l => psInsertBlock(l, list, index + 1, psClone(psGetBlock(l, path))));
-      setSel({ trigger: sel.trigger, path: [...list, index + 1] });
-    },
-    drop(listPath, index) {
-      const d = psDragging;
-      psDragging = null;
-      if (!d) return;
-      if (d.kind === 'new') { ops.add(listPath, index, d.type); return; }
-      const moved = psMoveBlock(trigger.actions || [], d.path, listPath, index);
-      if (!moved) return;
-      setActions(() => moved[0]);
-      setShowDetails(false);
-      setSel({ trigger: sel.trigger, path: moved[1] });
-    },
-  };
+  function opsFor(k) {
+    return {
+      catalog,
+      flow: k,
+      isSelected: path => !showDetails && sel.kind === 'block' && sel.flow === k && psSamePath(sel.path, path),
+      hasIssue: path => errorKeys.has(`f${k}:${path.join('.')}`),
+      select: path => select({ kind: 'block', flow: k, path }),
+      add(listPath, index, type) {
+        setActionsOf(k, list => psInsertBlock(list, listPath, index, psNewBlock(catalog, type)));
+        select({ kind: 'block', flow: k, path: [...listPath, index] });
+      },
+      remove(path) {
+        setActionsOf(k, list => psRemoveBlock(list, path));
+        setSel({ kind: 'flow', flow: k });
+      },
+      duplicate(path) {
+        const list = path.slice(0, -1);
+        const index = path[path.length - 1];
+        setActionsOf(k, l => psInsertBlock(l, list, index + 1, psClone(psGetBlock(l, path))));
+        setSel({ kind: 'block', flow: k, path: [...list, index + 1] });
+      },
+      drop(listPath, index) {
+        const d = psDragging;
+        psDragging = null;
+        if (!d) return;
+        if (d.kind === 'new') { this.add(listPath, index, d.type); return; }
+        if (d.flow === undefined || d.flow === k) {
+          const moved = psMoveBlock(flows[k].actions || [], d.path, listPath, index);
+          if (!moved) return;
+          setActionsOf(k, () => moved[0]);
+          select({ kind: 'block', flow: k, path: moved[1] });
+          return;
+        }
+        const src = flows[d.flow];
+        if (!src) return;
+        const block = psGetBlock(src.actions || [], d.path);
+        const next = flows.map((f, j) => {
+          if (j === d.flow) return { ...f, actions: psRemoveBlock(f.actions || [], d.path) };
+          if (j === k) return { ...f, actions: psInsertBlock(f.actions || [], listPath, index, block) };
+          return f;
+        });
+        update({ ...plugin, flows: next });
+        select({ kind: 'block', flow: k, path: [...listPath, index] });
+      },
+    };
+  }
 
   function addFromPalette(type) {
-    if (!trigger) { showToast('Add a trigger first: it decides what starts the plugin.', 'warning'); return; }
-    if (sel.path && !showDetails) {
+    if (!flow) { showToast('Add a flow first: pick what starts it.', 'warning'); return; }
+    const ops = opsFor(sel.flow);
+    if (sel.kind === 'block' && sel.path && !showDetails) {
       const list = sel.path.slice(0, -1);
       ops.add(list, sel.path[sel.path.length - 1] + 1, type);
-    } else ops.add([], (trigger.actions || []).length, type);
+    } else ops.add([], (flow.actions || []).length, type);
+  }
+
+  function openAdd(anchor, k) {
+    addBtn.current = anchor;
+    setAdding(prev => (prev && prev.flow === k ? null : { flow: k }));
   }
 
   function addTrigger(type) {
     const entry = catalog.triggers.find(t => t.type === type);
     const id = psNextId(type.toLowerCase(), plugin.triggers.map(t => t.id));
-    update({ ...plugin, triggers: [...plugin.triggers, { id, type, ...psClone(entry.defaults) }] });
-    setSel({ trigger: plugin.triggers.length, path: null });
-    setShowDetails(false);
-    setAddingTrigger(false);
+    const trigger = { id, type, ...psClone(entry.defaults) };
+    const k = adding && adding.flow;
+    if (k !== null && k !== undefined && flows[k]) {
+      update({ ...plugin, triggers: [...plugin.triggers, { ...trigger, flow: flows[k].id }] });
+      select({ kind: 'trigger', flow: k, trigger: plugin.triggers.length });
+    } else {
+      update(newFlowWith(plugin, trigger));
+      select({ kind: 'trigger', flow: flows.length, trigger: plugin.triggers.length });
+    }
+    setAdding(null);
+  }
+
+  function addPage() {
+    let next = plugin;
+    if (pages.length === 0) {
+      const first = { id: 'main', name: 'Main' };
+      next = { ...next, pages: [first], flows: flows.map(f => ({ ...f, page: 'main' })) };
+    }
+    const id = psNextId('page', next.pages.map(p => p.id));
+    next = { ...next, pages: [...next.pages, { id, name: `Page ${next.pages.length + 1}` }] };
+    update(next);
+    setPage(id);
+    select({ kind: 'page', page: next.pages.length - 1 });
   }
 
   function goToIssue(path) {
@@ -2864,8 +3383,11 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     const t = psIssueTarget(path);
     setView('build');
     if (!t) { setShowDetails(true); return; }
-    setShowDetails(false);
-    setSel({ trigger: t.trigger, path: t.path.length ? t.path : null });
+    let k = t.flow;
+    if (k === undefined) k = flows.findIndex(f => f.id === (plugin.triggers[t.trigger] || {}).flow);
+    if (k >= 0 && flows[k] && pages.length) setPage(psFlowPage(plugin, flows[k]));
+    if (t.flow !== undefined) select(t.path.length ? { kind: 'block', flow: k, path: t.path } : { kind: 'flow', flow: k });
+    else select({ kind: 'trigger', flow: k, trigger: t.trigger });
   }
 
   async function validate(quiet) {
@@ -2884,7 +3406,7 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     try {
       const res = await psSend('/save', { plugin, isNew });
       if (res.success) {
-        setPlugin(res.plugin);
+        setPlugin(psToFlows(res.plugin));
         setDirty(false);
         setIssues((res.warnings || []).length ? { errors: [], warnings: res.warnings } : null);
         showToast(`Saved ${res.plugin.name}`, 'success');
@@ -2926,7 +3448,8 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   function applyJson() {
     try {
       const parsed = JSON.parse(jsonText);
-      update({ ...parsed, id: isNew ? parsed.id : plugin.id });
+      update(psToFlows({ ...parsed, id: isNew ? parsed.id : plugin.id, triggers: parsed.triggers || [] }));
+      setSel({ kind: 'none' });
       setView('build');
     } catch (err) {
       showToast('That is not valid JSON: ' + err.message, 'error');
@@ -2938,7 +3461,34 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     onClose();
   }
 
-  const triggerIssue = i => [...issueKeys].some(k => k.startsWith(`${i}:`));
+  function removeTrigger() {
+    const t = plugin.triggers[sel.trigger];
+    if (!t) return;
+    const others = plugin.triggers.filter(x => x !== t && x.flow === t.flow).length;
+    if (!confirm(others ? 'Remove this trigger? The flow and its blocks stay.' : 'Delete this trigger? Its flow and blocks stay, so you can pick another trigger for them.')) return;
+    update({ ...plugin, triggers: plugin.triggers.filter(x => x !== t) });
+    setSel({ kind: 'flow', flow: sel.flow });
+  }
+
+  function removeFlow() {
+    if (!flow || !confirm('Delete this flow, the triggers that start it and all its blocks?')) return;
+    update({ ...plugin, flows: flows.filter((_, j) => j !== sel.flow), triggers: plugin.triggers.filter(t => t.flow !== flow.id) });
+    setSel({ kind: 'none' });
+  }
+
+  function removePage() {
+    const p = pages[sel.page];
+    if (!p || pages.length < 2) return;
+    const rest = pages.filter(x => x !== p);
+    update({ ...plugin, pages: rest, flows: flows.map(f => (psFlowPage(plugin, f) === p.id ? { ...f, page: rest[0].id } : f)) });
+    setPage(rest[0].id);
+    setSel({ kind: 'none' });
+  }
+
+  const pageBad = id => [...issueKeys].some(key => {
+    const m = /^f(\d+):/.exec(key);
+    return m && flows[Number(m[1])] && psFlowPage(plugin, flows[Number(m[1])]) === id;
+  });
 
   return (
     <div className="ps-root">
@@ -2978,21 +3528,44 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
       {view === 'build' && (
         <div className="ps-work">
           <PsPalette catalog={catalog} plugin={plugin} onAdd={addFromPalette} />
-          <div>
-            <div className="ps-tabs" role="tablist">
-              {plugin.triggers.map((t, i) => {
-                const entry = catalog.triggers.find(x => x.type === t.type) || {};
-                return (
-                  <button key={t.id} type="button" role="tab" aria-selected={i === sel.trigger} className={`ps-ttab${i === sel.trigger ? ' on' : ''}`} onClick={() => { setShowDetails(false); setSel({ trigger: i, path: null }); }}>
-                    <PsIcon name={entry.icon} size={14} />{psTriggerTitle(t, catalog)}
-                    {t.type === 'slashCommand' && <span className={`ps-badge ${t.testOnly === false ? 'global' : 'test'}`} style={{ margin: 0 }}>{t.testOnly === false ? 'All servers' : 'Test'}</span>}
-                    {triggerIssue(i) && <span className="ps-tw"><PsIcon name="warning" size={13} /></span>}
-                  </button>
-                );
-              })}
-              <button type="button" ref={addBtn} className="ps-ttab add" aria-haspopup="menu" aria-expanded={addingTrigger} onClick={() => setAddingTrigger(!addingTrigger)}><PsIcon name="plus" size={14} />Add a trigger</button>
-              <PsPopover anchor={addBtn} open={addingTrigger} menuRef={addMenu}>
-                <div className="ps-mg">What should start it?</div>
+          <div style={{ minWidth: 0 }}>
+            <div className="ps-pages" role="tablist" aria-label="Pages">
+              {pages.map((p, i) => (
+                <button key={p.id} type="button" role="tab" aria-selected={p.id === currentPage} className={`ps-ttab${p.id === currentPage ? ' on' : ''}`}
+                  onClick={() => { if (p.id === currentPage) select({ kind: 'page', page: i }); else setPage(p.id); }}>
+                  <PsIcon name="page" size={14} />{p.name || p.id}
+                  <span className="ps-sub" style={{ fontSize: '.75rem' }}>{flows.filter(f => psFlowPage(plugin, f) === p.id).length}</span>
+                  {pageBad(p.id) && <span className="ps-tw"><PsIcon name="warning" size={13} /></span>}
+                </button>
+              ))}
+              <button type="button" className="ps-ttab add" onClick={addPage} title="Pages only sort your flows; they change nothing in Discord"><PsIcon name="plus" size={14} />{pages.length ? 'Add a page' : 'Sort flows into pages'}</button>
+            </div>
+            <div className="ps-canvas" onClick={() => { if (flow) select({ kind: 'flow', flow: sel.flow }); }}>
+              <div className="ps-flows">
+                {shown.map(({ f, k }) => (
+                  <PsFlowColumn
+                    key={f.id}
+                    flow={f}
+                    k={k}
+                    plugin={plugin}
+                    catalog={catalog}
+                    sel={sel}
+                    ops={opsFor(k)}
+                    ctx={k === sel.flow ? ctx : { ...ctx, flow: f, trigger: (() => { const s = psFlowTriggers(plugin, f); return s.length === 1 ? s[0].t : null; })(), tokens: psFlowTokens(catalog, plugin, f) }}
+                    issueKeys={issueKeys}
+                    selected={!showDetails && sel.flow === k && sel.kind !== 'page'}
+                    onSelect={select}
+                    onAddTrigger={openAdd}
+                  />
+                ))}
+                <button type="button" className="ps-newflow" onClick={e => { e.stopPropagation(); openAdd(e.currentTarget, null); }}>
+                  <PsIcon name="plus" />
+                  <strong style={{ color: '#fff' }}>New flow</strong>
+                  <span style={{ fontSize: '.8rem', textAlign: 'center' }}>{flows.length ? 'Pick what starts it' : 'A flow starts with a trigger: a slash command, a message, a new member or a button'}</span>
+                </button>
+              </div>
+              <PsPopover anchor={addBtn} open={!!adding} menuRef={addMenu}>
+                <div className="ps-mg">{adding && adding.flow !== null && flows[adding.flow] ? `What else should start "${psFlowTitle(flows[adding.flow], plugin, catalog)}"?` : 'What should start it?'}</div>
                 {catalog.triggers.map(t => (
                   <button type="button" key={t.type} className="ps-mi" role="menuitem" style={{ '--c': PS_GROUP_COLORS.Trigger }} onClick={() => addTrigger(t.type)}>
                     <PsIcon name={t.icon} /><span>{t.label}<small>{t.description}</small></span>
@@ -3000,44 +3573,26 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
                 ))}
               </PsPopover>
             </div>
-            <div className="ps-canvas" onClick={() => { if (trigger) { setShowDetails(false); setSel({ trigger: sel.trigger, path: null }); } }}>
-              {!trigger && (
-                <div className="ps-stack">
-                  <div className="ps-empty" style={{ padding: 24 }}>
-                    <strong style={{ color: '#fff' }}>Start with a trigger.</strong><br />A trigger is what starts the plugin: a slash command, a message, a new member or a button. Use Add a trigger above.
-                  </div>
-                </div>
-              )}
-              {trigger && (
-                <div className="ps-stack">
-                  <div
-                    className={`ps-node ps-trignode${!showDetails && !sel.path ? ' sel' : ''}${issueKeys.has(`${sel.trigger}:`) ? ' bad' : ''}`}
-                    style={{ '--c': PS_GROUP_COLORS.Trigger }}
-                    role="button"
-                    tabIndex={0}
-                    onClick={e => { e.stopPropagation(); setShowDetails(false); setSel({ trigger: sel.trigger, path: null }); }}
-                  >
-                    <div className="ps-nt"><PsIcon name={(catalog.triggers.find(x => x.type === trigger.type) || {}).icon} />When: {(catalog.triggers.find(x => x.type === trigger.type) || {}).label}</div>
-                    <div className="ps-ns">{psTriggerTitle(trigger, catalog)}{trigger.type === 'slashCommand' && trigger.description ? `: ${trigger.description}` : ''}</div>
-                  </div>
-                  <PsBlockList blocks={trigger.actions} listPath={[]} ops={ops} ctx={ctx} />
-                </div>
-              )}
-            </div>
           </div>
           <PsInspector
             key={showDetails ? 'details' : `${sel.trigger}:${(sel.path || []).join('.')}`}
             sel={sel}
             plugin={plugin}
             ctx={ctx}
+            issues={issues}
             details={showDetails ? <PsDetails plugin={plugin} isNew={isNew} idTouched={idTouched} onIdTouched={() => setIdTouched(true)} onChange={update} /> : null}
+            onSelect={select}
             onTrigger={next => setTrigger(sel.trigger, next)}
-            onBlock={next => setActions(list => psSetBlock(list, sel.path, next))}
-            onRemoveTrigger={() => {
-              if (!confirm('Delete this trigger and all its blocks?')) return;
-              update({ ...plugin, triggers: plugin.triggers.filter((_, j) => j !== sel.trigger) });
-              setSel({ trigger: 0, path: null });
+            onBlock={next => setActionsOf(sel.flow, list => psSetBlock(list, sel.path, next))}
+            onFlow={next => {
+              if (next.id !== flow.id) return;
+              setFlow(sel.flow, next);
             }}
+            onFlowAndTriggers={(nextFlow, mapTrigger) => update({ ...plugin, flows: flows.map((f, j) => (j === sel.flow ? nextFlow : f)), triggers: plugin.triggers.map(mapTrigger) })}
+            onPage={next => update({ ...plugin, pages: pages.map((p, j) => (j === sel.page ? next : p)) })}
+            onRemoveTrigger={removeTrigger}
+            onRemoveFlow={removeFlow}
+            onRemovePage={removePage}
           />
         </div>
       )}

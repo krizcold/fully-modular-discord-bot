@@ -188,6 +188,13 @@ are still needed before a giveaway-sized module fits.
    `listUtils`.
 4. Settings, then timers.
 
+### Round 6 progress
+
+- Step 1, flows: built. The engine (`engine/flows.ts`), the checker, the runtime (button
+  values in the custom id, names for `{input.x.name}`) and the editor (pages, flows side by
+  side, several triggers per flow, inputs, "What it passes in" with fixes) are done, with
+  12 new unit tests and editor tests. Next: step 2, the message designer.
+
 ## The layers
 
 | Layer | What it adds | Status |

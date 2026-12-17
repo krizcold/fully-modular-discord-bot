@@ -332,6 +332,7 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'menu.value', label: 'Picked value', group: 'Menu', meaning: 'The value of the choice that was picked (the first, when several were)', sample: 'red', triggers: ['menu'] },
   { token: 'menu.label', label: 'Picked label', group: 'Menu', meaning: 'The label of the choice that was picked', sample: 'Red', triggers: ['menu'] },
   { token: 'menu.values', label: 'All picked values', group: 'Menu', meaning: 'Every picked value, separated by commas', sample: 'red, blue', triggers: ['menu'] },
+  { token: 'button.value', label: 'Carried value', group: 'Button', meaning: 'The value the pressed button carries, set on the button', sample: '123456789012345678', triggers: ['button'] },
   { token: 'record.id', label: 'Record number', group: 'Saved lists', meaning: 'The number of the record found, added or changed just before', sample: '12' },
   { token: 'record.by', label: 'Added by', group: 'Saved lists', meaning: 'Mentions who added the record', sample: '@maya' },
   { token: 'record.number', label: 'Position in results', group: 'Saved lists', meaning: 'Inside Find in a list: 1 for the first record, 2 for the next', sample: '1' },
@@ -480,6 +481,29 @@ export const TEMPLATES: TemplateSpec[] = [
         id: 'gm', type: 'message', mode: 'contains', text: 'good morning', ignoreBots: true,
         actions: [{ type: 'randomChoice', name: 'reply', choices: ['Good morning {user}!', 'Morning! :sunny:', 'Rise and shine {user}'] }, { type: 'reply', content: '{temp.reply}' }],
       }],
+    },
+  },
+  {
+    key: 'shoutout',
+    group: 'Start',
+    description: 'A command and a button that share one flow; the button passes on the member it is about.',
+    label: 'Shout-out (one flow, two triggers)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'shoutout', name: 'Shout-out', description: 'Thanks a member, and lets others add their thanks.', enabled: true, variables: [],
+      flows: [{
+        id: 'thanks', name: 'Thank a member', inputs: [{ name: 'member', type: 'user', label: 'Member' }],
+        actions: [{
+          type: 'reply', content: 'Big thanks to {input.member}, from {user}!',
+          buttons: [{ label: 'Thank them too', style: 'success', buttonId: 'thanks', value: '{input.member.id}' }],
+        }],
+      }],
+      triggers: [
+        {
+          id: 'shoutout-cmd', type: 'slashCommand', name: 'shoutout', description: 'Thank a member in public', testOnly: true, flow: 'thanks',
+          options: [{ name: 'member', description: 'Who to thank', type: 'user', required: true }],
+        },
+        { id: 'thanks-btn', type: 'button', buttonId: 'thanks', flow: 'thanks', fill: { member: { from: 'carried' } } },
+      ],
     },
   },
   {

@@ -2,6 +2,7 @@ import {
   Block, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, OutForm, OutMessage, PluginDef, RecordMatch, StoredRecord, Trigger, VariableDef,
 } from './types';
 import { renderTemplate, TemplateData } from './template';
+import { actionsOf, CARRIED_VALUE, flowOf, resolveInputs } from './flows';
 import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
 
 /**
@@ -35,6 +36,8 @@ export interface RunHost {
   /** Opens a form; false when Discord would refuse it (no interaction, or it was already answered). */
   showForm?(form: OutForm): Promise<boolean>;
   records?: RecordHost;
+  /** The name of a member, channel or role by id, for {input.x.name}. */
+  nameOf?(kind: 'user' | 'channel' | 'role', id: string): Promise<string | undefined>;
 }
 
 export interface RunInput {
@@ -52,14 +55,15 @@ export interface RunResult {
   error?: string;
 }
 
-export function buttonCustomId(pluginId: string, buttonId: string): string {
-  return `${BUTTON_PREFIX}_${pluginId}_${buttonId}`;
+export function buttonCustomId(pluginId: string, buttonId: string, value?: string): string {
+  const base = `${BUTTON_PREFIX}_${pluginId}_${buttonId}`;
+  return value && CARRIED_VALUE.test(value) ? `${base}_${value}` : base;
 }
 
-/** The plugin id and button id a custom id carries, or null when it is not a plugin button. */
-export function parseButtonCustomId(customId: string): { pluginId: string; buttonId: string } | null {
-  const m = /^plg_([a-z0-9-]{1,32})_([a-z0-9-]{1,32})$/.exec(customId);
-  return m ? { pluginId: m[1], buttonId: m[2] } : null;
+/** The plugin id, button id and carried value a custom id holds, or null when it is not a plugin button. */
+export function parseButtonCustomId(customId: string): { pluginId: string; buttonId: string; value?: string } | null {
+  const m = /^plg_([a-z0-9-]{1,32})_([a-z0-9-]{1,32})(?:_([A-Za-z0-9-]{1,25}))?$/.exec(customId);
+  return m ? { pluginId: m[1], buttonId: m[2], value: m[3] } : null;
 }
 
 export function menuCustomId(pluginId: string, menuId: string): string {
@@ -168,12 +172,13 @@ class Run {
     return this.input.plugin.variables.find(v => v.name === name);
   }
 
-  render = (text: string | undefined): Promise<string> =>
-    renderTemplate(text ?? '', this.data, async name => {
-      const def = this.varDef(name);
-      if (!def) return undefined;
-      return String(await this.host.getVar(def, this.input.userId));
-    });
+  resolveVar = async (name: string): Promise<string | undefined> => {
+    const def = this.varDef(name);
+    if (!def) return undefined;
+    return String(await this.host.getVar(def, this.input.userId));
+  };
+
+  render = (text: string | undefined): Promise<string> => renderTemplate(text ?? '', this.data, this.resolveVar);
 
   private async renderEmbed(embed: EmbedDef | undefined): Promise<OutMessage['embed']> {
     if (!embed) return undefined;
@@ -196,7 +201,13 @@ class Run {
       if (b.style === 'link') {
         if (b.url && /^https:\/\//.test(b.url)) out.push({ label, style: 'link', url: b.url });
       } else if (b.buttonId) {
-        out.push({ label, style: b.style, customId: buttonCustomId(this.input.plugin.id, b.buttonId) });
+        let carried: string | undefined;
+        if (b.value) {
+          const v = (await this.render(b.value)).trim();
+          if (CARRIED_VALUE.test(v)) carried = v;
+          else if (v) this.log.push(`Button "${b.buttonId}" cannot carry "${v.slice(0, 40)}": up to 25 letters, digits or dashes`);
+        }
+        out.push({ label, style: b.style, customId: buttonCustomId(this.input.plugin.id, b.buttonId, carried) });
       }
     }
     return out.length ? out : undefined;
@@ -439,7 +450,21 @@ class Run {
 export async function runTrigger(input: RunInput, host: RunHost): Promise<RunResult> {
   const run = new Run(input, host);
   try {
-    await run.blocks(input.trigger.actions);
+    const flow = flowOf(input.plugin, input.trigger);
+    if (input.trigger.flow && !flow) throw new Error(`Flow "${input.trigger.flow}" is missing`);
+    if (flow) {
+      const inputs = await resolveInputs(input.trigger, flow, run.data, run.resolveVar);
+      if (host.nameOf) {
+        for (const def of flow.inputs) {
+          const key = `input.${def.name}`;
+          if ((def.type === 'user' || def.type === 'channel' || def.type === 'role') && inputs[`${key}.id`] && !inputs[`${key}.name`]) {
+            inputs[`${key}.name`] = (await host.nameOf(def.type, inputs[`${key}.id`])) ?? '';
+          }
+        }
+      }
+      Object.assign(run.data, inputs);
+    }
+    await run.blocks(actionsOf(input.plugin, input.trigger));
     return { ok: true, steps: run.steps, log: run.log };
   } catch (error) {
     if (error instanceof StopRun) return { ok: true, steps: run.steps, log: [...run.log, 'Stopped'] };

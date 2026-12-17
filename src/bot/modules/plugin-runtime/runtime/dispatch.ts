@@ -141,6 +141,7 @@ export async function runButton(client: Client, interaction: ButtonInteraction):
   const data = {
     ...baseData(interaction.guild, interaction.user, interaction.member, interaction.channel ? { id: interaction.channel.id, name: (interaction.channel as any).name } : null),
     'message.id': interaction.message.id,
+    'button.value': parsed!.value ?? '',
   };
   await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'button', interaction });
 }

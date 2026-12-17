@@ -188,6 +188,17 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
       }
     },
 
+    async nameOf(kind, id) {
+      if (!SNOWFLAKE.test(id)) return undefined;
+      if (kind === 'channel') {
+        const c = guild.channels.cache.get(id);
+        return c && 'name' in c ? c.name : undefined;
+      }
+      if (kind === 'role') return guild.roles.cache.get(id)?.name;
+      const m = guild.members.cache.get(id) ?? await guild.members.fetch(id).catch(() => null);
+      return m ? m.displayName : undefined;
+    },
+
     async getVar(def: VariableDef, userId: string) {
       return readVar(pluginId, def, guild.id, userId);
     },

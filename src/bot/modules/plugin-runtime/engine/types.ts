@@ -10,6 +10,53 @@ export const PLUGIN_FORMAT_VERSION = 1;
 
 export type OptionType = 'string' | 'integer' | 'number' | 'boolean' | 'user' | 'channel' | 'role';
 
+/** The kinds of value a flow input holds. */
+export type InputType = 'user' | 'channel' | 'role' | 'text' | 'number' | 'boolean';
+
+export interface FlowInputDef {
+  /** Inserted as {input.<name>}. */
+  name: string;
+  type: InputType;
+  label?: string;
+}
+
+/** Where a trigger takes one input of its flow from. `fallback` is used when this one is empty. */
+export interface InputSource {
+  from: 'option' | 'actor' | 'here' | 'form' | 'menu' | 'carried' | 'value';
+  /** For 'option'. */
+  option?: string;
+  /** For 'form'. */
+  field?: string;
+  /** For 'value': a written value, placeholders allowed. */
+  value?: string;
+  fallback?: InputSource;
+}
+
+/** Fields every trigger may have. */
+export interface TriggerCommon {
+  /** The flow this trigger starts; when set, the trigger's own actions are unused. */
+  flow?: string;
+  /** How this trigger fills its flow's inputs, by input name. */
+  fill?: Record<string, InputSource>;
+  /** The editor page it sits on. */
+  page?: string;
+}
+
+/** One chain of blocks that one or more triggers start. */
+export interface FlowDef {
+  id: string;
+  name: string;
+  page?: string;
+  inputs: FlowInputDef[];
+  actions: Block[];
+}
+
+/** A named group of triggers and flows in the editor. It changes nothing at run time. */
+export interface PageDef {
+  id: string;
+  name: string;
+}
+
 export interface CommandOptionDef {
   name: string;
   description: string;
@@ -17,7 +64,7 @@ export interface CommandOptionDef {
   required?: boolean;
 }
 
-export interface SlashCommandTrigger {
+export interface SlashCommandTrigger extends TriggerCommon {
   id: string;
   type: 'slashCommand';
   name: string;
@@ -30,7 +77,7 @@ export interface SlashCommandTrigger {
 
 export type MessageMatchMode = 'contains' | 'equals' | 'startsWith' | 'regex';
 
-export interface MessageTrigger {
+export interface MessageTrigger extends TriggerCommon {
   id: string;
   type: 'message';
   mode: MessageMatchMode;
@@ -43,13 +90,13 @@ export interface MessageTrigger {
   actions: Block[];
 }
 
-export interface MemberJoinTrigger {
+export interface MemberJoinTrigger extends TriggerCommon {
   id: string;
   type: 'memberJoin';
   actions: Block[];
 }
 
-export interface ButtonTrigger {
+export interface ButtonTrigger extends TriggerCommon {
   id: string;
   type: 'button';
   /** Matches the buttonId of a button this plugin sent. */
@@ -57,7 +104,7 @@ export interface ButtonTrigger {
   actions: Block[];
 }
 
-export interface MenuTrigger {
+export interface MenuTrigger extends TriggerCommon {
   id: string;
   type: 'menu';
   /** Matches the menuId of a dropdown menu this plugin sent. */
@@ -79,7 +126,7 @@ export interface FormFieldDef {
 }
 
 /** Defines a form (a Discord modal) and what runs when someone sends it. */
-export interface FormTrigger {
+export interface FormTrigger extends TriggerCommon {
   id: string;
   type: 'form';
   formId: string;
@@ -115,6 +162,8 @@ export interface ButtonDef {
   style: ButtonStyleName;
   /** For every style but link: the button trigger it fires. */
   buttonId?: string;
+  /** For every style but link: a short value the button carries to its trigger, as {button.value}. Placeholders allowed. */
+  value?: string;
   /** For the link style only. */
   url?: string;
 }
@@ -252,6 +301,10 @@ export interface PluginDef {
   collections?: CollectionDef[];
   /** Missing on plugins saved before panels existed; read as []. */
   panels?: PanelDef[];
+  /** Chains of blocks shared by triggers; missing on older plugins. */
+  flows?: FlowDef[];
+  /** Editor pages; missing on older plugins. */
+  pages?: PageDef[];
   triggers: Trigger[];
   createdAt?: string;
   updatedAt?: string;
