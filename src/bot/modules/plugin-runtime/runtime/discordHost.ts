@@ -10,21 +10,29 @@ import {
   ButtonStyle,
   ChatInputCommandInteraction,
   Client,
+  ContainerBuilder,
   EmbedBuilder,
   Guild,
   GuildMember,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
   Message,
   MessageCreateOptions,
   MessageFlags,
   ModalBuilder,
   ModalSubmitInteraction,
+  SectionBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
   StringSelectMenuBuilder,
   StringSelectMenuInteraction,
+  TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
+  ThumbnailBuilder,
 } from 'discord.js';
 import { resolveEmojisInText } from '@internal/utils/emojiHandler';
-import { OutForm, OutMessage, VariableDef } from '../engine/types';
+import { OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, VariableDef } from '../engine/types';
 import { RunHost } from '../engine/executor';
 import { addRecord, changeRecord, changeVar, listRecords, readVar, removeRecord } from './store';
 
@@ -49,39 +57,129 @@ const SNOWFLAKE = /^\d{17,20}$/;
 /** Users may be pinged; roles, @everyone and @here never are, whatever a placeholder put in the text. */
 const ALLOWED_MENTIONS = { parse: ['users' as const] };
 
-export function toPayload(client: Client, guild: Guild | null, msg: OutMessage): MessageCreateOptions {
-  const payload: MessageCreateOptions = { allowedMentions: ALLOWED_MENTIONS };
-  if (msg.content) payload.content = resolveEmojisInText(msg.content, client, guild);
-  if (msg.embed) {
-    const embed = new EmbedBuilder();
-    if (msg.embed.title) embed.setTitle(resolveEmojisInText(msg.embed.title, client, guild));
-    if (msg.embed.description) embed.setDescription(resolveEmojisInText(msg.embed.description, client, guild));
-    if (msg.embed.color !== undefined) embed.setColor(msg.embed.color);
-    if (msg.embed.footer) embed.setFooter({ text: msg.embed.footer });
-    if (msg.embed.imageUrl) embed.setImage(msg.embed.imageUrl);
-    payload.embeds = [embed];
-  }
-  if (msg.buttons?.length) {
-    const row = new ActionRowBuilder<ButtonBuilder>();
-    for (const b of msg.buttons) {
-      const button = new ButtonBuilder().setLabel(b.label).setStyle(BUTTON_STYLES[b.style] ?? ButtonStyle.Primary);
-      if (b.style === 'link' && b.url) button.setURL(b.url);
-      else if (b.customId) button.setCustomId(b.customId);
-      row.addComponents(button);
+/** In a DM only link buttons stay, since a press there would not reach the server the plugin runs in. */
+interface PayloadOptions { dm?: boolean }
+
+function buttonOf(b: OutButton): ButtonBuilder {
+  const button = new ButtonBuilder().setLabel(b.label).setStyle(BUTTON_STYLES[b.style] ?? ButtonStyle.Primary);
+  if (b.style === 'link' && b.url) button.setURL(b.url);
+  else if (b.customId) button.setCustomId(b.customId);
+  return button;
+}
+
+function menuOf(m: OutMenu): StringSelectMenuBuilder {
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(m.customId)
+    .setMinValues(1)
+    .setMaxValues(m.maxPick)
+    .addOptions(m.choices.map(c => ({ label: c.label, value: c.value, ...(c.description ? { description: c.description } : {}) })));
+  if (m.placeholder) menu.setPlaceholder(m.placeholder);
+  return menu;
+}
+
+function rowOf(row: OutRow, opts: PayloadOptions): ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder> | null {
+  if (row.menu) return opts.dm ? null : new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menuOf(row.menu));
+  const buttons = (row.buttons ?? []).filter(b => !opts.dm || b.style === 'link');
+  return buttons.length ? new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.map(buttonOf)) : null;
+}
+
+function embedOf(e: OutEmbed, text: (s: string) => string): EmbedBuilder {
+  const embed = new EmbedBuilder();
+  if (e.title) embed.setTitle(text(e.title));
+  if (e.url) embed.setURL(e.url);
+  if (e.description) embed.setDescription(text(e.description));
+  if (e.color !== undefined) embed.setColor(e.color);
+  if (e.author) embed.setAuthor({ name: text(e.author.name), ...(e.author.iconUrl ? { iconURL: e.author.iconUrl } : {}), ...(e.author.url ? { url: e.author.url } : {}) });
+  if (e.thumbnailUrl) embed.setThumbnail(e.thumbnailUrl);
+  if (e.imageUrl) embed.setImage(e.imageUrl);
+  if (e.footer) embed.setFooter({ text: text(e.footer.text), ...(e.footer.iconUrl ? { iconURL: e.footer.iconUrl } : {}) });
+  if (e.timestamp) embed.setTimestamp(new Date());
+  if (e.fields?.length) embed.addFields(e.fields.map(f => ({ name: text(f.name), value: text(f.value), inline: f.inline })));
+  return embed;
+}
+
+type PartTarget = {
+  addTextDisplayComponents(...c: TextDisplayBuilder[]): unknown;
+  addSeparatorComponents(...c: SeparatorBuilder[]): unknown;
+  addMediaGalleryComponents(...c: MediaGalleryBuilder[]): unknown;
+  addSectionComponents(...c: SectionBuilder[]): unknown;
+  addActionRowComponents(...c: any[]): unknown;
+};
+
+function addPart(target: PartTarget, p: OutPart, opts: PayloadOptions, text: (s: string) => string): void {
+  switch (p.type) {
+    case 'text':
+      target.addTextDisplayComponents(new TextDisplayBuilder().setContent(text(p.content)));
+      break;
+    case 'separator':
+      target.addSeparatorComponents(new SeparatorBuilder().setDivider(p.divider).setSpacing(p.large ? SeparatorSpacingSize.Large : SeparatorSpacingSize.Small));
+      break;
+    case 'gallery':
+      target.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(p.images.map(im => {
+        const item = new MediaGalleryItemBuilder().setURL(im.url);
+        if (im.description) item.setDescription(im.description);
+        return item;
+      })));
+      break;
+    case 'section': {
+      const keepButton = p.button && (!opts.dm || p.button.style === 'link');
+      if (!keepButton && !p.thumbnailUrl) {
+        target.addTextDisplayComponents(new TextDisplayBuilder().setContent(text(p.content)));
+        break;
+      }
+      const section = new SectionBuilder().addTextDisplayComponents(new TextDisplayBuilder().setContent(text(p.content)));
+      if (keepButton && p.button) section.setButtonAccessory(buttonOf(p.button));
+      else if (p.thumbnailUrl) section.setThumbnailAccessory(new ThumbnailBuilder().setURL(p.thumbnailUrl));
+      target.addSectionComponents(section);
+      break;
     }
-    payload.components = [row];
+    case 'row': {
+      const row = rowOf(p, opts);
+      if (row) target.addActionRowComponents(row);
+      break;
+    }
+    case 'container': {
+      const box = new ContainerBuilder().setSpoiler(p.spoiler);
+      if (p.color !== undefined) box.setAccentColor(p.color);
+      for (const inner of p.parts) addPart(box, inner, opts, text);
+      (target as any).addContainerComponents?.(box);
+      break;
+    }
   }
-  if (msg.menu?.choices.length) {
-    const menu = new StringSelectMenuBuilder()
-      .setCustomId(msg.menu.customId)
-      .setMinValues(1)
-      .setMaxValues(msg.menu.maxPick)
-      .addOptions(msg.menu.choices.map(c => ({ label: c.label, value: c.value, ...(c.description ? { description: c.description } : {}) })));
-    if (msg.menu.placeholder) menu.setPlaceholder(msg.menu.placeholder);
-    payload.components = [...(payload.components ?? []), new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)];
+}
+
+export function toPayload(client: Client, guild: Guild | null, msg: OutMessage, opts: PayloadOptions = {}): MessageCreateOptions {
+  const text = (s: string) => resolveEmojisInText(s, client, guild);
+  const payload: MessageCreateOptions = { allowedMentions: ALLOWED_MENTIONS };
+  if (msg.parts) {
+    const top: any[] = [];
+    const collector: PartTarget & { addContainerComponents(c: ContainerBuilder): void } = {
+      addTextDisplayComponents: (...c) => { top.push(...c); },
+      addSeparatorComponents: (...c) => { top.push(...c); },
+      addMediaGalleryComponents: (...c) => { top.push(...c); },
+      addSectionComponents: (...c) => { top.push(...c); },
+      addActionRowComponents: (...c) => { top.push(...c); },
+      addContainerComponents: c => { top.push(c); },
+    };
+    for (const p of msg.parts) addPart(collector, p, opts, text);
+    if (top.length === 0) top.push(new TextDisplayBuilder().setContent('\u200b'));
+    payload.components = top;
+    payload.flags = MessageFlags.IsComponentsV2;
+    return payload;
   }
-  if (!payload.content && !payload.embeds) payload.content = '​';
+  if (msg.content) payload.content = text(msg.content);
+  if (msg.embeds?.length) payload.embeds = msg.embeds.map(e => embedOf(e, text));
+  const rows = (msg.rows ?? []).map(r => rowOf(r, opts)).filter((r): r is NonNullable<typeof r> => r !== null);
+  if (rows.length) payload.components = rows;
+  if (!payload.content && !payload.embeds) payload.content = '\u200b';
   return payload;
+}
+
+/** Flags for an interaction answer: the message's own, and Ephemeral when asked. */
+function withFlags(payload: MessageCreateOptions, ephemeral: boolean | undefined): any {
+  const own = typeof payload.flags === 'number' ? payload.flags : 0;
+  const flags = own | (ephemeral ? MessageFlags.Ephemeral : 0);
+  return { ...payload, flags: flags || undefined };
 }
 
 export function toModal(form: OutForm): ModalBuilder {
@@ -132,18 +230,18 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
     async reply(msg) {
       const payload = toPayload(client, guild, msg);
       if (interaction) {
-        const flags = msg.ephemeral ? MessageFlags.Ephemeral : undefined;
+        const answer = withFlags(payload, msg.ephemeral);
         if (state.deferred && !state.answered) {
-          if (msg.ephemeral) {
+          if (msg.ephemeral || msg.parts) {
             await interaction.deleteReply().catch(() => undefined);
-            await interaction.followUp({ ...payload, flags } as any);
+            await interaction.followUp(answer);
           } else {
             await interaction.editReply(payload as any);
           }
         } else if (state.answered || interaction.replied) {
-          await interaction.followUp({ ...payload, flags } as any);
+          await interaction.followUp(answer);
         } else {
-          await interaction.reply({ ...payload, flags } as any);
+          await interaction.reply(answer);
         }
         state.answered = true;
         return true;
@@ -166,7 +264,7 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
 
     async dm(userId, msg) {
       const user = await client.users.fetch(userId);
-      await user.send({ ...toPayload(client, guild, msg), components: [] });
+      await user.send(toPayload(client, guild, msg, { dm: true }));
     },
 
     async addRole(userId, roleId) {

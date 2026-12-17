@@ -146,13 +146,30 @@ export interface VariableDef {
   default: string | number;
 }
 
+export interface EmbedFieldDef {
+  name: string;
+  value: string;
+  /** Side by side with the fields next to it. */
+  inline?: boolean;
+}
+
 export interface EmbedDef {
   title?: string;
+  /** Link on the title. */
+  url?: string;
   description?: string;
   /** Hex, e.g. "#5865F2". */
   color?: string;
-  footer?: string;
+  author?: string;
+  authorIconUrl?: string;
+  authorUrl?: string;
+  thumbnailUrl?: string;
   imageUrl?: string;
+  footer?: string;
+  footerIconUrl?: string;
+  /** Shows the time the message was sent beside the footer. */
+  timestamp?: boolean;
+  fields?: EmbedFieldDef[];
 }
 
 export type ButtonStyleName = 'primary' | 'secondary' | 'success' | 'danger' | 'link';
@@ -183,10 +200,39 @@ export interface MenuDef {
   maxPick?: number;
 }
 
-export interface MessageParts {
-  content?: string;
-  embed?: EmbedDef;
+/** One row under a message: up to five buttons, or one menu. */
+export interface RowDef {
   buttons?: ButtonDef[];
+  menu?: MenuDef;
+}
+
+/** Classic is text, embeds and rows. Modern is Discord's newer layout of parts, where text, pictures and buttons sit in any order. */
+export type MessageLayout = 'classic' | 'modern';
+
+export type MessagePart =
+  | { type: 'text'; content: string }
+  | { type: 'separator'; divider?: boolean; large?: boolean }
+  | { type: 'gallery'; images: Array<{ url: string; description?: string }> }
+  /** Text with a button or a small picture beside it. */
+  | { type: 'section'; content: string; button?: ButtonDef; thumbnailUrl?: string }
+  | ({ type: 'row' } & RowDef)
+  /** A box with a side color holding other parts; boxes do not nest. */
+  | { type: 'container'; color?: string; spoiler?: boolean; parts: MessagePart[] };
+
+export type MessagePartType = MessagePart['type'];
+
+export interface MessageParts {
+  layout?: MessageLayout;
+  content?: string;
+  embeds?: EmbedDef[];
+  rows?: RowDef[];
+  /** The modern layout's parts; a modern message has no content, embeds or rows. */
+  parts?: MessagePart[];
+  /** Older format, read as embeds[0]. */
+  embed?: EmbedDef;
+  /** Older format, read as the first row. */
+  buttons?: ButtonDef[];
+  /** Older format, read as a row of its own. */
   menu?: MenuDef;
 }
 
@@ -310,12 +356,37 @@ export interface PluginDef {
   updatedAt?: string;
 }
 
-/** A message ready for the host to send: templates resolved, button ids made into custom ids. */
+export interface OutButton { label: string; style: ButtonStyleName; customId?: string; url?: string }
+export interface OutMenu { customId: string; placeholder?: string; choices: MenuChoiceDef[]; maxPick: number }
+export interface OutRow { buttons?: OutButton[]; menu?: OutMenu }
+
+export interface OutEmbed {
+  title?: string;
+  url?: string;
+  description?: string;
+  color?: number;
+  author?: { name: string; iconUrl?: string; url?: string };
+  thumbnailUrl?: string;
+  imageUrl?: string;
+  footer?: { text: string; iconUrl?: string };
+  timestamp?: boolean;
+  fields?: Array<{ name: string; value: string; inline: boolean }>;
+}
+
+export type OutPart =
+  | { type: 'text'; content: string }
+  | { type: 'separator'; divider: boolean; large: boolean }
+  | { type: 'gallery'; images: Array<{ url: string; description?: string }> }
+  | { type: 'section'; content: string; button?: OutButton; thumbnailUrl?: string }
+  | ({ type: 'row' } & OutRow)
+  | { type: 'container'; color?: number; spoiler: boolean; parts: OutPart[] };
+
+/** A message ready for the host to send: templates resolved, button ids made into custom ids. With parts it uses the modern layout. */
 export interface OutMessage {
   content?: string;
-  embed?: { title?: string; description?: string; color?: number; footer?: string; imageUrl?: string };
-  buttons?: Array<{ label: string; style: ButtonStyleName; customId?: string; url?: string }>;
-  menu?: { customId: string; placeholder?: string; choices: MenuChoiceDef[]; maxPick: number };
+  embeds?: OutEmbed[];
+  rows?: OutRow[];
+  parts?: OutPart[];
   ephemeral?: boolean;
 }
 

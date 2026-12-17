@@ -1,8 +1,9 @@
 import {
-  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, FormFieldDef, MenuDef, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
+  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, EmbedFieldDef, FormFieldDef, MenuDef, MessagePart, MessageParts, RowDef, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
 } from './types';
 import { LIMITS } from './limits';
 import { CARRIED_VALUE, checkInputs, INPUT_SOURCES, INPUT_TYPES, triggerGives, triggerTokensUsed } from './flows';
+import { countComponents, embedChars, messageButtons, messageMenus, partsText } from './message';
 
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -55,29 +56,57 @@ function maxLen(bag: Bag, value: string | undefined, max: number, path: string, 
   if (value !== undefined && value.length > max) bag.errors.push({ path, message: `${label} is longer than ${max} characters` });
 }
 
+function urlField(bag: Bag, value: string | undefined, path: string, label: string): void {
+  if (value !== undefined && !value.includes('{')) need(bag, /^https:\/\//.test(value), path, `${label} must start with https://`);
+}
+
 function normEmbed(raw: unknown, bag: Bag, path: string): EmbedDef | undefined {
   if (!isObj(raw)) return undefined;
+  const rawFields = Array.isArray(raw.fields) ? raw.fields : [];
+  need(bag, rawFields.length <= LIMITS.embedFieldsMax, `${path}.fields`, `At most ${LIMITS.embedFieldsMax} fields in an embed`);
+  const fields: EmbedFieldDef[] = rawFields.slice(0, LIMITS.embedFieldsMax).map((f: any, i: number) => {
+    const p = `${path}.fields[${i}]`;
+    const field: EmbedFieldDef = { name: str(f?.name), value: str(f?.value), inline: f?.inline === true };
+    need(bag, field.name.length > 0, `${p}.name`, 'Give the field a name');
+    need(bag, field.value.length > 0, `${p}.value`, 'Give the field some text');
+    maxLen(bag, field.name, LIMITS.embedFieldNameMax, `${p}.name`, 'Field name');
+    maxLen(bag, field.value, LIMITS.embedFieldValueMax, `${p}.value`, 'Field text');
+    return field;
+  });
   const embed: EmbedDef = {
     title: optStr(raw.title),
+    url: optStr(raw.url),
     description: optStr(raw.description),
     color: optStr(raw.color),
-    footer: optStr(raw.footer),
+    author: optStr(raw.author),
+    authorIconUrl: optStr(raw.authorIconUrl),
+    authorUrl: optStr(raw.authorUrl),
+    thumbnailUrl: optStr(raw.thumbnailUrl),
     imageUrl: optStr(raw.imageUrl),
+    footer: optStr(raw.footer),
+    footerIconUrl: optStr(raw.footerIconUrl),
+    timestamp: raw.timestamp === true ? true : undefined,
+    fields: fields.length ? fields : undefined,
   };
+  for (const k of Object.keys(embed) as Array<keyof EmbedDef>) if (embed[k] === undefined) delete embed[k];
   maxLen(bag, embed.title, LIMITS.embedTitleMax, `${path}.title`, 'Embed title');
   maxLen(bag, embed.description, LIMITS.embedDescriptionMax, `${path}.description`, 'Embed description');
-  maxLen(bag, embed.footer, LIMITS.embedTitleMax, `${path}.footer`, 'Embed footer');
+  maxLen(bag, embed.footer, LIMITS.embedFooterMax, `${path}.footer`, 'Embed footer');
+  maxLen(bag, embed.author, LIMITS.embedAuthorMax, `${path}.author`, 'Embed author');
   if (embed.color !== undefined) need(bag, HEX_COLOR.test(embed.color), `${path}.color`, 'Embed color must be a hex color like #5865F2');
-  if (embed.imageUrl !== undefined && !embed.imageUrl.includes('{')) {
-    need(bag, /^https:\/\//.test(embed.imageUrl), `${path}.imageUrl`, 'Image URL must start with https://');
-  }
-  if (!embed.title && !embed.description && !embed.imageUrl) return undefined;
+  urlField(bag, embed.url, `${path}.url`, 'The title link');
+  urlField(bag, embed.authorIconUrl, `${path}.authorIconUrl`, 'The author picture link');
+  urlField(bag, embed.authorUrl, `${path}.authorUrl`, 'The author link');
+  urlField(bag, embed.thumbnailUrl, `${path}.thumbnailUrl`, 'The small picture link');
+  urlField(bag, embed.imageUrl, `${path}.imageUrl`, 'Image URL');
+  urlField(bag, embed.footerIconUrl, `${path}.footerIconUrl`, 'The footer picture link');
+  if (!embed.title && !embed.description && !embed.imageUrl && !embed.thumbnailUrl && !embed.author && !embed.fields) return undefined;
   return embed;
 }
 
 function normButtons(raw: unknown, bag: Bag, path: string): ButtonDef[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  need(bag, raw.length <= LIMITS.buttonsMax, path, `At most ${LIMITS.buttonsMax} buttons per message`);
+  need(bag, raw.length <= LIMITS.buttonsMax, path, `At most ${LIMITS.buttonsMax} buttons in a row`);
   return raw.slice(0, LIMITS.buttonsMax).map((b, i) => {
     const p = `${path}[${i}]`;
     const button: ButtonDef = {
@@ -129,14 +158,133 @@ function normMenu(raw: unknown, bag: Bag, path: string): MenuDef | undefined {
   return { menuId, placeholder, choices, maxPick };
 }
 
-function normMessageParts(raw: Record<string, any>, bag: Bag, path: string): { content?: string; embed?: EmbedDef; buttons?: ButtonDef[]; menu?: MenuDef } {
+function normRow(raw: unknown, bag: Bag, path: string): RowDef | undefined {
+  if (!isObj(raw)) return undefined;
+  if (isObj(raw.menu)) {
+    const menu = normMenu(raw.menu, bag, `${path}.menu`);
+    return menu ? { menu } : undefined;
+  }
+  const buttons = normButtons(raw.buttons, bag, `${path}.buttons`);
+  return buttons ? { buttons } : undefined;
+}
+
+const PART_TYPES = ['text', 'separator', 'gallery', 'section', 'row', 'container'];
+
+function normPart(raw: unknown, bag: Bag, path: string, inBox: boolean): MessagePart | null {
+  if (!isObj(raw) || !PART_TYPES.includes(raw.type)) {
+    bag.errors.push({ path, message: 'Unknown part of the message' });
+    return null;
+  }
+  switch (raw.type) {
+    case 'text': {
+      const content = str(raw.content);
+      need(bag, content.length > 0, `${path}.content`, 'This text is empty');
+      return { type: 'text', content };
+    }
+    case 'separator':
+      return { type: 'separator', divider: raw.divider !== false, large: raw.large === true };
+    case 'gallery': {
+      const rawImages = Array.isArray(raw.images) ? raw.images : [];
+      need(bag, rawImages.length > 0, `${path}.images`, 'Add at least one picture');
+      need(bag, rawImages.length <= LIMITS.galleryImagesMax, `${path}.images`, `At most ${LIMITS.galleryImagesMax} pictures in a gallery`);
+      const images = rawImages.slice(0, LIMITS.galleryImagesMax).map((im: any, i: number) => {
+        const url = str(im?.url);
+        need(bag, url.length > 0, `${path}.images[${i}].url`, 'Give the picture a link');
+        urlField(bag, url || undefined, `${path}.images[${i}].url`, 'A picture link');
+        const description = optStr(im?.description);
+        return description ? { url, description } : { url };
+      });
+      return { type: 'gallery', images };
+    }
+    case 'section': {
+      const content = str(raw.content);
+      need(bag, content.length > 0, `${path}.content`, 'This text is empty');
+      const part: MessagePart = { type: 'section', content };
+      if (isObj(raw.button)) {
+        const [button] = normButtons([raw.button], bag, `${path}.button`) ?? [];
+        if (button) part.button = button;
+      } else if (optStr(raw.thumbnailUrl)) {
+        part.thumbnailUrl = str(raw.thumbnailUrl);
+        urlField(bag, part.thumbnailUrl, `${path}.thumbnailUrl`, 'The small picture link');
+      }
+      return part;
+    }
+    case 'row': {
+      const row = normRow(raw, bag, path);
+      if (!row) bag.errors.push({ path, message: 'This row has no buttons or menu' });
+      return row ? { type: 'row', ...row } : null;
+    }
+    case 'container': {
+      if (inBox) {
+        bag.errors.push({ path, message: 'A box cannot hold another box' });
+        return null;
+      }
+      const parts = normParts(raw.parts, bag, `${path}.parts`, true);
+      need(bag, parts.length > 0, `${path}.parts`, 'This box is empty');
+      const color = optStr(raw.color);
+      if (color !== undefined) need(bag, HEX_COLOR.test(color), `${path}.color`, 'The side color must be a hex color like #5865F2');
+      return { type: 'container', ...(color ? { color } : {}), spoiler: raw.spoiler === true, parts };
+    }
+  }
+  return null;
+}
+
+function normParts(raw: unknown, bag: Bag, path: string, inBox = false): MessagePart[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((p, i) => normPart(p, bag, `${path}[${i}]`, inBox)).filter((p): p is MessagePart => p !== null);
+}
+
+function checkButtonIds(m: MessageParts, bag: Bag, path: string): void {
+  const seen = new Set<string>();
+  for (const b of messageButtons(m)) {
+    if (!b.buttonId) continue;
+    const key = `${b.buttonId}|${b.value ?? ''}`;
+    if (seen.has(key) && !(b.value ?? '').includes('{')) {
+      bag.errors.push({ path, message: `Two "${b.buttonId}" buttons in this message carry the same value; Discord needs each button to differ, so give one another value` });
+    }
+    seen.add(key);
+  }
+}
+
+function normMessageParts(raw: Record<string, any>, bag: Bag, path: string): MessageParts {
+  if (raw.layout === 'modern') {
+    const parts = normParts(raw.parts, bag, `${path}.parts`);
+    need(bag, parts.length > 0, path, 'The message is empty; add some text or a picture');
+    const used = countComponents(parts);
+    need(bag, used <= LIMITS.componentsMax, `${path}.parts`, `This message uses ${used} pieces; Discord allows ${LIMITS.componentsMax}`);
+    const chars = partsText(parts);
+    need(bag, chars <= LIMITS.partsTextMax, `${path}.parts`, `This message has ${chars} characters of text; Discord allows ${LIMITS.partsTextMax}`);
+    const out: MessageParts = { layout: 'modern', parts };
+    checkButtonIds(out, bag, path);
+    return out;
+  }
   const content = optStr(raw.content);
   maxLen(bag, content, LIMITS.textMax, `${path}.content`, 'Message text');
-  const embed = normEmbed(raw.embed, bag, `${path}.embed`);
-  const buttons = normButtons(raw.buttons, bag, `${path}.buttons`);
-  const menu = normMenu(raw.menu, bag, `${path}.menu`);
-  need(bag, !!content || !!embed, path, 'A message needs text or an embed');
-  return { content, embed, buttons, menu };
+  const rawEmbeds: unknown[] = Array.isArray(raw.embeds) ? raw.embeds : raw.embed ? [raw.embed] : [];
+  const embedsAt = Array.isArray(raw.embeds) ? `${path}.embeds` : `${path}.embed`;
+  need(bag, rawEmbeds.length <= LIMITS.embedsMax, embedsAt, `At most ${LIMITS.embedsMax} embeds in a message`);
+  const embeds = rawEmbeds.slice(0, LIMITS.embedsMax)
+    .map((e, i) => normEmbed(e, bag, Array.isArray(raw.embeds) ? `${embedsAt}[${i}]` : embedsAt))
+    .filter((e): e is EmbedDef => !!e);
+  const chars = embedChars(embeds);
+  need(bag, chars <= LIMITS.embedTotalMax, embedsAt, `The embeds hold ${chars} characters; Discord allows ${LIMITS.embedTotalMax} across a message`);
+  let rows: RowDef[];
+  if (Array.isArray(raw.rows)) {
+    need(bag, raw.rows.length <= LIMITS.rowsMax, `${path}.rows`, `At most ${LIMITS.rowsMax} rows under a message`);
+    rows = raw.rows.slice(0, LIMITS.rowsMax).map((r: unknown, i: number) => normRow(r, bag, `${path}.rows[${i}]`)).filter((r: RowDef | undefined): r is RowDef => !!r);
+  } else {
+    rows = [];
+    const buttons = normButtons(raw.buttons, bag, `${path}.buttons`);
+    if (buttons) rows.push({ buttons });
+    const menu = normMenu(raw.menu, bag, `${path}.menu`);
+    if (menu) rows.push({ menu });
+  }
+  need(bag, !!content || embeds.length > 0, path, 'A message needs text or an embed');
+  const out: MessageParts = { content };
+  if (embeds.length) out.embeds = embeds;
+  if (rows.length) out.rows = rows;
+  checkButtonIds(out, bag, path);
+  return out;
 }
 
 function normFormField(raw: unknown, bag: Bag, path: string): FormFieldDef {
@@ -686,15 +834,20 @@ export function validatePlugin(input: unknown): ValidationResult {
       if (b.type === 'setVariable' && b.name && !varNames.includes(b.name)) {
         bag.errors.push({ path: at, message: `Variable "${b.name}" is not declared` });
       }
-      if ('buttons' in b && b.buttons) {
-        for (const button of b.buttons) {
+      if (b.type === 'reply' || b.type === 'sendMessage' || b.type === 'sendDM') {
+        for (const button of messageButtons(b)) {
           if (button.buttonId && !buttonTriggers.has(button.buttonId)) {
             bag.warnings.push({ path: at, message: `Button "${button.buttonId}" has no button trigger, so pressing it does nothing` });
           }
         }
-      }
-      if ('menu' in b && b.menu && b.menu.menuId && !menuTriggers.has(b.menu.menuId)) {
-        bag.warnings.push({ path: at, message: `Menu "${b.menu.menuId}" has no menu trigger, so picking a choice does nothing` });
+        for (const menu of messageMenus(b)) {
+          if (menu.menuId && !menuTriggers.has(menu.menuId)) {
+            bag.warnings.push({ path: at, message: `Menu "${menu.menuId}" has no menu trigger, so picking a choice does nothing` });
+          }
+        }
+        if (b.type === 'sendDM' && (messageButtons(b).some(x => x.style !== 'link') || messageMenus(b).length)) {
+          bag.warnings.push({ path: at, message: 'Buttons and menus are left off a DM, since pressing them there would not reach this server' });
+        }
       }
       if ('collection' in b && b.collection) {
         const c = collections.find((x: CollectionDef) => x.name === b.collection);

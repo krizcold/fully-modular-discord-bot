@@ -29,10 +29,13 @@ function baseData(guild: Guild, user: User, member: GuildMember | null, channel:
     'user.id': user.id,
     'user.name': member?.displayName ?? user.globalName ?? user.username,
     'user.username': user.username,
+    'user.avatar': (member ?? user).displayAvatarURL({ extension: 'png', size: 256 }),
     'server.id': guild.id,
     'server.name': guild.name,
     'server.memberCount': String(guild.memberCount),
+    'server.icon': guild.iconURL({ extension: 'png', size: 256 }) ?? '',
     'bot.name': guild.members.me?.displayName ?? guild.client.user?.username ?? '',
+    'bot.avatar': guild.client.user?.displayAvatarURL({ extension: 'png', size: 256 }) ?? '',
     'bot.ping': String(Math.max(0, Math.round(guild.client.ws.ping))),
   };
   if (channel) {

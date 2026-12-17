@@ -193,7 +193,14 @@ are still needed before a giveaway-sized module fits.
 - Step 1, flows: built. The engine (`engine/flows.ts`), the checker, the runtime (button
   values in the custom id, names for `{input.x.name}`) and the editor (pages, flows side by
   side, several triggers per flow, inputs, "What it passes in" with fixes) are done, with
-  12 new unit tests and editor tests. Next: step 2, the message designer.
+  12 new unit tests and editor tests.
+- Step 2, the message designer: built. Classic messages with up to 10 full embeds and 5 rows
+  of buttons or menus, and the modern layout (text, sections, galleries, separators, rows,
+  boxes) sent with Discord's components flag. `engine/message.ts` reads both layouts and the
+  old single-embed format; the checker counts Discord's limits. The editor gained a full
+  screen designer edited from the preview. The existing `PanelRenderer.jsx` only draws
+  Discord data read-only, so the designer draws its own editable view with the same shapes.
+  Next: step 3, panels inside Build.
 
 ## The layers
 

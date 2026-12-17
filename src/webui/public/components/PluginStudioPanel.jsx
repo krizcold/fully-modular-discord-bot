@@ -255,6 +255,66 @@ const PS_CSS = `
 .ps-color input[type=color]{width:34px;height:30px;padding:0;border:1px solid var(--ps-line);border-radius:5px;background:#1e1f22}
 .ps-link{background:none;border:0;color:#00a8fc;cursor:pointer;padding:0;font:inherit;font-size:.8rem}
 .ps-link:hover{text-decoration:underline}
+.ps-designer{position:fixed;inset:0;z-index:120;background:#1e1f22;display:flex;flex-direction:column}
+.ps-dhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--ps-line);background:#2b2d31}
+.ps-dhead>strong{color:#fff;font-size:1rem}
+.ps-dbody{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:0}
+.ps-dstage{overflow:auto;padding:24px;background:#313338}
+.ps-dstage .ps-msg{max-width:720px}
+.ps-dside{overflow:auto;padding:14px 16px;border-left:1px solid var(--ps-line);background:#2b2d31}
+.ps-dissues{margin-top:16px;display:grid;gap:4px}
+.ps-meters{display:flex;gap:6px;flex-wrap:wrap}
+.ps-meter{font-size:.75rem;color:#b5bac1;background:#1e1f22;border:1px solid var(--ps-line);border-radius:10px;padding:2px 8px}
+.ps-meter strong{color:#fff}
+.ps-meter.near{border-color:#f0b232}
+.ps-meter.over{border-color:#f23f43;color:#f23f43}
+.ps-mprophead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;color:#fff}
+.ps-mtools{display:flex;gap:2px}
+.ps-mx{position:relative;border-radius:4px;outline:1px dashed transparent;outline-offset:2px;cursor:pointer}
+.ps-mclick .ps-mx{cursor:pointer}
+.ps-dstage .ps-mx:hover,.ps-mclick .ps-mx:hover{outline-color:rgba(88,101,242,.6)}
+.ps-mx.sel{outline:2px solid #5865F2 !important}
+.ps-mx.within{outline-color:rgba(88,101,242,.35)}
+.ps-mcontent{margin:2px 0}
+.ps-mrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.ps-mrow .ps-mselect{flex:1;max-width:400px}
+.ps-maddrow{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 2px}
+.ps-maddbtn{display:inline-flex;gap:4px;align-items:center;background:transparent;border:1px dashed #4e5058;color:#b5bac1;border-radius:4px;padding:3px 8px;font:inherit;font-size:.78rem;cursor:pointer}
+.ps-maddbtn:hover{border-color:#5865F2;color:#fff}
+.ps-madd{display:inline-block}
+.ps-inplace{background:#1e1f22;border-radius:4px;cursor:text}
+.ps-embed2{display:block;max-width:520px}
+.ps-ebody{display:flex;gap:12px}
+.ps-emain{flex:1;min-width:0;display:grid;gap:4px}
+.ps-eauthor{display:flex;gap:6px;align-items:center;font-size:.85rem;font-weight:600;color:#fff}
+.ps-eaicon,.ps-eficon{width:20px;height:20px;border-radius:50%;object-fit:cover}
+.ps-et{font-weight:700;color:#fff}
+.ps-et.linked{color:#00a8fc}
+.ps-efields{display:flex;flex-wrap:wrap;gap:8px 12px}
+.ps-efield{flex:1 1 100%;min-width:0}
+.ps-efield.inline{flex:1 1 28%}
+.ps-efn{font-weight:700;color:#fff;font-size:.85rem}
+.ps-ethumb{width:80px;height:80px;border-radius:4px;object-fit:cover;flex:none}
+.ps-eimage{display:block;max-width:100%;max-height:300px;border-radius:4px;margin-top:10px;object-fit:cover}
+.ps-noimg{display:flex;align-items:center;justify-content:center;background:#1e1f22;border:1px dashed #4e5058;color:#80848e;font-size:.72rem;text-align:center;padding:6px}
+.ps-ethumb.ps-noimg{width:80px;height:80px}
+.ps-eimage.ps-noimg{height:120px}
+.ps-ef{display:flex;gap:6px;align-items:center;font-size:.75rem;color:#b5bac1;margin-top:8px}
+.ps-v2{display:grid;gap:8px;max-width:560px}
+.ps-v2box{border-left:4px solid var(--ec);background:#2b2d31;border-radius:6px;padding:12px 14px;display:grid;gap:8px}
+.ps-v2box.spoiler{filter:saturate(.7)}
+.ps-v2section{display:flex;gap:12px;align-items:flex-start}
+.ps-v2stext{flex:1;min-width:0}
+.ps-v2thumb{width:72px;height:72px;border-radius:4px;object-fit:cover;flex:none}
+.ps-v2sep hr{border:0;border-top:1px solid #4e5058;margin:2px 0}
+.ps-v2sep.large hr{margin:10px 0}
+.ps-v2sep.blank hr{border-top-color:transparent}
+.ps-v2gallery{display:grid;gap:4px;grid-template-columns:repeat(2,1fr)}
+.ps-v2gallery.n1,.ps-v2gallery.n0{grid-template-columns:1fr}
+.ps-v2gallery.n3,.ps-v2gallery.n4{grid-template-columns:repeat(2,1fr)}
+.ps-v2img{width:100%;height:140px;object-fit:cover;border-radius:4px}
+.ps-mclick{border-radius:8px}
+@media (max-width:800px){.ps-dbody{grid-template-columns:1fr;grid-template-rows:1fr auto}.ps-dside{border-left:0;border-top:1px solid var(--ps-line);max-height:45vh}}
 `;
 
 (function psInjectStyles() {
@@ -299,6 +359,12 @@ const PS_ICON_PATHS = {
   edit: 'M10.5 2.5l3 3-8 8h-3v-3zM9 4l3 3',
   hash: 'M6 2.5 5 13.5M11 2.5l-1 11M2.5 6h11M2 10h11',
   list: 'M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01',
+  image: 'M2.5 3h11v10h-11zM2.5 11l3.5-3.5 3 3 2-2 2.5 2.5M10.5 6h.01',
+  line: 'M2 8h12M2 4.5h12M2 11.5h12',
+  box: 'M3 2.5h10a.5.5 0 0 1 .5.5v10a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5zM2.5 2.5v11',
+  up: 'M4 10l4-4 4 4',
+  down: 'M4 6l4 4 4-4',
+  expand: 'M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9',
 };
 
 function PsIcon({ name, size = 16 }) {
@@ -423,14 +489,14 @@ function psIssueTarget(issuePath) {
 
 /** The editor works on flows: a trigger that carries its own blocks becomes a flow of its own. */
 function psToFlows(plugin) {
-  const flows = (plugin.flows || []).map(f => ({ ...f, inputs: f.inputs || [], actions: f.actions || [] }));
+  const flows = (plugin.flows || []).map(f => ({ ...f, inputs: f.inputs || [], actions: psUpgradeBlocks(f.actions || []) }));
   const ids = flows.map(f => f.id);
   const triggers = (plugin.triggers || []).map(t => {
     if (t.flow) return t;
     const base = String(t.id || 'flow').toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 30) || 'flow';
     const id = ids.includes(base) ? psNextId(base, ids) : base;
     ids.push(id);
-    flows.push({ id, name: '', inputs: [], actions: t.actions || [] });
+    flows.push({ id, name: '', inputs: [], actions: psUpgradeBlocks(t.actions || []) });
     const { actions, ...rest } = t;
     return { ...rest, flow: id };
   });
@@ -2101,6 +2167,8 @@ function PsField({ field, obj, onChange, ctx }) {
     case 'choices':
       input = <PsChoices value={v} onChange={set} ctx={ctx} />;
       break;
+    case 'message':
+      return <PsMessageField block={obj} onChange={onChange} ctx={ctx} />;
     case 'embed':
       input = <PsEmbed value={v} onChange={set} ctx={ctx} />;
       break;
@@ -2167,40 +2235,866 @@ function PsFormPreview({ form, tokens }) {
 }
 
 function PsMessagePreview({ block, tokens }) {
-  const sampleOf = t => psTokenInfo(t, tokens).sample || '';
-  const html = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), true);
-  const inline = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), false);
-  const embed = block.embed;
-  const buttons = block.buttons || [];
-  const menu = block.menu;
-  const empty = !block.content && !embed && buttons.length === 0 && !menu;
-  const now = new Date();
+  return <PsMsgView block={block} msg={psMsgOf(block)} tokens={tokens} sel={null} />;
+}
+
+// ---- Message designer: classic messages (text, embeds, rows) and the modern layout (parts), edited from the preview
+
+const PS_MSG_TYPES = ['reply', 'sendMessage', 'sendDM'];
+
+/** Older blocks keep one embed, a button list and a menu; the designer works on embeds and rows. */
+function psUpgradeMessage(block) {
+  if (!block || !PS_MSG_TYPES.includes(block.type)) return block;
+  if (!('embed' in block) && !('buttons' in block) && !('menu' in block)) return block;
+  const next = { ...block };
+  const embeds = Array.isArray(block.embeds) ? block.embeds : block.embed ? [block.embed] : [];
+  let rows = Array.isArray(block.rows) ? block.rows : null;
+  if (!rows) {
+    rows = [];
+    if (block.buttons && block.buttons.length) rows.push({ buttons: block.buttons });
+    if (block.menu) rows.push({ menu: block.menu });
+  }
+  delete next.embed; delete next.buttons; delete next.menu;
+  if (embeds.length) next.embeds = embeds; else delete next.embeds;
+  if (rows.length) next.rows = rows; else delete next.rows;
+  return next;
+}
+
+function psUpgradeBlocks(blocks) {
+  return (blocks || []).map(b => {
+    let n = psUpgradeMessage(b);
+    if (Array.isArray(n.then)) n = { ...n, then: psUpgradeBlocks(n.then) };
+    if (Array.isArray(n.else)) n = { ...n, else: psUpgradeBlocks(n.else) };
+    return n;
+  });
+}
+
+function psMsgOf(block) {
+  const b = psUpgradeMessage(block);
+  return b.layout === 'modern'
+    ? { layout: 'modern', parts: b.parts || [] }
+    : { layout: 'classic', content: b.content || '', embeds: b.embeds || [], rows: b.rows || [] };
+}
+
+/** Writes the designer's message back onto the block, dropping what the other layout used. */
+function psMsgOnto(block, msg) {
+  const next = { ...block };
+  for (const k of ['layout', 'content', 'embeds', 'rows', 'parts', 'embed', 'buttons', 'menu']) delete next[k];
+  if (msg.layout === 'modern') return { ...next, layout: 'modern', parts: msg.parts || [] };
+  next.content = msg.content || '';
+  if ((msg.embeds || []).length) next.embeds = msg.embeds;
+  if ((msg.rows || []).length) next.rows = msg.rows;
+  return next;
+}
+
+function psPartCount(parts) {
+  let n = 0;
+  for (const p of parts || []) {
+    if (p.type === 'section') n += 2 + (p.button || p.thumbnailUrl ? 1 : 0);
+    else if (p.type === 'row') n += 1 + (p.menu ? 1 : (p.buttons || []).length);
+    else if (p.type === 'container') n += 1 + psPartCount(p.parts);
+    else n += 1;
+  }
+  return n;
+}
+
+function psPartText(parts) {
+  let n = 0;
+  for (const p of parts || []) {
+    if (p.type === 'text' || p.type === 'section') n += (p.content || '').length;
+    if (p.type === 'container') n += psPartText(p.parts);
+  }
+  return n;
+}
+
+function psEmbedChars(embeds) {
+  let n = 0;
+  for (const e of embeds || []) {
+    n += (e.title || '').length + (e.description || '').length + (e.footer || '').length + (e.author || '').length;
+    for (const f of e.fields || []) n += (f.name || '').length + (f.value || '').length;
+  }
+  return n;
+}
+
+/** Every button of the message, with the path the designer selects it by. */
+function psMsgButtons(msg) {
+  const out = [];
+  if (msg.layout === 'modern') {
+    const walk = (parts, base) => (parts || []).forEach((p, i) => {
+      const at = [...base, i];
+      if (p.type === 'row') (p.buttons || []).forEach((b, j) => out.push({ b, path: [...at, 'buttons', j] }));
+      if (p.type === 'section' && p.button) out.push({ b: p.button, path: [...at, 'button'] });
+      if (p.type === 'container') walk(p.parts, [...at, 'parts']);
+    });
+    walk(msg.parts, ['parts']);
+  } else {
+    (msg.rows || []).forEach((r, i) => (r.buttons || []).forEach((b, j) => out.push({ b, path: ['rows', i, 'buttons', j] })));
+  }
+  return out;
+}
+
+function psMsgSummary(msg) {
+  if (msg.layout === 'modern') {
+    const n = psPartCount(msg.parts);
+    return n ? `Modern layout, ${n} piece${n === 1 ? '' : 's'}` : 'Modern layout, empty';
+  }
+  const bits = [];
+  if (msg.content) bits.push('text');
+  if (msg.embeds.length) bits.push(`${msg.embeds.length} embed${msg.embeds.length === 1 ? '' : 's'}`);
+  if (msg.rows.length) bits.push(`${msg.rows.length} row${msg.rows.length === 1 ? '' : 's'}`);
+  return bits.length ? `Classic: ${bits.join(', ')}` : 'Classic, empty';
+}
+
+// Paths into a message: ['content'], ['embeds', i], ['embeds', i, 'fields', j], ['rows', i], ['rows', i, 'buttons', j],
+// ['rows', i, 'menu'], ['parts', i], ['parts', i, 'parts', j], [...part, 'button'].
+
+function psMsgGet(msg, path) {
+  let v = msg;
+  for (const k of path) v = v == null ? undefined : v[k];
+  return v;
+}
+
+function psMsgSet(msg, path, value) {
+  if (path.length === 0) return value;
+  const [k, ...rest] = path;
+  const here = Array.isArray(msg) ? msg.slice() : { ...(msg || {}) };
+  const next = psMsgSet(here[k], rest, value);
+  if (next === undefined) {
+    if (Array.isArray(here)) here.splice(k, 1); else delete here[k];
+  } else here[k] = next;
+  return here;
+}
+
+function psMsgRemove(msg, path) {
+  return psMsgSet(msg, path, undefined);
+}
+
+/** The list an element sits in and its index, or null when it is not in a list (content, a menu, a section's button). */
+function psMsgSlot(path) {
+  const last = path[path.length - 1];
+  return typeof last === 'number' ? { list: path.slice(0, -1), index: last } : null;
+}
+
+function psMsgMove(msg, path, dir) {
+  const slot = psMsgSlot(path);
+  if (!slot) return [msg, path];
+  const list = psMsgGet(msg, slot.list) || [];
+  const to = slot.index + dir;
+  if (to < 0 || to >= list.length) return [msg, path];
+  const next = list.slice();
+  [next[slot.index], next[to]] = [next[to], next[slot.index]];
+  return [psMsgSet(msg, slot.list, next), [...slot.list, to]];
+}
+
+function psMsgInsert(msg, listPath, index, item) {
+  const list = (psMsgGet(msg, listPath) || []).slice();
+  list.splice(index, 0, item);
+  return psMsgSet(msg, listPath, list);
+}
+
+/** Classic to modern: text stays text, each embed becomes a colored box, rows stay rows. */
+function psToModern(msg) {
+  const parts = [];
+  if (msg.content) parts.push({ type: 'text', content: msg.content });
+  for (const e of msg.embeds || []) {
+    const inner = [];
+    const head = [e.author, e.title ? `## ${e.title}` : '', e.description].filter(Boolean).join('\n');
+    if (head) inner.push(e.thumbnailUrl ? { type: 'section', content: head, thumbnailUrl: e.thumbnailUrl } : { type: 'text', content: head });
+    for (const f of e.fields || []) inner.push({ type: 'text', content: `**${f.name}**\n${f.value}` });
+    if (e.imageUrl) inner.push({ type: 'gallery', images: [{ url: e.imageUrl }] });
+    if (e.footer) inner.push({ type: 'text', content: e.footer });
+    if (inner.length) parts.push({ type: 'container', ...(e.color ? { color: e.color } : {}), parts: inner });
+  }
+  for (const r of msg.rows || []) parts.push({ type: 'row', ...r });
+  return { layout: 'modern', parts };
+}
+
+/** Modern to classic: text outside boxes becomes the message text, each box an embed, buttons go into rows. */
+function psToClassic(msg) {
+  const texts = [];
+  const embeds = [];
+  const rows = [];
+  const addButton = b => {
+    const last = rows[rows.length - 1];
+    if (last && last.buttons && last.buttons.length < 5) last.buttons = [...last.buttons, b];
+    else rows.push({ buttons: [b] });
+  };
+  const walk = (parts, embed) => {
+    for (const p of parts || []) {
+      if (p.type === 'text' || p.type === 'section') {
+        if (embed) embed.description = [embed.description, p.content].filter(Boolean).join('\n');
+        else texts.push(p.content);
+        if (p.type === 'section' && p.button) addButton(p.button);
+        if (p.type === 'section' && p.thumbnailUrl && embed && !embed.thumbnailUrl) embed.thumbnailUrl = p.thumbnailUrl;
+      } else if (p.type === 'gallery') {
+        const url = (p.images || [])[0] && p.images[0].url;
+        if (url && embed && !embed.imageUrl) embed.imageUrl = url;
+        else if (url) embeds.push({ imageUrl: url });
+      } else if (p.type === 'row') {
+        rows.push(p.menu ? { menu: p.menu } : { buttons: p.buttons || [] });
+      } else if (p.type === 'container') {
+        const e = { ...(p.color ? { color: p.color } : {}), description: '' };
+        walk(p.parts, e);
+        if (!e.description) delete e.description;
+        embeds.push(e);
+      }
+    }
+  };
+  walk(msg.parts, null);
+  return { layout: 'classic', content: texts.join('\n'), embeds: embeds.slice(0, 10), rows: rows.slice(0, 5) };
+}
+
+/** "flows[0].actions[1].then[0]" for a block, the start of its issue paths. */
+function psBlockIssuePath(flowIndex, path) {
+  let s = `flows[${flowIndex}].actions`;
+  for (const k of path || []) s += typeof k === 'number' ? `[${k}]` : `.${k}`;
+  return s;
+}
+
+const PS_MSG_STRUCT = ['embeds', 'fields', 'rows', 'buttons', 'parts', 'menu', 'button'];
+
+/** ".rows[1].buttons[0].label" to ['rows', 1, 'buttons', 0]: the element an issue belongs to. */
+function psMsgIssueSel(rest) {
+  const tokens = [];
+  const re = /\.([A-Za-z]+)|\[(\d+)\]/g;
+  let m;
+  while ((m = re.exec(rest || ''))) tokens.push(m[1] !== undefined ? m[1] : Number(m[2]));
+  if (tokens[0] === 'content') return ['content'];
+  if (tokens[0] === 'embed') return ['embeds', 0];
+  if (tokens[0] === 'buttons') tokens.splice(0, 1, 'rows', 0, 'buttons');
+  const out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (typeof t === 'number') { out.push(t); continue; }
+    if (!PS_MSG_STRUCT.includes(t)) break;
+    out.push(t);
+  }
+  while (out.length && typeof out[out.length - 1] === 'string' && !['menu', 'button'].includes(out[out.length - 1])) out.pop();
+  return out;
+}
+
+function psMsgIssues(issues, prefix) {
+  const at = psIssuesAt(issues, prefix);
+  const tag = kind => it => ({ ...it, kind, sel: psMsgIssueSel(it.path.slice(prefix.length)) });
+  return [...at.errors.map(tag('error')), ...at.warnings.map(tag('warning'))];
+}
+
+function psNewPart(type, ctx) {
+  const id = psNextId('button', ctx.plugin.triggers.filter(t => t.type === 'button').map(t => t.buttonId));
+  switch (type) {
+    case 'text': return { type: 'text', content: 'New text' };
+    case 'section': return { type: 'section', content: 'Text with a button beside it', button: { label: 'Open', style: 'primary', buttonId: id } };
+    case 'gallery': return { type: 'gallery', images: [{ url: '' }] };
+    case 'separator': return { type: 'separator', divider: true };
+    case 'row': return { type: 'row', buttons: [{ label: 'Click me', style: 'primary', buttonId: id }] };
+    case 'menu': return { type: 'row', menu: { menuId: psNextId('menu', ctx.plugin.triggers.filter(t => t.type === 'menu').map(t => t.menuId)), placeholder: 'Pick one', maxPick: 1, choices: [{ label: 'Option 1', value: 'option-1' }, { label: 'Option 2', value: 'option-2' }] } };
+    case 'container': return { type: 'container', color: '#5865F2', parts: [{ type: 'text', content: '## A heading\nSome text in a box.' }] };
+    default: return null;
+  }
+}
+
+const PS_PART_CHOICES = [
+  { type: 'text', label: 'Text', icon: 'message', help: 'Formatted text, headings and lists' },
+  { type: 'section', label: 'Text with a button or picture', icon: 'button', help: 'A button or a small picture beside the text' },
+  { type: 'gallery', label: 'Pictures', icon: 'image', help: 'Up to 10 pictures in a grid' },
+  { type: 'separator', label: 'Line or space', icon: 'line', help: 'Splits the message' },
+  { type: 'row', label: 'Row of buttons', icon: 'button', help: 'Up to 5 buttons side by side' },
+  { type: 'menu', label: 'Dropdown menu', icon: 'menu', help: 'A list to pick from' },
+  { type: 'container', label: 'Box', icon: 'box', help: 'A colored box that holds other parts', top: true },
+];
+
+function PsPartAdd({ onAdd, inBox, label = 'Add' }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef(null);
+  const menuRef = useRef(null);
+  psUseOutsideClose(open, setOpen, anchor, menuRef);
   return (
-    <div className="ps-msg" aria-label="Preview of the message in Discord">
+    <span className="ps-madd">
+      <button type="button" ref={anchor} className="ps-maddbtn" onClick={e => { e.stopPropagation(); setOpen(!open); }} aria-haspopup="menu" aria-expanded={open}>
+        <PsIcon name="plus" size={12} />{label}
+      </button>
+      <PsPopover anchor={anchor} open={open} width={290} menuRef={menuRef}>
+        {PS_PART_CHOICES.filter(c => !(inBox && c.top)).map(c => (
+          <button key={c.type} type="button" className="ps-mi" role="menuitem" onClick={() => { setOpen(false); onAdd(c.type); }}>
+            <PsIcon name={c.icon} /><span>{c.label}<small>{c.help}</small></span>
+          </button>
+        ))}
+      </PsPopover>
+    </span>
+  );
+}
+
+// ---- The preview, which is also where the message is edited
+
+function PsMx({ path, sel, onSelect, className = '', children, label, style }) {
+  const selected = !!sel && psSamePath(path, sel);
+  const inside = !!sel && !selected && psStartsWith(sel, path);
+  return (
+    <div
+      className={`ps-mx ${className}${selected ? ' sel' : ''}${inside ? ' within' : ''}`}
+      style={style}
+      data-msgpath={path.join('.')}
+      aria-label={label}
+      onClick={e => { if (!onSelect) return; e.stopPropagation(); if (!selected) onSelect(path); }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function PsMsgText({ value, onChange, tokens, editing, multiline = true, placeholder, className = 'ps-mtext' }) {
+  if (editing && onChange) {
+    return <div className="ps-inplace" onClick={e => e.stopPropagation()}><PsRichText value={value || ''} onChange={onChange} tokens={tokens} multiline={multiline} placeholder={placeholder} /></div>;
+  }
+  if (!value) return <div className={className} style={{ color: '#6d717a' }}>{placeholder}</div>;
+  return <div className={className} dangerouslySetInnerHTML={{ __html: psMdToHtml(value, t => psSampleHtml(t, tokens), multiline) }} />;
+}
+
+function psSampleUrl(url, tokens) {
+  if (!url) return '';
+  return url.replace(PS_TOKEN_RE, (_, t) => psTokenInfo(t, tokens).sample || '');
+}
+
+function PsMsgImg({ url, tokens, className, alt }) {
+  const src = psSampleUrl(url, tokens);
+  if (!/^https:\/\//.test(src)) return <div className={`${className} ps-noimg`}>{url ? 'Picture from a value' : 'No picture link yet'}</div>;
+  return <img className={className} src={src} alt={alt || ''} />;
+}
+
+function PsMsgButton({ b, path, sel, onSelect }) {
+  return (
+    <PsMx path={path} sel={sel} onSelect={onSelect} className={`ps-mbtn ${b.style || 'primary'}`} label={`Button ${b.label || ''}`}>
+      {b.label || 'Button'}{b.style === 'link' ? ' ↗' : ''}
+    </PsMx>
+  );
+}
+
+function PsMsgRow({ row, path, sel, onSelect, tokens }) {
+  if (row.menu) {
+    return (
+      <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-mrow" label="Dropdown menu row">
+        <PsMx path={[...path, 'menu']} sel={sel} onSelect={onSelect} className="ps-mselect" label="Dropdown menu">
+          <span dangerouslySetInnerHTML={{ __html: psMdToHtml(row.menu.placeholder || 'Make a selection', t => psSampleHtml(t, tokens), false) }} />
+        </PsMx>
+      </PsMx>
+    );
+  }
+  return (
+    <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-mrow ps-mbtns" label="Row of buttons">
+      {(row.buttons || []).map((b, j) => <PsMsgButton key={j} b={b} path={[...path, 'buttons', j]} sel={sel} onSelect={onSelect} />)}
+      {(row.buttons || []).length === 0 && <span className="ps-help" style={{ margin: 0 }}>An empty row</span>}
+    </PsMx>
+  );
+}
+
+function PsMsgEmbed({ e, path, sel, onSelect, tokens, edit, onChange }) {
+  const on = !!sel && psStartsWith(sel, path) && edit;
+  const set = (k, v) => onChange(psMsgSet({}, [], { ...e, [k]: v || undefined }));
+  const fields = e.fields || [];
+  return (
+    <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-embed ps-embed2" style={{ '--ec': e.color || '#5865F2' }} label="Embed">
+      <div className="ps-ebody">
+        <div className="ps-emain">
+          {(e.author || on) && (
+            <div className="ps-eauthor">
+              {e.authorIconUrl && <PsMsgImg url={e.authorIconUrl} tokens={tokens} className="ps-eaicon" />}
+              <PsMsgText value={e.author} onChange={v => set('author', v)} tokens={tokens} editing={on && psSamePath(sel, path)} multiline={false} placeholder="Author (optional)" className="ps-ea" />
+            </div>
+          )}
+          {(e.title || on) && <PsMsgText value={e.title} onChange={v => set('title', v)} tokens={tokens} editing={on && psSamePath(sel, path)} multiline={false} placeholder="Title (optional)" className={`ps-et${e.url ? ' linked' : ''}`} />}
+          {(e.description || on) && <PsMsgText value={e.description} onChange={v => set('description', v)} tokens={tokens} editing={on && psSamePath(sel, path)} placeholder="The embed's main text" />}
+          {fields.length > 0 && (
+            <div className="ps-efields">
+              {fields.map((f, j) => {
+                const fp = [...path, 'fields', j];
+                const editing = edit && psSamePath(sel, fp);
+                const setF = (k, v) => onChange({ ...e, fields: fields.map((x, i) => (i === j ? { ...x, [k]: v } : x)) });
+                return (
+                  <PsMx key={j} path={fp} sel={sel} onSelect={onSelect} className={`ps-efield${f.inline ? ' inline' : ''}`} label={`Field ${f.name || ''}`}>
+                    <PsMsgText value={f.name} onChange={v => setF('name', v)} tokens={tokens} editing={editing} multiline={false} placeholder="Field name" className="ps-efn" />
+                    <PsMsgText value={f.value} onChange={v => setF('value', v)} tokens={tokens} editing={editing} placeholder="Field text" />
+                  </PsMx>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        {e.thumbnailUrl && <PsMsgImg url={e.thumbnailUrl} tokens={tokens} className="ps-ethumb" />}
+      </div>
+      {e.imageUrl && <PsMsgImg url={e.imageUrl} tokens={tokens} className="ps-eimage" />}
+      {(e.footer || e.timestamp) && (
+        <div className="ps-ef">
+          {e.footerIconUrl && <PsMsgImg url={e.footerIconUrl} tokens={tokens} className="ps-eficon" />}
+          {e.footer && <span dangerouslySetInnerHTML={{ __html: psMdToHtml(e.footer, t => psSampleHtml(t, tokens), false) }} />}
+          {e.footer && e.timestamp && <span> • </span>}
+          {e.timestamp && <span>Today at 12:00</span>}
+        </div>
+      )}
+    </PsMx>
+  );
+}
+
+function PsMsgParts({ parts, base, sel, onSelect, tokens, edit, onPart, onAdd, inBox }) {
+  return (
+    <>
+      {(parts || []).map((p, i) => {
+        const path = [...base, i];
+        const editing = edit && psSamePath(sel, path);
+        const setText = v => onPart(path, { ...p, content: v });
+        let body = null;
+        switch (p.type) {
+          case 'text':
+            body = <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-v2text" label="Text"><PsMsgText value={p.content} onChange={setText} tokens={tokens} editing={editing} placeholder="Write some text" /></PsMx>;
+            break;
+          case 'section':
+            body = (
+              <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-v2section" label="Text with an accessory">
+                <div className="ps-v2stext"><PsMsgText value={p.content} onChange={setText} tokens={tokens} editing={editing} placeholder="Write some text" /></div>
+                {p.button && <PsMsgButton b={p.button} path={[...path, 'button']} sel={sel} onSelect={onSelect} />}
+                {!p.button && p.thumbnailUrl && <PsMsgImg url={p.thumbnailUrl} tokens={tokens} className="ps-v2thumb" />}
+              </PsMx>
+            );
+            break;
+          case 'separator':
+            body = <PsMx path={path} sel={sel} onSelect={onSelect} className={`ps-v2sep${p.large ? ' large' : ''}${p.divider === false ? ' blank' : ''}`} label="Line or space"><hr /></PsMx>;
+            break;
+          case 'gallery':
+            body = (
+              <PsMx path={path} sel={sel} onSelect={onSelect} className={`ps-v2gallery n${Math.min((p.images || []).length, 4)}`} label="Pictures">
+                {(p.images || []).map((im, k) => <PsMsgImg key={k} url={im.url} tokens={tokens} className="ps-v2img" alt={im.description} />)}
+              </PsMx>
+            );
+            break;
+          case 'row':
+            body = <PsMsgRow row={p} path={path} sel={sel} onSelect={onSelect} tokens={tokens} />;
+            break;
+          case 'container':
+            body = (
+              <PsMx path={path} sel={sel} onSelect={onSelect} className={`ps-v2box${p.spoiler ? ' spoiler' : ''}`} style={{ '--ec': p.color || '#4e5058' }} label="Box">
+                <PsMsgParts parts={p.parts} base={[...path, 'parts']} sel={sel} onSelect={onSelect} tokens={tokens} edit={edit} onPart={onPart} onAdd={onAdd} inBox />
+                {edit && <div className="ps-maddrow"><PsPartAdd inBox label="Add to the box" onAdd={type => onAdd([...path, 'parts'], (p.parts || []).length, type)} /></div>}
+              </PsMx>
+            );
+            break;
+          default:
+            body = null;
+        }
+        return <React.Fragment key={i}>{body}</React.Fragment>;
+      })}
+    </>
+  );
+}
+
+function PsMsgView({ block, msg, tokens, sel, onSelect, edit, onMsg, ctx }) {
+  const sampleOf = t => psTokenInfo(t, tokens).sample || '';
+  const now = new Date();
+  const setAt = (path, value) => onMsg(psMsgSet(msg, path, value));
+  const addPart = (listPath, index, type) => {
+    const part = psNewPart(type, ctx);
+    onMsg(psMsgInsert(msg, listPath, index, part), [...listPath, index]);
+  };
+  const limits = (ctx && ctx.catalog.limits) || {};
+  let body;
+  if (msg.layout === 'modern') {
+    body = (
+      <div className="ps-v2">
+        <PsMsgParts parts={msg.parts} base={['parts']} sel={sel} onSelect={onSelect} tokens={tokens} edit={edit} onPart={setAt} onAdd={addPart} />
+        {(msg.parts || []).length === 0 && <div className="ps-mtext" style={{ color: '#6d717a' }}>The message is empty.</div>}
+        {edit && <div className="ps-maddrow"><PsPartAdd onAdd={type => addPart(['parts'], (msg.parts || []).length, type)} /></div>}
+      </div>
+    );
+  } else {
+    const rows = msg.rows || [];
+    body = (
+      <>
+        {(msg.content || edit) && (
+          <PsMx path={['content']} sel={sel} onSelect={onSelect} className="ps-mcontent" label="Message text">
+            <PsMsgText value={msg.content} onChange={v => setAt(['content'], v)} tokens={tokens} editing={edit && psSamePath(sel, ['content'])} placeholder="Text above the embeds (optional)" />
+          </PsMx>
+        )}
+        {!edit && !msg.content && msg.embeds.length === 0 && rows.length === 0 && <div className="ps-mtext" style={{ color: '#6d717a' }}>The message is empty.</div>}
+        {msg.embeds.map((e, i) => (
+          <PsMsgEmbed key={i} e={e} path={['embeds', i]} sel={sel} onSelect={onSelect} tokens={tokens} edit={edit} onChange={next => setAt(['embeds', i], next)} />
+        ))}
+        {edit && msg.embeds.length < (limits.embedsMax || 10) && (
+          <div className="ps-maddrow">
+            <button type="button" className="ps-maddbtn" onClick={e => { e.stopPropagation(); onMsg(psMsgInsert(msg, ['embeds'], msg.embeds.length, { title: 'New embed', description: '', color: '#5865F2' }), ['embeds', msg.embeds.length]); }}><PsIcon name="plus" size={12} />Add an embed</button>
+          </div>
+        )}
+        {rows.map((r, i) => <PsMsgRow key={i} row={r} path={['rows', i]} sel={sel} onSelect={onSelect} tokens={tokens} />)}
+        {edit && rows.length < (limits.rowsMax || 5) && (
+          <div className="ps-maddrow">
+            <button type="button" className="ps-maddbtn" onClick={e => { e.stopPropagation(); const p = psNewPart('row', ctx); delete p.type; onMsg(psMsgInsert(msg, ['rows'], rows.length, p), ['rows', rows.length]); }}><PsIcon name="plus" size={12} />Add a row of buttons</button>
+            <button type="button" className="ps-maddbtn" onClick={e => { e.stopPropagation(); const p = psNewPart('menu', ctx); delete p.type; onMsg(psMsgInsert(msg, ['rows'], rows.length, p), ['rows', rows.length]); }}><PsIcon name="plus" size={12} />Add a dropdown menu</button>
+          </div>
+        )}
+      </>
+    );
+  }
+  return (
+    <div className="ps-msg" aria-label="Preview of the message in Discord" onClick={() => onSelect && edit && onSelect(null)}>
       <div className="ps-avatar" />
       <div className="ps-mbody">
         <div>
           <span className="ps-mname">{sampleOf('bot.name') || 'Your bot'}</span><span className="ps-app">APP</span>
           <span className="ps-mtime">Today at {now.getHours()}:{String(now.getMinutes()).padStart(2, '0')}</span>
         </div>
-        {empty && <div className="ps-mtext" style={{ color: '#6d717a' }}>The message is empty.</div>}
-        {block.content && <div className="ps-mtext" dangerouslySetInnerHTML={{ __html: html(block.content) }} />}
-        {embed && (
-          <div className="ps-embed" style={{ '--ec': embed.color || '#5865F2' }}>
-            {embed.title && <div className="ps-et" dangerouslySetInnerHTML={{ __html: inline(embed.title) }} />}
-            {embed.description && <div className="ps-mtext" dangerouslySetInnerHTML={{ __html: html(embed.description) }} />}
-            {embed.imageUrl && <div className="ps-eimg">Image</div>}
-            {embed.footer && <div className="ps-ef" dangerouslySetInnerHTML={{ __html: inline(embed.footer) }} />}
-          </div>
-        )}
-        {buttons.length > 0 && (
-          <div className="ps-mbtns">{buttons.map((b, i) => <span key={i} className={`ps-mbtn ${b.style || 'primary'}`}>{b.label || 'Button'}{b.style === 'link' ? ' ↗' : ''}</span>)}</div>
-        )}
-        {menu && <div className="ps-mselect"><span dangerouslySetInnerHTML={{ __html: inline(menu.placeholder || 'Make a selection') }} /></div>}
-        {block.ephemeral && <div className="ps-eph">Only you can see this</div>}
+        {body}
+        {block && block.ephemeral && <div className="ps-eph">Only you can see this</div>}
       </div>
     </div>
   );
+}
+
+// ---- What can be set on the selected piece
+
+function PsUrl({ label, value, onChange, tokens, help }) {
+  return (
+    <div className="ps-f">
+      <span className="ps-flabel">{label}</span>
+      <PsRichText multiline={false} value={value || ''} onChange={v => onChange(v || undefined)} tokens={tokens} placeholder="https://..." />
+      {help && <div className="ps-help">{help}</div>}
+    </div>
+  );
+}
+
+function PsColorPick({ label, value, onChange, fallback = '#5865F2', allowNone }) {
+  const ok = /^#[0-9a-f]{6}$/i.test(value || '');
+  return (
+    <div className="ps-row ps-color">
+      <input type="color" value={ok ? value : fallback} onChange={e => onChange(e.target.value)} title={label} aria-label={label} />
+      <span className="ps-help" style={{ margin: 0 }}>{label}</span>
+      {allowNone && ok && <button type="button" className="ps-link" onClick={() => onChange(undefined)}>No color</button>}
+    </div>
+  );
+}
+
+function PsEmbedProps({ e, onChange, ctx }) {
+  const set = (k, v) => onChange({ ...e, [k]: v === '' ? undefined : v });
+  const fields = e.fields || [];
+  const max = (ctx.catalog.limits && ctx.catalog.limits.embedFieldsMax) || 25;
+  return (
+    <>
+      <div className="ps-desc">Click the title, text or author in the preview to write them there.</div>
+      <PsColorPick label="Side color" value={e.color} onChange={v => set('color', v)} />
+      <PsUrl label="Link on the title" value={e.url} onChange={v => set('url', v)} tokens={ctx.tokens} />
+      <PsUrl label="Author picture" value={e.authorIconUrl} onChange={v => set('authorIconUrl', v)} tokens={ctx.tokens} help="Shown beside the author line. Try the User picture value." />
+      <PsUrl label="Link on the author" value={e.authorUrl} onChange={v => set('authorUrl', v)} tokens={ctx.tokens} />
+      <PsUrl label="Small picture, top right" value={e.thumbnailUrl} onChange={v => set('thumbnailUrl', v)} tokens={ctx.tokens} />
+      <PsUrl label="Large picture" value={e.imageUrl} onChange={v => set('imageUrl', v)} tokens={ctx.tokens} />
+      <div className="ps-f"><span className="ps-flabel">Footer</span><PsRichText multiline={false} value={e.footer || ''} tokens={ctx.tokens} onChange={v => set('footer', v)} /></div>
+      <PsUrl label="Footer picture" value={e.footerIconUrl} onChange={v => set('footerIconUrl', v)} tokens={ctx.tokens} />
+      <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!e.timestamp} onChange={ev => set('timestamp', ev.target.checked || undefined)} />Show when it was sent, beside the footer</label></div>
+      <span className="ps-flabel">Fields</span>
+      <div className="ps-help" style={{ marginTop: 0, marginBottom: 6 }}>Small titled blocks under the text. Side by side ones sit up to three in a line.</div>
+      {fields.length < max && <button type="button" className="btn btn-secondary btn-sm" onClick={() => set('fields', [...fields, { name: 'Field name', value: 'Field text', inline: true }])}>Add a field</button>}
+    </>
+  );
+}
+
+function PsButtonEditor({ b, onChange, ctx }) {
+  const hasTrigger = ctx.plugin.triggers.some(t => t.type === 'button' && t.buttonId === b.buttonId);
+  return (
+    <>
+      <div className="ps-row">
+        <input type="text" style={{ flex: 1 }} aria-label="Button text" placeholder="Button text" value={b.label || ''} onChange={e => onChange({ ...b, label: e.target.value })} />
+        <select aria-label="Button color" value={b.style || 'primary'} onChange={e => onChange({ ...b, style: e.target.value })}>
+          {PS_BUTTON_STYLES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>
+      </div>
+      {b.style === 'link'
+        ? <input type="text" className="ps-wide" aria-label="Link" placeholder="https://..." value={b.url || ''} onChange={e => onChange({ ...b, url: e.target.value })} />
+        : (
+          <div>
+            <input type="text" className="ps-wide" aria-label="Button name" placeholder="Button name, e.g. claim" value={b.buttonId || ''} onChange={e => onChange({ ...b, buttonId: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-') })} />
+            {b.buttonId && !hasTrigger && (
+              <div className="ps-help">Nothing happens when it is pressed yet. <button type="button" className="ps-link" onClick={() => ctx.addButtonTrigger(b.buttonId)}>Add what happens when it is pressed</button></div>
+            )}
+            {b.buttonId && hasTrigger && <div className="ps-help">Pressing it starts the <PsVal>{b.buttonId}</PsVal> button trigger.</div>}
+            <div className="ps-flabel" style={{ marginTop: 6 }}>Value it carries (optional)</div>
+            <PsRichText value={b.value || ''} onChange={v => onChange({ ...b, value: v || undefined })} tokens={ctx.tokens} multiline={false} placeholder="For example a member's ID" />
+            <div className="ps-help">The flow it starts can use this, such as which member the button is about. After values are filled in it must be up to 25 letters, digits or dashes; an ID fits.</div>
+          </div>
+        )}
+    </>
+  );
+}
+
+function PsRowProps({ row, onChange, ctx, onSelect, path }) {
+  if (row.menu) return <PsMenuEditor value={row.menu} onChange={m => onChange(m ? { ...row, menu: m } : undefined)} ctx={ctx} />;
+  const list = row.buttons || [];
+  const max = (ctx.catalog.limits && ctx.catalog.limits.buttonsMax) || 5;
+  return (
+    <>
+      <div className="ps-desc">Click a button in the preview to change it.</div>
+      {list.map((b, j) => (
+        <button key={j} type="button" className="ps-mi" onClick={() => onSelect([...path, 'buttons', j])}>
+          <span className={`ps-mbtn ${b.style || 'primary'}`} style={{ flex: 'none' }}>{b.label || 'Button'}</span>
+          <span><small>{b.style === 'link' ? 'Opens a link' : b.buttonId ? `Starts ${b.buttonId}` : 'No button name yet'}</small></span>
+        </button>
+      ))}
+      {list.length < max && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+          const id = psNextId('button', ctx.plugin.triggers.filter(t => t.type === 'button').map(t => t.buttonId).concat(list.map(x => x.buttonId)));
+          onChange({ ...row, buttons: [...list, { label: 'Click me', style: 'primary', buttonId: id }] });
+          onSelect([...path, 'buttons', list.length]);
+        }}>Add a button to this row</button>
+      )}
+      {list.length >= max && <div className="ps-help">A row holds {max} buttons. Add another row for more.</div>}
+    </>
+  );
+}
+
+function PsPartProps({ part, onChange, ctx }) {
+  switch (part.type) {
+    case 'text':
+      return <div className="ps-desc">Write in the preview. Headings, lists, quotes and inserted values all work here.</div>;
+    case 'section': {
+      const kind = part.button ? 'button' : part.thumbnailUrl !== undefined ? 'picture' : 'none';
+      const setKind = k => {
+        const { button, thumbnailUrl, ...rest } = part;
+        if (k === 'button') onChange({ ...rest, button: button || { label: 'Open', style: 'primary', buttonId: psNextId('button', ctx.plugin.triggers.filter(t => t.type === 'button').map(t => t.buttonId)) } });
+        else if (k === 'picture') onChange({ ...rest, thumbnailUrl: thumbnailUrl || '' });
+        else onChange(rest);
+      };
+      return (
+        <>
+          <div className="ps-desc">Write in the preview. Pick what sits beside the text.</div>
+          <div className="ps-seg" role="radiogroup" aria-label="Beside the text">
+            {[['button', 'A button'], ['picture', 'A small picture'], ['none', 'Nothing']].map(([k, l]) => (
+              <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{l}</button>
+            ))}
+          </div>
+          {kind === 'button' && <div className="ps-card2" style={{ marginTop: 8 }}><PsButtonEditor b={part.button} onChange={b => onChange({ ...part, button: b })} ctx={ctx} /></div>}
+          {kind === 'picture' && <PsUrl label="Picture link" value={part.thumbnailUrl} onChange={v => onChange({ ...part, thumbnailUrl: v || '' })} tokens={ctx.tokens} />}
+          {kind === 'none' && <div className="ps-help">With nothing beside it, this is sent as plain text.</div>}
+        </>
+      );
+    }
+    case 'separator':
+      return (
+        <>
+          <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={part.divider !== false} onChange={e => onChange({ ...part, divider: e.target.checked })} />Draw a line</label></div>
+          <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!part.large} onChange={e => onChange({ ...part, large: e.target.checked })} />More space</label></div>
+        </>
+      );
+    case 'gallery': {
+      const images = part.images || [];
+      const setIm = (k, im) => onChange({ ...part, images: images.map((x, j) => (j === k ? im : x)) });
+      return (
+        <>
+          {images.map((im, k) => (
+            <div className="ps-card2" key={k}>
+              <div className="ps-row">
+                <div style={{ flex: 1 }}><PsRichText multiline={false} value={im.url || ''} onChange={v => setIm(k, { ...im, url: v })} tokens={ctx.tokens} placeholder="https://..." /></div>
+                <button type="button" className="ps-iconbtn" title="Remove the picture" onClick={() => onChange({ ...part, images: images.filter((_, j) => j !== k) })}><PsIcon name="trash" size={13} /></button>
+              </div>
+              <input type="text" className="ps-wide" aria-label="Description" placeholder="Description for screen readers (optional)" value={im.description || ''} onChange={e => setIm(k, { ...im, description: e.target.value || undefined })} />
+            </div>
+          ))}
+          {images.length < 10 && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange({ ...part, images: [...images, { url: '' }] })}>Add a picture</button>}
+        </>
+      );
+    }
+    case 'container':
+      return (
+        <>
+          <PsColorPick label="Side color" value={part.color} onChange={v => onChange({ ...part, color: v })} fallback="#4e5058" allowNone />
+          <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!part.spoiler} onChange={e => onChange({ ...part, spoiler: e.target.checked })} />Hide it until clicked, as a spoiler</label></div>
+          <div className="ps-help">Add parts with the button at the bottom of the box. A box cannot hold another box.</div>
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
+function psMsgSelLabel(msg, sel) {
+  if (!sel) return 'Message';
+  const v = psMsgGet(msg, sel);
+  const last = sel[sel.length - 1];
+  if (sel[0] === 'content') return 'Message text';
+  if (last === 'menu' || (v && v.menu && sel[0] === 'rows')) return 'Dropdown menu';
+  if (last === 'button' || sel[sel.length - 2] === 'buttons') return 'Button';
+  if (sel[sel.length - 2] === 'fields') return 'Embed field';
+  if (sel[0] === 'embeds' && sel.length === 2) return `Embed ${sel[1] + 1}`;
+  if (sel[0] === 'rows' && sel.length === 2) return `Row ${sel[1] + 1}`;
+  if (v && v.type) return (PS_PART_CHOICES.find(c => c.type === (v.type === 'row' && v.menu ? 'menu' : v.type)) || { label: 'Part' }).label;
+  return 'Part';
+}
+
+function PsMsgProps({ msg, sel, onMsg, onSelect, ctx }) {
+  if (!sel) {
+    return (
+      <div className="ps-desc">
+        {msg.layout === 'modern'
+          ? 'Click any part of the preview to change it, or add parts with the Add buttons.'
+          : 'Click the text, an embed, a field, a row or a button in the preview to change it.'}
+      </div>
+    );
+  }
+  const v = psMsgGet(msg, sel);
+  if (v === undefined) return <div className="ps-desc">Click part of the preview to change it.</div>;
+  const set = next => onMsg(psMsgSet(msg, sel, next));
+  const last = sel[sel.length - 1];
+  const parent = sel[sel.length - 2];
+  let body = null;
+  if (sel[0] === 'content') body = <div className="ps-desc">Write in the preview. This text sits above the embeds.</div>;
+  else if (last === 'button' || parent === 'buttons') body = <PsButtonEditor b={v} onChange={set} ctx={ctx} />;
+  else if (last === 'menu') body = <PsMenuEditor value={v} onChange={m => (m ? set(m) : onMsg(psMsgRemove(msg, sel.slice(0, -1)), null))} ctx={ctx} />;
+  else if (parent === 'fields') {
+    body = (
+      <>
+        <div className="ps-desc">Write the name and text in the preview.</div>
+        <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!v.inline} onChange={e => set({ ...v, inline: e.target.checked })} />Side by side with the fields next to it</label></div>
+      </>
+    );
+  } else if (sel[0] === 'embeds' && sel.length === 2) body = <PsEmbedProps e={v} onChange={set} ctx={ctx} />;
+  else if (sel[0] === 'rows' && sel.length === 2) body = <PsRowProps row={v} onChange={next => (next ? set(next) : onMsg(psMsgRemove(msg, sel), null))} ctx={ctx} onSelect={onSelect} path={sel} />;
+  else if (v.type === 'row') body = <PsRowProps row={v} onChange={next => (next ? set({ type: 'row', ...next }) : onMsg(psMsgRemove(msg, sel), null))} ctx={ctx} onSelect={onSelect} path={sel} />;
+  else if (v.type) body = <PsPartProps part={v} onChange={set} ctx={ctx} />;
+
+  const slot = psMsgSlot(sel);
+  const list = slot ? psMsgGet(msg, slot.list) || [] : [];
+  const removable = sel[0] !== 'content';
+  const remove = () => {
+    if (last === 'button' && parent !== 'buttons') {
+      onMsg(psMsgRemove(msg, sel), sel.slice(0, -1));
+      return;
+    }
+    onMsg(psMsgRemove(msg, sel), sel.length > 2 ? sel.slice(0, -2) : null);
+  };
+  return (
+    <>
+      <div className="ps-mprophead">
+        <strong>{psMsgSelLabel(msg, sel)}</strong>
+        <span className="ps-mtools">
+          {slot && <button type="button" className="ps-iconbtn" title="Move up" aria-label="Move up" disabled={slot.index === 0} onClick={() => { const [m, p] = psMsgMove(msg, sel, -1); onMsg(m, p); }}><PsIcon name="up" size={13} /></button>}
+          {slot && <button type="button" className="ps-iconbtn" title="Move down" aria-label="Move down" disabled={slot.index >= list.length - 1} onClick={() => { const [m, p] = psMsgMove(msg, sel, 1); onMsg(m, p); }}><PsIcon name="down" size={13} /></button>}
+          {slot && <button type="button" className="ps-iconbtn" title="Copy it" aria-label="Copy it" onClick={() => onMsg(psMsgInsert(msg, slot.list, slot.index + 1, psClone(v)), [...slot.list, slot.index + 1])}><PsIcon name="copy" size={13} /></button>}
+          {removable && <button type="button" className="ps-iconbtn" title="Remove it" aria-label="Remove it" onClick={remove}><PsIcon name="trash" size={13} /></button>}
+        </span>
+      </div>
+      {body}
+      {sel.length > 2 && <button type="button" className="ps-link" style={{ marginTop: 10 }} onClick={() => onSelect(parent === 'buttons' || parent === 'fields' || parent === 'parts' ? sel.slice(0, -2) : sel.slice(0, -1))}>Back to what holds it</button>}
+    </>
+  );
+}
+
+function PsMsgMeter({ msg, limits }) {
+  const bar = (label, used, max) => (
+    <span className={`ps-meter${used > max ? ' over' : used > max * 0.85 ? ' near' : ''}`} key={label}>
+      {label} <strong>{used}</strong> of {max}
+    </span>
+  );
+  if (msg.layout === 'modern') {
+    return <div className="ps-meters">{bar('Pieces', psPartCount(msg.parts), limits.componentsMax || 40)}{bar('Text', psPartText(msg.parts), limits.partsTextMax || 4000)}</div>;
+  }
+  return (
+    <div className="ps-meters">
+      {bar('Embeds', msg.embeds.length, limits.embedsMax || 10)}
+      {bar('Rows', msg.rows.length, limits.rowsMax || 5)}
+      {bar('Embed text', psEmbedChars(msg.embeds), limits.embedTotalMax || 6000)}
+      {bar('Message text', (msg.content || '').length, limits.textMax || 2000)}
+    </div>
+  );
+}
+
+function PsMessageDesigner({ block, onBlock, ctx, issuePrefix, onClose, initialSel }) {
+  const [sel, setSel] = useState(initialSel || null);
+  const msg = psMsgOf(block);
+  const onMsg = (next, nextSel) => {
+    onBlock(psMsgOnto(block, next));
+    if (nextSel !== undefined) setSel(nextSel);
+  };
+  useEffect(() => {
+    const key = e => { if (e.key === 'Escape' && !document.querySelector('.ps-menu')) onClose(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  const issues = issuePrefix ? psMsgIssues(ctx.issues, issuePrefix) : [];
+  const switchTo = layout => {
+    if (layout === msg.layout) return;
+    onMsg(layout === 'modern' ? psToModern(msg) : psToClassic(msg), null);
+  };
+  const isDM = block.type === 'sendDM';
+  return ReactDOM.createPortal(
+    <div className="ps-root ps-designer" role="dialog" aria-modal="true" aria-label="Message designer">
+      <div className="ps-dhead">
+        <strong>Message designer</strong>
+        <div className="ps-seg" role="radiogroup" aria-label="Layout">
+          <button type="button" role="radio" aria-checked={msg.layout === 'classic'} className={msg.layout === 'classic' ? 'on' : ''} onClick={() => switchTo('classic')}>Classic</button>
+          <button type="button" role="radio" aria-checked={msg.layout === 'modern'} className={msg.layout === 'modern' ? 'on' : ''} onClick={() => switchTo('modern')}>Modern</button>
+        </div>
+        <span className="ps-help" style={{ margin: 0, flex: 1 }}>
+          {msg.layout === 'modern'
+            ? 'Text, pictures, boxes and buttons in any order.'
+            : 'Text, up to 10 embeds, and up to 5 rows of buttons or menus.'}
+        </span>
+        <PsMsgMeter msg={msg} limits={ctx.catalog.limits || {}} />
+        <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>Done</button>
+      </div>
+      <div className="ps-dbody">
+        <div className="ps-dstage" onClick={() => setSel(null)}>
+          <PsMsgView block={block} msg={msg} tokens={ctx.tokens} sel={sel} onSelect={setSel} edit onMsg={onMsg} ctx={ctx} />
+          {isDM && <div className="ps-help">In a DM only link buttons are sent; buttons that start a trigger and menus are left off.</div>}
+          <div className="ps-help">Values show example text. Switching between Classic and Modern carries the text, pictures and buttons across.</div>
+        </div>
+        <div className="ps-dside">
+          <PsMsgProps msg={msg} sel={sel} onMsg={onMsg} onSelect={setSel} ctx={ctx} />
+          {issues.length > 0 && (
+            <div className="ps-dissues">
+              <span className="ps-flabel">To fix in this message</span>
+              {issues.map((it, i) => (
+                <button key={i} type="button" className={`ps-issue ${it.kind}`} onClick={() => setSel(it.sel.length ? it.sel : null)}>
+                  <PsIcon name={it.kind} size={13} /><span>{it.message}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** The inspector's view of a message: a preview to click into and a button that opens the designer. */
+function PsMessageField({ block, onChange, ctx }) {
+  const [open, setOpen] = useState(null);
+  const msg = psMsgOf(block);
+  const issues = ctx.blockIssuePath ? psMsgIssues(ctx.issues, ctx.blockIssuePath) : [];
+  const errors = issues.filter(i => i.kind === 'error').length;
+  return (
+    <div className="ps-f">
+      {msg.layout === 'classic' && (
+        <>
+          <span className="ps-flabel">Text</span>
+          <PsRichText value={msg.content || ''} tokens={ctx.tokens} onChange={v => onChange(psMsgOnto(block, { ...msg, content: v }))} placeholder="What the message says" />
+        </>
+      )}
+      <div className="ps-prevhead">
+        <span className="ps-flabel" style={{ margin: 0 }}>Message</span>
+        <span className="ps-help" style={{ margin: 0 }}>{psMsgSummary(msg)}</span>
+      </div>
+      <div className="ps-mclick" title="Open the message designer">
+        <PsMsgView block={block} msg={msg} tokens={ctx.tokens} sel={null} onSelect={path => setOpen({ sel: path })} ctx={ctx} />
+      </div>
+      <div className="ps-row" style={{ marginTop: 8 }}>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => setOpen({ sel: msg.layout === 'classic' ? ['content'] : null })}><PsIcon name="expand" size={14} /> Open the message designer</button>
+        {errors > 0 && <span className="ps-help" style={{ margin: 0, color: '#f23f43' }}>{errors} thing{errors === 1 ? '' : 's'} to fix</span>}
+      </div>
+      <div className="ps-help">Values show example text. Click any part of the preview to edit it there.</div>
+      {open && <PsMessageDesigner block={block} onBlock={onChange} ctx={ctx} issuePrefix={ctx.blockIssuePath} initialSel={open.sel} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+function forEachPsPart(parts, fn) {
+  for (const p of parts || []) {
+    fn(p);
+    if (p.type === 'container') forEachPsPart(p.parts, fn);
+  }
 }
 
 // ---- Canvas
@@ -2230,9 +3124,15 @@ function psBlockSummary(block, ctx) {
   };
   switch (block.type) {
     case 'reply': case 'sendMessage': case 'sendDM': {
-      if (block.content) return <PsInlineValues text={block.content} tokens={tokens} />;
-      if (block.embed) return <>Embed: <PsInlineValues text={block.embed.title || block.embed.description || ''} tokens={tokens} /></>;
-      return 'Empty message';
+      const msg = psMsgOf(block);
+      if (msg.layout === 'modern') {
+        const first = [];
+        forEachPsPart(msg.parts, p => { if ((p.type === 'text' || p.type === 'section') && p.content) first.push(p.content); });
+        return first.length ? <PsInlineValues text={first[0]} tokens={tokens} /> : psMsgSummary(msg);
+      }
+      if (msg.content) return <PsInlineValues text={msg.content} tokens={tokens} />;
+      if (msg.embeds.length) return <>Embed: <PsInlineValues text={msg.embeds[0].title || msg.embeds[0].description || ''} tokens={tokens} /></>;
+      return psMsgSummary(msg);
     }
     case 'addRole': return <>Gives {roleName(block.roleId)}</>;
     case 'removeRole': return <>Takes away {roleName(block.roleId)}</>;
@@ -3027,19 +3927,13 @@ function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onF
     <div className="ps-pane ps-insp">
       <h3 style={{ '--c': PS_GROUP_COLORS[entry.group] || PS_GROUP_COLORS.Other }}><PsIcon name={entry.icon} />{entry.label}</h3>
       <div className="ps-desc">{entry.description}</div>
-      {entry.fields.map(f => <PsField key={f.key} field={f} obj={block} onChange={onBlock} ctx={ctx} />)}
+      {entry.fields.map(f => <PsField key={f.key} field={f} obj={block} onChange={onBlock} ctx={isMessage ? { ...ctx, issues, blockIssuePath: psBlockIssuePath(sel.flow, sel.path) } : ctx} />)}
       {block.type === 'if' && <div className="ps-help">Put blocks in the Yes and No paths on the canvas.</div>}
       {block.type === 'findRecords' && <div className="ps-help">Put blocks in the For each record and None found paths on the canvas. Inside the first path, <PsVal>Record number</PsVal> and the list's fields are in the Saved lists group of Insert.</div>}
       {block.type === 'showForm' && (() => {
         const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);
         return form ? <><div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span></div><PsFormPreview form={form} tokens={ctx.tokens} /></> : null;
       })()}
-      {isMessage && (
-        <>
-          <div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span><span className="ps-help" style={{ margin: 0 }}>Values show example text</span></div>
-          <PsMessagePreview block={block} tokens={ctx.tokens} />
-        </>
-      )}
     </div>
   );
 }

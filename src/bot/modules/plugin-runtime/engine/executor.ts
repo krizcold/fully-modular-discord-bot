@@ -1,9 +1,10 @@
 import {
-  Block, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, OutForm, OutMessage, PluginDef, RecordMatch, StoredRecord, Trigger, VariableDef,
+  Block, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, MessagePart, MessageParts, OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, RowDef, PluginDef, RecordMatch, StoredRecord, Trigger, VariableDef,
 } from './types';
 import { renderTemplate, TemplateData } from './template';
 import { actionsOf, CARRIED_VALUE, flowOf, resolveInputs } from './flows';
 import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
+import { isModern, messageEmbeds, messageRows } from './message';
 
 /**
  * What the executor needs from the outside world. The Discord side lives in
@@ -180,40 +181,55 @@ class Run {
 
   render = (text: string | undefined): Promise<string> => renderTemplate(text ?? '', this.data, this.resolveVar);
 
-  private async renderEmbed(embed: EmbedDef | undefined): Promise<OutMessage['embed']> {
-    if (!embed) return undefined;
-    const out = {
-      title: embed.title ? (await this.render(embed.title)).slice(0, LIMITS.embedTitleMax) : undefined,
-      description: embed.description ? (await this.render(embed.description)).slice(0, LIMITS.embedDescriptionMax) : undefined,
+  private async renderUrl(url: string | undefined): Promise<string | undefined> {
+    if (!url) return undefined;
+    const out = (await this.render(url)).trim();
+    return /^https:\/\/\S+$/.test(out) ? out : undefined;
+  }
+
+  private async renderEmbed(embed: EmbedDef): Promise<OutEmbed | undefined> {
+    const text = async (v: string | undefined, max: number) => (v ? (await this.render(v)).slice(0, max) || undefined : undefined);
+    const out: OutEmbed = {
+      title: await text(embed.title, LIMITS.embedTitleMax),
+      url: await this.renderUrl(embed.url),
+      description: await text(embed.description, LIMITS.embedDescriptionMax),
       color: hexToInt(embed.color),
-      footer: embed.footer ? (await this.render(embed.footer)).slice(0, LIMITS.embedTitleMax) : undefined,
-      imageUrl: embed.imageUrl ? await this.render(embed.imageUrl) : undefined,
+      thumbnailUrl: await this.renderUrl(embed.thumbnailUrl),
+      imageUrl: await this.renderUrl(embed.imageUrl),
+      timestamp: embed.timestamp === true || undefined,
     };
-    if (out.imageUrl && !/^https:\/\//.test(out.imageUrl)) out.imageUrl = undefined;
+    const author = await text(embed.author, LIMITS.embedAuthorMax);
+    if (author) out.author = { name: author, iconUrl: await this.renderUrl(embed.authorIconUrl), url: await this.renderUrl(embed.authorUrl) };
+    const footer = await text(embed.footer, LIMITS.embedFooterMax);
+    if (footer) out.footer = { text: footer, iconUrl: await this.renderUrl(embed.footerIconUrl) };
+    const fields: NonNullable<OutEmbed['fields']> = [];
+    for (const f of (embed.fields ?? []).slice(0, LIMITS.embedFieldsMax)) {
+      const name = await text(f.name, LIMITS.embedFieldNameMax);
+      const value = await text(f.value, LIMITS.embedFieldValueMax);
+      if (name && value) fields.push({ name, value, inline: f.inline === true });
+    }
+    if (fields.length) out.fields = fields;
+    if (!out.title && !out.description && !out.imageUrl && !out.thumbnailUrl && !out.author && !out.fields) return undefined;
     return out;
   }
 
-  private async renderButtons(buttons: ButtonDef[] | undefined): Promise<OutMessage['buttons']> {
-    if (!buttons || buttons.length === 0) return undefined;
-    const out: NonNullable<OutMessage['buttons']> = [];
-    for (const b of buttons) {
-      const label = (await this.render(b.label)).slice(0, 80) || 'Button';
-      if (b.style === 'link') {
-        if (b.url && /^https:\/\//.test(b.url)) out.push({ label, style: 'link', url: b.url });
-      } else if (b.buttonId) {
-        let carried: string | undefined;
-        if (b.value) {
-          const v = (await this.render(b.value)).trim();
-          if (CARRIED_VALUE.test(v)) carried = v;
-          else if (v) this.log.push(`Button "${b.buttonId}" cannot carry "${v.slice(0, 40)}": up to 25 letters, digits or dashes`);
-        }
-        out.push({ label, style: b.style, customId: buttonCustomId(this.input.plugin.id, b.buttonId, carried) });
-      }
+  private async renderButton(b: ButtonDef): Promise<OutButton | undefined> {
+    const label = (await this.render(b.label)).slice(0, 80) || 'Button';
+    if (b.style === 'link') {
+      const url = await this.renderUrl(b.url);
+      return url ? { label, style: 'link', url } : undefined;
     }
-    return out.length ? out : undefined;
+    if (!b.buttonId) return undefined;
+    let carried: string | undefined;
+    if (b.value) {
+      const v = (await this.render(b.value)).trim();
+      if (CARRIED_VALUE.test(v)) carried = v;
+      else if (v) this.log.push(`Button "${b.buttonId}" cannot carry "${v.slice(0, 40)}": up to 25 letters, digits or dashes`);
+    }
+    return { label, style: b.style, customId: buttonCustomId(this.input.plugin.id, b.buttonId, carried) };
   }
 
-  private async renderMenu(menu: MenuDef | undefined): Promise<OutMessage['menu']> {
+  private async renderMenu(menu: MenuDef | undefined): Promise<OutMenu | undefined> {
     if (!menu || !menu.menuId || !menu.choices?.length) return undefined;
     const choices: Array<{ label: string; value: string; description?: string }> = [];
     for (const c of menu.choices.slice(0, LIMITS.menuChoicesMax)) {
@@ -229,13 +245,99 @@ class Run {
     return { customId: menuCustomId(this.input.plugin.id, menu.menuId), placeholder: placeholder || undefined, choices, maxPick };
   }
 
-  private async message(b: { content?: string; embed?: EmbedDef; buttons?: ButtonDef[]; menu?: MenuDef }): Promise<OutMessage> {
+  /** Discord refuses a message where two buttons share a custom id, so a repeat is dropped and logged. */
+  private seen = new Set<string>();
+
+  private async renderRow(row: RowDef): Promise<OutRow | undefined> {
+    if (row.menu) {
+      const menu = await this.renderMenu(row.menu);
+      return menu ? { menu } : undefined;
+    }
+    const buttons: OutButton[] = [];
+    for (const b of (row.buttons ?? []).slice(0, LIMITS.buttonsMax)) {
+      const out = await this.renderButton(b);
+      if (!out) continue;
+      if (out.customId && this.seen.has(out.customId)) {
+        this.log.push(`Button "${b.buttonId}" shows twice with the same value, so the second was left off`);
+        continue;
+      }
+      if (out.customId) this.seen.add(out.customId);
+      buttons.push(out);
+    }
+    return buttons.length ? { buttons } : undefined;
+  }
+
+  private async renderParts(parts: MessagePart[], inBox: boolean): Promise<OutPart[]> {
+    const out: OutPart[] = [];
+    for (const p of parts) {
+      switch (p.type) {
+        case 'text': {
+          const content = (await this.render(p.content)).slice(0, LIMITS.partsTextMax);
+          if (content) out.push({ type: 'text', content });
+          break;
+        }
+        case 'separator':
+          out.push({ type: 'separator', divider: p.divider !== false, large: p.large === true });
+          break;
+        case 'gallery': {
+          const images: Array<{ url: string; description?: string }> = [];
+          for (const im of p.images.slice(0, LIMITS.galleryImagesMax)) {
+            const url = await this.renderUrl(im.url);
+            if (url) images.push(im.description ? { url, description: (await this.render(im.description)).slice(0, 1000) } : { url });
+          }
+          if (images.length) out.push({ type: 'gallery', images });
+          break;
+        }
+        case 'section': {
+          const content = (await this.render(p.content)).slice(0, LIMITS.partsTextMax);
+          if (!content) break;
+          const part: OutPart = { type: 'section', content };
+          if (p.button) {
+            const row = await this.renderRow({ buttons: [p.button] });
+            if (row?.buttons?.[0]) part.button = row.buttons[0];
+          } else if (p.thumbnailUrl) {
+            part.thumbnailUrl = await this.renderUrl(p.thumbnailUrl);
+          }
+          out.push(part.button || part.thumbnailUrl ? part : { type: 'text', content });
+          break;
+        }
+        case 'row': {
+          const row = await this.renderRow(p);
+          if (row) out.push({ type: 'row', ...row });
+          break;
+        }
+        case 'container': {
+          if (inBox) break;
+          const inner = await this.renderParts(p.parts ?? [], true);
+          if (inner.length) out.push({ type: 'container', color: hexToInt(p.color), spoiler: p.spoiler === true, parts: inner });
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  private async message(b: MessageParts): Promise<OutMessage> {
+    this.seen = new Set();
+    if (isModern(b)) {
+      const parts = await this.renderParts(b.parts ?? [], false);
+      return { parts: parts.length ? parts : [{ type: 'text', content: '\u200b' }] };
+    }
     const content = b.content ? (await this.render(b.content)).slice(0, LIMITS.textMax) : undefined;
+    const embeds: OutEmbed[] = [];
+    for (const e of messageEmbeds(b).slice(0, LIMITS.embedsMax)) {
+      const out = await this.renderEmbed(e);
+      if (out) embeds.push(out);
+    }
+    const rows: OutRow[] = [];
+    for (const r of messageRows(b).slice(0, LIMITS.rowsMax)) {
+      const out = await this.renderRow(r);
+      if (out) rows.push(out);
+    }
     return {
       content: content || undefined,
-      embed: await this.renderEmbed(b.embed),
-      buttons: await this.renderButtons(b.buttons),
-      menu: await this.renderMenu(b.menu),
+      embeds: embeds.length ? embeds : undefined,
+      rows: rows.length ? rows : undefined,
     };
   }
 

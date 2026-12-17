@@ -14,6 +14,8 @@ export type FieldKind =
   | 'smarttext'
   | 'channel' | 'role' | 'user'
   | 'blocks' | 'embed' | 'buttons' | 'options' | 'variable' | 'scope'
+  /** A whole message: layout, text, embeds, rows of buttons and menus, or the modern layout's parts. */
+  | 'message'
   /** A dropdown menu on a message. */
   | 'menu'
   /** The fields of a form. */
@@ -52,10 +54,10 @@ export interface CatalogEntry {
 }
 
 const MESSAGE_FIELDS: FieldSpec[] = [
-  { key: 'content', label: 'Message', kind: 'richtext', placeholder: 'Write the message...' },
-  { key: 'embed', label: 'Embed', kind: 'embed' },
-  { key: 'buttons', label: 'Buttons', kind: 'buttons', help: `Up to ${LIMITS.buttonsMax}. Each button starts the "Button pressed" trigger with the same button.` },
-  { key: 'menu', label: 'Dropdown menu', kind: 'menu', help: `Up to ${LIMITS.menuChoicesMax} choices. Picking one starts the "Menu choice picked" trigger with the same menu.` },
+  {
+    key: 'message', label: 'Message', kind: 'message',
+    help: `Classic: text, up to ${LIMITS.embedsMax} embeds and ${LIMITS.rowsMax} rows of buttons or menus. Modern: text, pictures, boxes and buttons in any order, up to ${LIMITS.componentsMax} pieces.`,
+  },
 ];
 
 export const TRIGGERS: CatalogEntry[] = [
@@ -148,7 +150,7 @@ export const BLOCKS: CatalogEntry[] = [
   {
     type: 'sendDM', label: 'Send DM', group: 'Messages', icon: 'mail',
     description: 'Sends a private message to the user who started this.',
-    fields: [{ key: 'content', label: 'Message', kind: 'richtext' }, { key: 'embed', label: 'Embed', kind: 'embed' }],
+    fields: [...MESSAGE_FIELDS],
     defaults: { content: '' },
   },
   {
@@ -321,9 +323,11 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'user', label: 'User (mention)', group: 'Who started it', meaning: 'Mentions the user who started this', sample: '@maya' },
   { token: 'user.name', label: 'User name', group: 'Who started it', meaning: 'Their name on the server', sample: 'Maya' },
   { token: 'user.username', label: 'Username', group: 'Who started it', meaning: 'Their Discord username', sample: 'maya_01' },
+  { token: 'user.avatar', label: 'User picture', group: 'Who started it', meaning: 'A link to their profile picture, for an embed or a picture part', sample: 'https://cdn.discordapp.com/embed/avatars/0.png' },
   { token: 'user.id', label: 'User ID', group: 'Who started it', meaning: 'Their Discord ID', sample: '123456789012345678' },
   { token: 'server.name', label: 'Server name', group: 'Server', meaning: 'The server name', sample: 'Cookie Club' },
   { token: 'server.memberCount', label: 'Member count', group: 'Server', meaning: 'How many members the server has', sample: '42' },
+  { token: 'server.icon', label: 'Server icon', group: 'Server', meaning: 'A link to the server icon; empty when the server has none', sample: 'https://cdn.discordapp.com/embed/avatars/1.png' },
   { token: 'server.id', label: 'Server ID', group: 'Server', meaning: 'The server ID', sample: '234567890123456789' },
   { token: 'channel', label: 'Channel (mention)', group: 'Channel', meaning: 'Mentions the channel it happened in (for a member join, the server\'s welcome channel)', sample: '#general' },
   { token: 'channel.name', label: 'Channel name', group: 'Channel', meaning: 'The channel name', sample: 'general' },
@@ -338,6 +342,7 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'record.number', label: 'Position in results', group: 'Saved lists', meaning: 'Inside Find in a list: 1 for the first record, 2 for the next', sample: '1' },
   { token: 'found.count', label: 'Records found', group: 'Saved lists', meaning: 'How many records the last Find in a list matched', sample: '3' },
   { token: 'bot.name', label: 'Bot name', group: 'Bot', meaning: 'The bot\'s name on the server', sample: 'Cookie Bot' },
+  { token: 'bot.avatar', label: 'Bot picture', group: 'Bot', meaning: 'A link to the bot\'s profile picture', sample: 'https://cdn.discordapp.com/embed/avatars/2.png' },
   { token: 'bot.ping', label: 'Bot ping (ms)', group: 'Bot', meaning: 'The bot\'s connection delay in milliseconds', sample: '48' },
   { token: 'random:1-6', label: 'Random number', group: 'Random', meaning: 'A random whole number; change the range in the text', sample: '4' },
 ];
@@ -445,7 +450,7 @@ export const TEMPLATES: TemplateSpec[] = [
       triggers: [
         {
           id: 'cookie-cmd', type: 'slashCommand', name: 'cookie', description: 'Get a cookie button', testOnly: true, options: [],
-          actions: [{ type: 'reply', content: 'You have {var.cookies} cookies.', buttons: [{ label: 'Take a cookie', style: 'success', buttonId: 'take' }] }],
+          actions: [{ type: 'reply', content: 'You have {var.cookies} cookies.', rows: [{ buttons: [{ label: 'Take a cookie', style: 'success', buttonId: 'take' }] }] }],
         },
         {
           id: 'take-btn', type: 'button', buttonId: 'take',
@@ -494,7 +499,7 @@ export const TEMPLATES: TemplateSpec[] = [
         id: 'thanks', name: 'Thank a member', inputs: [{ name: 'member', type: 'user', label: 'Member' }],
         actions: [{
           type: 'reply', content: 'Big thanks to {input.member}, from {user}!',
-          buttons: [{ label: 'Thank them too', style: 'success', buttonId: 'thanks', value: '{input.member.id}' }],
+          rows: [{ buttons: [{ label: 'Thank them too', style: 'success', buttonId: 'thanks', value: '{input.member.id}' }] }],
         }],
       }],
       triggers: [
@@ -503,6 +508,67 @@ export const TEMPLATES: TemplateSpec[] = [
           options: [{ name: 'member', description: 'Who to thank', type: 'user', required: true }],
         },
         { id: 'thanks-btn', type: 'button', buttonId: 'thanks', flow: 'thanks', fill: { member: { from: 'carried' } } },
+      ],
+    },
+  },
+  {
+    key: 'topics',
+    group: 'Start',
+    description: 'Two rows of buttons under one message; every button starts the same trigger with its own value.',
+    label: 'Topic picker (button rows)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'topics', name: 'Topic picker', description: 'A /topics command with six buttons in two rows.', enabled: true,
+      variables: [{ name: 'topic', scope: 'user', default: '' }],
+      triggers: [
+        {
+          id: 'topics-cmd', type: 'slashCommand', name: 'topics', description: 'Pick what you want to hear about', testOnly: true, options: [],
+          actions: [{
+            type: 'reply', ephemeral: true,
+            embeds: [{ title: 'What do you want to hear about?', description: 'Pick one. You can change it any time.', color: '#5865F2', footer: '{server.name}', timestamp: true }],
+            rows: [
+              { buttons: [
+                { label: 'News', style: 'primary', buttonId: 'topic', value: 'news' },
+                { label: 'Events', style: 'primary', buttonId: 'topic', value: 'events' },
+                { label: 'Art', style: 'primary', buttonId: 'topic', value: 'art' },
+              ] },
+              { buttons: [
+                { label: 'Music', style: 'secondary', buttonId: 'topic', value: 'music' },
+                { label: 'Games', style: 'secondary', buttonId: 'topic', value: 'games' },
+                { label: 'Movies', style: 'secondary', buttonId: 'topic', value: 'movies' },
+              ] },
+            ],
+          }],
+        },
+        {
+          id: 'topic-btn', type: 'button', buttonId: 'topic',
+          actions: [{ type: 'setVariable', name: 'topic', op: 'set', value: '{button.value}' }, { type: 'reply', ephemeral: true, content: 'Saved: you picked **{button.value}**.' }],
+        },
+      ],
+    },
+  },
+  {
+    key: 'info-card',
+    group: 'Start',
+    description: 'A message in the modern layout: a colored box with a heading, a picture beside the text, a line and a button.',
+    label: 'Server card (modern layout)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'server-card', name: 'Server card', description: 'A /card command that shows the server in the modern layout.', enabled: true, variables: [],
+      triggers: [
+        {
+          id: 'card-cmd', type: 'slashCommand', name: 'card', description: 'Show the server card', testOnly: true, options: [],
+          actions: [{
+            type: 'reply', layout: 'modern',
+            parts: [{
+              type: 'container', color: '#3BA55D',
+              parts: [
+                { type: 'section', content: '## {server.name}\n{server.memberCount} members and counting.', thumbnailUrl: '{bot.avatar}' },
+                { type: 'separator', divider: true },
+                { type: 'section', content: 'New here? Say hi to the server.', button: { label: 'Say hi', style: 'success', buttonId: 'say-hi' } },
+              ],
+            }],
+          }],
+        },
+        { id: 'say-hi-btn', type: 'button', buttonId: 'say-hi', actions: [{ type: 'reply', content: '{user} says hi to everyone!' }] },
       ],
     },
   },
@@ -539,7 +605,7 @@ export const TEMPLATES: TemplateSpec[] = [
           id: 'color-cmd', type: 'slashCommand', name: 'color', description: 'Pick your favorite color', testOnly: true, options: [],
           actions: [{
             type: 'reply', ephemeral: true, content: 'Which color do you like best?',
-            menu: { menuId: 'color', placeholder: 'Pick a color', maxPick: 1, choices: [{ label: 'Red', value: 'red' }, { label: 'Green', value: 'green' }, { label: 'Blue', value: 'blue' }] },
+            rows: [{ menu: { menuId: 'color', placeholder: 'Pick a color', maxPick: 1, choices: [{ label: 'Red', value: 'red' }, { label: 'Green', value: 'green' }, { label: 'Blue', value: 'blue' }] } }],
           }],
         },
         {
@@ -572,7 +638,7 @@ export const TEMPLATES: TemplateSpec[] = [
       triggers: [
         {
           id: 'button-test-cmd', type: 'slashCommand', name: 'button-test', description: 'Shows a button to press', testOnly: true, options: [],
-          actions: [{ type: 'reply', content: 'Click the button below to test!', buttons: [{ label: 'Click me!', style: 'primary', buttonId: 'ping' }] }],
+          actions: [{ type: 'reply', content: 'Click the button below to test!', rows: [{ buttons: [{ label: 'Click me!', style: 'primary', buttonId: 'ping' }] }] }],
         },
         { id: 'ping-btn', type: 'button', buttonId: 'ping', actions: [{ type: 'reply', ephemeral: true, content: 'Pong! {bot.ping} ms' }] },
       ],
@@ -628,14 +694,16 @@ export const TEMPLATES: TemplateSpec[] = [
           id: 'menu-test-cmd', type: 'slashCommand', name: 'menu-test', description: 'Shows a simple dropdown menu', testOnly: true, options: [],
           actions: [{
             type: 'reply', ephemeral: true, content: 'Please choose one:',
-            menu: {
-              menuId: 'example', placeholder: 'Choose an option', maxPick: 1,
-              choices: [
-                { label: 'Option 1', value: 'option_1', description: 'This is the first option.' },
-                { label: 'Option 2', value: 'option_2', description: 'This is the second option.' },
-                { label: 'Option 3', value: 'option_3', description: 'This is the third option.' },
-              ],
-            },
+            rows: [{
+              menu: {
+                menuId: 'example', placeholder: 'Choose an option', maxPick: 1,
+                choices: [
+                  { label: 'Option 1', value: 'option_1', description: 'This is the first option.' },
+                  { label: 'Option 2', value: 'option_2', description: 'This is the second option.' },
+                  { label: 'Option 3', value: 'option_3', description: 'This is the third option.' },
+                ],
+              },
+            }],
           }],
         },
         { id: 'menu-test-pick', type: 'menu', menuId: 'example', actions: [{ type: 'reply', ephemeral: true, content: 'You selected: {menu.value}' }] },

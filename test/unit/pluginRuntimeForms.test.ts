@@ -110,7 +110,7 @@ describe('plugin dropdown menus', () => {
     const p = ok(menuPlugin([{ label: 'Red', value: 'red' }, { label: 'Blue', value: 'blue', description: 'Calm' }, { label: 'Same as label' }], { maxPick: 9 }));
     const { h, replies } = host();
     await run(p, 'cmd', h, { 'user.name': 'Maya' });
-    const menu = replies[0].menu!;
+    const menu = replies[0].rows![0].menu!;
     expect(menu.customId).toBe(menuCustomId('demo', 'colors'));
     expect(menu.placeholder).toBe('Pick for Maya');
     expect(menu.choices).toEqual([

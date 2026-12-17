@@ -55,7 +55,24 @@ in the UI.
 | Form submitted (defines the form's title and fields; answers insert as `{form.<field>}`) | If / otherwise (equals, contains, greater than, has role and more), wait, stop, debug log |
 | | Saved lists: add to a list, find in a list (filters, order, at most 25, one path per record and one for none found), change a record, remove a record, count records |
 
-Reply and Send message can carry one dropdown menu under their buttons. Picks insert as
+Messages (Reply, Send message, Send DM) come in two layouts, drawn and edited in the
+**message designer**:
+
+- **Classic:** text, up to 10 embeds and up to 5 rows under them. A row holds up to 5
+  buttons or one dropdown menu, so a message can carry 25 buttons. Embeds have every part
+  Discord draws: author with picture and link, title with link, text, up to 25 fields
+  (side by side or not), a small and a large picture, footer with picture, and the time.
+- **Modern:** Discord's newer component layout. Text, text with a button or a small picture
+  beside it, picture galleries, lines and spaces, rows, and colored boxes that hold the
+  rest, in any order, up to 40 pieces and 4000 characters.
+
+The checker counts what Discord counts (6000 characters across embeds, 40 pieces, 5 rows,
+two buttons with the same name and value) and explains each limit. A DM keeps only link
+buttons, since a press there would not reach the server. Older plugins with one `embed`, a
+`buttons` list and a `menu` still load and run; the editor and the checker turn them into
+`embeds` and `rows`. `{user.avatar}`, `{server.icon}` and `{bot.avatar}` give picture links.
+
+Picks from a dropdown menu insert as
 `{menu.value}`, `{menu.label}` and `{menu.values}`. Forms and menus follow Discord's rules,
 which the checker explains: a form must be the first answer to a command, button or menu
 (never after a Reply or Wait, and never from a message or member join), and has at most 5
@@ -130,8 +147,15 @@ button sharing one flow, with the button passing on the member it is about.
   plain Discord markdown with `{placeholders}`, so the JSON and the engine did not change.
   The Insert value menu, the block menu and the trigger menu float above the page, so
   panes and tables cannot cover or clip them.
-- **Preview.** Message blocks show a Discord-style preview with sample values, the embed,
-  the buttons, the dropdown menu and the "Only you can see this" note. Forms show a preview
+- **Message designer.** A message block shows its Discord-style preview in the side panel;
+  clicking any part of it opens the designer at that part, full screen. There you write the
+  text, titles and fields in the preview itself, add embeds, rows, buttons, boxes and
+  pictures with Add buttons, set the rest (colors, picture links, what a button carries) on
+  the right, move, copy or remove the selected part, and see the limits fill up. Classic and
+  Modern switch with one click and carry the text, pictures and buttons across. Problems in
+  the message are listed in the designer and select the part they are about.
+- **Preview.** Message blocks show a Discord-style preview with sample values and the
+  "Only you can see this" note. Forms show a preview
   of the pop-up on the form trigger and on each Open a form block.
 - **Problems.** Check (and a quiet re-check while you edit, once a check has run) lists
   problems by trigger and block name. Clicking one opens that block; the block is marked red.
@@ -213,6 +237,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimePanels.test.ts` - 8 tests for panel checks, pages and buttons.
 - `test/unit/pluginRuntimePanelHost.test.ts` - 2 tests for registering and drawing plugin panels through the panel system.
 - `test/unit/pluginRuntimeFlows.test.ts` - 12 tests for flows: inputs, the checks across triggers, carried button values and runs from two triggers.
+- `test/unit/pluginRuntimeMessages.test.ts` - 8 tests for messages: rows, embeds, the modern layout, Discord's limits, DMs and every template.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 
 Small edits to shared files (the places a merge can conflict):

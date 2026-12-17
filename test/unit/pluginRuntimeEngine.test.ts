@@ -141,7 +141,7 @@ describe('runTrigger', () => {
     const p = plugin(tpl.triggers as unknown[], tpl.variables as unknown[]);
     const h = fakeHost();
     await run(p, 'cookie-cmd', h.host);
-    expect(h.replies[0].buttons?.[0].customId).toBe(buttonCustomId('test-plugin', 'take'));
+    expect(h.replies[0].rows?.[0].buttons?.[0].customId).toBe(buttonCustomId('test-plugin', 'take'));
     await run(p, 'take-btn', h.host);
     await run(p, 'take-btn', h.host);
     expect(h.replies[2].content).toBe('Yum! You now have 2 cookies.');

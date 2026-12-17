@@ -143,9 +143,9 @@ describe('flows', () => {
     const cmd = await runTrigger({ plugin: p, trigger: p.triggers[0], data: { 'option.member': MEMBER, 'user.id': ACTOR }, userId: ACTOR }, h);
     expect(cmd.ok).toBe(true);
     expect(replies[0].content).toBe(`Warned <@${MEMBER}> (Ana)`);
-    expect(replies[0].buttons![0].customId).toBe(buttonCustomId('warns', 'again', MEMBER));
+    expect(replies[0].rows![0].buttons![0].customId).toBe(buttonCustomId('warns', 'again', MEMBER));
 
-    const parsed = parseButtonCustomId(replies[0].buttons![0].customId!)!;
+    const parsed = parseButtonCustomId(replies[0].rows![0].buttons![0].customId!)!;
     expect(parsed).toEqual({ pluginId: 'warns', buttonId: 'again', value: MEMBER });
     await runTrigger({ plugin: p, trigger: p.triggers[1], data: { 'button.value': parsed.value!, 'user.id': ACTOR }, userId: ACTOR }, h);
     expect(replies[1].content).toBe(`Warned <@${MEMBER}> (Ana)`);

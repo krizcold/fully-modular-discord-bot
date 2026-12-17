@@ -46,6 +46,20 @@ export const LIMITS = {
   textMax: 2000,
   embedTitleMax: 256,
   embedDescriptionMax: 4000,
+  embedsMax: 10,
+  embedFieldsMax: 25,
+  embedFieldNameMax: 256,
+  embedFieldValueMax: 1024,
+  embedFooterMax: 2048,
+  embedAuthorMax: 256,
+  /** Characters across every embed of one message. */
+  embedTotalMax: 6000,
+  rowsMax: 5,
+  /** The modern layout: components in one message, nested ones included. */
+  componentsMax: 40,
+  /** The modern layout: characters of text across the whole message. */
+  partsTextMax: 4000,
+  galleryImagesMax: 10,
   regexMax: 200,
   /** Message text tested against a regex trigger is cut to this length. */
   regexInputMax: 2000,
