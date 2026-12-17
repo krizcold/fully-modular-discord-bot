@@ -16,15 +16,23 @@ import {
   Message,
   MessageCreateOptions,
   MessageFlags,
+  ModalBuilder,
+  ModalSubmitInteraction,
+  StringSelectMenuBuilder,
+  StringSelectMenuInteraction,
+  TextInputBuilder,
+  TextInputStyle,
 } from 'discord.js';
 import { resolveEmojisInText } from '@internal/utils/emojiHandler';
-import { OutMessage, VariableDef } from '../engine/types';
+import { OutForm, OutMessage, VariableDef } from '../engine/types';
 import { RunHost } from '../engine/executor';
 import { changeVar, readVar } from './store';
 
 export type Origin =
   | { kind: 'command'; interaction: ChatInputCommandInteraction }
   | { kind: 'button'; interaction: ButtonInteraction }
+  | { kind: 'menu'; interaction: StringSelectMenuInteraction }
+  | { kind: 'form'; interaction: ModalSubmitInteraction }
   | { kind: 'message'; message: Message }
   | { kind: 'memberJoin'; member: GuildMember };
 
@@ -63,9 +71,37 @@ export function toPayload(client: Client, guild: Guild | null, msg: OutMessage):
     }
     payload.components = [row];
   }
+  if (msg.menu?.choices.length) {
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId(msg.menu.customId)
+      .setMinValues(1)
+      .setMaxValues(msg.menu.maxPick)
+      .addOptions(msg.menu.choices.map(c => ({ label: c.label, value: c.value, ...(c.description ? { description: c.description } : {}) })));
+    if (msg.menu.placeholder) menu.setPlaceholder(msg.menu.placeholder);
+    payload.components = [...(payload.components ?? []), new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)];
+  }
   if (!payload.content && !payload.embeds) payload.content = '​';
   return payload;
 }
+
+export function toModal(form: OutForm): ModalBuilder {
+  const modal = new ModalBuilder().setCustomId(form.customId).setTitle(form.title);
+  for (const f of form.fields) {
+    const input = new TextInputBuilder()
+      .setCustomId(f.id)
+      .setLabel(f.label)
+      .setStyle(f.style === 'paragraph' ? TextInputStyle.Paragraph : TextInputStyle.Short)
+      .setRequired(f.required);
+    if (f.placeholder) input.setPlaceholder(f.placeholder);
+    if (f.minLength !== undefined) input.setMinLength(f.minLength);
+    if (f.maxLength !== undefined) input.setMaxLength(f.maxLength);
+    modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input));
+  }
+  return modal;
+}
+
+/** Component interactions are acknowledged by updating their message; commands and forms by a reply. */
+const isComponent = (origin: Origin): boolean => origin.kind === 'button' || origin.kind === 'menu';
 
 export interface DiscordHostState {
   answered: boolean;
@@ -74,7 +110,9 @@ export interface DiscordHostState {
 
 export function createDiscordHost(client: Client, pluginId: string, guild: Guild, origin: Origin): RunHost & { state: DiscordHostState; finish(): Promise<void> } {
   const state: DiscordHostState = { answered: false, deferred: false };
-  const interaction = origin.kind === 'command' || origin.kind === 'button' ? origin.interaction : null;
+  const interaction = origin.kind === 'command' || origin.kind === 'button' || origin.kind === 'menu' || origin.kind === 'form'
+    ? origin.interaction
+    : null;
 
   const member = async (userId: string): Promise<GuildMember> => {
     if (!SNOWFLAKE.test(userId)) throw new Error(`"${userId}" is not a user id`);
@@ -161,19 +199,28 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
 
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
 
+    async showForm(form) {
+      if (origin.kind !== 'command' && origin.kind !== 'button' && origin.kind !== 'menu') return false;
+      const source = origin.interaction;
+      if (state.answered || state.deferred || source.replied || source.deferred) return false;
+      await source.showModal(toModal(form));
+      state.answered = true;
+      return true;
+    },
+
     async beforeWait() {
       if (!interaction || state.answered || state.deferred) return;
-      if (origin.kind === 'button') await (interaction as ButtonInteraction).deferUpdate();
+      if (isComponent(origin)) await (interaction as ButtonInteraction | StringSelectMenuInteraction).deferUpdate();
       else await interaction.deferReply();
       state.deferred = true;
-      if (origin.kind === 'button') state.answered = true;
+      if (isComponent(origin)) state.answered = true;
     },
 
     /** An interaction nothing answered is acknowledged without a message, as DEV.md's silent acknowledgment. */
     async finish() {
       if (!interaction) return;
-      if (origin.kind === 'button') {
-        if (!state.answered && !interaction.replied && !interaction.deferred) await (interaction as ButtonInteraction).deferUpdate().catch(() => undefined);
+      if (isComponent(origin)) {
+        if (!state.answered && !interaction.replied && !interaction.deferred) await (interaction as ButtonInteraction | StringSelectMenuInteraction).deferUpdate().catch(() => undefined);
         return;
       }
       if (state.answered) return;

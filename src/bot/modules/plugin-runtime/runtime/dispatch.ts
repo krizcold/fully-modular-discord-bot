@@ -8,9 +8,12 @@ import {
   GuildMember,
   Message,
   MessageFlags,
+  ModalSubmitInteraction,
+  StringSelectMenuInteraction,
   User,
 } from 'discord.js';
-import { messageMatches, parseButtonCustomId, runTrigger } from '../engine/executor';
+import { messageMatches, parseButtonCustomId, parseLocalCustomId, runTrigger } from '../engine/executor';
+import { FORM_PREFIX, LIMITS, MENU_PREFIX } from '../engine/limits';
 import { TemplateData } from '../engine/template';
 import { PluginDef, SlashCommandTrigger, Trigger } from '../engine/types';
 import { createDiscordHost, Origin } from './discordHost';
@@ -84,7 +87,7 @@ async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guil
   const host = createDiscordHost(client, plugin.id, guild, origin);
   const result = await runTrigger({ plugin, trigger, data, userId }, host);
   try {
-    if (!result.ok && (origin.kind === 'command' || origin.kind === 'button') && !host.state.answered) {
+    if (!result.ok && origin.kind !== 'message' && origin.kind !== 'memberJoin' && !host.state.answered) {
       const interaction = origin.interaction;
       const content = 'This plugin ran into a problem. The bot owner can see why in Plugin Studio.';
       if (host.state.deferred) await interaction.editReply({ content }).catch(() => undefined);
@@ -140,6 +143,52 @@ export async function runButton(client: Client, interaction: ButtonInteraction):
     'message.id': interaction.message.id,
   };
   await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'button', interaction });
+}
+
+function channelOf(interaction: { channel: unknown }): { id: string; name?: string } | null {
+  const channel = interaction.channel as { id: string; name?: string } | null;
+  return channel ? { id: channel.id, name: channel.name } : null;
+}
+
+export async function runMenu(client: Client, interaction: StringSelectMenuInteraction): Promise<void> {
+  const parsed = parseLocalCustomId(interaction.customId, MENU_PREFIX);
+  const plugin = parsed ? getPlugin(parsed.pluginId) : undefined;
+  const trigger = plugin?.triggers.find(t => t.type === 'menu' && t.menuId === parsed!.localId);
+  if (!plugin || !plugin.enabled || !trigger || !interaction.inCachedGuild()) {
+    await interaction.deferUpdate().catch(() => undefined);
+    return;
+  }
+  const options = (interaction.component as { options?: Array<{ label: string; value: string }> }).options ?? [];
+  const first = interaction.values[0] ?? '';
+  const data = {
+    ...baseData(interaction.guild, interaction.user, interaction.member, channelOf(interaction)),
+    'message.id': interaction.message.id,
+    'menu.value': first,
+    'menu.label': options.find(o => o.value === first)?.label ?? first,
+    'menu.values': interaction.values.join(', '),
+  };
+  await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'menu', interaction });
+}
+
+export async function runForm(client: Client, interaction: ModalSubmitInteraction): Promise<void> {
+  const parsed = parseLocalCustomId(interaction.customId, FORM_PREFIX);
+  const plugin = parsed ? getPlugin(parsed.pluginId) : undefined;
+  const trigger = plugin?.triggers.find(t => t.type === 'form' && t.formId === parsed!.localId);
+  if (!plugin || !plugin.enabled || !trigger || trigger.type !== 'form' || !interaction.inCachedGuild()) {
+    await interaction.reply({ content: 'This form is not active right now.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    return;
+  }
+  const data: TemplateData = baseData(interaction.guild, interaction.user, interaction.member, channelOf(interaction));
+  for (const field of trigger.fields) {
+    let answer = '';
+    try {
+      answer = interaction.fields.getTextInputValue(field.id);
+    } catch {
+      answer = '';
+    }
+    data[`form.${field.id}`] = answer.slice(0, LIMITS.formAnswerMax);
+  }
+  await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'form', interaction });
 }
 
 export async function runMessage(client: Client, message: Message): Promise<void> {

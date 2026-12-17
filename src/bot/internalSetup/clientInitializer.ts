@@ -148,6 +148,22 @@ export async function loadModules(client: Client): Promise<number[]> {
       }
     }
 
+    for (const module of loadedModules) {
+      if (!module.hooks?.requiredIntents) continue;
+      try {
+        const extra = await Promise.race([
+          Promise.resolve(module.hooks.requiredIntents()),
+          new Promise<string[]>(resolve => { setTimeout(() => resolve([]), 10_000).unref(); }),
+        ]);
+        for (const intentName of Array.isArray(extra) ? extra : []) {
+          const intentValue = GatewayIntentBits[intentName as keyof typeof GatewayIntentBits];
+          if (typeof intentValue === 'number') moduleIntents.add(intentValue);
+        }
+      } catch (error) {
+        console.warn(`[ModuleLoader] ${module.manifest.name}: could not work out its extra intents:`, error);
+      }
+    }
+
     console.log(`[ModuleLoader] Loaded ${loadedModules.length} modules`);
     console.log(`[ModuleLoader] Module intents:`, Array.from(moduleIntents).map(i => {
       const name = Object.entries(GatewayIntentBits).find(([_, v]) => v === i)?.[0];

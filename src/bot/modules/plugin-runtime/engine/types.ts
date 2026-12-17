@@ -57,7 +57,38 @@ export interface ButtonTrigger {
   actions: Block[];
 }
 
-export type Trigger = SlashCommandTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger;
+export interface MenuTrigger {
+  id: string;
+  type: 'menu';
+  /** Matches the menuId of a dropdown menu this plugin sent. */
+  menuId: string;
+  actions: Block[];
+}
+
+export type FormFieldStyle = 'short' | 'paragraph';
+
+export interface FormFieldDef {
+  /** Inserted as {form.<id>}. */
+  id: string;
+  label: string;
+  style: FormFieldStyle;
+  required?: boolean;
+  placeholder?: string;
+  minLength?: number;
+  maxLength?: number;
+}
+
+/** Defines a form (a Discord modal) and what runs when someone sends it. */
+export interface FormTrigger {
+  id: string;
+  type: 'form';
+  formId: string;
+  title: string;
+  fields: FormFieldDef[];
+  actions: Block[];
+}
+
+export type Trigger = SlashCommandTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger | MenuTrigger | FormTrigger;
 export type TriggerType = Trigger['type'];
 
 export type VariableScope = 'guild' | 'user' | 'global';
@@ -88,10 +119,26 @@ export interface ButtonDef {
   url?: string;
 }
 
+export interface MenuChoiceDef {
+  label: string;
+  value: string;
+  description?: string;
+}
+
+export interface MenuDef {
+  /** The menu trigger it fires. */
+  menuId: string;
+  placeholder?: string;
+  choices: MenuChoiceDef[];
+  /** How many choices can be picked at once; default 1. */
+  maxPick?: number;
+}
+
 export interface MessageParts {
   content?: string;
   embed?: EmbedDef;
   buttons?: ButtonDef[];
+  menu?: MenuDef;
 }
 
 export type ConditionOp =
@@ -109,6 +156,7 @@ export type Block =
   | { type: 'randomChoice'; name: string; choices: string[] }
   | { type: 'if'; left: string; op: ConditionOp; right?: string; then: Block[]; else?: Block[] }
   | { type: 'wait'; seconds: number }
+  | { type: 'showForm'; formId: string }
   | { type: 'log'; text: string }
   | { type: 'stop' };
 
@@ -132,7 +180,15 @@ export interface OutMessage {
   content?: string;
   embed?: { title?: string; description?: string; color?: number; footer?: string; imageUrl?: string };
   buttons?: Array<{ label: string; style: ButtonStyleName; customId?: string; url?: string }>;
+  menu?: { customId: string; placeholder?: string; choices: MenuChoiceDef[]; maxPick: number };
   ephemeral?: boolean;
+}
+
+/** A form ready for the host to open. */
+export interface OutForm {
+  customId: string;
+  title: string;
+  fields: Array<{ id: string; label: string; style: FormFieldStyle; required: boolean; placeholder?: string; minLength?: number; maxLength?: number }>;
 }
 
 export interface ValidationIssue {

@@ -1,5 +1,5 @@
 /** Answers the web UI's Plugin Studio requests ('plugins:*'). */
-import { ApplicationFlagsBitField, ChannelType, Client, GatewayIntentBits, IntentsBitField } from 'discord.js';
+import { ChannelType, Client, GatewayIntentBits, IntentsBitField } from 'discord.js';
 import { onIpcMessage } from '../../../../utils/ipcRouter';
 import { maintenanceIpcRefusal } from '@internal/utils/maintenance';
 import { getCatalog } from '../engine/catalog';
@@ -9,6 +9,7 @@ import { PluginDef } from '../engine/types';
 import { getPlugin, getPublished, listPlugins, putPlugin, removePlugin } from './store';
 import { clearRuns, getRuns } from './runLog';
 import { namesOwnedElsewhere, publishCommands, unpublishedChanges } from './commands';
+import { neededIntents, portalAllows, PRIVILEGED, PrivilegedIntent } from './intents';
 
 const PREFIX = 'plugins:';
 const HANDLER_KEY = Symbol.for('smdb.pluginRuntime.ipc');
@@ -25,7 +26,7 @@ function intentStatus(client: Client | null): Record<string, boolean> {
 }
 
 interface IntentNeed {
-  intent: 'MessageContent' | 'GuildMembers';
+  intent: PrivilegedIntent;
   label: string;
   /** What the plugins lose without it. */
   effect: string;
@@ -36,47 +37,30 @@ interface IntentNeed {
   portal: boolean | null;
 }
 
-const PRIVILEGED = {
-  MessageContent: {
-    label: 'Message Content',
-    effect: 'Message triggers only see messages that mention the bot.',
-    bit: GatewayIntentBits.MessageContent,
-    flags: [ApplicationFlagsBitField.Flags.GatewayMessageContent, ApplicationFlagsBitField.Flags.GatewayMessageContentLimited],
-    trigger: 'message',
-  },
-  GuildMembers: {
-    label: 'Server Members',
-    effect: 'Member join triggers do not run.',
-    bit: GatewayIntentBits.GuildMembers,
-    flags: [ApplicationFlagsBitField.Flags.GatewayGuildMembers, ApplicationFlagsBitField.Flags.GatewayGuildMembersLimited],
-    trigger: 'memberJoin',
-  },
-} as const;
-
 /** The privileged intents that turned-on plugins need, and where each one stands. */
-export async function intentNeeds(client: Client | null): Promise<{ needs: IntentNeed[]; portalUrl: string | null }> {
+export async function intentNeeds(client: Client | null): Promise<{ needs: IntentNeed[]; portalUrl: string | null; serverCount: number | null }> {
   const bits = new IntentsBitField(client?.options.intents ?? 0);
-  let flags: ApplicationFlagsBitField | null = null;
+  let flags: number | null = null;
+  let serverCount: number | null = null;
   try {
-    if (client?.application) flags = (await client.application.fetch()).flags;
+    if (client?.application) {
+      const app = await client.application.fetch();
+      flags = Number(app.flags.bitfield);
+      serverCount = typeof app.approximateGuildCount === 'number' ? app.approximateGuildCount : null;
+    }
   } catch {
     flags = null;
   }
-  const needs: IntentNeed[] = [];
-  for (const [intent, spec] of Object.entries(PRIVILEGED) as Array<[IntentNeed['intent'], typeof PRIVILEGED[keyof typeof PRIVILEGED]]>) {
-    const usedBy = listPlugins().filter(p => p.enabled && p.triggers.some(t => t.type === spec.trigger)).map(p => p.name || p.id);
-    if (usedBy.length === 0) continue;
-    needs.push({
-      intent,
-      label: spec.label,
-      effect: spec.effect,
-      usedBy,
-      loggedIn: bits.has(spec.bit),
-      portal: flags ? spec.flags.some(f => flags!.has(f)) : null,
-    });
-  }
+  const needs: IntentNeed[] = neededIntents().map(({ intent, usedBy }) => ({
+    intent,
+    label: PRIVILEGED[intent].label,
+    effect: PRIVILEGED[intent].effect,
+    usedBy,
+    loggedIn: bits.has(PRIVILEGED[intent].bit),
+    portal: flags === null ? null : portalAllows(intent, flags),
+  }));
   const appId = client?.application?.id;
-  return { needs, portalUrl: appId ? `https://discord.com/developers/applications/${appId}/bot` : null };
+  return { needs, portalUrl: appId ? `https://discord.com/developers/applications/${appId}/bot` : null, serverCount };
 }
 
 /** Channels and roles of the test server, for the editor's pickers. */

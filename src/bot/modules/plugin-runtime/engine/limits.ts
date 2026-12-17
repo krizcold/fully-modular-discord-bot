@@ -13,6 +13,14 @@ export const LIMITS = {
   waitTotalSecondsMax: 30,
   optionsMax: 25,
   buttonsMax: 5,
+  menuChoicesMax: 25,
+  menuTextMax: 100,
+  menuPlaceholderMax: 150,
+  formFieldsMax: 5,
+  formTitleMax: 45,
+  formLabelMax: 45,
+  formPlaceholderMax: 100,
+  formAnswerMax: 4000,
   choicesMax: 25,
   textMax: 2000,
   embedTitleMax: 256,
@@ -27,3 +35,7 @@ export const LIMITS = {
 
 /** Discord's custom_id limit is 100; plg_<pluginId>_<buttonId> stays under it. */
 export const BUTTON_PREFIX = 'plg';
+/** plgm_<pluginId>_<menuId>, for dropdown menus. */
+export const MENU_PREFIX = 'plgm';
+/** plgf_<pluginId>_<formId>, for forms. */
+export const FORM_PREFIX = 'plgf';

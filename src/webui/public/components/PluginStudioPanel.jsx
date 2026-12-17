@@ -115,6 +115,7 @@ const PS_CSS = `
 .ps-branch.no .ps-blabel{background:#4a2b2b;color:#f0b0b0}
 .ps-empty{font-size:.8rem;color:var(--ps-muted);border:1px dashed #4a4d55;border-radius:6px;padding:8px 12px;text-align:center;width:100%;max-width:440px}
 .ps-empty.over{border-color:var(--ps-accent);color:#fff}
+.ps-empty .ps-plus{display:inline-flex;position:static;vertical-align:middle;margin-left:4px}
 .ps-insp{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
 .ps-insp h3{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:1rem;color:#fff}
 .ps-insp h3 .ps-ico{color:var(--c)}
@@ -158,13 +159,15 @@ const PS_CSS = `
 .ps-tool .ps-insbtn{border:1px solid var(--ps-line);border-radius:4px;height:26px}
 .ps-insbtn:hover{color:#fff;background:#35373c}
 .ps-menuwrap{position:relative;display:inline-flex}
-.ps-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:60;width:290px;max-height:360px;overflow:auto;background:#111214;border:1px solid var(--ps-line);border-radius:8px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.5);text-align:left}
-.ps-menu.left{left:0;right:auto}
-.ps-menu input[type=search]{width:100%;margin-bottom:6px}
-.ps-mg{font-size:.7rem;font-weight:700;color:var(--ps-muted);margin:8px 6px 2px}
-.ps-mi{display:flex;gap:8px;align-items:flex-start;width:100%;text-align:left;background:transparent;border:0;color:#dbdee1;padding:5px 8px;border-radius:4px;cursor:pointer;font:inherit;font-size:.85rem}
+.ps-menu{position:fixed;z-index:10050;max-height:360px;overflow:auto;background:#111214;border:1px solid #3f4147;border-radius:8px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.5);text-align:left;font-family:inherit;color:#dbdee1}
+.ps-menu,.ps-menu *{box-sizing:border-box}
+.ps-menu input[type=search]{width:100%;margin-bottom:6px;background:#1e1f22;border:1px solid #3f4147;color:#dbdee1;border-radius:5px;padding:6px 8px;font:inherit;font-size:.9rem}
+.ps-menu input[type=search]:focus{outline:none;border-color:#5865F2}
+.ps-mg{font-size:.7rem;font-weight:700;color:#949ba4;margin:8px 6px 2px;text-transform:none}
+.ps-mi{display:flex;gap:8px;align-items:flex-start;width:100%;height:auto;min-height:0;text-align:left;background:transparent;border:0;color:#dbdee1;padding:6px 8px;border-radius:4px;cursor:pointer;font:inherit;font-size:.85rem;line-height:1.3;white-space:normal}
 .ps-mi:hover,.ps-mi:focus{background:#35373c;outline:none}
-.ps-mi small{display:block;color:var(--ps-muted);font-size:.75rem}
+.ps-mi>span{display:block;min-width:0}
+.ps-mi small{display:block;color:#949ba4;font-size:.75rem;margin-top:1px}
 .ps-mi .ps-ico{color:var(--c,#b5bac1);margin-top:2px;flex:none}
 .ps-prevhead{display:flex;align-items:center;justify-content:space-between;margin-top:10px}
 .ps-msg{background:#313338;border-radius:8px;padding:10px 12px;display:flex;gap:10px;margin-top:6px}
@@ -183,6 +186,13 @@ const PS_CSS = `
 .ps-mbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .ps-mbtn{font-size:.85rem;padding:4px 14px;border-radius:4px;color:#fff;background:#4e5058}
 .ps-mbtn.primary{background:#5865F2}.ps-mbtn.success{background:#248046}.ps-mbtn.danger{background:#da373c}
+.ps-mselect{display:flex;justify-content:space-between;align-items:center;max-width:360px;margin-top:8px;padding:8px 10px;border-radius:4px;background:#1e1f22;border:1px solid #1e1f22;color:#949ba4;font-size:.85rem}
+.ps-mselect::after{content:'';width:7px;height:7px;border-right:2px solid #b5bac1;border-bottom:2px solid #b5bac1;transform:rotate(45deg) translateY(-2px)}
+.ps-mform{margin-top:8px;max-width:360px;border-radius:6px;background:#313338;border:1px solid #1e1f22;padding:10px 12px;font-size:.82rem}
+.ps-mform .ps-mft{font-weight:700;color:#f2f3f5;margin-bottom:6px}
+.ps-mform .ps-mfl{font-size:.7rem;font-weight:700;text-transform:uppercase;color:#b5bac1;margin-top:6px}
+.ps-mform .ps-mfi{background:#1e1f22;border-radius:3px;padding:6px 8px;color:#6d717a;margin-top:3px}
+.ps-mform .ps-mfi.tall{height:44px}
 .ps-eph{font-size:.75rem;color:var(--ps-muted);margin-top:6px}
 .ps-scope{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .ps-scope button{text-align:left;background:#1e1f22;border:1px solid var(--ps-line);border-radius:6px;padding:8px;color:#b5bac1;cursor:pointer;font:inherit;font-size:.8rem}
@@ -225,6 +235,8 @@ const PS_ICON_PATHS = {
   userPlus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M12.5 5v4M10.5 7h4',
   userMinus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M10.5 7h4',
   button: 'M4 5h8a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM6 8h4',
+  menu: 'M3 4h10a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM10 5.5l1 1 1-1M3 10.5h8M3 13h6',
+  form: 'M4 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM5 5h6M5 7.5h6v2H5zM5 12h3',
   reply: 'M6 4 2 8l4 4M2 8h7a4 4 0 0 1 4 4v1',
   send: 'M2 8 14 2l-4 12-2-5zM8 9l6-7',
   mail: 'M2.5 3.5h11v9h-11zM2.5 4.5 8 9l5.5-4.5',
@@ -382,6 +394,12 @@ function psTokens(catalog, plugin, trigger) {
   const list = (catalog.placeholders || [])
     .filter(p => !p.triggers || (trigger && p.triggers.includes(trigger.type)))
     .map(p => ({ ...p }));
+  if (trigger && trigger.type === 'form') {
+    for (const f of trigger.fields || []) {
+      if (!f.id) continue;
+      list.push({ token: `form.${f.id}`, label: f.label || f.id, group: 'Form answers', meaning: `What they wrote in "${f.label || f.id}"`, sample: f.placeholder || 'Their answer' });
+    }
+  }
   if (trigger && trigger.type === 'slashCommand') {
     for (const o of trigger.options || []) {
       if (!o.name) continue;
@@ -589,10 +607,10 @@ function PsInlineValues({ text, tokens }) {
 
 // ---- Insert menu
 
-function psUseOutsideClose(open, setOpen, ref) {
+function psUseOutsideClose(open, setOpen, ...refs) {
   useEffect(() => {
     if (!open) return undefined;
-    const onDown = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const onDown = e => { if (!refs.some(r => r.current && r.current.contains(e.target))) setOpen(false); };
     const onKey = e => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -600,11 +618,45 @@ function psUseOutsideClose(open, setOpen, ref) {
   }, [open]);
 }
 
-function PsInsertMenu({ tokens, onPick, label = 'Insert value', left }) {
+/** A menu drawn on top of the page, next to its button, so no pane can clip or cover it. */
+function PsPopover({ anchor, open, align = 'left', width = 300, menuRef, children }) {
+  const [pos, setPos] = useState(null);
+  useLayoutEffect(() => {
+    if (!open) { setPos(null); return undefined; }
+    const place = () => {
+      const a = anchor.current;
+      if (!a) return;
+      const r = a.getBoundingClientRect();
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      const w = Math.min(width, vw - 16);
+      let left = align === 'right' ? r.right - w : align === 'center' ? r.left + r.width / 2 - w / 2 : r.left;
+      left = Math.max(8, Math.min(left, vw - w - 8));
+      const below = vh - r.bottom - 12;
+      const above = r.top - 12;
+      const up = below < 240 && above > below;
+      setPos({ left, width: w, maxHeight: Math.max(160, Math.min(380, up ? above : below)), top: up ? undefined : r.bottom + 4, bottom: up ? vh - r.top + 4 : undefined });
+    };
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
+  }, [open]);
+  if (!open) return null;
+  return ReactDOM.createPortal(
+    <div ref={menuRef} className="ps-menu" role="menu" style={{ ...(pos || { left: 0, top: 0, width }), visibility: pos ? 'visible' : 'hidden' }} onClick={e => e.stopPropagation()}>
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+function PsInsertMenu({ tokens, onPick, label = 'Insert value' }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const wrap = useRef(null);
-  psUseOutsideClose(open, setOpen, wrap);
+  const btn = useRef(null);
+  const menu = useRef(null);
+  psUseOutsideClose(open, setOpen, btn, menu);
   const needle = q.trim().toLowerCase();
   const shown = tokens.filter(t => !needle || `${t.label} ${t.meaning} ${t.group}`.toLowerCase().includes(needle));
   const groups = [];
@@ -614,27 +666,25 @@ function PsInsertMenu({ tokens, onPick, label = 'Insert value', left }) {
     g.items.push(t);
   }
   return (
-    <span className="ps-menuwrap" ref={wrap}>
-      <button type="button" className="ps-insbtn" onMouseDown={e => e.preventDefault()} onClick={() => { setOpen(!open); setQ(''); }} title="Insert a value that changes each time, like the user's name">
+    <>
+      <button type="button" ref={btn} className="ps-insbtn" onMouseDown={e => e.preventDefault()} onClick={() => { setOpen(!open); setQ(''); }} title="Insert a value that changes each time, like the user's name" aria-haspopup="menu" aria-expanded={open}>
         <PsIcon name="insert" size={14} />{label}
       </button>
-      {open && (
-        <div className={`ps-menu${left ? ' left' : ''}`} role="menu">
-          <input type="search" autoFocus placeholder="Search values" value={q} onChange={e => setQ(e.target.value)} />
-          {groups.length === 0 && <div className="ps-help" style={{ padding: '4px 8px' }}>Nothing matches.</div>}
-          {groups.map(g => (
-            <div key={g.name}>
-              <div className="ps-mg">{g.name}</div>
-              {g.items.map(t => (
-                <button type="button" key={t.token} className="ps-mi" role="menuitem" onMouseDown={e => e.preventDefault()} onClick={() => { setOpen(false); onPick(t.token); }}>
-                  <span>{t.label}<small>{t.meaning}{t.sample ? ` (e.g. ${t.sample})` : ''}</small></span>
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-    </span>
+      <PsPopover anchor={btn} open={open} align="right" menuRef={menu}>
+        <input type="search" autoFocus placeholder="Search values" value={q} onChange={e => setQ(e.target.value)} />
+        {groups.length === 0 && <div className="ps-mg">Nothing matches.</div>}
+        {groups.map(g => (
+          <div key={g.name}>
+            <div className="ps-mg">{g.name}</div>
+            {g.items.map(t => (
+              <button type="button" key={t.token} className="ps-mi" role="menuitem" onMouseDown={e => e.preventDefault()} onClick={() => { setOpen(false); onPick(t.token); }}>
+                <span>{t.label}<small>{t.meaning}{t.sample ? ` (e.g. ${t.sample})` : ''}</small></span>
+              </button>
+            ))}
+          </div>
+        ))}
+      </PsPopover>
+    </>
   );
 }
 
@@ -1032,6 +1082,107 @@ function PsOptions({ value, onChange }) {
   );
 }
 
+function PsMenuEditor({ value, onChange, ctx }) {
+  const max = (ctx.catalog.limits && ctx.catalog.limits.menuChoicesMax) || 25;
+  if (!value) {
+    return (
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+        const taken = ctx.plugin.triggers.filter(t => t.type === 'menu').map(t => t.menuId);
+        onChange({ menuId: psNextId('menu', taken), placeholder: 'Pick one', maxPick: 1, choices: [{ label: 'Option 1', value: 'option-1' }, { label: 'Option 2', value: 'option-2' }] });
+      }}>Add a dropdown menu</button>
+    );
+  }
+  const choices = value.choices || [];
+  const set = (k, v) => onChange({ ...value, [k]: v });
+  const setChoice = (i, c) => set('choices', choices.map((x, j) => (j === i ? c : x)));
+  const hasTrigger = ctx.plugin.triggers.some(t => t.type === 'menu' && t.menuId === value.menuId);
+  return (
+    <div className="ps-card2">
+      <div className="ps-row">
+        <div className="ps-f" style={{ flex: 1 }}>
+          <span className="ps-flabel">Menu name</span>
+          <input type="text" className="ps-wide" placeholder="colors" value={value.menuId || ''} onChange={e => set('menuId', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} />
+        </div>
+        <div className="ps-f" style={{ flex: 2 }}>
+          <span className="ps-flabel">Text before a pick</span>
+          <PsRichText multiline={false} value={value.placeholder || ''} tokens={ctx.tokens} onChange={v => set('placeholder', v)} placeholder="Pick one" />
+        </div>
+      </div>
+      <span className="ps-flabel">Choices</span>
+      {choices.map((c, i) => (
+        <div className="ps-row" key={i}>
+          <input type="text" style={{ flex: 2 }} placeholder="Label people see" value={c.label || ''} onChange={e => setChoice(i, { ...c, label: e.target.value })} />
+          <input type="text" style={{ flex: 1 }} placeholder="Value" title="What {menu.value} gives. Leave empty to use the label." value={c.value || ''} onChange={e => setChoice(i, { ...c, value: e.target.value })} />
+          <input type="text" style={{ flex: 2 }} placeholder="Description (optional)" value={c.description || ''} onChange={e => setChoice(i, { ...c, description: e.target.value })} />
+          <button type="button" className="ps-iconbtn" title="Remove" onClick={() => set('choices', choices.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+        </div>
+      ))}
+      {choices.length < max && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+          const n = choices.length + 1;
+          set('choices', [...choices, { label: `Option ${n}`, value: psNextId('option', choices.map(c => c.value)) }]);
+        }}>Add a choice</button>
+      )}
+      <div className="ps-row" style={{ marginTop: 8 }}>
+        <label className="ps-sub" htmlFor="ps-maxpick">How many can be picked at once</label>
+        <input id="ps-maxpick" type="number" min="1" max={Math.max(1, choices.length)} style={{ width: 70 }} value={value.maxPick || 1} onChange={e => set('maxPick', Math.max(1, Number(e.target.value) || 1))} />
+      </div>
+      {value.menuId && !hasTrigger && (
+        <div className="ps-help">Nothing happens on a pick yet. <button type="button" className="ps-link" onClick={() => ctx.addMenuTrigger(value.menuId)}>Add what happens when someone picks</button></div>
+      )}
+      {value.menuId && hasTrigger && <div className="ps-help">A pick starts the "{value.menuId}" menu trigger.</div>}
+      <button type="button" className="ps-link" onClick={() => onChange(undefined)}>Remove the menu</button>
+    </div>
+  );
+}
+
+const PS_FIELD_STYLES = [{ value: 'short', label: 'One line' }, { value: 'paragraph', label: 'Several lines' }];
+
+function PsFormFields({ value, onChange, ctx }) {
+  const list = value || [];
+  const max = (ctx.catalog.limits && ctx.catalog.limits.formFieldsMax) || 5;
+  const set = (i, f) => onChange(list.map((x, j) => (j === i ? f : x)));
+  return (
+    <div>
+      {list.map((f, i) => (
+        <div className="ps-card2" key={i}>
+          <div className="ps-row">
+            <input type="text" style={{ flex: 2 }} placeholder="Question people see" value={f.label || ''} onChange={e => set(i, { ...f, label: e.target.value })} />
+            <select value={f.style || 'short'} onChange={e => set(i, { ...f, style: e.target.value })}>
+              {PS_FIELD_STYLES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+            </select>
+            <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+          </div>
+          <div className="ps-row">
+            <input type="text" style={{ flex: 1 }} placeholder="name" title="Insert the answer as {form.name}" value={f.id || ''} onChange={e => set(i, { ...f, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} />
+            <input type="text" style={{ flex: 2 }} placeholder="Hint inside the box (optional)" value={f.placeholder || ''} onChange={e => set(i, { ...f, placeholder: e.target.value })} />
+            <input type="number" min="1" style={{ width: 90 }} placeholder="Max length" title="Longest answer allowed" value={f.maxLength ?? ''} onChange={e => set(i, { ...f, maxLength: e.target.value === '' ? undefined : Number(e.target.value) })} />
+          </div>
+          <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={f.required !== false} onChange={e => set(i, { ...f, required: e.target.checked })} />Must be filled in</label>
+          {f.id && <div className="ps-help">Insert the answer as "{f.label || f.id}" from the Form answers group.</div>}
+        </div>
+      ))}
+      {list.length < max && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange([...list, { id: psNextId('answer', list.map(x => x.id)), label: '', style: 'short', required: true }])}>Add a field</button>
+      )}
+    </div>
+  );
+}
+
+function PsFormPicker({ value, onChange, ctx }) {
+  const forms = ctx.plugin.triggers.filter(t => t.type === 'form');
+  return (
+    <div>
+      <select className="ps-wide" value={value || ''} onChange={e => onChange(e.target.value)}>
+        <option value="">Pick a form</option>
+        {forms.map(f => <option key={f.id} value={f.formId}>{f.title || f.formId}</option>)}
+      </select>
+      <button type="button" className="ps-link" onClick={() => onChange(ctx.addFormTrigger())}>Make a new form</button>
+      {value && !forms.some(f => f.formId === value) && <div className="ps-help">This plugin has no form named "{value}".</div>}
+    </div>
+  );
+}
+
 /** One form field from the catalog. `obj` is the block or trigger the field belongs to. */
 function PsField({ field, obj, onChange, ctx }) {
   if (field.kind === 'blocks' || !psFieldVisible(field, obj)) return null;
@@ -1083,6 +1234,15 @@ function PsField({ field, obj, onChange, ctx }) {
     case 'options':
       input = <PsOptions value={v} onChange={set} />;
       break;
+    case 'menu':
+      input = <PsMenuEditor value={v} onChange={set} ctx={ctx} />;
+      break;
+    case 'formfields':
+      input = <PsFormFields value={v} onChange={set} ctx={ctx} />;
+      break;
+    case 'form':
+      input = <PsFormPicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      break;
     case 'variable':
       input = <PsVariablePicker value={v ?? ''} onChange={set} ctx={ctx} />;
       break;
@@ -1103,13 +1263,29 @@ function PsField({ field, obj, onChange, ctx }) {
 
 // ---- Discord-style preview
 
+function PsFormPreview({ form, tokens }) {
+  const inline = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), false);
+  return (
+    <div className="ps-mform" aria-label="Preview of the form in Discord">
+      <div className="ps-mft" dangerouslySetInnerHTML={{ __html: inline(form.title || 'Form') }} />
+      {(form.fields || []).map((f, i) => (
+        <div key={i}>
+          <div className="ps-mfl">{f.label || f.id}{f.required !== false ? ' *' : ''}</div>
+          <div className={`ps-mfi${f.style === 'paragraph' ? ' tall' : ''}`}>{f.placeholder || ''}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function PsMessagePreview({ block, tokens }) {
   const sampleOf = t => psTokenInfo(t, tokens).sample || '';
   const html = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), true);
   const inline = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), false);
   const embed = block.embed;
   const buttons = block.buttons || [];
-  const empty = !block.content && !embed && buttons.length === 0;
+  const menu = block.menu;
+  const empty = !block.content && !embed && buttons.length === 0 && !menu;
   const now = new Date();
   return (
     <div className="ps-msg" aria-label="Preview of the message in Discord">
@@ -1132,6 +1308,7 @@ function PsMessagePreview({ block, tokens }) {
         {buttons.length > 0 && (
           <div className="ps-mbtns">{buttons.map((b, i) => <span key={i} className={`ps-mbtn ${b.style || 'primary'}`}>{b.label || 'Button'}{b.style === 'link' ? ' ↗' : ''}</span>)}</div>
         )}
+        {menu && <div className="ps-mselect"><span dangerouslySetInnerHTML={{ __html: inline(menu.placeholder || 'Make a selection') }} /></div>}
         {block.ephemeral && <div className="ps-eph">Only you can see this</div>}
       </div>
     </div>
@@ -1145,6 +1322,8 @@ let psDragging = null;
 function psTriggerTitle(trigger, catalog) {
   if (trigger.type === 'slashCommand') return `/${trigger.name || 'command'}`;
   if (trigger.type === 'button') return `Button "${trigger.buttonId || '?'}"`;
+  if (trigger.type === 'menu') return `Menu "${trigger.menuId || '?'}"`;
+  if (trigger.type === 'form') return `Form "${trigger.title || trigger.formId || '?'}"`;
   if (trigger.type === 'message') return `Message ${trigger.text ? `"${trigger.text}"` : ''}`.trim();
   const entry = catalog.triggers.find(t => t.type === trigger.type);
   return entry ? entry.label : trigger.type;
@@ -1184,14 +1363,19 @@ function psBlockSummary(block, ctx) {
     case 'wait': return `${block.seconds || 0} seconds`;
     case 'log': return <PsInlineValues text={block.text || ''} tokens={tokens} />;
     case 'stop': return 'Nothing after this runs';
+    case 'showForm': {
+      const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);
+      return form ? <>Opens "{form.title || form.formId}"</> : 'no form picked yet';
+    }
     default: return '';
   }
 }
 
-function PsBlockMenu({ catalog, onPick, children, title }) {
+function PsBlockMenu({ catalog, onPick, title }) {
   const [open, setOpen] = useState(false);
-  const wrap = useRef(null);
-  psUseOutsideClose(open, setOpen, wrap);
+  const btn = useRef(null);
+  const menu = useRef(null);
+  psUseOutsideClose(open, setOpen, btn, menu);
   const groups = [];
   for (const b of catalog.blocks) {
     let g = groups.find(x => x.name === (b.group || 'Other'));
@@ -1199,23 +1383,21 @@ function PsBlockMenu({ catalog, onPick, children, title }) {
     g.items.push(b);
   }
   return (
-    <span className="ps-menuwrap" ref={wrap} style={{ position: 'absolute', display: 'flex', justifyContent: 'center' }} onClick={e => e.stopPropagation()}>
-      <button type="button" className="ps-plus" title={title || 'Add a block here'} onClick={e => { e.stopPropagation(); setOpen(!open); }}>{children || <PsIcon name="plus" size={12} />}</button>
-      {open && (
-        <div className="ps-menu left" style={{ top: 26, left: -130 }}>
-          {groups.map(g => (
-            <div key={g.name}>
-              <div className="ps-mg">{g.name}</div>
-              {g.items.map(b => (
-                <button type="button" key={b.type} className="ps-mi" style={{ '--c': PS_GROUP_COLORS[g.name] || PS_GROUP_COLORS.Other }} onClick={() => { setOpen(false); onPick(b.type); }}>
-                  <PsIcon name={b.icon} /><span>{b.label}<small>{b.description}</small></span>
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-    </span>
+    <>
+      <button type="button" ref={btn} className="ps-plus" title={title || 'Add a block here'} aria-haspopup="menu" aria-expanded={open} onClick={e => { e.stopPropagation(); setOpen(!open); }}><PsIcon name="plus" size={12} /></button>
+      <PsPopover anchor={btn} open={open} align="center" menuRef={menu}>
+        {groups.map(g => (
+          <div key={g.name}>
+            <div className="ps-mg">{g.name}</div>
+            {g.items.map(b => (
+              <button type="button" key={b.type} className="ps-mi" role="menuitem" style={{ '--c': PS_GROUP_COLORS[g.name] || PS_GROUP_COLORS.Other }} onClick={() => { setOpen(false); onPick(b.type); }}>
+                <PsIcon name={b.icon} /><span>{b.label}<small>{b.description}</small></span>
+              </button>
+            ))}
+          </div>
+        ))}
+      </PsPopover>
+    </>
   );
 }
 
@@ -1261,10 +1443,8 @@ function PsEmptyDrop({ listPath, ops }) {
       onDrop={e => { e.preventDefault(); setOver(false); ops.drop(listPath, 0); }}
       style={{ position: 'relative', margin: '8px 0' }}
     >
-      Drag a block here, or
-      <span style={{ position: 'relative', display: 'inline-block', width: 26, height: 22, verticalAlign: 'middle' }}>
-        <PsBlockMenu catalog={ops.catalog} onPick={type => ops.add(listPath, 0, type)} />
-      </span>
+      Drag a block here, or add one
+      <PsBlockMenu catalog={ops.catalog} onPick={type => ops.add(listPath, 0, type)} />
     </div>
   );
 }
@@ -1413,6 +1593,12 @@ function PsInspector({ sel, plugin, ctx, onTrigger, onBlock, onRemoveTrigger, de
         <h3 style={{ '--c': PS_GROUP_COLORS.Trigger }}><PsIcon name={entry.icon} />{entry.label}</h3>
         <div className="ps-desc">{entry.description}</div>
         {entry.fields.map(f => <PsField key={f.key} field={f} obj={trigger} onChange={onTrigger} ctx={ctx} />)}
+        {trigger.type === 'form' && (
+          <>
+            <div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span></div>
+            <PsFormPreview form={trigger} tokens={ctx.tokens} />
+          </>
+        )}
         <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={onRemoveTrigger}>Delete this trigger and its blocks</button>
       </div>
     );
@@ -1427,6 +1613,10 @@ function PsInspector({ sel, plugin, ctx, onTrigger, onBlock, onRemoveTrigger, de
       <div className="ps-desc">{entry.description}</div>
       {entry.fields.map(f => <PsField key={f.key} field={f} obj={block} onChange={onBlock} ctx={ctx} />)}
       {block.type === 'if' && <div className="ps-help">Put blocks in the Yes and No paths on the canvas.</div>}
+      {block.type === 'showForm' && (() => {
+        const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);
+        return form ? <><div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span></div><PsFormPreview form={form} tokens={ctx.tokens} /></> : null;
+      })()}
       {isMessage && (
         <>
           <div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span><span className="ps-help" style={{ margin: 0 }}>Values show example text</span></div>
@@ -1516,8 +1706,9 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   const [idTouched, setIdTouched] = useState(!!initial.id);
   const [addingTrigger, setAddingTrigger] = useState(false);
   const checkTimer = useRef(null);
-  const addWrap = useRef(null);
-  psUseOutsideClose(addingTrigger, setAddingTrigger, addWrap);
+  const addBtn = useRef(null);
+  const addMenu = useRef(null);
+  psUseOutsideClose(addingTrigger, setAddingTrigger, addBtn, addMenu);
 
   const trigger = plugin.triggers[sel.trigger];
   const tokens = psTokens(catalog, plugin, trigger);
@@ -1556,6 +1747,22 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
       setPlugin(p => ({ ...p, triggers: [...p.triggers, next] }));
       setDirty(true);
       showToast(`Added a "${buttonId}" button trigger. Open it at the top of the canvas.`, 'success');
+    },
+    addMenuTrigger(menuId) {
+      const id = psNextId(`${menuId}-pick`, plugin.triggers.map(t => t.id));
+      const entry = catalog.triggers.find(t => t.type === 'menu');
+      setPlugin(p => ({ ...p, triggers: [...p.triggers, { id, type: 'menu', ...psClone(entry.defaults), menuId }] }));
+      setDirty(true);
+      showToast(`Added a "${menuId}" menu trigger. Open it at the top of the canvas.`, 'success');
+    },
+    addFormTrigger() {
+      const formId = psNextId('form', plugin.triggers.filter(t => t.type === 'form').map(t => t.formId));
+      const entry = catalog.triggers.find(t => t.type === 'form');
+      const id = psNextId(`${formId}-sent`, plugin.triggers.map(t => t.id));
+      setPlugin(p => ({ ...p, triggers: [...p.triggers, { id, type: 'form', ...psClone(entry.defaults), formId, title: 'New form' }] }));
+      setDirty(true);
+      showToast(`Added the "${formId}" form. Open it at the top of the canvas to add its fields.`, 'success');
+      return formId;
     },
   };
 
@@ -1742,19 +1949,15 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
                   </button>
                 );
               })}
-              <span className="ps-menuwrap" ref={addWrap}>
-                <button type="button" className="ps-ttab add" onClick={() => setAddingTrigger(!addingTrigger)}><PsIcon name="plus" size={14} />Add a trigger</button>
-                {addingTrigger && (
-                  <div className="ps-menu left">
-                    <div className="ps-mg">What should start it?</div>
-                    {catalog.triggers.map(t => (
-                      <button type="button" key={t.type} className="ps-mi" style={{ '--c': PS_GROUP_COLORS.Trigger }} onClick={() => addTrigger(t.type)}>
-                        <PsIcon name={t.icon} /><span>{t.label}<small>{t.description}</small></span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </span>
+              <button type="button" ref={addBtn} className="ps-ttab add" aria-haspopup="menu" aria-expanded={addingTrigger} onClick={() => setAddingTrigger(!addingTrigger)}><PsIcon name="plus" size={14} />Add a trigger</button>
+              <PsPopover anchor={addBtn} open={addingTrigger} menuRef={addMenu}>
+                <div className="ps-mg">What should start it?</div>
+                {catalog.triggers.map(t => (
+                  <button type="button" key={t.type} className="ps-mi" role="menuitem" style={{ '--c': PS_GROUP_COLORS.Trigger }} onClick={() => addTrigger(t.type)}>
+                    <PsIcon name={t.icon} /><span>{t.label}<small>{t.description}</small></span>
+                  </button>
+                ))}
+              </PsPopover>
             </div>
             <div className="ps-canvas" onClick={() => { if (trigger) { setShowDetails(false); setSel({ trigger: sel.trigger, path: null }); } }}>
               {!trigger && (
@@ -1803,31 +2006,37 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
 
 // ---- Home
 
-function PsIntentWarnings({ intentNeeds }) {
-  const needs = ((intentNeeds && intentNeeds.needs) || []).filter(n => !n.loggedIn || n.portal === false);
+function PsIntentWarnings({ intentNeeds, onRestart, restarting }) {
+  const needs = ((intentNeeds && intentNeeds.needs) || []).filter(n => !n.loggedIn);
   if (needs.length === 0) return null;
   const portalUrl = intentNeeds.portalUrl;
+  const big = typeof intentNeeds.serverCount === 'number' && intentNeeds.serverCount >= 100;
   return needs.map(n => (
     <div className="ps-warn" key={n.intent} role="alert">
       <PsIcon name="warning" size={20} />
       <div>
-        <strong>{n.usedBy.join(', ')} {n.usedBy.length === 1 ? 'needs' : 'need'} the {n.label} intent.</strong> {n.effect}
+        <strong>{n.usedBy.join(', ')} {n.usedBy.length === 1 ? 'needs' : 'need'} the {n.label} intent, which the bot does not have yet.</strong> {n.effect}
         <ol>
+          {n.portal !== true && (
+            <li>
+              {n.label} is a privileged intent, so Discord wants you to switch it on yourself. In the Discord Developer Portal, open <strong>Applications</strong>, pick this bot, open the <strong>Bot</strong> page, and under <strong>Privileged Gateway Intents</strong> switch on <strong>{n.label} Intent</strong>. Then press <strong>Save Changes</strong> at the bottom of the page.{' '}
+              {n.portal === false && <span className="ps-todo">It is off right now.</span>}
+              {n.portal === null && <span className="ps-sub">The bot could not check whether it is on.</span>}
+              {portalUrl && <> <a href={portalUrl} target="_blank" rel="noopener noreferrer">Open this bot's Bot page</a></>}
+              <div className="ps-sub" style={{ marginTop: 4 }}>
+                {big
+                  ? `This bot is in ${intentNeeds.serverCount} servers. Bots in 100 or more servers need Discord's approval for this intent, which you request on that same page; the switch stays off until Discord approves.`
+                  : 'Bots in 100 or more servers need Discord\'s approval for this intent first; below that, the switch is all it takes.'}
+              </div>
+            </li>
+          )}
           <li>
-            Turn on <strong>{n.label} Intent</strong> in the Discord Developer Portal, under Bot, Privileged Gateway Intents.{' '}
-            {n.portal === true && <span className="ps-ok">It is on.</span>}
-            {n.portal === false && <span className="ps-todo">It is off.</span>}
-            {n.portal === null && <span className="ps-sub">The bot could not check this.</span>}
-            {portalUrl && n.portal !== true && <> <a href={portalUrl} target="_blank" rel="noopener noreferrer">Open the Developer Portal</a></>}
-          </li>
-          <li>
-            Have the bot ask for it when it logs in.{' '}
-            {n.loggedIn
-              ? <span className="ps-ok">It does.</span>
-              : <>
-                  <span className="ps-todo">It does not yet.</span> Until the setup system handles intents, add <code>"{n.intent}"</code> to <code>requiredIntents</code> in{' '}
-                  <code>src/bot/modules/plugin-runtime/module.json</code> and restart the bot. Do step 1 first: if the portal setting is off, Discord refuses the login.
-                </>}
+            {n.portal === true && <><span className="ps-ok">The Developer Portal already allows it.</span> </>}
+            Restart the bot to apply it. Discord only takes a new intent when the bot connects, and on restart the bot asks for everything its modules and plugins need, nothing to edit by hand.{' '}
+            <button type="button" className="btn btn-primary btn-sm" onClick={onRestart} disabled={restarting || n.portal === false}>
+              {restarting ? 'Restarting...' : 'Restart the bot'}
+            </button>
+            {n.portal === false && <span className="ps-sub"> Switch it on in the portal first; restarting before that changes nothing.</span>}
           </li>
         </ol>
       </div>
@@ -1845,7 +2054,7 @@ function PsTemplateGallery({ templates, onPick, onImport }) {
   }
   const iconFor = t => {
     const trig = (t.plugin.triggers || [])[0];
-    return trig ? ({ slashCommand: 'slash', message: 'message', memberJoin: 'userPlus', button: 'button' }[trig.type] || 'bolt') : 'plus';
+    return trig ? ({ slashCommand: 'slash', message: 'message', memberJoin: 'userPlus', button: 'button', menu: 'menu', form: 'form' }[trig.type] || 'bolt') : 'plus';
   };
   return groups.map(g => (
     <div key={g.name} style={{ marginBottom: 12 }}>
@@ -1881,6 +2090,7 @@ function PluginStudioPanel() {
   const [editing, setEditing] = useState(null);
   const [publishing, setPublishing] = useState(false);
   const [importText, setImportText] = useState(null);
+  const [restarting, setRestarting] = useState(false);
   const loadedOnce = useRef(false);
 
   async function load() {
@@ -1958,6 +2168,20 @@ function PluginStudioPanel() {
     }
   }
 
+  async function restartBot() {
+    if (!confirm('Restart the bot now? It is offline for a few seconds.')) return;
+    setRestarting(true);
+    try {
+      const res = await api.post('/bot/restart');
+      if (res.success === false) showToast(res.error || 'Restart failed', 'error');
+      else showToast('Restarting the bot...', 'success');
+    } catch (err) {
+      showToast('Restart failed: ' + err.message, 'error');
+    } finally {
+      setRestarting(false);
+    }
+  }
+
   if (loading) return <div className="loading">Loading Plugin Studio...</div>;
   if (error) return <div className="ps-root ps-section"><h3>Plugin Studio</h3><p>{error}</p><button className="btn btn-secondary" onClick={load}>Try again</button></div>;
   if (!catalog) return null;
@@ -1979,7 +2203,7 @@ function PluginStudioPanel() {
 
   const needy = new Set();
   for (const n of (intentNeeds && intentNeeds.needs) || []) {
-    if (!n.loggedIn || n.portal === false) n.usedBy.forEach(name => needy.add(name));
+    if (!n.loggedIn) n.usedBy.forEach(name => needy.add(name));
   }
 
   return (
@@ -1991,7 +2215,7 @@ function PluginStudioPanel() {
         </div>
       </div>
 
-      <PsIntentWarnings intentNeeds={intentNeeds} />
+      <PsIntentWarnings intentNeeds={intentNeeds} onRestart={restartBot} restarting={restarting} />
       {!testGuild && (
         <div className="ps-warn">
           <PsIcon name="warning" size={20} />

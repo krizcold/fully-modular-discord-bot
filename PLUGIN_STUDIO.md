@@ -51,7 +51,15 @@ in the UI.
 | Message received (contains, equals, starts with, regex; optional channel) | Send message to a channel, send DM |
 | Member joined | Add role, remove role |
 | Button pressed (buttons made by the plugin's own messages) | Change saved variable (per user, per server or global), set temp value, random choice |
-| | If / otherwise (equals, contains, greater than, has role and more), wait, stop, debug log |
+| Menu choice picked (dropdown menus made by the plugin's own messages) | Open a form (a Discord modal with up to 5 text fields) |
+| Form submitted (defines the form's title and fields; answers insert as `{form.<field>}`) | If / otherwise (equals, contains, greater than, has role and more), wait, stop, debug log |
+
+Reply and Send message can carry one dropdown menu under their buttons. Picks insert as
+`{menu.value}`, `{menu.label}` and `{menu.values}`. Forms and menus follow Discord's rules,
+which the checker explains: a form must be the first answer to a command, button or menu
+(never after a Reply or Wait, and never from a message or member join), and has at most 5
+fields. PLUGIN_STUDIO_DESIGN.md has the plan beyond this: records, timers, panels with
+pagination and settings, and its limits.
 
 ### The editor
 
@@ -68,8 +76,11 @@ in the UI.
   grouped and searchable, and show as chips, not `{braces}`. A Visual / Markdown / Both
   switch shows the rich view, the raw Discord markdown, or both. The plugin still stores
   plain Discord markdown with `{placeholders}`, so the JSON and the engine did not change.
+  The Insert value menu, the block menu and the trigger menu float above the page, so
+  panes and tables cannot cover or clip them.
 - **Preview.** Message blocks show a Discord-style preview with sample values, the embed,
-  the buttons and the "Only you can see this" note.
+  the buttons, the dropdown menu and the "Only you can see this" note. Forms show a preview
+  of the pop-up on the form trigger and on each Open a form block.
 - **Problems.** Check (and a quiet re-check while you edit, once a check has run) lists
   problems by trigger and block name. Clicking one opens that block; the block is marked red.
 - **Home.** Your plugins with their command scope badges, a Publish commands bar, intent
@@ -87,23 +98,36 @@ both. The home list badges each command with its scope.
 
 ### Intents
 
-The bot logs in with the union of the loaded modules' `requiredIntents`, read once at boot,
-and Discord refuses the login if a privileged intent is requested while the portal switch
-is off. So the module still asks only for `Guilds` and `GuildMessages`, and Plugin Studio
-shows a warning triangle when a turned-on plugin needs more:
+Nobody edits a file for intents. The bot already builds its login intents from what each
+module needs: the union of every manifest's `requiredIntents`, the internal events' intents
+and the payment providers' `getRequiredIntents()`, collected in `clientInitializer.ts` and
+fixed for that login. Plugins join that same list:
 
-1. Message triggers need **Message Content**; member join triggers need **Server Members**.
-2. `plugins:list` returns `intentNeeds`: for each need, the plugins that use it, whether the
-   bot asked for it at login, and whether the Developer Portal has it on (read from the
-   application flags, or unknown), plus the link to the bot's portal page.
-3. The warning lists the two fix steps with live status: turn it on in the portal, then
-   have the bot ask for it at login. Until the setup system handles this, the second step
-   is to add the intent to `plugin-runtime/module.json` and restart.
+1. A module can now export `requiredIntents()` from its `hooks.ts` (new in `ModuleHooks`).
+   The loader picks it up, and `clientInitializer.ts` adds what it returns to the module
+   intents before login, with a 10 second cap. Static needs stay in `module.json`.
+2. `plugin-runtime`'s hook returns the privileged intents its turned-on plugins need:
+   Message Content for message triggers, Server Members for member join triggers. Their
+   non-privileged needs (`Guilds`, `GuildMessages`) are in `module.json` and always asked
+   for, so they never need a portal step. Forms and menus need nothing extra.
+3. Before adding a privileged intent, the hook reads the application's flags from Discord.
+   An intent the Developer Portal has off is left out, with a `[PluginRuntime]` warning,
+   because asking for it makes Discord refuse the whole login.
+4. Plugin Studio shows a warning triangle for each need the bot did not log in with. For a
+   portal switch that is off, it names the exact place: Applications, the bot, the Bot page,
+   Privileged Gateway Intents, the switch by name, then Save Changes, with a link to that
+   bot's page. It adds that bots in 100 or more servers need Discord's approval first (and
+   says so plainly when this bot is that big). Then one Restart the bot button applies it.
 
-For the reworked setup system: it can read `intentNeeds` (or the same check in
-`runtime/ipc.ts`, `intentNeeds(client)`) and offer both steps, since it already plans to
-derive intents from the installed modules. Administrator permission does not grant gateway
-intents, so that case needs no special handling.
+Why a restart and not a reconnect: Discord takes intents only when a connection identifies,
+and in this bot the login intents are fixed per process and shared with the shard fleet
+(`fleet/state.ts` `setLoginIntents`, used by `shardBoot` and the reshard logic when nodes
+take shards). A reconnect with other intents inside one process would leave the fleet's
+idea of the login out of date, so changing that safely belongs with the fleet code on
+`main`. The restart path (`POST /api/bot/restart`) already handles everything.
+
+Administrator permission does not grant gateway intents, so that case needs no special
+handling.
 
 ## Safety defaults I picked
 
@@ -131,7 +155,9 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
   sub-tabs (`PsDevWorkspace`). All its top-level names start with `Ps`, `PS_` or `ps`, and
   its styles are injected as `ps-*` classes, so it does not touch the shared CSS.
 - `test/unit/pluginRuntimeEngine.test.ts` - 23 tests for the engine and the editor's data.
-- `PLUGIN_STUDIO.md` - this note.
+- `test/unit/pluginRuntimeIntents.test.ts` - 4 tests for the intents the bot asks for at boot.
+- `test/unit/pluginRuntimeForms.test.ts` - 7 tests for forms, menus and their custom ids.
+- `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 
 Small edits to shared files (the places a merge can conflict):
 
@@ -142,6 +168,9 @@ Small edits to shared files (the places a merge can conflict):
 | `scripts/buildFrontend.cjs` | `components/PluginStudioPanel.jsx` added to `ADMIN_FILES`, after `DevModulesPanel.jsx`. |
 | `test/unit/s3Frontend.test.ts` | The admin bundle file count goes from 29 to 30. |
 | `test/unit/nb78BootListeners.test.ts` | Skips IPC handlers under `src/bot/modules/`, since a module registers its handler when it loads and this test's boot loads no modules. |
+| `src/bot/types/moduleTypes.ts` | `ModuleHooks` gains an optional `requiredIntents()`. |
+| `src/bot/internalSetup/utils/moduleLoader.ts` | The hooks object picks up `requiredIntents` when the module exports it. |
+| `src/bot/internalSetup/clientInitializer.ts` | One loop after the manifest intents adds each module's `requiredIntents()`. |
 
 Plugin bodies are sent as `application/x-plugin+json` and parsed by the router with a
 256 kb limit, because the server's global JSON parser stops at 10 kb. That type is not one
@@ -177,7 +206,7 @@ Engine tests: `npm run test:install` once, then `cd test && npx vitest run unit/
 ## How to merge
 
 1. When `main` is ready, rebase or merge `claude/plugin-dev-tab` onto it.
-2. Conflicts can only come from the five shared files above. Each edit is a line or two:
+2. Conflicts can only come from the eight shared files above. Each edit is a line or two:
    keep both sides. If `main` changed the Dev Modules render line in `app.jsx`, keep
    `main`'s version and render `<PsDevWorkspace />` there.
 3. If `main` changed the admin bundle list, set the count in `s3Frontend.test.ts` to the
@@ -196,6 +225,6 @@ Engine tests: `npm run test:install` once, then `cd test && npx vitest run unit/
 
 ## Ideas for later
 
-Modal and dropdown blocks (the other two Example Commands), scheduled triggers, a saved
+Scheduled triggers, a saved
 values viewer, permission checks on plugin commands, a test run with a fake event, sharing
 plugins through the App Store.

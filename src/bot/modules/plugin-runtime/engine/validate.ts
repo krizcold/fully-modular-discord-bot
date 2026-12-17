@@ -1,5 +1,5 @@
 import {
-  Block, ButtonDef, CommandOptionDef, EmbedDef, PluginDef, PLUGIN_FORMAT_VERSION, Trigger, ValidationIssue, VariableDef,
+  Block, ButtonDef, CommandOptionDef, EmbedDef, FormFieldDef, MenuDef, PluginDef, PLUGIN_FORMAT_VERSION, Trigger, ValidationIssue, VariableDef,
 } from './types';
 import { LIMITS } from './limits';
 
@@ -16,6 +16,9 @@ const SCOPES = ['guild', 'user', 'global'];
 const BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger', 'link'];
 const CONDITION_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty', 'hasRole'];
 const SET_OPS = ['set', 'add', 'subtract'];
+const FIELD_STYLES = ['short', 'paragraph'];
+/** Trigger types whose interaction can still open a form. */
+const FORM_OPENERS = ['slashCommand', 'button', 'menu'];
 
 export interface ValidationResult {
   ok: boolean;
@@ -83,13 +86,69 @@ function normButtons(raw: unknown, bag: Bag, path: string): ButtonDef[] | undefi
   });
 }
 
-function normMessageParts(raw: Record<string, any>, bag: Bag, path: string): { content?: string; embed?: EmbedDef; buttons?: ButtonDef[] } {
+function normMenu(raw: unknown, bag: Bag, path: string): MenuDef | undefined {
+  if (!isObj(raw)) return undefined;
+  const menuId = str(raw.menuId);
+  need(bag, BUTTON_ID.test(menuId), `${path}.menuId`, 'Menu name must be 1 to 32 lowercase letters, digits or dashes');
+  const placeholder = optStr(raw.placeholder);
+  maxLen(bag, placeholder, LIMITS.menuPlaceholderMax, `${path}.placeholder`, 'Menu placeholder');
+  const rawChoices = Array.isArray(raw.choices) ? raw.choices : [];
+  need(bag, rawChoices.length > 0, `${path}.choices`, 'A menu needs at least one choice');
+  need(bag, rawChoices.length <= LIMITS.menuChoicesMax, `${path}.choices`, `At most ${LIMITS.menuChoicesMax} choices in a menu`);
+  const choices = rawChoices.slice(0, LIMITS.menuChoicesMax).map((c: any, i: number) => {
+    const p = `${path}.choices[${i}]`;
+    const label = str(c?.label);
+    const value = str(c?.value) || label;
+    const description = optStr(c?.description);
+    need(bag, label.length > 0, `${p}.label`, 'Each choice needs a label');
+    maxLen(bag, label, LIMITS.menuTextMax, `${p}.label`, 'Choice label');
+    maxLen(bag, value, LIMITS.menuTextMax, `${p}.value`, 'Choice value');
+    maxLen(bag, description, LIMITS.menuTextMax, `${p}.description`, 'Choice description');
+    return { label, value, description };
+  });
+  const values = choices.map((c: { value: string }) => c.value);
+  need(bag, new Set(values).size === values.length, `${path}.choices`, 'Two menu choices share a value');
+  const pick = Number(raw.maxPick);
+  const maxPick = Number.isInteger(pick) && pick >= 1 ? Math.min(pick, Math.max(1, choices.length)) : 1;
+  return { menuId, placeholder, choices, maxPick };
+}
+
+function normMessageParts(raw: Record<string, any>, bag: Bag, path: string): { content?: string; embed?: EmbedDef; buttons?: ButtonDef[]; menu?: MenuDef } {
   const content = optStr(raw.content);
   maxLen(bag, content, LIMITS.textMax, `${path}.content`, 'Message text');
   const embed = normEmbed(raw.embed, bag, `${path}.embed`);
   const buttons = normButtons(raw.buttons, bag, `${path}.buttons`);
+  const menu = normMenu(raw.menu, bag, `${path}.menu`);
   need(bag, !!content || !!embed, path, 'A message needs text or an embed');
-  return { content, embed, buttons };
+  return { content, embed, buttons, menu };
+}
+
+function normFormField(raw: unknown, bag: Bag, path: string): FormFieldDef {
+  const f = isObj(raw) ? raw : {};
+  const field: FormFieldDef = {
+    id: str(f.id).toLowerCase(),
+    label: str(f.label),
+    style: FIELD_STYLES.includes(f.style) ? f.style : 'short',
+    required: f.required !== false,
+    placeholder: optStr(f.placeholder),
+  };
+  need(bag, BUTTON_ID.test(field.id), `${path}.id`, 'Field name must be 1 to 32 lowercase letters, digits or dashes');
+  need(bag, field.label.length > 0, `${path}.label`, 'Each field needs a label');
+  maxLen(bag, field.label, LIMITS.formLabelMax, `${path}.label`, 'Field label');
+  maxLen(bag, field.placeholder, LIMITS.formPlaceholderMax, `${path}.placeholder`, 'Field placeholder');
+  const num = (v: unknown) => (v === undefined || v === '' || v === null ? undefined : Number(v));
+  const min = num(f.minLength);
+  const max = num(f.maxLength);
+  if (min !== undefined) {
+    need(bag, Number.isInteger(min) && min >= 0 && min <= LIMITS.formAnswerMax, `${path}.minLength`, `Shortest answer must be 0 to ${LIMITS.formAnswerMax}`);
+    field.minLength = min;
+  }
+  if (max !== undefined) {
+    need(bag, Number.isInteger(max) && max >= 1 && max <= LIMITS.formAnswerMax, `${path}.maxLength`, `Longest answer must be 1 to ${LIMITS.formAnswerMax}`);
+    field.maxLength = max;
+  }
+  if (min !== undefined && max !== undefined) need(bag, min <= max, `${path}.minLength`, 'Shortest answer is longer than the longest');
+  return field;
 }
 
 function normBlocks(raw: unknown, bag: Bag, path: string, depth: number): Block[] {
@@ -170,6 +229,11 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
       need(bag, Number.isFinite(seconds) && seconds > 0 && seconds <= LIMITS.waitSecondsMax, `${path}.seconds`, `Wait must be between 0 and ${LIMITS.waitSecondsMax} seconds`);
       return { type: 'wait', seconds: Number.isFinite(seconds) ? seconds : 1 };
     }
+    case 'showForm': {
+      const formId = str(raw.formId);
+      need(bag, BUTTON_ID.test(formId), `${path}.formId`, 'Pick a form');
+      return { type: 'showForm', formId };
+    }
     case 'log':
       return { type: 'log', text: str(raw.text) };
     case 'stop':
@@ -249,6 +313,25 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
       need(bag, BUTTON_ID.test(buttonId), `${path}.buttonId`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
       return { id, type: 'button', buttonId, actions };
     }
+    case 'menu': {
+      const menuId = str(raw.menuId);
+      need(bag, BUTTON_ID.test(menuId), `${path}.menuId`, 'Menu name must be 1 to 32 lowercase letters, digits or dashes');
+      return { id, type: 'menu', menuId, actions };
+    }
+    case 'form': {
+      const formId = str(raw.formId);
+      need(bag, BUTTON_ID.test(formId), `${path}.formId`, 'Form name must be 1 to 32 lowercase letters, digits or dashes');
+      const title = str(raw.title);
+      need(bag, title.length > 0, `${path}.title`, 'Give the form a title');
+      maxLen(bag, title, LIMITS.formTitleMax, `${path}.title`, 'Form title');
+      const rawFields = Array.isArray(raw.fields) ? raw.fields : [];
+      need(bag, rawFields.length > 0, `${path}.fields`, 'A form needs at least one field');
+      need(bag, rawFields.length <= LIMITS.formFieldsMax, `${path}.fields`, `Discord allows at most ${LIMITS.formFieldsMax} fields in a form`);
+      const fields = rawFields.slice(0, LIMITS.formFieldsMax).map((f: unknown, i: number) => normFormField(f, bag, `${path}.fields[${i}]`));
+      const ids = fields.map((f: FormFieldDef) => f.id);
+      need(bag, new Set(ids).size === ids.length, `${path}.fields`, 'Two fields share a name');
+      return { id, type: 'form', formId, title, fields, actions };
+    }
     default:
       bag.errors.push({ path, message: `Unknown trigger type "${String(raw.type)}"` });
       return null;
@@ -313,6 +396,10 @@ export function validatePlugin(input: unknown): ValidationResult {
   need(bag, new Set(commandNames).size === commandNames.length, 'triggers', 'Two commands share a name');
   const buttonTriggers = new Set(triggers.filter((t: Trigger) => t.type === 'button').map((t: any) => t.buttonId));
   need(bag, buttonTriggers.size === triggers.filter((t: Trigger) => t.type === 'button').length, 'triggers', 'Two button triggers share a button id');
+  const menuTriggers = new Set(triggers.filter((t: Trigger) => t.type === 'menu').map((t: any) => t.menuId));
+  need(bag, menuTriggers.size === triggers.filter((t: Trigger) => t.type === 'menu').length, 'triggers', 'Two menu triggers share a menu name');
+  const forms = new Set(triggers.filter((t: Trigger) => t.type === 'form').map((t: any) => t.formId));
+  need(bag, forms.size === triggers.filter((t: Trigger) => t.type === 'form').length, 'triggers', 'Two forms share a name');
 
   triggers.forEach((t: Trigger, i: number) => {
     forEachBlock(t.actions, b => {
@@ -326,10 +413,26 @@ export function validatePlugin(input: unknown): ValidationResult {
           }
         }
       }
+      if ('menu' in b && b.menu && b.menu.menuId && !menuTriggers.has(b.menu.menuId)) {
+        bag.warnings.push({ path: `triggers[${i}]`, message: `Menu "${b.menu.menuId}" has no menu trigger, so picking a choice does nothing` });
+      }
       if (b.type === 'reply' && t.type === 'memberJoin') {
         bag.warnings.push({ path: `triggers[${i}]`, message: 'A member join has nothing to reply to; use Send message instead' });
       }
+      if (b.type === 'showForm') {
+        if (b.formId && !forms.has(b.formId)) bag.errors.push({ path: `triggers[${i}]`, message: `Form "${b.formId}" is not defined; add a "Form submitted" trigger for it` });
+        if (!FORM_OPENERS.includes(t.type)) {
+          bag.errors.push({ path: `triggers[${i}]`, message: t.type === 'form' ? 'A form cannot open another form' : 'Only a command, button or menu can open a form' });
+        }
+      }
     });
+    if (FORM_OPENERS.includes(t.type)) {
+      const firstAnswer = t.actions.findIndex(b => b.type === 'reply' || b.type === 'wait');
+      const form = t.actions.findIndex(b => b.type === 'showForm');
+      if (form >= 0 && firstAnswer >= 0 && firstAnswer < form) {
+        bag.warnings.push({ path: `triggers[${i}].actions[${form}]`, message: 'Open a form must come before any Reply or Wait, or Discord will refuse it' });
+      }
+    }
   });
 
   const plugin: PluginDef = {

@@ -13,7 +13,13 @@ export type FieldKind =
   /** One line of text that may hold inserted values. */
   | 'smarttext'
   | 'channel' | 'role' | 'user'
-  | 'blocks' | 'embed' | 'buttons' | 'options' | 'variable' | 'scope';
+  | 'blocks' | 'embed' | 'buttons' | 'options' | 'variable' | 'scope'
+  /** A dropdown menu on a message. */
+  | 'menu'
+  /** The fields of a form. */
+  | 'formfields'
+  /** One of this plugin's forms. */
+  | 'form';
 
 export interface FieldSpec {
   key: string;
@@ -41,6 +47,7 @@ const MESSAGE_FIELDS: FieldSpec[] = [
   { key: 'content', label: 'Message', kind: 'richtext', placeholder: 'Write the message...' },
   { key: 'embed', label: 'Embed', kind: 'embed' },
   { key: 'buttons', label: 'Buttons', kind: 'buttons', help: `Up to ${LIMITS.buttonsMax}. Each button starts the "Button pressed" trigger with the same button.` },
+  { key: 'menu', label: 'Dropdown menu', kind: 'menu', help: `Up to ${LIMITS.menuChoicesMax} choices. Picking one starts the "Menu choice picked" trigger with the same menu.` },
 ];
 
 export const TRIGGERS: CatalogEntry[] = [
@@ -94,6 +101,26 @@ export const TRIGGERS: CatalogEntry[] = [
     description: 'Runs when someone presses a button that this plugin sent.',
     fields: [{ key: 'buttonId', label: 'Button', kind: 'text', placeholder: 'claim', help: 'The same button name you gave the button in a message.' }],
     defaults: { buttonId: '', actions: [] },
+  },
+  {
+    type: 'menu',
+    label: 'Menu choice picked',
+    icon: 'menu',
+    description: 'Runs when someone picks from a dropdown menu that this plugin sent.',
+    fields: [{ key: 'menuId', label: 'Menu', kind: 'text', placeholder: 'colors', help: 'The same menu name you gave the menu in a message.' }],
+    defaults: { menuId: '', actions: [] },
+  },
+  {
+    type: 'form',
+    label: 'Form submitted',
+    icon: 'form',
+    description: 'Defines a form (a pop-up with up to 5 text fields) and runs when someone sends it. Open it with the "Open a form" block.',
+    fields: [
+      { key: 'formId', label: 'Form name', kind: 'text', placeholder: 'feedback', help: 'Lowercase letters, numbers and dashes.' },
+      { key: 'title', label: 'Title', kind: 'text', placeholder: 'Send us feedback', help: `Shown at the top of the form, up to ${LIMITS.formTitleMax} characters.` },
+      { key: 'fields', label: 'Fields', kind: 'formfields', help: `Up to ${LIMITS.formFieldsMax}. Each answer can be inserted in the blocks below.` },
+    ],
+    defaults: { formId: '', title: '', fields: [{ id: 'answer', label: 'Your answer', style: 'short', required: true }], actions: [] },
   },
 ];
 
@@ -189,6 +216,12 @@ export const BLOCKS: CatalogEntry[] = [
     defaults: { seconds: 2 },
   },
   {
+    type: 'showForm', label: 'Open a form', group: 'Messages', icon: 'form',
+    description: 'Opens one of this plugin\'s forms. It must be the first answer to a command, button or menu, before any Reply or Wait.',
+    fields: [{ key: 'formId', label: 'Form', kind: 'form' }],
+    defaults: { formId: '' },
+  },
+  {
     type: 'stop', label: 'Stop', group: 'Logic', icon: 'stop',
     description: 'Ends the run here; blocks after it do not run.',
     fields: [],
@@ -226,6 +259,9 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'channel.name', label: 'Channel name', group: 'Channel', meaning: 'The channel name', sample: 'general' },
   { token: 'channel.id', label: 'Channel ID', group: 'Channel', meaning: 'The channel ID', sample: '345678901234567890' },
   { token: 'message.content', label: 'Message text', group: 'Message', meaning: 'The text of the message that matched', sample: 'good morning everyone', triggers: ['message'] },
+  { token: 'menu.value', label: 'Picked value', group: 'Menu', meaning: 'The value of the choice that was picked (the first, when several were)', sample: 'red', triggers: ['menu'] },
+  { token: 'menu.label', label: 'Picked label', group: 'Menu', meaning: 'The label of the choice that was picked', sample: 'Red', triggers: ['menu'] },
+  { token: 'menu.values', label: 'All picked values', group: 'Menu', meaning: 'Every picked value, separated by commas', sample: 'red, blue', triggers: ['menu'] },
   { token: 'bot.name', label: 'Bot name', group: 'Bot', meaning: 'The bot\'s name on the server', sample: 'Cookie Bot' },
   { token: 'bot.ping', label: 'Bot ping (ms)', group: 'Bot', meaning: 'The bot\'s connection delay in milliseconds', sample: '48' },
   { token: 'random:1-6', label: 'Random number', group: 'Random', meaning: 'A random whole number; change the range in the text', sample: '4' },
@@ -316,6 +352,49 @@ export const TEMPLATES: TemplateSpec[] = [
     },
   },
   {
+    key: 'feedback',
+    group: 'Start',
+    description: 'A command that opens a form and posts the answers.',
+    label: 'Feedback form',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'feedback', name: 'Feedback', description: 'A /feedback command with a form.', enabled: true, variables: [],
+      triggers: [
+        { id: 'feedback-cmd', type: 'slashCommand', name: 'feedback', description: 'Send feedback to the team', testOnly: true, options: [], actions: [{ type: 'showForm', formId: 'feedback' }] },
+        {
+          id: 'feedback-form', type: 'form', formId: 'feedback', title: 'Send us feedback',
+          fields: [
+            { id: 'topic', label: 'What is it about?', style: 'short', required: true, placeholder: 'The new channel' },
+            { id: 'details', label: 'Tell us more', style: 'paragraph', required: false, maxLength: 1000 },
+          ],
+          actions: [{ type: 'reply', ephemeral: true, content: 'Thanks {user}! We got your feedback about **{form.topic}**.' }],
+        },
+      ],
+    },
+  },
+  {
+    key: 'color-menu',
+    group: 'Start',
+    description: 'A dropdown menu that answers with the pick.',
+    label: 'Favorite color menu',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'colors', name: 'Favorite color', description: 'A /color command with a dropdown menu.', enabled: true,
+      variables: [{ name: 'color', scope: 'user', default: '' }],
+      triggers: [
+        {
+          id: 'color-cmd', type: 'slashCommand', name: 'color', description: 'Pick your favorite color', testOnly: true, options: [],
+          actions: [{
+            type: 'reply', ephemeral: true, content: 'Which color do you like best?',
+            menu: { menuId: 'color', placeholder: 'Pick a color', maxPick: 1, choices: [{ label: 'Red', value: 'red' }, { label: 'Green', value: 'green' }, { label: 'Blue', value: 'blue' }] },
+          }],
+        },
+        {
+          id: 'color-pick', type: 'menu', menuId: 'color',
+          actions: [{ type: 'setVariable', name: 'color', op: 'set', value: '{menu.value}' }, { type: 'reply', ephemeral: true, content: 'Saved: you like **{menu.label}**.' }],
+        },
+      ],
+    },
+  },
+  {
     key: 'example-ping',
     group: 'From Example Commands',
     label: 'Ping',
@@ -356,6 +435,56 @@ export const TEMPLATES: TemplateSpec[] = [
         options: [{ name: 'member', description: 'Who to ping', type: 'user', required: true }],
         actions: [{ type: 'reply', content: 'Pong! {option.member} ({bot.ping} ms)' }],
       }],
+    },
+  },
+  {
+    key: 'example-modal',
+    group: 'From Example Commands',
+    label: 'Modal',
+    description: 'Like the Example Commands modal-example: a form with a short and a long answer.',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'form-test', name: 'Form test', description: 'Opens a form and thanks the user.', enabled: true, variables: [],
+      triggers: [
+        { id: 'form-test-cmd', type: 'slashCommand', name: 'form-test', description: 'Shows an example form', testOnly: true, options: [], actions: [{ type: 'showForm', formId: 'example' }] },
+        {
+          id: 'example-form', type: 'form', formId: 'example', title: 'My example form',
+          fields: [
+            { id: 'color', label: "What's your favorite color?", style: 'short', required: true, placeholder: 'e.g., Blue' },
+            { id: 'feedback', label: 'Any feedback for us?', style: 'paragraph', required: false, placeholder: 'Enter your feedback here...' },
+          ],
+          actions: [{
+            type: 'if', left: '{form.feedback}', op: 'isEmpty', right: '',
+            then: [{ type: 'reply', ephemeral: true, content: 'Thanks for submitting! Your favorite color is {form.color}.\nNo feedback provided.' }],
+            else: [{ type: 'reply', ephemeral: true, content: 'Thanks for submitting! Your favorite color is {form.color}.\nWe appreciate your feedback: "{form.feedback}"' }],
+          }],
+        },
+      ],
+    },
+  },
+  {
+    key: 'example-dropdown',
+    group: 'From Example Commands',
+    label: 'Dropdown',
+    description: 'Like the Example Commands dropdown-example: three options and an answer.',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'menu-test', name: 'Menu test', description: 'A dropdown with three options.', enabled: true, variables: [],
+      triggers: [
+        {
+          id: 'menu-test-cmd', type: 'slashCommand', name: 'menu-test', description: 'Shows a simple dropdown menu', testOnly: true, options: [],
+          actions: [{
+            type: 'reply', ephemeral: true, content: 'Please choose one:',
+            menu: {
+              menuId: 'example', placeholder: 'Choose an option', maxPick: 1,
+              choices: [
+                { label: 'Option 1', value: 'option_1', description: 'This is the first option.' },
+                { label: 'Option 2', value: 'option_2', description: 'This is the second option.' },
+                { label: 'Option 3', value: 'option_3', description: 'This is the third option.' },
+              ],
+            },
+          }],
+        },
+        { id: 'menu-test-pick', type: 'menu', menuId: 'example', actions: [{ type: 'reply', ephemeral: true, content: 'You selected: {menu.value}' }] },
+      ],
     },
   },
 ];

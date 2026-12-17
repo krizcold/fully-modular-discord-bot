@@ -1,6 +1,6 @@
-import { Block, ButtonDef, ConditionOp, EmbedDef, OutMessage, PluginDef, Trigger, VariableDef } from './types';
+import { Block, ButtonDef, ConditionOp, EmbedDef, MenuDef, OutForm, OutMessage, PluginDef, Trigger, VariableDef } from './types';
 import { renderTemplate, TemplateData } from './template';
-import { BUTTON_PREFIX, LIMITS } from './limits';
+import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
 
 /**
  * What the executor needs from the outside world. The Discord side lives in
@@ -20,6 +20,8 @@ export interface RunHost {
   sleep(ms: number): Promise<void>;
   /** Called before a wait, so an interaction can be deferred inside its 3 s window. */
   beforeWait?(): Promise<void>;
+  /** Opens a form; false when Discord would refuse it (no interaction, or it was already answered). */
+  showForm?(form: OutForm): Promise<boolean>;
 }
 
 export interface RunInput {
@@ -45,6 +47,21 @@ export function buttonCustomId(pluginId: string, buttonId: string): string {
 export function parseButtonCustomId(customId: string): { pluginId: string; buttonId: string } | null {
   const m = /^plg_([a-z0-9-]{1,32})_([a-z0-9-]{1,32})$/.exec(customId);
   return m ? { pluginId: m[1], buttonId: m[2] } : null;
+}
+
+export function menuCustomId(pluginId: string, menuId: string): string {
+  return `${MENU_PREFIX}_${pluginId}_${menuId}`;
+}
+
+export function formCustomId(pluginId: string, formId: string): string {
+  return `${FORM_PREFIX}_${pluginId}_${formId}`;
+}
+
+/** The plugin id and the menu or form id a custom id carries, or null when it has another prefix. */
+export function parseLocalCustomId(customId: string, prefix: string): { pluginId: string; localId: string } | null {
+  if (!customId.startsWith(`${prefix}_`)) return null;
+  const m = /^([a-z0-9-]{1,32})_([a-z0-9-]{1,32})$/.exec(customId.slice(prefix.length + 1));
+  return m ? { pluginId: m[1], localId: m[2] } : null;
 }
 
 export function hexToInt(hex: string | undefined): number | undefined {
@@ -117,12 +134,47 @@ class Run {
     return out.length ? out : undefined;
   }
 
-  private async message(b: { content?: string; embed?: EmbedDef; buttons?: ButtonDef[] }): Promise<OutMessage> {
+  private async renderMenu(menu: MenuDef | undefined): Promise<OutMessage['menu']> {
+    if (!menu || !menu.menuId || !menu.choices?.length) return undefined;
+    const choices: Array<{ label: string; value: string; description?: string }> = [];
+    for (const c of menu.choices.slice(0, LIMITS.menuChoicesMax)) {
+      const label = (await this.render(c.label)).slice(0, LIMITS.menuTextMax);
+      const value = (await this.render(c.value)).slice(0, LIMITS.menuTextMax);
+      if (!label || !value || choices.some(x => x.value === value)) continue;
+      const description = c.description ? (await this.render(c.description)).slice(0, LIMITS.menuTextMax) : undefined;
+      choices.push({ label, value, description: description || undefined });
+    }
+    if (choices.length === 0) return undefined;
+    const placeholder = menu.placeholder ? (await this.render(menu.placeholder)).slice(0, LIMITS.menuPlaceholderMax) : undefined;
+    const maxPick = Math.max(1, Math.min(menu.maxPick ?? 1, choices.length));
+    return { customId: menuCustomId(this.input.plugin.id, menu.menuId), placeholder: placeholder || undefined, choices, maxPick };
+  }
+
+  private async message(b: { content?: string; embed?: EmbedDef; buttons?: ButtonDef[]; menu?: MenuDef }): Promise<OutMessage> {
     const content = b.content ? (await this.render(b.content)).slice(0, LIMITS.textMax) : undefined;
     return {
       content: content || undefined,
       embed: await this.renderEmbed(b.embed),
       buttons: await this.renderButtons(b.buttons),
+      menu: await this.renderMenu(b.menu),
+    };
+  }
+
+  private async form(formId: string): Promise<OutForm> {
+    const def = this.input.plugin.triggers.find(t => t.type === 'form' && t.formId === formId);
+    if (!def || def.type !== 'form') throw new Error(`form "${formId}" is not defined in this plugin`);
+    return {
+      customId: formCustomId(this.input.plugin.id, def.formId),
+      title: ((await this.render(def.title)).slice(0, LIMITS.formTitleMax)) || 'Form',
+      fields: await Promise.all(def.fields.slice(0, LIMITS.formFieldsMax).map(async f => ({
+        id: f.id,
+        label: ((await this.render(f.label)).slice(0, LIMITS.formLabelMax)) || f.id,
+        style: f.style,
+        required: f.required === true,
+        placeholder: f.placeholder ? (await this.render(f.placeholder)).slice(0, LIMITS.formPlaceholderMax) || undefined : undefined,
+        minLength: f.minLength,
+        maxLength: f.maxLength,
+      }))),
     };
   }
 
@@ -218,6 +270,13 @@ class Run {
         this.waited += seconds;
         await this.host.beforeWait?.();
         await this.host.sleep(seconds * 1000);
+        return;
+      }
+      case 'showForm': {
+        const form = await this.form(b.formId);
+        if (!this.host.showForm || !(await this.host.showForm(form))) {
+          throw new Error('a form can only open as the first answer to a command, button or menu, before any reply or wait');
+        }
         return;
       }
       case 'log':
