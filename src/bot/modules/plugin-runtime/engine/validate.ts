@@ -1,5 +1,5 @@
 import {
-  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, EmbedFieldDef, FormFieldDef, MenuDef, MessagePart, MessageParts, RowDef, PanelAccess, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PanelPermission, PluginDef, PluginSettingDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, TriggerAccess, ValidationIssue, VariableDef,
+  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, EmbedFieldDef, FormFieldDef, ListChoices, MenuChoiceDef, MenuDef, MessagePart, MessageParts, RowDef, PanelAccess, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PanelPermission, PluginDef, PluginSettingDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, TriggerAccess, ValidationIssue, VariableDef,
 } from './types';
 import { ROLE_SETTINGS, SETTING_ID, SETTING_TYPES, settingsUsed } from './settings';
 import { PANEL_BLOCKS } from './executor';
@@ -10,6 +10,7 @@ import { countComponents, embedChars, isModern, looksLikeMessageRef, messageButt
 import { MATH_OPS, ONE_NUMBER_OPS, readNumber, TEXT_SEPARATORS } from './math';
 import { readDuration, readTime, TIME_OPS } from './time';
 import { TIME_TRIGGERS } from './executor';
+import { choiceCap, CHOICE_KINDS, MENTION_KINDS } from './forms';
 
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -28,6 +29,8 @@ const CONDITION_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greater
 const SET_OPS = ['set', 'add', 'subtract'];
 const SEPARATORS = Object.keys(TEXT_SEPARATORS);
 const FIELD_STYLES = ['short', 'paragraph'];
+const FIELD_KINDS = ['text', 'choice', 'radio', 'checkboxes', 'tick', 'user', 'role', 'channel'];
+const FIELD_CHECKS = ['number', 'whole', 'duration', 'link'];
 const RECORD_FIELD_TYPES = ['text', 'number', 'user', 'time'];
 const RECORD_MATCH_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty'];
 const RECORD_SORTS = ['newest', 'oldest', 'highest', 'lowest'];
@@ -149,14 +152,63 @@ function normButtons(raw: unknown, bag: Bag, path: string): ButtonDef[] | undefi
   });
 }
 
+/** Choices, one per record of a saved list; the list itself is checked with the plugin's lists. */
+function normListChoices(raw: unknown, bag: Bag, path: string, cap: number): ListChoices | undefined {
+  if (!isObj(raw)) return undefined;
+  const collection = str(raw.collection);
+  need(bag, COLLECTION_NAME.test(collection), `${path}.collection`, 'Pick the saved list the choices come from');
+  const label = str(raw.label);
+  need(bag, label.length > 0, `${path}.label`, 'Say what each record shows, such as {record.name}');
+  maxLen(bag, label, LIMITS.menuTextMax, `${path}.label`, 'What each record shows');
+  const out: ListChoices = { collection, label, match: normMatch(raw.match, bag, `${path}.match`), sort: RECORD_SORTS.includes(raw.sort) ? raw.sort : 'newest' };
+  const sortBy = optStr(raw.sortBy);
+  if (sortBy) out.sortBy = sortBy;
+  const value = optStr(raw.value);
+  if (value) {
+    maxLen(bag, value, LIMITS.menuTextMax, `${path}.value`, 'What a pick gives');
+    out.value = value;
+  }
+  const description = optStr(raw.description);
+  if (description) {
+    maxLen(bag, description, LIMITS.menuTextMax, `${path}.description`, 'The line under each choice');
+    out.description = description;
+  }
+  if (raw.limit !== undefined && raw.limit !== '' && raw.limit !== null) {
+    const limit = Number(raw.limit);
+    need(bag, Number.isInteger(limit) && limit >= 1 && limit <= cap, `${path}.limit`, `Show 1 to ${cap} records here`);
+    if (Number.isInteger(limit)) out.limit = Math.max(1, Math.min(limit, cap));
+  }
+  return out;
+}
+
+function normChoices(raw: unknown, bag: Bag, path: string, cap: number, what: string): MenuChoiceDef[] {
+  const rawChoices = Array.isArray(raw) ? raw : [];
+  need(bag, rawChoices.length <= cap, path, `At most ${cap} choices in ${what}`);
+  const choices = rawChoices.slice(0, cap).map((c: any, i: number) => {
+    const p = `${path}[${i}]`;
+    const label = str(c?.label);
+    const value = str(c?.value) || label;
+    const description = optStr(c?.description);
+    need(bag, label.length > 0, `${p}.label`, 'Each choice needs a label');
+    maxLen(bag, label, LIMITS.menuTextMax, `${p}.label`, 'Choice label');
+    maxLen(bag, value, LIMITS.menuTextMax, `${p}.value`, 'Choice value');
+    maxLen(bag, description, LIMITS.menuTextMax, `${p}.description`, 'Choice description');
+    return { label, value, description };
+  });
+  const values = choices.map((c: { value: string }) => c.value);
+  need(bag, new Set(values).size === values.length, path, 'Two choices share a value');
+  return choices;
+}
+
 function normMenu(raw: unknown, bag: Bag, path: string): MenuDef | undefined {
   if (!isObj(raw)) return undefined;
   const menuId = str(raw.menuId);
   need(bag, BUTTON_ID.test(menuId), `${path}.menuId`, 'Menu name must be 1 to 32 lowercase letters, digits or dashes');
   const placeholder = optStr(raw.placeholder);
   maxLen(bag, placeholder, LIMITS.menuPlaceholderMax, `${path}.placeholder`, 'Menu placeholder');
+  const fromList = normListChoices(raw.fromList, bag, `${path}.fromList`, LIMITS.menuChoicesMax);
   const rawChoices = Array.isArray(raw.choices) ? raw.choices : [];
-  need(bag, rawChoices.length > 0, `${path}.choices`, 'A menu needs at least one choice');
+  need(bag, rawChoices.length > 0 || !!fromList, `${path}.choices`, 'A menu needs at least one choice');
   need(bag, rawChoices.length <= LIMITS.menuChoicesMax, `${path}.choices`, `At most ${LIMITS.menuChoicesMax} choices in a menu`);
   const choices = rawChoices.slice(0, LIMITS.menuChoicesMax).map((c: any, i: number) => {
     const p = `${path}.choices[${i}]`;
@@ -172,8 +224,9 @@ function normMenu(raw: unknown, bag: Bag, path: string): MenuDef | undefined {
   const values = choices.map((c: { value: string }) => c.value);
   need(bag, new Set(values).size === values.length, `${path}.choices`, 'Two menu choices share a value');
   const pick = Number(raw.maxPick);
-  const maxPick = Number.isInteger(pick) && pick >= 1 ? Math.min(pick, Math.max(1, choices.length)) : 1;
-  return { menuId, placeholder, choices, maxPick };
+  const most = fromList ? LIMITS.menuChoicesMax : Math.max(1, choices.length);
+  const maxPick = Number.isInteger(pick) && pick >= 1 ? Math.min(pick, most) : 1;
+  return fromList ? { menuId, placeholder, choices, fromList, maxPick } : { menuId, placeholder, choices, maxPick };
 }
 
 function normRow(raw: unknown, bag: Bag, path: string): RowDef | undefined {
@@ -181,6 +234,17 @@ function normRow(raw: unknown, bag: Bag, path: string): RowDef | undefined {
   if (isObj(raw.menu)) {
     const menu = normMenu(raw.menu, bag, `${path}.menu`);
     return menu ? { menu } : undefined;
+  }
+  if (isObj(raw.listButtons)) {
+    const src = normListChoices(raw.listButtons, bag, `${path}.listButtons`, LIMITS.buttonsMax);
+    if (!src) return undefined;
+    const buttonId = str(raw.listButtons.buttonId);
+    need(bag, BUTTON_ID.test(buttonId), `${path}.listButtons.buttonId`, 'Pick the button trigger the buttons start');
+    const style = PANEL_BUTTON_STYLES.includes(raw.listButtons.style) ? raw.listButtons.style : 'primary';
+    if (src.value && !src.value.includes('{')) {
+      need(bag, CARRIED_VALUE.test(src.value), `${path}.listButtons.value`, 'A carried value must be 1 to 25 letters, digits or dashes');
+    }
+    return { listButtons: { ...src, buttonId, style } };
   }
   const buttons = normButtons(raw.buttons, bag, `${path}.buttons`);
   return buttons ? { buttons } : undefined;
@@ -305,20 +369,76 @@ function normMessageParts(raw: Record<string, any>, bag: Bag, path: string): Mes
   return out;
 }
 
+function normFormPicks(f: Record<string, any>, field: FormFieldDef, bag: Bag, path: string, most: number): void {
+  const num = (v: unknown) => (v === undefined || v === '' || v === null ? undefined : Number(v));
+  const minPick = num(f.minPick);
+  const maxPick = num(f.maxPick);
+  if (maxPick !== undefined) {
+    need(bag, Number.isInteger(maxPick) && maxPick >= 1 && maxPick <= most, `${path}.maxPick`, `Up to 1 to ${most} picks`);
+    if (Number.isInteger(maxPick)) field.maxPick = Math.max(1, Math.min(maxPick, most));
+  }
+  if (minPick !== undefined) {
+    need(bag, Number.isInteger(minPick) && minPick >= 0 && minPick <= most, `${path}.minPick`, `At least 0 to ${most} picks`);
+    if (Number.isInteger(minPick)) field.minPick = Math.max(0, Math.min(minPick, most));
+  }
+  if (field.minPick !== undefined && field.maxPick !== undefined) need(bag, field.minPick <= field.maxPick, `${path}.minPick`, 'The fewest picks is more than the most');
+}
+
 function normFormField(raw: unknown, bag: Bag, path: string): FormFieldDef {
   const f = isObj(raw) ? raw : {};
+  const kind = FIELD_KINDS.includes(f.kind) ? f.kind : 'text';
   const field: FormFieldDef = {
     id: str(f.id).toLowerCase(),
     label: str(f.label),
     style: FIELD_STYLES.includes(f.style) ? f.style : 'short',
-    required: f.required !== false,
+    required: kind === 'tick' ? f.required === true : f.required !== false,
     placeholder: optStr(f.placeholder),
   };
+  if (kind !== 'text') field.kind = kind;
+  if (f.kind !== undefined && !FIELD_KINDS.includes(f.kind)) bag.errors.push({ path: `${path}.kind`, message: `"${f.kind}" is not a kind of form field` });
   need(bag, BUTTON_ID.test(field.id), `${path}.id`, 'Field name must be 1 to 32 lowercase letters, digits or dashes');
   need(bag, field.label.length > 0, `${path}.label`, 'Each field needs a label');
   maxLen(bag, field.label, LIMITS.formLabelMax, `${path}.label`, 'Field label');
   maxLen(bag, field.placeholder, LIMITS.formPlaceholderMax, `${path}.placeholder`, 'Field placeholder');
+  const description = optStr(f.description);
+  if (description) {
+    maxLen(bag, description, LIMITS.formDescriptionMax, `${path}.description`, 'The line under the question');
+    field.description = description;
+  }
+  if (kind !== 'text') {
+    if (['radio', 'checkboxes', 'tick'].includes(kind)) delete field.placeholder;
+    if (CHOICE_KINDS.includes(kind)) {
+      const cap = choiceCap(kind);
+      const what = kind === 'choice' ? 'a menu' : kind === 'radio' ? 'a set of round buttons' : 'a set of tick boxes';
+      field.choices = normChoices(f.choices, bag, `${path}.choices`, cap, what);
+      const fromList = normListChoices(f.fromList, bag, `${path}.fromList`, cap);
+      if (fromList) field.fromList = fromList;
+      const least = kind === 'radio' ? 2 : 1;
+      need(bag, field.choices.length >= least || !!fromList, `${path}.choices`, kind === 'radio' ? 'Round buttons need at least 2 choices' : 'Add at least one choice');
+      if (kind !== 'radio') normFormPicks(f, field, bag, path, fromList ? cap : Math.max(1, field.choices.length));
+    }
+    if (MENTION_KINDS.includes(kind)) normFormPicks(f, field, bag, path, LIMITS.menuChoicesMax);
+    if (f.check !== undefined && f.check !== '') bag.warnings.push({ path: `${path}.check`, message: 'Checks are for typed answers, so this one was left off' });
+    return field;
+  }
+  if (f.check !== undefined && f.check !== '') {
+    if (FIELD_CHECKS.includes(f.check)) field.check = f.check;
+    else bag.errors.push({ path: `${path}.check`, message: `"${f.check}" is not a check the bot knows` });
+  }
   const num = (v: unknown) => (v === undefined || v === '' || v === null ? undefined : Number(v));
+  if (field.check === 'number' || field.check === 'whole') {
+    const lo = num(f.min);
+    const hi = num(f.max);
+    if (lo !== undefined) {
+      need(bag, Number.isFinite(lo), `${path}.min`, 'The smallest answer must be a number');
+      if (Number.isFinite(lo)) field.min = lo;
+    }
+    if (hi !== undefined) {
+      need(bag, Number.isFinite(hi), `${path}.max`, 'The largest answer must be a number');
+      if (Number.isFinite(hi)) field.max = hi;
+    }
+    if (field.min !== undefined && field.max !== undefined) need(bag, field.min <= field.max, `${path}.min`, 'The smallest answer is more than the largest');
+  }
   const min = num(f.minLength);
   const max = num(f.maxLength);
   if (min !== undefined) {
@@ -778,6 +898,12 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
       need(bag, BUTTON_ID.test(formId), `${path}.formId`, 'Pick a form');
       return { type: 'showForm', formId };
     }
+    case 'returnForm': {
+      const problem = str(raw.problem);
+      need(bag, problem.length > 0, `${path}.problem`, 'Say what to fix, so the member knows');
+      maxLen(bag, problem, LIMITS.textMax, `${path}.problem`, 'What to fix');
+      return { type: 'returnForm', problem };
+    }
     case 'addRecord': {
       const collection = str(raw.collection);
       need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
@@ -1197,7 +1323,22 @@ export function validatePlugin(input: unknown): ValidationResult {
     if (id.length + panel.id.length > LIMITS.panelKeyMax) bag.errors.push({ path: `panels[${i}].id`, message: `Panel id "${panel.id}" is too long for this plugin: the plugin id and the panel id can have ${LIMITS.panelKeyMax} characters together` });
   });
 
+  const checkList = (src: ListChoices, at: string) => {
+    const c = collections.find((x: CollectionDef) => x.name === src.collection);
+    if (!c) {
+      bag.errors.push({ path: at, message: `List "${src.collection}" is not declared; add it under Saved lists` });
+      return;
+    }
+    const has = (f: string) => c.fields.some((x: { name: string }) => x.name === f);
+    for (const m of src.match ?? []) if (m.field && !has(m.field) && !RECORD_KEYS.includes(m.field)) bag.errors.push({ path: at, message: `List "${c.name}" has no field "${m.field}"` });
+    if (src.sortBy && !has(src.sortBy)) bag.errors.push({ path: at, message: `List "${c.name}" has no field "${src.sortBy}"` });
+    for (const m of `${src.label} ${src.value ?? ''} ${src.description ?? ''}`.matchAll(/\{record\.([A-Za-z0-9_]+)\}/g)) {
+      if (!has(m[1]) && !['id', 'by', 'number'].includes(m[1])) bag.errors.push({ path: at, message: `List "${c.name}" has no field "${m[1]}"` });
+    }
+  };
+
   triggers.forEach((t: Trigger, i: number) => {
+    if (t.type === 'form') t.fields.forEach((f, k) => { if (f.fromList) checkList(f.fromList, `triggers[${i}].fields[${k}]`); });
     const flowIndex = t.flow ? flows.findIndex(f => f.id === t.flow) : -1;
     if (t.flow && flowIndex < 0) bag.errors.push({ path: `triggers[${i}].flow`, message: `Flow "${t.flow}" does not exist` });
     const flow = flowIndex >= 0 ? flows[flowIndex] : undefined;
@@ -1296,6 +1437,12 @@ export function validatePlugin(input: unknown): ValidationResult {
       if ((b.type === 'planRun' || b.type === 'cancelRun') && b.timerId && !timerTriggers.includes(b.timerId)) {
         bag.errors.push({ path: at, message: `No Planned time reached trigger is named "${b.timerId}"; add one or pick another` });
       }
+      if (b.type === 'returnForm' && t.type !== 'form') {
+        bag.errors.push({ path: at, message: flow ? `Trigger "${t.id}" starts this flow and is not a form; Send the form back only works after a form is sent` : 'Send the form back only works after a form is sent' });
+      }
+      if ('layout' in b || 'rows' in b || 'parts' in b || 'content' in b || 'embeds' in b) {
+        for (const src of listSources(b as MessageParts)) checkList(src, at);
+      }
       if (b.type === 'showForm') {
         if (b.formId && !forms.has(b.formId)) bag.errors.push({ path: at, message: `Form "${b.formId}" is not defined; add a "Form submitted" trigger for it` });
         if (!FORM_OPENERS.includes(t.type)) {
@@ -1357,4 +1504,22 @@ export function validatePlugin(input: unknown): ValidationResult {
   const uniq = (list: ValidationIssue[]) => list.filter((x, n) => list.findIndex(y => y.path === x.path && y.message === x.message) === n);
   const errors = uniq(bag.errors);
   return { ok: errors.length === 0, errors, warnings: uniq(bag.warnings), plugin };
+}
+
+/** The saved lists a message draws menus or buttons from. */
+function listSources(m: MessageParts): ListChoices[] {
+  return [...messageMenus(m).flatMap(x => (x.fromList ? [x.fromList] : [])), ...listRows(m)];
+}
+
+function listRows(m: MessageParts): ListChoices[] {
+  const out: ListChoices[] = [];
+  const visit = (parts: MessagePart[]) => {
+    for (const p of parts) {
+      if (p.type === 'row' && p.listButtons) out.push(p.listButtons);
+      if (p.type === 'container') visit(p.parts ?? []);
+    }
+  };
+  if (isModern(m)) visit(m.parts ?? []);
+  else for (const r of messageRows(m)) if (r.listButtons) out.push(r.listButtons);
+  return out;
 }

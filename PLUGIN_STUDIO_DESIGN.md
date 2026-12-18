@@ -176,8 +176,8 @@ members with role bonuses.
 | Time: now, a stored time, a wait per member with shorter ones by role | 3 | built (step 6) |
 | At a time, every N minutes, surviving a restart | 3 | built (step 6) |
 | Edit, reply to or delete a message sent before; remove its buttons | 4 | built (step 7) |
-| Buttons, menus and form choices made from a saved list | 3 | step 8 |
-| Forms with round buttons, tick boxes and role, member or channel menus, filled in | 4 | step 8 |
+| Buttons, menus and form choices made from a saved list | 3 | built (step 8) |
+| Forms with round buttons, tick boxes and role, member or channel menus, filled in | 4 | built (step 8) |
 | Who may use it: a list of roles or a permission | 5 | built for triggers (step 4); panels by a role setting still open |
 | Draw N different records at random; the top N with ties | 2 | step 9 |
 | One step that changes several records, safe against two presses at once | 3 | step 9 |
@@ -185,7 +185,7 @@ members with role bonuses.
 | Right-click commands on a message or a member | 1 | step 9 |
 | A short window that ends without a press (15 seconds) | 1 | built (step 6) |
 | Mentions that notify only chosen members | 2 | step 9 |
-| A draft that keeps wrong values and names what is missing | 3 | step 8 |
+| A draft that keeps wrong values and names what is missing | 3 | built (step 8) |
 
 Time values will read what people type ("1.5h", "2 hours and 5 minutes") with the
 bot's shared duration reader once it is on main, instead of a copy here.
@@ -261,8 +261,12 @@ bot's shared duration reader once it is on main, instead of a copy here.
 - Step 7, earlier messages: built. Reply and Send message keep what they send as a message
   link; Change a message, Reply to a message, Remove buttons and Delete a message act on a
   kept message, the one a button is on, or a saved link, only inside the same server. The
-  Poll with a closing time template shows them. Next: step 8, choices from saved lists,
-  richer forms and drafts.
+  Poll with a closing time template shows them.
+- Step 8, choices from saved lists, richer forms and drafts: built. Form fields of eight
+  kinds, checks on typed answers, choices and buttons made from a saved list, Send the form
+  back, and answers kept for a day behind a Fix my answers button. The Event sign-up
+  template shows them. Next: step 9, random draws and ties, safe changes to several records,
+  more triggers, right-click commands and chosen mentions.
 
 ## The layers
 

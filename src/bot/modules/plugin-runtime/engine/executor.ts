@@ -1,5 +1,5 @@
 import {
-  Block, BlockType, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, MessagePart, MessageParts, MessageRef, NotifyKind, OutButton, OutEmbed, OutForm, OutList, OutMenu, OutMessage, OutPart, OutRow, RowDef, PanelPermission, PluginDef, RecordMatch, SettingValues, StoredRecord, Trigger, TriggerAccess, VariableDef,
+  Block, BlockType, ButtonDef, CollectionDef, ConditionOp, EmbedDef, FormAnswers, FormFieldDef, FormTrigger, ListChoices, MenuChoiceDef, MenuDef, MessagePart, MessageParts, MessageRef, NotifyKind, OutButton, OutEmbed, OutForm, OutFormField, OutList, OutMenu, OutMessage, OutPart, OutRow, RowDef, PanelPermission, PluginDef, RecordMatch, SettingValues, StoredRecord, Trigger, TriggerAccess, VariableDef,
 } from './types';
 import { renderTemplate, TemplateData } from './template';
 import { actionsOf, CARRIED_VALUE, flowOf, resolveInputs } from './flows';
@@ -9,6 +9,7 @@ import { plainLabel } from './panels';
 import { idsIn, settingData } from './settings';
 import { calculate, joinText } from './math';
 import { formatDuration, readDuration, readTime, timeData } from './time';
+import { CHOICE_KINDS, checkAnswers, choiceCap, cleanAnswers, draftCustomId, FormProblem, formData, kindOf, MENTION_KINDS, problemText } from './forms';
 
 /**
  * What the executor needs from the outside world. The Discord side lives in
@@ -61,6 +62,13 @@ export interface WaitHost {
   set(key: string, until: number): Promise<void>;
 }
 
+/** Answers kept for a member who has to fix a form. */
+export interface DraftHost {
+  get(formId: string, userId: string): Promise<FormAnswers | undefined>;
+  set(formId: string, userId: string, answers: FormAnswers): Promise<void>;
+  clear(formId: string, userId: string): Promise<void>;
+}
+
 /** Messages the bot sent before, found by where they are. */
 export interface MessageHost {
   edit(ref: MessageRef, message: OutMessage): Promise<void>;
@@ -105,6 +113,7 @@ export interface RunHost {
   timers?: TimerHost;
   waits?: WaitHost;
   messages?: MessageHost;
+  drafts?: DraftHost;
 }
 
 export interface RunInput {
@@ -118,6 +127,8 @@ export interface RunInput {
    * send, change roles or wait are skipped.
    */
   redraw?: boolean;
+  /** For a form trigger: what the member sent, from which the run makes {form.*}. */
+  form?: { answers: FormAnswers; names?: Record<string, string> };
 }
 
 export interface RunResult {
@@ -227,7 +238,7 @@ export function matchRecords(c: CollectionDef, records: StoredRecord[], rules: A
 /** Blocks a redraw skips, since they change something or answer someone. */
 export const REDRAW_SKIPS: BlockType[] = [
   'reply', 'sendMessage', 'sendDM', 'addRole', 'removeRole', 'setVariable', 'addRecord', 'changeRecord', 'removeRecord', 'wait', 'showForm', 'notify', 'closePanel', 'openPanel',
-  'planRun', 'cancelRun', 'cooldown', 'editMessage', 'replyToMessage', 'deleteMessage', 'removeButtons',
+  'planRun', 'cancelRun', 'cooldown', 'editMessage', 'replyToMessage', 'deleteMessage', 'removeButtons', 'returnForm',
 ];
 
 /** Triggers that time starts, with no member or interaction behind them. */
@@ -328,17 +339,64 @@ class Run {
     return { label, style: b.style, customId };
   }
 
-  private async renderMenu(menu: MenuDef | undefined): Promise<OutMenu | undefined> {
-    if (!menu || !menu.menuId || !menu.choices?.length) return undefined;
-    const choices: Array<{ label: string; value: string; description?: string }> = [];
-    for (const c of menu.choices.slice(0, LIMITS.menuChoicesMax)) {
-      const label = (await this.render(c.label)).slice(0, LIMITS.menuTextMax);
-      const value = (await this.render(c.value)).slice(0, LIMITS.menuTextMax);
-      if (!label || !value || choices.some(x => x.value === value)) continue;
-      const description = c.description ? (await this.render(c.description)).slice(0, LIMITS.menuTextMax) : undefined;
-      choices.push({ label, value, description: description || undefined });
+  /** The records a list source names, filtered, sorted and cut to `cap`. */
+  private async listRecords(src: ListChoices, cap: number): Promise<{ c: CollectionDef; records: StoredRecord[] }> {
+    const c = this.collection(src.collection);
+    const keep = await this.filter(c, src.match ?? []);
+    const found = sortRecords((await this.records().list(c.name)).filter(keep), src.sort, src.sortBy);
+    return { c, records: found.slice(0, Math.max(0, Math.min(src.limit ?? cap, cap))) };
+  }
+
+  /** Runs `each` with one record at a time in {record.*}, then puts back what {record.*} held. */
+  private async eachRecord<T>(src: ListChoices, cap: number, each: () => Promise<T | undefined>): Promise<T[]> {
+    const { c, records } = await this.listRecords(src, cap);
+    const before = Object.entries(this.data).filter(([k]) => k.startsWith('record.'));
+    const out: T[] = [];
+    try {
+      for (const [i, r] of records.entries()) {
+        for (const k of Object.keys(this.data)) if (k.startsWith('record.')) delete this.data[k];
+        this.show(c, r, i + 1);
+        const v = await each();
+        if (v !== undefined) out.push(v);
+      }
+    } finally {
+      for (const k of Object.keys(this.data)) if (k.startsWith('record.')) delete this.data[k];
+      Object.assign(this.data, Object.fromEntries(before));
     }
-    if (choices.length === 0) return undefined;
+    return out;
+  }
+
+  /** Fixed choices, then one per record of the list, without empty or repeated values. */
+  private async renderChoices(fixed: MenuChoiceDef[] | undefined, src: ListChoices | undefined, cap: number): Promise<MenuChoiceDef[]> {
+    const choices: MenuChoiceDef[] = [];
+    const one = async (c: MenuChoiceDef): Promise<MenuChoiceDef | undefined> => {
+      const label = (await this.render(c.label)).slice(0, LIMITS.menuTextMax);
+      const value = (await this.render(c.value || c.label)).slice(0, LIMITS.menuTextMax);
+      if (!label || !value || choices.some(x => x.value === value)) return undefined;
+      const description = c.description ? (await this.render(c.description)).slice(0, LIMITS.menuTextMax) : undefined;
+      return { label, value, description: description || undefined };
+    };
+    for (const c of (fixed ?? []).slice(0, cap)) {
+      const out = await one(c);
+      if (out) choices.push(out);
+    }
+    if (src && choices.length < cap) {
+      await this.eachRecord(src, cap - choices.length, async () => {
+        const out = await one({ label: src.label, value: src.value || '{record.id}', description: src.description });
+        if (out) choices.push(out);
+        return undefined;
+      });
+    }
+    return choices;
+  }
+
+  private async renderMenu(menu: MenuDef | undefined): Promise<OutMenu | undefined> {
+    if (!menu || !menu.menuId || (!menu.choices?.length && !menu.fromList)) return undefined;
+    const choices = await this.renderChoices(menu.choices, menu.fromList, LIMITS.menuChoicesMax);
+    if (choices.length === 0) {
+      if (menu.fromList) this.log.push(`Menu "${menu.menuId}" was left off: the list "${menu.fromList.collection}" gave no choices`);
+      return undefined;
+    }
     const placeholder = menu.placeholder ? (await this.render(menu.placeholder)).slice(0, LIMITS.menuPlaceholderMax) : undefined;
     const maxPick = Math.max(1, Math.min(menu.maxPick ?? 1, choices.length));
     return { customId: menuCustomId(this.input.plugin.id, menu.menuId), placeholder: placeholder || undefined, choices, maxPick };
@@ -357,7 +415,17 @@ class Run {
       return menu ? { menu } : undefined;
     }
     const buttons: OutButton[] = [];
-    for (const b of (row.buttons ?? []).slice(0, LIMITS.buttonsMax)) {
+    let defs = (row.buttons ?? []).slice(0, LIMITS.buttonsMax);
+    if (row.listButtons) {
+      const src = row.listButtons;
+      defs = await this.eachRecord(src, LIMITS.buttonsMax, async () => {
+        const label = await this.render(src.label);
+        const value = await this.render(src.value || '{record.id}');
+        return { label, value, style: src.style, buttonId: src.buttonId } as ButtonDef;
+      });
+      if (defs.length === 0) this.log.push(`Buttons from the list "${src.collection}" were left off: it gave no records`);
+    }
+    for (const b of defs) {
       const out = await this.renderButton(b);
       if (!out) continue;
       if (out.customId && this.seen.has(out.customId)) {
@@ -444,22 +512,113 @@ class Run {
     };
   }
 
-  private async form(formId: string): Promise<OutForm> {
+  private formDef(formId: string): FormTrigger {
     const def = this.input.plugin.triggers.find(t => t.type === 'form' && t.formId === formId);
     if (!def || def.type !== 'form') throw new Error(`form "${formId}" is not defined in this plugin`);
+    return def;
+  }
+
+  private async formField(f: FormFieldDef, kept: FormAnswers | undefined): Promise<OutFormField> {
+    const kind = kindOf(f);
+    const before = kept?.[f.id];
+    const out: OutFormField = {
+      id: f.id,
+      kind,
+      label: ((await this.render(f.label)).slice(0, LIMITS.formLabelMax)) || f.id,
+      style: f.style,
+      required: f.required === true,
+    };
+    if (f.description) out.description = (await this.render(f.description)).slice(0, LIMITS.formDescriptionMax) || undefined;
+    if (kind === 'text') {
+      if (f.placeholder) out.placeholder = (await this.render(f.placeholder)).slice(0, LIMITS.formPlaceholderMax) || undefined;
+      out.minLength = f.minLength;
+      out.maxLength = f.maxLength;
+      if (typeof before === 'string' && before !== '') out.value = before.slice(0, f.maxLength ?? LIMITS.formAnswerMax);
+      return out;
+    }
+    if (kind === 'tick') {
+      out.ticked = before === true;
+      return out;
+    }
+    const picked = Array.isArray(before) ? before : typeof before === 'string' && before ? [before] : [];
+    if (CHOICE_KINDS.includes(kind)) {
+      const choices = await this.renderChoices(f.choices, f.fromList, choiceCap(kind));
+      if (choices.length === 0) throw new Error(`the form field "${f.label || f.id}" has no choices${f.fromList ? `: the list "${f.fromList.collection}" is empty` : ''}`);
+      out.choices = choices.map(c => (picked.includes(c.value) ? { ...c, picked: true } : c));
+      if (kind === 'radio' && choices.length < 2) out.kind = 'choice';
+    } else if (f.placeholder) {
+      out.placeholder = (await this.render(f.placeholder)).slice(0, LIMITS.formPlaceholderMax) || undefined;
+    }
+    if (MENTION_KINDS.includes(kind)) out.picked = picked.filter(id => /^\d{17,20}$/.test(id));
+    if (out.kind !== 'radio') {
+      const most = out.choices ? out.choices.length : LIMITS.menuChoicesMax;
+      const maxPick = Math.max(1, Math.min(f.maxPick ?? (kind === 'checkboxes' ? most : 1), most));
+      out.maxPick = maxPick;
+      out.minPick = Math.min(Math.max(f.required ? 1 : 0, f.minPick ?? 0), maxPick);
+    }
+    return out;
+  }
+
+  /** The form ready to open, filled in with the member's draft when there is one. */
+  async form(formId: string): Promise<OutForm> {
+    const def = this.formDef(formId);
+    const kept = this.host.drafts ? await this.host.drafts.get(def.formId, this.input.userId) : undefined;
+    const fields: OutFormField[] = [];
+    for (const f of def.fields.slice(0, LIMITS.formFieldsMax)) fields.push(await this.formField(f, kept));
     return {
       customId: formCustomId(this.input.plugin.id, def.formId),
       title: ((await this.render(def.title)).slice(0, LIMITS.formTitleMax)) || 'Form',
-      fields: await Promise.all(def.fields.slice(0, LIMITS.formFieldsMax).map(async f => ({
-        id: f.id,
-        label: ((await this.render(f.label)).slice(0, LIMITS.formLabelMax)) || f.id,
-        style: f.style,
-        required: f.required === true,
-        placeholder: f.placeholder ? (await this.render(f.placeholder)).slice(0, LIMITS.formPlaceholderMax) || undefined : undefined,
-        minLength: f.minLength,
-        maxLength: f.maxLength,
-      }))),
+      fields,
     };
+  }
+
+  /** Makes {form.*} from what the member sent, the labels of their picks included. */
+  async readForm(): Promise<FormProblem[]> {
+    const trigger = this.input.trigger;
+    if (trigger.type !== 'form' || !this.input.form) return [];
+    const choices = new Map<string, MenuChoiceDef[]>();
+    for (const f of trigger.fields) {
+      if (!CHOICE_KINDS.includes(kindOf(f))) continue;
+      try {
+        choices.set(f.id, await this.renderChoices(f.choices, f.fromList, choiceCap(kindOf(f))));
+      } catch {
+        choices.set(f.id, []);
+      }
+    }
+    Object.assign(this.data, formData(trigger.fields, this.input.form.answers, id => choices.get(id) ?? [], this.input.form.names));
+    return checkAnswers(trigger.fields, this.input.form.answers);
+  }
+
+  /** Keeps the answers, tells the member what is wrong with a button to open the form again, and stops. */
+  async sendBack(problems: FormProblem[]): Promise<never> {
+    const trigger = this.input.trigger;
+    if (trigger.type !== 'form' || !this.input.form) throw new Error('Send the form back works only in a run started by a form');
+    let kept = false;
+    if (this.host.drafts) {
+      await this.host.drafts.set(trigger.formId, this.input.userId, cleanAnswers(trigger.fields, this.input.form.answers));
+      kept = true;
+    } else {
+      this.log.push('The answers could not be kept here');
+    }
+    const content = problemText(problems);
+    if (this.host.panel) {
+      this.host.panel.notify('warning', kept ? `${content}\nOpen the form again to fix your answers.` : content, 'Please check your answers');
+    } else {
+      const rows = kept ? [{ buttons: [{ label: 'Fix my answers', style: 'primary' as const, customId: draftCustomId(this.input.plugin.id, trigger.formId) }] }] : undefined;
+      await this.host.reply({ content, ephemeral: true, rows });
+    }
+    this.sentBack = true;
+    this.log.push(`Form sent back: ${problems.map(p => (p.label ? `${p.label} ${p.text}` : p.text)).join('; ').slice(0, 200)}`);
+    throw new StopRun();
+  }
+
+  sentBack = false;
+
+  /** A form run that went through no longer needs the member's draft. */
+  async forgetDraft(): Promise<void> {
+    const t = this.input.trigger;
+    if (t.type !== 'form' || !this.input.form || !this.host.drafts) return;
+    await this.host.drafts.clear(t.formId, this.input.userId).catch(() => undefined);
   }
 
   private async condition(left: string, op: ConditionOp, right: string): Promise<boolean> {
@@ -767,6 +926,11 @@ class Run {
         await this.host.sleep(seconds * 1000);
         return;
       }
+      case 'returnForm': {
+        const problem = (await this.render(b.problem)).trim().slice(0, LIMITS.textMax) || 'Please check your answers.';
+        await this.sendBack([{ text: problem }]);
+        return;
+      }
       case 'showForm': {
         const form = await this.form(b.formId);
         if (!this.host.showForm || !(await this.host.showForm(form))) {
@@ -893,6 +1057,8 @@ export async function runTrigger(input: RunInput, host: RunHost): Promise<RunRes
       }
       return { ok: true, steps: 0, log: [`Not started: the member ${why}`] };
     }
+    const problems = await run.readForm();
+    if (problems.length) await run.sendBack(problems);
     const flow = flowOf(input.plugin, input.trigger);
     if (input.trigger.flow && !flow) throw new Error(`Flow "${input.trigger.flow}" is missing`);
     if (flow) {
@@ -908,9 +1074,13 @@ export async function runTrigger(input: RunInput, host: RunHost): Promise<RunRes
       Object.assign(run.data, inputs);
     }
     await run.blocks(actionsOf(input.plugin, input.trigger));
+    await run.forgetDraft();
     return { ok: true, steps: run.steps, log: run.log };
   } catch (error) {
-    if (error instanceof StopRun) return { ok: true, steps: run.steps, log: [...run.log, 'Stopped'] };
+    if (error instanceof StopRun) {
+      if (!run.sentBack) await run.forgetDraft();
+      return { ok: true, steps: run.steps, log: [...run.log, 'Stopped'] };
+    }
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, steps: run.steps, log: run.log, error: message };
   }
@@ -931,4 +1101,12 @@ export function messageMatches(trigger: { mode: string; text: string; caseSensit
   if (trigger.mode === 'equals') return a.trim() === b;
   if (trigger.mode === 'startsWith') return a.trimStart().startsWith(b);
   return a.includes(b);
+}
+
+/** A form drawn outside a run, for the button that opens it again with the member's answers. */
+export async function buildForm(input: RunInput, host: RunHost, formId: string): Promise<OutForm> {
+  const run = new Run(input, host);
+  Object.assign(run.data, timeData('now', run.nowSeconds()));
+  if (host.settings && input.plugin.settings?.length) Object.assign(run.data, settingData(input.plugin, await host.settings()));
+  return run.form(formId);
 }

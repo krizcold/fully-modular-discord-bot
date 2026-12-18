@@ -233,6 +233,14 @@ const PS_CSS = `
 .ps-mform .ps-mfl{font-size:.7rem;font-weight:700;text-transform:uppercase;color:#b5bac1;margin-top:6px}
 .ps-mform .ps-mfi{background:#1e1f22;border-radius:3px;padding:6px 8px;color:#6d717a;margin-top:3px}
 .ps-mform .ps-mfi.tall{height:44px}
+.ps-mform .ps-mfd{font-size:.72rem;color:#949ba4;margin-top:2px}
+.ps-mform .ps-mfsel{display:flex;justify-content:space-between}
+.ps-mform .ps-mfo{display:flex;align-items:center;gap:8px;color:#dbdee1;margin-top:4px}
+.ps-mform .ps-mfo small{color:#949ba4}
+.ps-mform .ps-mfdot{width:14px;height:14px;border-radius:50%;border:2px solid #80848e;flex:none}
+.ps-mform .ps-mfbox{width:14px;height:14px;border-radius:3px;border:2px solid #80848e;flex:none}
+.ps-mform .ps-mftick{display:flex;align-items:center;gap:8px;color:#dbdee1;margin-top:8px;font-weight:600}
+.ps-listsrc{margin-top:6px}
 .ps-eph{font-size:.75rem;color:var(--ps-muted);margin-top:6px}
 .ps-scope{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .ps-scope button{text-align:left;background:#1e1f22;border:1px solid var(--ps-line);border-radius:6px;padding:8px;color:#b5bac1;cursor:pointer;font:inherit;font-size:.8rem}
@@ -748,6 +756,35 @@ function psShownColor(value, tokens, fallback) {
 
 // ---- Placeholders
 
+const PS_MENTION_SAMPLES = { user: ['@maya', 'Maya', '123456789012345678'], role: ['@Helpers', 'Helpers', '234567890123456789'], channel: ['#general', 'general', '345678901234567890'] };
+
+/** The values one form field gives, by the kind of field. */
+function psFormTokens(f) {
+  const kind = f.kind || 'text';
+  const name = f.label || f.id;
+  const g = 'Form answers';
+  const key = `form.${f.id}`;
+  if (kind === 'text') return [{ token: key, label: name, group: g, meaning: `What they wrote in "${name}"`, sample: f.placeholder || 'Their answer' }];
+  if (kind === 'tick') return [{ token: key, label: name, group: g, meaning: `yes when they ticked "${name}", no when not`, sample: 'yes' }];
+  const count = { token: `${key}.count`, label: `${name} (how many)`, group: g, meaning: 'How many they picked', sample: '1' };
+  if (['choice', 'radio', 'checkboxes'].includes(kind)) {
+    const first = (f.choices || [])[0];
+    const fromList = f.fromList && f.fromList.collection;
+    return [
+      { token: key, label: name, group: g, meaning: kind === 'checkboxes' ? 'The values they ticked, separated by commas' : 'The value they picked', sample: first ? (first.value || first.label) : fromList ? '1' : 'their pick' },
+      { token: `${key}.label`, label: `${name} (label)`, group: g, meaning: 'The label of what they picked', sample: first ? first.label : fromList ? 'A record' : 'Their pick' },
+      count,
+    ];
+  }
+  const [mention, shown, id] = PS_MENTION_SAMPLES[kind] || PS_MENTION_SAMPLES.user;
+  return [
+    { token: key, label: name, group: g, meaning: 'Mentions what they picked', sample: mention, mention: true },
+    { token: `${key}.name`, label: `${name} (name)`, group: g, meaning: 'The names, without a mention', sample: shown },
+    { token: `${key}.id`, label: `${name} (ID)`, group: g, meaning: 'The Discord IDs, separated by commas', sample: id },
+    count,
+  ];
+}
+
 /** Every value the Insert menu offers for this trigger. */
 function psTokens(catalog, plugin, trigger, blocks) {
   const list = (catalog.placeholders || [])
@@ -755,8 +792,7 @@ function psTokens(catalog, plugin, trigger, blocks) {
     .map(p => ({ ...p }));
   if (trigger && trigger.type === 'form') {
     for (const f of trigger.fields || []) {
-      if (!f.id) continue;
-      list.push({ token: `form.${f.id}`, label: f.label || f.id, group: 'Form answers', meaning: `What they wrote in "${f.label || f.id}"`, sample: f.placeholder || 'Their answer' });
+      if (f.id) list.push(...psFormTokens(f));
     }
   }
   if (trigger && trigger.type === 'slashCommand') {
@@ -862,6 +898,11 @@ function psSampleHtml(token, tokens) {
   const s = info.sample ?? '';
   const mention = info.mention || ((token === 'user' || token === 'channel') && /^[@#]/.test(s));
   return mention ? `<span class="ps-mention">${psEsc(s)}</span>` : psEsc(s);
+}
+
+/** Text with each value swapped for its sample, for short previews such as a button label. */
+function psSampleText(text, tokens) {
+  return String(text || '').replace(new RegExp(PS_TOKEN_RE.source, 'g'), (_, t) => String(psTokenInfo(t, tokens).sample ?? '')).replace(/[*_~|`]/g, '');
 }
 
 // ---- Discord markdown <-> editor HTML
@@ -2088,9 +2129,11 @@ function PsMenuEditor({ value, onChange, ctx }) {
           set('choices', [...choices, { label: `Option ${n}`, value: psNextId('option', choices.map(c => c.value)) }]);
         }}>Add a choice</button>
       )}
+      <label className="ps-switch" style={{ marginTop: 8 }}><input type="checkbox" checked={!!value.fromList} onChange={e => set('fromList', e.target.checked ? psNewListSource(ctx) : undefined)} />Add a choice for each record of a saved list</label>
+      {value.fromList && <PsListSource value={value.fromList} onChange={v => set('fromList', v)} ctx={ctx} cap={max} gives="{menu.value}" />}
       <div className="ps-row" style={{ marginTop: 8 }}>
         <label className="ps-sub" htmlFor="ps-maxpick">How many can be picked at once</label>
-        <input id="ps-maxpick" type="number" min="1" max={Math.max(1, choices.length)} style={{ width: 70 }} value={value.maxPick || 1} onChange={e => set('maxPick', Math.max(1, Number(e.target.value) || 1))} />
+        <input id="ps-maxpick" type="number" min="1" max={value.fromList ? max : Math.max(1, choices.length)} style={{ width: 70 }} value={value.maxPick || 1} onChange={e => set('maxPick', Math.max(1, Number(e.target.value) || 1))} />
       </div>
       {value.menuId && !hasTrigger && (
         <div className="ps-help">Nothing happens on a pick yet. <button type="button" className="ps-link" onClick={() => ctx.addMenuTrigger(value.menuId)}>Add what happens when someone picks</button></div>
@@ -2103,33 +2146,190 @@ function PsMenuEditor({ value, onChange, ctx }) {
 
 const PS_FIELD_STYLES = [{ value: 'short', label: 'One line' }, { value: 'paragraph', label: 'Several lines' }];
 
+const PS_FORM_KINDS = [
+  { value: 'text', label: 'Typed answer' },
+  { value: 'choice', label: 'Pick from a menu' },
+  { value: 'radio', label: 'Round buttons (pick one)' },
+  { value: 'checkboxes', label: 'Tick boxes (pick several)' },
+  { value: 'tick', label: 'One tick box' },
+  { value: 'user', label: 'Pick members' },
+  { value: 'role', label: 'Pick roles' },
+  { value: 'channel', label: 'Pick channels' },
+];
+const PS_FORM_CHOICE_KINDS = ['choice', 'radio', 'checkboxes'];
+const PS_FORM_MENTION_KINDS = ['user', 'role', 'channel'];
+const PS_FORM_CHECKS = [
+  { value: '', label: 'Any text' },
+  { value: 'number', label: 'A number' },
+  { value: 'whole', label: 'A whole number' },
+  { value: 'duration', label: 'A length of time, such as 2h' },
+  { value: 'link', label: 'A web link' },
+];
+const PS_LIST_SORTS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'highest', label: 'Highest number first' },
+  { value: 'lowest', label: 'Lowest number first' },
+];
+
+/** A new list source on the plugin's first list, showing its first text field. */
+function psNewListSource(ctx) {
+  const c = (ctx.plugin.collections || [])[0];
+  return { collection: c ? c.name : '', label: psListLabel(c), sort: 'newest' };
+}
+
+function psListLabel(c) {
+  const fields = (c && c.fields) || [];
+  const f = fields.find(x => x.type === 'text') || fields[0];
+  return f ? `{record.${f.name}}` : '{record.id}';
+}
+
+/** Where choices or buttons come from: one per record of a saved list, filtered and in order. */
+function PsListSource({ value, onChange, ctx, cap, gives }) {
+  const v = value || {};
+  const c = psCollectionOf(ctx, v);
+  const set = (k, x) => onChange({ ...v, [k]: x });
+  return (
+    <div className="ps-card2 ps-listsrc">
+      <span className="ps-flabel">From the saved list</span>
+      <PsCollectionPicker value={v.collection || ''} onChange={name => {
+        const next = (ctx.plugin.collections || []).find(x => x.name === name);
+        onChange({ ...v, collection: name, label: psListLabel(next), match: [], sortBy: undefined });
+      }} ctx={ctx} />
+      {c && (
+        <>
+          <span className="ps-flabel">Each one shows</span>
+          <PsRichText multiline={false} value={v.label || ''} tokens={ctx.tokens} onChange={x => set('label', x)} placeholder="{record.name}" />
+          <span className="ps-flabel">Line under it (optional)</span>
+          <PsRichText multiline={false} value={v.description || ''} tokens={ctx.tokens} onChange={x => set('description', x || undefined)} placeholder="{record.seats} seats" />
+          <span className="ps-flabel">What {gives || 'a pick'} gives (optional)</span>
+          <PsRichText multiline={false} value={v.value || ''} tokens={ctx.tokens} onChange={x => set('value', x || undefined)} placeholder="The record number" />
+          <div className="ps-help">Left empty, it gives the record number, which Find in a list can look up.</div>
+          <span className="ps-flabel">Only records where</span>
+          <PsRecordMatch value={v.match} onChange={x => set('match', x)} ctx={ctx} obj={v} />
+          <div className="ps-row" style={{ marginTop: 6 }}>
+            <select aria-label="Order" value={v.sort || 'newest'} onChange={e => set('sort', e.target.value)}>
+              {PS_LIST_SORTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <label className="ps-sub" htmlFor="ps-listlimit">At most</label>
+            <input id="ps-listlimit" type="number" min="1" max={cap} style={{ width: 70 }} value={v.limit || cap} onChange={e => set('limit', Math.max(1, Math.min(cap, Number(e.target.value) || cap)))} />
+          </div>
+          {['highest', 'lowest'].includes(v.sort) && <PsRecordField value={v.sortBy || ''} onChange={x => set('sortBy', x)} ctx={ctx} obj={v} numbersOnly />}
+        </>
+      )}
+    </div>
+  );
+}
+
+function PsFieldChoices({ f, onChange, ctx }) {
+  const kind = f.kind;
+  const cap = kind === 'choice' ? (ctx.catalog.limits && ctx.catalog.limits.menuChoicesMax) || 25 : (ctx.catalog.limits && ctx.catalog.limits.formOptionsMax) || 10;
+  const choices = f.choices || [];
+  const setChoice = (i, c) => onChange({ ...f, choices: choices.map((x, j) => (j === i ? c : x)) });
+  return (
+    <div>
+      <span className="ps-flabel">Choices</span>
+      {choices.map((c, i) => (
+        <div className="ps-row" key={i}>
+          <input type="text" style={{ flex: 2 }} placeholder="Label people see" value={c.label || ''} onChange={e => setChoice(i, { ...c, label: e.target.value })} />
+          <input type="text" style={{ flex: 1 }} placeholder="Value" title="What the answer gives. Leave empty to use the label." value={c.value || ''} onChange={e => setChoice(i, { ...c, value: e.target.value })} />
+          <input type="text" style={{ flex: 2 }} placeholder="Line under it (optional)" value={c.description || ''} onChange={e => setChoice(i, { ...c, description: e.target.value })} />
+          <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange({ ...f, choices: choices.filter((_, j) => j !== i) })}><PsIcon name="trash" size={13} /></button>
+        </div>
+      ))}
+      {choices.length < cap && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange({ ...f, choices: [...choices, { label: `Option ${choices.length + 1}`, value: psNextId('option', choices.map(c => c.value)) }] })}>Add a choice</button>
+      )}
+      <label className="ps-switch" style={{ marginTop: 8 }}><input type="checkbox" checked={!!f.fromList} onChange={e => onChange({ ...f, fromList: e.target.checked ? psNewListSource(ctx) : undefined })} />Add a choice for each record of a saved list</label>
+      {f.fromList && <PsListSource value={f.fromList} onChange={v => onChange({ ...f, fromList: v })} ctx={ctx} cap={cap} gives="the answer" />}
+      {kind === 'radio' && <div className="ps-help">Round buttons need at least 2 choices. With only one, the form shows a menu instead.</div>}
+    </div>
+  );
+}
+
+function PsFieldPicks({ f, onChange }) {
+  const num = v => (v === '' ? undefined : Math.max(0, Number(v) || 0));
+  return (
+    <div className="ps-row" style={{ marginTop: 6 }}>
+      <label className="ps-sub">Picks</label>
+      <input type="number" min="0" style={{ width: 70 }} aria-label="Fewest picks" placeholder="Fewest" value={f.minPick ?? ''} onChange={e => onChange({ ...f, minPick: num(e.target.value) })} />
+      <input type="number" min="1" style={{ width: 70 }} aria-label="Most picks" placeholder="Most" value={f.maxPick ?? ''} onChange={e => onChange({ ...f, maxPick: num(e.target.value) || undefined })} />
+    </div>
+  );
+}
+
+/** A field switched to another kind keeps its question, name and line under it. */
+function psFieldOfKind(f, kind) {
+  const keep = { id: f.id, label: f.label, description: f.description, style: f.style || 'short', required: f.required };
+  if (kind === 'text') return { ...keep, placeholder: f.placeholder, maxLength: f.maxLength };
+  if (PS_FORM_CHOICE_KINDS.includes(kind)) {
+    const choices = f.choices && f.choices.length ? f.choices : [{ label: 'Option 1', value: 'option-1' }, { label: 'Option 2', value: 'option-2' }];
+    return { ...keep, kind, choices, fromList: f.fromList, ...(kind === 'choice' ? { placeholder: f.placeholder } : {}) };
+  }
+  if (kind === 'tick') return { ...keep, kind };
+  return { ...keep, kind, placeholder: f.placeholder };
+}
+
 function PsFormFields({ value, onChange, ctx }) {
   const list = value || [];
   const max = (ctx.catalog.limits && ctx.catalog.limits.formFieldsMax) || 5;
   const set = (i, f) => onChange(list.map((x, j) => (j === i ? f : x)));
+  const numOrNone = v => (v === '' ? undefined : Number(v));
   return (
     <div>
-      {list.map((f, i) => (
-        <div className="ps-card2" key={i}>
-          <div className="ps-row">
-            <input type="text" style={{ flex: 2 }} placeholder="Question people see" value={f.label || ''} onChange={e => set(i, { ...f, label: e.target.value })} />
-            <select value={f.style || 'short'} onChange={e => set(i, { ...f, style: e.target.value })}>
-              {PS_FIELD_STYLES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-            </select>
-            <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+      {list.map((f, i) => {
+        const kind = f.kind || 'text';
+        const setF = next => set(i, next);
+        return (
+          <div className="ps-card2" key={i}>
+            <div className="ps-row">
+              <input type="text" style={{ flex: 2 }} placeholder={kind === 'tick' ? 'What ticking it means, e.g. I agree to the rules' : 'Question people see'} value={f.label || ''} onChange={e => setF({ ...f, label: e.target.value })} />
+              <select aria-label="Kind of answer" value={kind} onChange={e => setF(psFieldOfKind(f, e.target.value))}>
+                {PS_FORM_KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
+              </select>
+              <button type="button" className="ps-iconbtn" title="Remove" onClick={() => onChange(list.filter((_, j) => j !== i))}><PsIcon name="trash" size={13} /></button>
+            </div>
+            <div className="ps-row">
+              <input type="text" style={{ flex: 1 }} placeholder="name" title="Insert the answer as {form.name}" value={f.id || ''} onChange={e => setF({ ...f, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} />
+              {(kind === 'text' || kind === 'choice' || PS_FORM_MENTION_KINDS.includes(kind)) && (
+                <input type="text" style={{ flex: 2 }} placeholder={kind === 'text' ? 'Hint inside the box (optional)' : 'Text before a pick (optional)'} value={f.placeholder || ''} onChange={e => setF({ ...f, placeholder: e.target.value })} />
+              )}
+              {kind === 'text' && (
+                <>
+                  <select aria-label="Answer size" value={f.style || 'short'} onChange={e => setF({ ...f, style: e.target.value })}>
+                    {PS_FIELD_STYLES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  </select>
+                  <input type="number" min="1" style={{ width: 90 }} placeholder="Max length" title="Longest answer allowed" value={f.maxLength ?? ''} onChange={e => setF({ ...f, maxLength: numOrNone(e.target.value) })} />
+                </>
+              )}
+            </div>
+            <input type="text" className="ps-wide" placeholder="Line under the question (optional)" value={f.description || ''} onChange={e => setF({ ...f, description: e.target.value || undefined })} />
+            {kind === 'text' && (
+              <div className="ps-row" style={{ marginTop: 6 }}>
+                <label className="ps-sub">The answer must be</label>
+                <select aria-label="Check on the answer" value={f.check || ''} onChange={e => setF({ ...f, check: e.target.value || undefined, ...(['number', 'whole'].includes(e.target.value) ? {} : { min: undefined, max: undefined }) })}>
+                  {PS_FORM_CHECKS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                </select>
+                {['number', 'whole'].includes(f.check) && (
+                  <>
+                    <input type="number" style={{ width: 80 }} aria-label="Smallest answer" placeholder="From" value={f.min ?? ''} onChange={e => setF({ ...f, min: numOrNone(e.target.value) })} />
+                    <input type="number" style={{ width: 80 }} aria-label="Largest answer" placeholder="To" value={f.max ?? ''} onChange={e => setF({ ...f, max: numOrNone(e.target.value) })} />
+                  </>
+                )}
+              </div>
+            )}
+            {PS_FORM_CHOICE_KINDS.includes(kind) && <PsFieldChoices f={{ ...f, kind }} onChange={setF} ctx={ctx} />}
+            {(kind === 'choice' || kind === 'checkboxes' || PS_FORM_MENTION_KINDS.includes(kind)) && <PsFieldPicks f={f} onChange={setF} />}
+            <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={kind === 'tick' ? f.required !== true : f.required === false} onChange={e => setF({ ...f, required: !e.target.checked })} />Optional</label>
+            {kind === 'tick' && f.required === true && <div className="ps-help">The form can only be sent with this ticked.</div>}
+            {f.id && <div className="ps-help">Insert the answer as <PsVal>{f.label || f.id}</PsVal> from the <strong>Form answers</strong> group.</div>}
           </div>
-          <div className="ps-row">
-            <input type="text" style={{ flex: 1 }} placeholder="name" title="Insert the answer as {form.name}" value={f.id || ''} onChange={e => set(i, { ...f, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} />
-            <input type="text" style={{ flex: 2 }} placeholder="Hint inside the box (optional)" value={f.placeholder || ''} onChange={e => set(i, { ...f, placeholder: e.target.value })} />
-            <input type="number" min="1" style={{ width: 90 }} placeholder="Max length" title="Longest answer allowed" value={f.maxLength ?? ''} onChange={e => set(i, { ...f, maxLength: e.target.value === '' ? undefined : Number(e.target.value) })} />
-          </div>
-          <label className="ps-switch" style={{ marginTop: 6 }}><input type="checkbox" checked={f.required === false} onChange={e => set(i, { ...f, required: !e.target.checked })} />Optional</label>
-          {f.id && <div className="ps-help">Insert the answer as <PsVal>{f.label || f.id}</PsVal> from the <strong>Form answers</strong> group.</div>}
-        </div>
-      ))}
+        );
+      })}
       {list.length < max && (
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange([...list, { id: psNextId('answer', list.map(x => x.id)), label: '', style: 'short', required: true }])}>Add a field</button>
       )}
+      <div className="ps-help">When an answer does not pass its check, the form goes back to the member with their answers kept. Use Send the form back for your own checks.</div>
     </div>
   );
 }
@@ -2561,17 +2761,52 @@ function PsField({ field, obj, onChange, ctx }) {
 
 // ---- Discord-style preview
 
+function psPreviewChoices(f, tokens) {
+  const fixed = (f.choices || []).map(c => ({ label: c.label || c.value || 'Choice', description: c.description }));
+  if (f.fromList && f.fromList.collection) {
+    const label = psSampleText(f.fromList.label || '', tokens) || 'A record';
+    const description = f.fromList.description ? psSampleText(f.fromList.description, tokens) : undefined;
+    fixed.push({ label: `${label} (one per record of ${f.fromList.collection})`, description });
+  }
+  return fixed;
+}
+
 function PsFormPreview({ form, tokens }) {
   const inline = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), false);
   return (
     <div className="ps-mform" aria-label="Preview of the form in Discord">
       <div className="ps-mft" dangerouslySetInnerHTML={{ __html: inline(form.title || 'Form') }} />
-      {(form.fields || []).map((f, i) => (
-        <div key={i}>
-          <div className="ps-mfl">{f.label || f.id}{f.required !== false ? ' *' : ''}</div>
-          <div className={`ps-mfi${f.style === 'paragraph' ? ' tall' : ''}`}>{f.placeholder || ''}</div>
-        </div>
-      ))}
+      {(form.fields || []).map((f, i) => {
+        const kind = f.kind || 'text';
+        const star = (kind === 'tick' ? f.required === true : f.required !== false) ? ' *' : '';
+        const desc = f.description ? <div className="ps-mfd">{f.description}</div> : null;
+        if (kind === 'tick') {
+          return (
+            <div key={i} data-kind="tick">
+              <div className="ps-mftick"><span className="ps-mfbox" />{f.label || f.id}{star}</div>
+              {desc}
+            </div>
+          );
+        }
+        let body;
+        if (kind === 'radio' || kind === 'checkboxes') {
+          body = psPreviewChoices(f, tokens).map((c, j) => (
+            <div className="ps-mfo" key={j}><span className={kind === 'radio' ? 'ps-mfdot' : 'ps-mfbox'} /><span>{c.label}{c.description && <small><br />{c.description}</small>}</span></div>
+          ));
+        } else if (kind === 'text') {
+          body = <div className={`ps-mfi${f.style === 'paragraph' ? ' tall' : ''}`}>{f.placeholder || ''}</div>;
+        } else {
+          const what = { choice: 'Make a selection', user: 'Pick members', role: 'Pick roles', channel: 'Pick channels' }[kind];
+          body = <div className="ps-mfi ps-mfsel"><span>{f.placeholder || what}</span><span>▾</span></div>;
+        }
+        return (
+          <div key={i} data-kind={kind}>
+            <div className="ps-mfl">{f.label || f.id}{star}</div>
+            {desc}
+            {body}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -2633,7 +2868,7 @@ function psPartCount(parts) {
   let n = 0;
   for (const p of parts || []) {
     if (p.type === 'section') n += 2 + (p.button || p.thumbnailUrl ? 1 : 0);
-    else if (p.type === 'row') n += 1 + (p.menu ? 1 : (p.buttons || []).length);
+    else if (p.type === 'row') n += 1 + (p.menu ? 1 : p.listButtons ? Math.min(p.listButtons.limit || 5, 5) : (p.buttons || []).length);
     else if (p.type === 'container') n += 1 + psPartCount(p.parts);
     else n += 1;
   }
@@ -2773,7 +3008,7 @@ function psToClassic(msg) {
         if (url && embed && !embed.imageUrl) embed.imageUrl = url;
         else if (url) embeds.push({ imageUrl: url });
       } else if (p.type === 'row') {
-        rows.push(p.menu ? { menu: p.menu } : { buttons: p.buttons || [] });
+        rows.push(p.menu ? { menu: p.menu } : p.listButtons ? { listButtons: p.listButtons } : { buttons: p.buttons || [] });
       } else if (p.type === 'container') {
         const e = { ...(p.color ? { color: p.color } : {}), description: '' };
         walk(p.parts, e);
@@ -2829,6 +3064,7 @@ function psNewPart(type, ctx) {
     case 'gallery': return { type: 'gallery', images: [{ url: '' }] };
     case 'separator': return { type: 'separator', divider: true };
     case 'row': return { type: 'row', buttons: [{ label: 'Click me', style: 'primary', buttonId: id }] };
+    case 'listrow': return { type: 'row', listButtons: { ...psNewListSource(ctx), limit: 5, buttonId: id, style: 'primary' } };
     case 'menu': return { type: 'row', menu: { menuId: psNextId('menu', ctx.plugin.triggers.filter(t => t.type === 'menu').map(t => t.menuId)), placeholder: 'Pick one', maxPick: 1, choices: [{ label: 'Option 1', value: 'option-1' }, { label: 'Option 2', value: 'option-2' }] } };
     case 'container': return { type: 'container', color: '#5865F2', parts: [{ type: 'text', content: '## A heading\nSome text in a box.' }] };
     default: return null;
@@ -2842,6 +3078,7 @@ const PS_PART_CHOICES = [
   { type: 'separator', label: 'Line or space', icon: 'line', help: 'Splits the message' },
   { type: 'row', label: 'Row of buttons', icon: 'button', help: 'Up to 5 buttons side by side' },
   { type: 'menu', label: 'Dropdown menu', icon: 'menu', help: 'A list to pick from' },
+  { type: 'listrow', label: 'Buttons from a saved list', icon: 'button', help: 'One button for each record, up to 5' },
   { type: 'container', label: 'Box', icon: 'box', help: 'A colored box that holds other parts', top: true },
 ];
 
@@ -2912,6 +3149,16 @@ function PsMsgButton({ b, path, sel, onSelect }) {
 }
 
 function PsMsgRow({ row, path, sel, onSelect, tokens }) {
+  if (row.listButtons) {
+    const lb = row.listButtons;
+    const label = psSampleText(lb.label || '', tokens) || 'A record';
+    return (
+      <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-mrow ps-mbtns" label="Buttons from a saved list">
+        {[0, 1].map(j => <span key={j} className={`ps-mbtn ${lb.style || 'primary'}`}>{label}</span>)}
+        <span className="ps-help" style={{ margin: 0 }}>one per record of {lb.collection || 'a list'}</span>
+      </PsMx>
+    );
+  }
   if (row.menu) {
     return (
       <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-mrow" label="Dropdown menu row">
@@ -3104,6 +3351,7 @@ function PsMsgView({ block, msg, tokens, sel, onSelect, edit, onMsg, ctx }) {
           <div className="ps-maddrow">
             <button type="button" className="ps-maddbtn" onClick={e => { e.stopPropagation(); const p = psNewPart('row', ctx); delete p.type; onMsg(psMsgInsert(msg, ['rows'], rows.length, p), ['rows', rows.length]); }}><PsIcon name="plus" size={12} />Add a row of buttons</button>
             <button type="button" className="ps-maddbtn" onClick={e => { e.stopPropagation(); const p = psNewPart('menu', ctx); delete p.type; onMsg(psMsgInsert(msg, ['rows'], rows.length, p), ['rows', rows.length]); }}><PsIcon name="plus" size={12} />Add a dropdown menu</button>
+            <button type="button" className="ps-maddbtn" onClick={e => { e.stopPropagation(); const p = psNewPart('listrow', ctx); delete p.type; onMsg(psMsgInsert(msg, ['rows'], rows.length, p), ['rows', rows.length]); }}><PsIcon name="plus" size={12} />Add buttons from a list</button>
           </div>
         )}
       </>
@@ -3208,7 +3456,30 @@ function PsButtonEditor({ b, onChange, ctx }) {
   );
 }
 
+function PsListButtonsProps({ row, onChange, ctx }) {
+  const lb = row.listButtons;
+  const set = next => onChange({ ...row, listButtons: next });
+  const hasTrigger = psHasButtonTrigger(ctx, lb.buttonId);
+  return (
+    <>
+      <div className="ps-desc">A button for each record, drawn each time the message is sent. Each button carries its record number, so the flow it starts can find the record.</div>
+      <div className="ps-row">
+        <input type="text" style={{ flex: 1 }} aria-label="Button name" placeholder="Button name, e.g. join" value={lb.buttonId || ''} onChange={e => set({ ...lb, buttonId: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-') })} />
+        <select aria-label="Button color" value={lb.style || 'primary'} onChange={e => set({ ...lb, style: e.target.value })}>
+          {PS_BUTTON_STYLES.filter(s => s.value !== 'link').map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>
+      </div>
+      {lb.buttonId && !hasTrigger && (
+        <div className="ps-help">Nothing happens when one is pressed yet. <button type="button" className="ps-link" onClick={() => ctx.addButtonTrigger(lb.buttonId)}>Add what happens when one is pressed</button></div>
+      )}
+      {lb.buttonId && hasTrigger && <div className="ps-help">Pressing one starts the <PsVal>{lb.buttonId}</PsVal> button trigger, with the record in Carried value.</div>}
+      <PsListSource value={lb} onChange={v => set({ ...lb, ...v })} ctx={ctx} cap={(ctx.catalog.limits && ctx.catalog.limits.buttonsMax) || 5} gives="a button" />
+    </>
+  );
+}
+
 function PsRowProps({ row, onChange, ctx, onSelect, path }) {
+  if (row.listButtons) return <PsListButtonsProps row={row} onChange={onChange} ctx={ctx} />;
   if (row.menu) return <PsMenuEditor value={row.menu} onChange={m => onChange(m ? { ...row, menu: m } : undefined)} ctx={ctx} />;
   const list = row.buttons || [];
   const max = (ctx.catalog.limits && ctx.catalog.limits.buttonsMax) || 5;
@@ -3307,7 +3578,7 @@ function psMsgSelLabel(msg, sel) {
   if (sel[sel.length - 2] === 'fields') return 'Embed field';
   if (sel[0] === 'embeds' && sel.length === 2) return `Embed ${sel[1] + 1}`;
   if (sel[0] === 'rows' && sel.length === 2) return `Row ${sel[1] + 1}`;
-  if (v && v.type) return (PS_PART_CHOICES.find(c => c.type === (v.type === 'row' && v.menu ? 'menu' : v.type)) || { label: 'Part' }).label;
+  if (v && v.type) return (PS_PART_CHOICES.find(c => c.type === (v.type === 'row' && v.menu ? 'menu' : v.type === 'row' && v.listButtons ? 'listrow' : v.type)) || { label: 'Part' }).label;
   return 'Part';
 }
 
@@ -3587,6 +3858,7 @@ function psBlockSummary(block, ctx) {
     case 'wait': return `${block.seconds || 0} seconds`;
     case 'log': return <PsInlineValues text={block.text || ''} tokens={tokens} />;
     case 'stop': return 'Nothing after this runs';
+    case 'returnForm': return <>Back to the member: <PsInlineValues text={block.problem || ''} tokens={tokens} /></>;
     case 'showForm': {
       const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);
       return form ? <>Opens <PsVal>{form.title || form.formId}</PsVal></> : 'no form picked yet';

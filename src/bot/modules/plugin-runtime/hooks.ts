@@ -3,9 +3,9 @@ import { registerButtonHandler } from '@internal/events/interactionCreate/button
 import { registerDropdownHandler } from '@internal/events/interactionCreate/dropdownHandler';
 import { registerModalHandler } from '@internal/events/interactionCreate/modalSubmitHandler';
 import { ModuleContext } from '../../types/moduleTypes';
-import { BUTTON_PREFIX, FORM_PREFIX, MENU_PREFIX } from './engine/limits';
+import { BUTTON_PREFIX, DRAFT_PREFIX, FORM_PREFIX, MENU_PREFIX } from './engine/limits';
 import { installCommands } from './runtime/commands';
-import { runButton, runForm, runMenu, runPlanned, runRound } from './runtime/dispatch';
+import { runButton, runDraftButton, runForm, runMenu, runPlanned, runRound } from './runtime/dispatch';
 import { setupPluginIpc, teardownPluginIpc } from './runtime/ipc';
 import { intentsForLogin } from './runtime/intents';
 import { invalidateCache } from './runtime/store';
@@ -31,6 +31,7 @@ function install(stage: string, client: Client): void {
 export async function onLoad(context: ModuleContext): Promise<void> {
   setupPluginIpc(context.client);
   registerButtonHandler(context.client, BUTTON_PREFIX, (client: Client, interaction) => runButton(client, interaction), { timeoutMs: null });
+  registerButtonHandler(context.client, DRAFT_PREFIX, (client: Client, interaction) => runDraftButton(client, interaction), { timeoutMs: null });
   registerDropdownHandler(context.client, MENU_PREFIX, async (client: Client, interaction) => {
     if (interaction.isStringSelectMenu()) await runMenu(client, interaction);
     else await interaction.deferUpdate().catch(() => undefined);
@@ -63,6 +64,7 @@ export async function onReady(context: ModuleContext): Promise<void> {
 
 export async function onUnload(context: ModuleContext): Promise<void> {
   context.client.buttonHandlers?.delete(BUTTON_PREFIX);
+  context.client.buttonHandlers?.delete(DRAFT_PREFIX);
   context.client.dropdownHandlers?.delete(MENU_PREFIX);
   context.client.modalHandlers?.delete(FORM_PREFIX);
   teardownPluginIpc();

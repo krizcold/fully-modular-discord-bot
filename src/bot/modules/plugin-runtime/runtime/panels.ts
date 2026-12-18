@@ -21,12 +21,13 @@ import { buildListView, createListState } from '@internal/utils/panel/listUtils'
 import { loadCredentials } from '../../../../utils/envLoader';
 import { NotifyKind, OutEmbed, OutForm, OutList, OutMessage, OutPart, PanelDef, PanelPermission, PluginDef, Trigger } from '../engine/types';
 import { TemplateData } from '../engine/template';
-import { parseLocalCustomId, runTrigger, RunResult } from '../engine/executor';
-import { FORM_PREFIX, LIMITS } from '../engine/limits';
+import { parseLocalCustomId, RunInput, runTrigger, RunResult } from '../engine/executor';
+import { FORM_PREFIX } from '../engine/limits';
 import {
   formModalCustomId, listDropdownCustomId, listPanelId, panelButtonCustomId, panelKey, PanelView, parseFormModal, parseListDropdown, parsePanelPress,
 } from '../engine/panels';
 import { createDiscordHost, PERMISSIONS, toModal, toPayload } from './discordHost';
+import { readAnswers } from './forms';
 import { getPlugin, listPlugins } from './store';
 import { recordRun } from './runLog';
 import { dropSettingsSchema, settingsPanelFor } from './settings';
@@ -112,7 +113,7 @@ interface RunAsk {
   trigger: Trigger;
   value?: string;
   redraw?: boolean;
-  form?: TemplateData;
+  form?: RunInput['form'];
   /** Only a button press can still be answered with a form. */
   canOpenForm?: boolean;
   listAt?: { page: number; view?: PanelView };
@@ -137,10 +138,10 @@ async function runOnPanel(client: Client, plugin: PluginDef, panel: PanelDef, gu
     shown.modal = { ...form, customId: formModalCustomId(key, formId) };
     return true;
   };
-  const data: TemplateData = { ...baseData(client, guild, panel, context), ...(ask.form ?? {}) };
+  const data: TemplateData = baseData(client, guild, panel, context);
   if (ask.trigger.type === 'panelButton') data['button.value'] = ask.value ?? '';
   const started = Date.now();
-  const result = await runTrigger({ plugin, trigger: ask.trigger, data, userId: context.userId, redraw: ask.redraw }, host);
+  const result = await runTrigger({ plugin, trigger: ask.trigger, data, userId: context.userId, redraw: ask.redraw, form: ask.form }, host);
   if (!result.ok) console.warn(`[PluginRuntime] Panel ${key} trigger ${ask.trigger.id} failed: ${result.error}`);
   if (!ask.redraw || !result.ok) {
     recordRun(plugin.id, {
@@ -318,16 +319,7 @@ async function submitForm(client: Client, pluginId: string, panelId: string, con
   const trigger = formId ? found.plugin.triggers.find(t => t.type === 'form' && t.formId === formId) : undefined;
   if (!trigger || trigger.type !== 'form') return errorResponse('This form is not active right now.');
   const interaction = context.interaction as ModalSubmitInteraction | null;
-  const form: TemplateData = {};
-  for (const field of trigger.fields) {
-    let answer = '';
-    try {
-      answer = interaction?.fields?.getTextInputValue(field.id) ?? '';
-    } catch {
-      answer = '';
-    }
-    form[`form.${field.id}`] = answer.slice(0, LIMITS.formAnswerMax);
-  }
+  const form = readAnswers(trigger.fields, interaction?.fields as never);
   return show(client, pluginId, panelId, context, { trigger, form });
 }
 

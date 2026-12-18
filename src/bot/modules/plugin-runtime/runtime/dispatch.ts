@@ -12,11 +12,12 @@ import {
   StringSelectMenuInteraction,
   User,
 } from 'discord.js';
-import { messageMatches, parseButtonCustomId, parseLocalCustomId, runTrigger } from '../engine/executor';
-import { FORM_PREFIX, LIMITS, MENU_PREFIX } from '../engine/limits';
+import { buildForm, messageMatches, parseButtonCustomId, parseLocalCustomId, RunInput, runTrigger } from '../engine/executor';
+import { DRAFT_PREFIX, FORM_PREFIX, MENU_PREFIX } from '../engine/limits';
 import { TemplateData } from '../engine/template';
 import { PluginDef, ScheduleTrigger, SlashCommandTrigger, Trigger } from '../engine/types';
-import { createDiscordHost, Origin } from './discordHost';
+import { createDiscordHost, Origin, toModal } from './discordHost';
+import { readAnswers } from './forms';
 import { openPanelFor } from './panels';
 import { getPlugin, listPlugins } from './store';
 import { recordRun } from './runLog';
@@ -87,7 +88,7 @@ function optionData(interaction: ChatInputCommandInteraction, trigger: SlashComm
   return data;
 }
 
-async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guild: Guild, userId: string, data: TemplateData, origin: Origin): Promise<void> {
+async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guild: Guild, userId: string, data: TemplateData, origin: Origin, form?: RunInput['form']): Promise<void> {
   const started = Date.now();
   const host = createDiscordHost(client, plugin.id, guild, origin);
   if (origin.kind === 'command' || origin.kind === 'button' || origin.kind === 'menu') {
@@ -98,7 +99,7 @@ async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guil
       return ok;
     };
   }
-  const result = await runTrigger({ plugin, trigger, data, userId }, host);
+  const result = await runTrigger({ plugin, trigger, data, userId, form }, host);
   try {
     if (!result.ok && 'interaction' in origin && !host.state.answered) {
       const interaction = origin.interaction;
@@ -193,16 +194,28 @@ export async function runForm(client: Client, interaction: ModalSubmitInteractio
     return;
   }
   const data: TemplateData = baseData(interaction.guild, interaction.user, interaction.member, channelOf(interaction));
-  for (const field of trigger.fields) {
-    let answer = '';
-    try {
-      answer = interaction.fields.getTextInputValue(field.id);
-    } catch {
-      answer = '';
-    }
-    data[`form.${field.id}`] = answer.slice(0, LIMITS.formAnswerMax);
+  const form = readAnswers(trigger.fields, interaction.fields as never);
+  await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'form', interaction }, form);
+}
+
+/** The Fix my answers button under a form that went back: opens the form again with the answers kept. */
+export async function runDraftButton(client: Client, interaction: ButtonInteraction): Promise<void> {
+  const parsed = parseLocalCustomId(interaction.customId, DRAFT_PREFIX);
+  const plugin = parsed ? getPlugin(parsed.pluginId) : undefined;
+  const trigger = plugin?.triggers.find(t => t.type === 'form' && t.formId === parsed!.localId);
+  if (!plugin || !plugin.enabled || !trigger || !interaction.inCachedGuild()) {
+    await interaction.reply({ content: 'This form is not active right now.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    return;
   }
-  await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'form', interaction });
+  const data = baseData(interaction.guild, interaction.user, interaction.member, channelOf(interaction));
+  const host = createDiscordHost(client, plugin.id, interaction.guild, { kind: 'button', interaction });
+  try {
+    const form = await buildForm({ plugin, trigger, data, userId: interaction.user.id }, host, parsed!.localId);
+    await interaction.showModal(toModal(form));
+  } catch (error) {
+    console.warn(`[PluginRuntime] ${plugin.id}: could not open the form ${parsed!.localId} again:`, error);
+    await interaction.reply({ content: 'This form could not be opened again. Please start over.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+  }
 }
 
 export async function runMessage(client: Client, message: Message): Promise<void> {

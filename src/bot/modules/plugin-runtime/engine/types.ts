@@ -147,16 +147,41 @@ export interface MenuTrigger extends TriggerCommon {
 
 export type FormFieldStyle = 'short' | 'paragraph';
 
+/** What a form field asks for: typed text, a pick from choices, a tick, or a member, role or channel. */
+export type FormFieldKind = 'text' | 'choice' | 'radio' | 'checkboxes' | 'tick' | 'user' | 'role' | 'channel';
+
+/** A check the bot makes on typed text before the form's blocks run. */
+export type FormFieldCheck = 'number' | 'whole' | 'duration' | 'link';
+
 export interface FormFieldDef {
   /** Inserted as {form.<id>}. */
   id: string;
   label: string;
+  /** Default text. */
+  kind?: FormFieldKind;
+  /** A line under the label. */
+  description?: string;
   style: FormFieldStyle;
+  /** For a tick, it must be ticked. */
   required?: boolean;
   placeholder?: string;
   minLength?: number;
   maxLength?: number;
+  /** Text only. */
+  check?: FormFieldCheck;
+  /** With the number checks: the smallest and largest answer allowed. */
+  min?: number;
+  max?: number;
+  /** For choice, radio and checkboxes; list choices come after these. */
+  choices?: MenuChoiceDef[];
+  fromList?: ListChoices;
+  /** For choice, checkboxes, user, role and channel: how many may be picked. */
+  minPick?: number;
+  maxPick?: number;
 }
+
+/** What a member sent in a form, kept as a draft when the form goes back to them. Text and picks as values or ids, a tick as true or false. */
+export type FormAnswers = Record<string, string | string[] | boolean>;
 
 /** Defines a form (a Discord modal) and what runs when someone sends it. */
 export interface FormTrigger extends TriggerCommon {
@@ -259,18 +284,42 @@ export interface MenuChoiceDef {
   description?: string;
 }
 
+/** Choices read from a saved list each time the message or form is drawn, one per record. */
+export interface ListChoices {
+  collection: string;
+  match?: RecordMatch[];
+  sort?: RecordSort;
+  sortBy?: string;
+  /** How many records at most; where they go may allow fewer. */
+  limit?: number;
+  /** Shown for each record, with {record.x}. */
+  label: string;
+  /** What a pick gives; {record.id} when empty. */
+  value?: string;
+  description?: string;
+}
+
 export interface MenuDef {
   /** The menu trigger it fires. */
   menuId: string;
   placeholder?: string;
   choices: MenuChoiceDef[];
+  /** More choices, one per record of a saved list, after the fixed ones. */
+  fromList?: ListChoices;
   /** How many choices can be picked at once; default 1. */
   maxPick?: number;
 }
 
-/** One row under a message: up to five buttons, or one menu. */
+/** A button for each record of a saved list, each carrying its own value. */
+export interface ListButtons extends ListChoices {
+  buttonId: string;
+  style: Exclude<ButtonStyleName, 'link'>;
+}
+
+/** One row under a message: up to five buttons, buttons made from a saved list, or one menu. */
 export interface RowDef {
   buttons?: ButtonDef[];
+  listButtons?: ListButtons;
   menu?: MenuDef;
 }
 
@@ -386,6 +435,8 @@ export type Block =
   | { type: 'cooldown'; name: string; duration: string; per: 'member' | 'server'; shorterRoles?: string; shorterDuration?: string; else?: Block[] }
   | { type: 'wait'; seconds: number }
   | { type: 'showForm'; formId: string }
+  /** Sends the form back to the member with what is wrong, keeping their answers to fix; the run stops. */
+  | { type: 'returnForm'; problem: string }
   | { type: 'addRecord'; collection: string; values: Record<string, string> }
   | { type: 'findRecords'; collection: string; match: RecordMatch[]; sort: RecordSort; sortBy?: string; limit: number; then: Block[]; else?: Block[] }
   | { type: 'changeRecord'; collection: string; recordId: string; field: string; op: 'set' | 'add' | 'subtract'; value: string }
@@ -566,11 +617,32 @@ export interface OutList {
   empty: string;
 }
 
+export interface OutFormField {
+  id: string;
+  kind: FormFieldKind;
+  label: string;
+  description?: string;
+  style: FormFieldStyle;
+  required: boolean;
+  placeholder?: string;
+  minLength?: number;
+  maxLength?: number;
+  /** Text filled in from a draft. */
+  value?: string;
+  /** Choice, radio and checkboxes, with the ones picked before marked. */
+  choices?: Array<MenuChoiceDef & { picked?: boolean }>;
+  minPick?: number;
+  maxPick?: number;
+  /** A tick, or the ids of members, roles or channels picked before. */
+  ticked?: boolean;
+  picked?: string[];
+}
+
 /** A form ready for the host to open. */
 export interface OutForm {
   customId: string;
   title: string;
-  fields: Array<{ id: string; label: string; style: FormFieldStyle; required: boolean; placeholder?: string; minLength?: number; maxLength?: number }>;
+  fields: OutFormField[];
 }
 
 export interface ValidationIssue {

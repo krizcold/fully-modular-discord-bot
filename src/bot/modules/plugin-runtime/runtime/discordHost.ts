@@ -19,7 +19,6 @@ import {
   Message,
   MessageCreateOptions,
   MessageFlags,
-  ModalBuilder,
   ModalSubmitInteraction,
   PermissionFlagsBits,
   PermissionResolvable,
@@ -29,16 +28,16 @@ import {
   StringSelectMenuBuilder,
   StringSelectMenuInteraction,
   TextDisplayBuilder,
-  TextInputBuilder,
-  TextInputStyle,
   ThumbnailBuilder,
 } from 'discord.js';
 import { resolveEmojisInText } from '@internal/utils/emojiHandler';
-import { MessageRef, OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, PanelPermission, VariableDef } from '../engine/types';
+import { MessageRef, OutButton, OutEmbed, OutMenu, OutMessage, OutPart, OutRow, PanelPermission, VariableDef } from '../engine/types';
 import { settingsFor } from './settings';
 import { RunHost } from '../engine/executor';
 import { addRecord, changeRecord, changeVar, listRecords, readVar, removeRecord } from './store';
 import { cancelRuns, planRun, readWait, setWait } from './timers';
+import { clearDraft, readDraft, setDraft } from './drafts';
+import { toModal } from './forms';
 
 export type Origin =
   | { kind: 'command'; interaction: ChatInputCommandInteraction }
@@ -190,21 +189,7 @@ function withFlags(payload: MessageCreateOptions, ephemeral: boolean | undefined
   return { ...payload, flags: flags || undefined };
 }
 
-export function toModal(form: OutForm): ModalBuilder {
-  const modal = new ModalBuilder().setCustomId(form.customId).setTitle(form.title);
-  for (const f of form.fields) {
-    const input = new TextInputBuilder()
-      .setCustomId(f.id)
-      .setLabel(f.label)
-      .setStyle(f.style === 'paragraph' ? TextInputStyle.Paragraph : TextInputStyle.Short)
-      .setRequired(f.required);
-    if (f.placeholder) input.setPlaceholder(f.placeholder);
-    if (f.minLength !== undefined) input.setMinLength(f.minLength);
-    if (f.maxLength !== undefined) input.setMaxLength(f.maxLength);
-    modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input));
-  }
-  return modal;
-}
+export { toModal } from './forms';
 
 const refOf = (m: Message): MessageRef => ({ channelId: m.channelId, messageId: m.id });
 
@@ -465,6 +450,18 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
       },
       async set(key, until) {
         setWait(pluginId, guild.id, key, until);
+      },
+    },
+
+    drafts: {
+      async get(formId, userId) {
+        return readDraft(pluginId, guild.id, formId, userId);
+      },
+      async set(formId, userId, answers) {
+        setDraft(pluginId, guild.id, formId, userId, answers);
+      },
+      async clear(formId, userId) {
+        clearDraft(pluginId, guild.id, formId, userId);
       },
     },
 

@@ -21,6 +21,12 @@ export const LIMITS = {
   formLabelMax: 45,
   formPlaceholderMax: 100,
   formAnswerMax: 4000,
+  /** Round buttons or tick boxes in one form field. */
+  formOptionsMax: 10,
+  formDescriptionMax: 100,
+  /** Drafts one plugin keeps in one server; the oldest go first. */
+  draftsMax: 1000,
+  draftHours: 24,
   choicesMax: 25,
   collectionsMax: 10,
   collectionFieldsMax: 10,
@@ -101,3 +107,5 @@ export const BUTTON_PREFIX = 'plg';
 export const MENU_PREFIX = 'plgm';
 /** plgf_<pluginId>_<formId>, for forms. */
 export const FORM_PREFIX = 'plgf';
+/** plgd_<pluginId>_<formId>, for the button that opens a form again with the answers kept. */
+export const DRAFT_PREFIX = 'plgd';

@@ -316,6 +316,21 @@ message that is not a link and `{message.link}` under a trigger with no message.
 a closing time" template counts votes in its own message and closes itself; the fish game in
 the Reminders template now takes its Catch button off when the fish gets away.
 
+**Forms** take more than typed text. Each field has a kind: a typed answer, a menu, round
+buttons (pick one), tick boxes (pick several), one tick box, or a menu of members, roles or
+channels. A field can have a line under its question. A typed answer can be checked: a
+number, a whole number with a smallest and largest answer, a length of time such as 2h, or
+a web link. Menus, round buttons and tick boxes can add a choice for each record of a saved
+list, filtered and in order, and so can a message's dropdown menu. A message row can also
+hold **buttons from a saved list**, one per record up to 5, each carrying its record number.
+In the form's blocks, `{form.x}` is the answer; picks also give `{form.x.label}` and
+`{form.x.count}`, and member, role and channel picks give `{form.x.id}` and `{form.x.name}`.
+When an answer fails its check, or a block **Send the form back** runs, the member gets a
+private message saying what to fix and a **Fix my answers** button that opens the form again
+with their answers filled in. Those answers are kept per server for a day. The Event sign-up
+template shows all of this. The web UI's panel view still draws only typed answers, so a
+form with picks opened from a panel works in Discord only.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -338,6 +353,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeTime.test.ts` - 22 tests for durations and times, Work out a time, time fields, planned runs, cancelling, waits, the checks and the Reminders template.
 - `test/unit/pluginRuntimeTimers.test.ts` - 8 tests for storing planned runs, the limit, rounds every N minutes, waits and the shared clock.
 - `test/unit/pluginRuntimeEdits.test.ts` - 13 tests for message links, keeping messages, changing, answering, stripping and deleting them, the checks, the Poll template and the Discord payloads.
+- `test/unit/pluginRuntimeFormFields.test.ts` - 12 tests for every kind of form field, choices and buttons from saved lists, answer checks, sending a form back, drafts and the Event sign-up template.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 

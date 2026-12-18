@@ -420,6 +420,12 @@ export const BLOCKS: CatalogEntry[] = [
     defaults: { formId: '' },
   },
   {
+    type: 'returnForm', label: 'Send the form back', group: 'Messages', icon: 'form',
+    description: 'Only after a form is sent. Stops here, keeps every answer and asks the member to fix them; their answers come back filled in when they press Fix my answers.',
+    fields: [{ key: 'problem', label: 'What to fix', kind: 'richtext', placeholder: 'That event is full. Please pick another one.' }],
+    defaults: { problem: 'Please check your answers.' },
+  },
+  {
     type: 'addRecord', label: 'Add to a list', group: 'Saved lists', icon: 'listadd',
     description: 'Saves a new record in one of this plugin\'s lists, kept per server. Blocks after it can insert its values.',
     fields: [
@@ -1085,6 +1091,63 @@ export const TEMPLATES: TemplateSpec[] = [
             { id: 'details', label: 'Tell us more', style: 'paragraph', required: false, maxLength: 1000 },
           ],
           actions: [{ type: 'reply', ephemeral: true, content: 'Thanks {user}! We got your feedback about **{form.topic}**.' }],
+        },
+      ],
+    },
+  },
+  {
+    key: 'event-signup',
+    group: 'Start',
+    description: 'Members sign up for events from a saved list with a form of round buttons, a member menu and a tick box. A full event sends the form back with the answers kept.',
+    label: 'Event sign-up (form from a list)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'events', name: 'Event sign-up', description: 'Lists events and signs members up with a form.', enabled: true, variables: [],
+      collections: [
+        { name: 'events', fields: [{ name: 'name', type: 'text' }, { name: 'seats', type: 'number' }, { name: 'taken', type: 'number' }] },
+        { name: 'signups', fields: [{ name: 'event', type: 'number' }, { name: 'member', type: 'user' }, { name: 'guests', type: 'number' }, { name: 'friend', type: 'text' }] },
+      ],
+      triggers: [
+        {
+          id: 'event-add-cmd', type: 'slashCommand', name: 'event-add', description: 'Add an event members can sign up for', testOnly: true,
+          options: [
+            { name: 'name', description: 'What the event is called', type: 'string', required: true },
+            { name: 'seats', description: 'How many people can come', type: 'integer', required: true },
+          ],
+          actions: [
+            { type: 'addRecord', collection: 'events', values: { name: '{option.name}', seats: '{option.seats}', taken: '0' } },
+            { type: 'reply', ephemeral: true, content: 'Added **{record.name}** with {record.seats} seats.' },
+          ],
+        },
+        {
+          id: 'events-cmd', type: 'slashCommand', name: 'events', description: 'See the events and sign up', testOnly: true, options: [],
+          actions: [{
+            type: 'reply', content: '**Coming up**\nPress an event to sign up.',
+            rows: [{ listButtons: { collection: 'events', sort: 'oldest', limit: 5, label: '{record.name}', buttonId: 'join', style: 'primary' } }],
+          }],
+        },
+        { id: 'join-btn', type: 'button', buttonId: 'join', actions: [{ type: 'showForm', formId: 'signup' }] },
+        {
+          id: 'signup-form', type: 'form', formId: 'signup', title: 'Sign up for an event',
+          fields: [
+            { id: 'event', kind: 'radio', label: 'Which event?', style: 'short', required: true, choices: [], fromList: { collection: 'events', sort: 'oldest', limit: 10, label: '{record.name}', description: '{record.taken} of {record.seats} seats taken' } },
+            { id: 'guests', label: 'How many guests are you bringing?', style: 'short', required: false, placeholder: '0', check: 'whole', min: 0, max: 3 },
+            { id: 'friend', kind: 'user', label: 'Coming with a member?', description: 'Pick them so we can seat you together', style: 'short', required: false },
+            { id: 'agree', kind: 'tick', label: 'I will follow the event rules', style: 'short', required: true },
+          ],
+          actions: [{
+            type: 'findRecords', collection: 'events', match: [{ field: 'id', op: 'equals', value: '{form.event}' }], sort: 'newest', limit: 1,
+            then: [
+              {
+                type: 'if', left: '{record.taken}', op: 'lessThan', right: '{record.seats}',
+                then: [
+                  { type: 'changeRecord', collection: 'events', recordId: '{record.id}', field: 'taken', op: 'add', value: '1' },
+                  { type: 'addRecord', collection: 'signups', values: { event: '{form.event}', member: '{user.id}', guests: '{form.guests}', friend: '{form.friend.id}' } },
+                  { type: 'reply', ephemeral: true, content: 'You are signed up for **{form.event.label}**. See you there, {user}!' },
+                ],
+                else: [{ type: 'returnForm', problem: '**{form.event.label}** is full. Please pick another event.' }],
+              },
+            ],
+          }],
         },
       ],
     },

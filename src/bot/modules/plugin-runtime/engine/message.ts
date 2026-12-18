@@ -4,6 +4,7 @@
  * hold embeds and rows, or the modern layout's parts.
  */
 import { ButtonDef, EmbedDef, MenuDef, MessagePart, MessageParts, MessageRef, RowDef } from './types';
+import { LIMITS } from './limits';
 
 const LINK = /^<?https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(\d{17,20}|@me)\/(\d{17,20})\/(\d{17,20})>?$/;
 const PAIR = /^(\d{17,20})[/-](\d{17,20})$/;
@@ -69,15 +70,21 @@ export function forEachPart(m: MessageParts, fn: (part: MessagePart) => void): v
 }
 
 /** Every button the message shows, in either layout. */
+/** A row's buttons; buttons made from a saved list count as one, with its button trigger and value. */
+export function rowButtons(r: RowDef): ButtonDef[] {
+  if (r.listButtons) return [{ label: r.listButtons.label, style: r.listButtons.style, buttonId: r.listButtons.buttonId, value: r.listButtons.value || '{record.id}' }];
+  return r.buttons ?? [];
+}
+
 export function messageButtons(m: MessageParts): ButtonDef[] {
   const out: ButtonDef[] = [];
   if (isModern(m)) {
     forEachPart(m, p => {
-      if (p.type === 'row') out.push(...(p.buttons ?? []));
+      if (p.type === 'row') out.push(...rowButtons(p));
       if (p.type === 'section' && p.button) out.push(p.button);
     });
   } else {
-    for (const r of messageRows(m)) out.push(...(r.buttons ?? []));
+    for (const r of messageRows(m)) out.push(...rowButtons(r));
   }
   return out;
 }
@@ -95,7 +102,7 @@ export function countComponents(parts: MessagePart[]): number {
   for (const p of parts) {
     switch (p.type) {
       case 'section': n += 2 + (p.button || p.thumbnailUrl ? 1 : 0); break;
-      case 'row': n += 1 + (p.menu ? 1 : (p.buttons?.length ?? 0)); break;
+      case 'row': n += 1 + (p.menu ? 1 : p.listButtons ? Math.min(p.listButtons.limit ?? LIMITS.buttonsMax, LIMITS.buttonsMax) : (p.buttons?.length ?? 0)); break;
       case 'container': n += 1 + countComponents(p.parts ?? []); break;
       default: n += 1;
     }
