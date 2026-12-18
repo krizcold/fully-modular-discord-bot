@@ -14,6 +14,8 @@ export {
   getCachedSchema,
   hasSettingsSchema,
   getSettingsSchema,
+  registerSettingsSchema,
+  unregisterSettingsSchema,
 } from './settingsDiscovery';
 
 // Components

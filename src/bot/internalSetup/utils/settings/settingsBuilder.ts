@@ -253,7 +253,7 @@ export function buildEditModal(
   definition: SettingDefinition, currentValue: any
 ): ModalBuilder {
   const valueStr = String(currentValue ?? '');
-  const style = valueStr.includes('\n') ? TextInputStyle.Paragraph : TextInputStyle.Short;
+  const style = definition.multiline || valueStr.includes('\n') ? TextInputStyle.Paragraph : TextInputStyle.Short;
   return new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_edit_${settingKey}_${moduleName}_${category}`)
     .setTitle(`Edit ${definition.label}`.substring(0, 45))

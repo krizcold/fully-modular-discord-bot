@@ -168,8 +168,8 @@ members with role bonuses.
 | Commands with options, private replies, roles, conditions, a random line | all | built |
 | Saved lists: add, find, change, remove, count | 4 | built; a limit per owner (per poll) instead of per server is still open |
 | Buttons that carry a value | 4 | built |
-| Panels: list with states, a page per record, buttons that run a flow | 4 | round 6 step 3 |
-| Settings per server: roles, colours, texts with several variants | 7 | step 4 |
+| Panels: list with states, a page per record, buttons that run a flow | 4 | built (step 3) |
+| Settings per server: roles, colours, texts with several variants | 7 | built (step 4) |
 | Arithmetic on values of the run, the highest of several, limits | 4 | step 5 |
 | Repeat a step N times, build text in a loop | 2 | step 5 |
 | One line per record in a message (lists, standings, bars) | 4 | step 5 |
@@ -178,7 +178,7 @@ members with role bonuses.
 | Edit, reply to or delete a message sent before; remove its buttons | 4 | step 7 |
 | Buttons, menus and form choices made from a saved list | 3 | step 8 |
 | Forms with round buttons, tick boxes and role, member or channel menus, filled in | 4 | step 8 |
-| Who may use it: a list of roles or a permission | 5 | step 4, with settings |
+| Who may use it: a list of roles or a permission | 5 | built for triggers (step 4); panels by a role setting still open |
 | Draw N different records at random; the top N with ties | 2 | step 9 |
 | One step that changes several records, safe against two presses at once | 3 | step 9 |
 | Reaction added or removed, message or channel deleted, member changed, bot started | 4 | step 9 |
@@ -241,7 +241,15 @@ bot's shared duration reader once it is on main, instead of a copy here.
   panel registers with `PanelManager`, so the panel system's permission checks, user list,
   Return and Close buttons and list view are the ones every module gets. The panel's settings
   are edited on its Panel opened trigger; the separate Panels tab is gone. Round 5 panels are
-  upgraded on load. Next: step 4, settings per server.
+  upgraded on load.
+- Step 4, settings per server: built. A plugin declares settings (text, several texts,
+  number, on or off, colour, choice, role, roles, channel, channels) and each one registers
+  a schema with the existing settings system through `registerSettingsSchema`, so its
+  `<Plugin> Settings` panel and storage are the ones every module has. Values read as
+  `{setting.x}`; role, channel and colour pickers offer settings. Triggers gained "who may
+  use it" (a permission, roles from a setting, fixed roles), and a permission on a slash
+  command sets its default member permissions. Still open: limiting who opens a panel by a
+  role setting. Next: step 5, arithmetic, repeat N times and one line per record.
 
 ## The layers
 
@@ -252,7 +260,7 @@ bot's shared duration reader once it is on main, instead of a copy here.
 | 3. Records | Named lists of records (add, find, change, remove, count), a bounded "for each" | Built (text, number and user fields) |
 | 4. Time | "At a time" and "every N minutes" triggers that survive a restart | Designed |
 | 5. Panels | Multi-page panels with list pages and pagination, shown in the admin panel and web UI | A first version is built; it is being rebuilt as triggers and blocks (Round 6 plan) |
-| 6. Settings | Per-server settings declared like `settingsSchema.json`, read as `{setting.x}` | Designed |
+| 6. Settings | Per-server settings declared like `settingsSchema.json`, read as `{setting.x}` | Built (Round 6 step 4) |
 
 A giveaway-sized plugin needs layers 2 to 5: a form to create one, records to hold
 entries, a timer to end it, a panel to manage running ones. A response-manager-sized
@@ -362,8 +370,8 @@ What the first version builds, and what it leaves for later:
 A plugin declares settings in the same shape as `settingsSchema.json` (sections,
 typed settings, defaults, validation). Today settings are discovered from files in
 module folders, so plugins need a small registration call in the Settings system
-(`registerSchema(moduleName, schema)` beside `findSettingsSchemas`), which is one of
-the few changes outside the plugin folder. Values insert as `{setting.<name>}` and
+(`registerSettingsSchema(moduleName, schema)` beside `findSettingsSchemas`, now built),
+which is one of the few changes outside the plugin folder. Values insert as `{setting.<name>}` and
 are edited in the existing settings panel and web UI, per server.
 
 ## What stays out on purpose

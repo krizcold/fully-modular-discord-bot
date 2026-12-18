@@ -1,5 +1,5 @@
 /** Builds slash commands from plugin triggers and keeps them in step with Discord on publish. */
-import { ApplicationCommandOptionType, ChatInputCommandInteraction, Client, InteractionContextType } from 'discord.js';
+import { ApplicationCommandOptionType, ChatInputCommandInteraction, Client, InteractionContextType, PermissionsString } from 'discord.js';
 import { getModuleRegistry } from '@internal/utils/moduleRegistry';
 import { reRegisterSlashCommands } from '@internal/utils/commandUtils';
 import { resolveClientApplication } from '@internal/utils/clientApplication';
@@ -26,11 +26,14 @@ export interface BuiltCommand {
   testOnly: boolean;
   options: any[];
   contexts: InteractionContextType[];
+  /** Discord hides the command from members without these until a server changes it. */
+  permissionsRequired?: PermissionsString[];
   callback: (client: Client, interaction: ChatInputCommandInteraction) => Promise<void>;
   [PLUGIN_MARK]: { pluginId: string; triggerId: string };
 }
 
 export function buildCommand(plugin: PluginDef, trigger: SlashCommandTrigger): BuiltCommand {
+  const perm = trigger.access?.permission && trigger.access.permission !== 'none' ? trigger.access.permission : undefined;
   const cmd = {
     name: trigger.name,
     description: trigger.description,
@@ -42,6 +45,7 @@ export function buildCommand(plugin: PluginDef, trigger: SlashCommandTrigger): B
       required: !!opt.required,
     })),
     contexts: [InteractionContextType.Guild],
+    ...(perm ? { permissionsRequired: [`${perm[0].toUpperCase()}${perm.slice(1)}` as PermissionsString] } : {}),
     callback: (client: Client, interaction: ChatInputCommandInteraction) => runSlashCommand(client, interaction, plugin.id, trigger.id),
   };
   // Not enumerable, so the command payload sent to Discord never carries it.
@@ -141,7 +145,7 @@ async function deleteStale(client: Client, before: PublishedCommand[], now: Buil
 
 /** What Discord sees of a command, to tell whether a publish is needed. */
 export function signatureOf(cmd: BuiltCommand): string {
-  return JSON.stringify([cmd.description, cmd.testOnly, cmd.options]);
+  return JSON.stringify([cmd.description, cmd.testOnly, cmd.options, cmd.permissionsRequired ?? null]);
 }
 
 /** Rebuilds plugin commands and syncs them with Discord. */

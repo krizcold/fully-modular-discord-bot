@@ -1,11 +1,12 @@
 import {
-  Block, BlockType, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, MessagePart, MessageParts, NotifyKind, OutButton, OutEmbed, OutForm, OutList, OutMenu, OutMessage, OutPart, OutRow, RowDef, PluginDef, RecordMatch, StoredRecord, Trigger, VariableDef,
+  Block, BlockType, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, MessagePart, MessageParts, NotifyKind, OutButton, OutEmbed, OutForm, OutList, OutMenu, OutMessage, OutPart, OutRow, RowDef, PanelPermission, PluginDef, RecordMatch, SettingValues, StoredRecord, Trigger, TriggerAccess, VariableDef,
 } from './types';
 import { renderTemplate, TemplateData } from './template';
 import { actionsOf, CARRIED_VALUE, flowOf, resolveInputs } from './flows';
 import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
 import { isModern, messageEmbeds, messageRows } from './message';
 import { plainLabel } from './panels';
+import { idsIn, settingData } from './settings';
 
 /**
  * What the executor needs from the outside world. The Discord side lives in
@@ -56,6 +57,10 @@ export interface RunHost {
   panel?: PanelOutput;
   /** Answers what fired the trigger with one of this plugin's panels; false when there is nothing to answer. */
   openPanel?(panelId: string): Promise<boolean>;
+  /** This server's values for the plugin's settings. */
+  settings?(): Promise<SettingValues>;
+  /** Whether the member has a Discord permission in this server. */
+  hasPermission?(userId: string, permission: PanelPermission): Promise<boolean>;
 }
 
 export interface RunInput {
@@ -225,7 +230,7 @@ class Run {
       title: await text(embed.title, LIMITS.embedTitleMax),
       url: await this.renderUrl(embed.url),
       description: await text(embed.description, LIMITS.embedDescriptionMax),
-      color: hexToInt(embed.color),
+      color: hexToInt(await this.render(embed.color)),
       thumbnailUrl: await this.renderUrl(embed.thumbnailUrl),
       imageUrl: await this.renderUrl(embed.imageUrl),
       timestamp: embed.timestamp === true || undefined,
@@ -349,7 +354,7 @@ class Run {
         case 'container': {
           if (inBox) break;
           const inner = await this.renderParts(p.parts ?? [], true);
-          if (inner.length) out.push({ type: 'container', color: hexToInt(p.color), spoiler: p.spoiler === true, parts: inner });
+          if (inner.length) out.push({ type: 'container', color: hexToInt(await this.render(p.color)), spoiler: p.spoiler === true, parts: inner });
           break;
         }
       }
@@ -402,12 +407,26 @@ class Run {
   private async condition(left: string, op: ConditionOp, right: string): Promise<boolean> {
     const l = (await this.render(left)).trim();
     const r = (await this.render(right)).trim();
-    if (op === 'hasRole') {
-      const userId = l.replace(/[<@!>]/g, '');
-      const roleId = r.replace(/[<@&>]/g, '');
-      return userId !== '' && roleId !== '' && (await this.host.hasRole(userId, roleId));
-    }
+    if (op === 'hasRole') return this.hasAnyRole(l.replace(/[<@!>]/g, ''), idsIn(r));
     return compare(l, op, r);
+  }
+
+  async hasAnyRole(userId: string, roleIds: string[]): Promise<boolean> {
+    if (!userId) return false;
+    for (const roleId of roleIds) if (await this.host.hasRole(userId, roleId)) return true;
+    return false;
+  }
+
+  /** Why the member may not start this trigger, or null when they may. */
+  async refused(access: TriggerAccess | undefined): Promise<string | null> {
+    if (!access) return null;
+    const userId = this.input.userId;
+    if (access.permission && access.permission !== 'none') {
+      if (!this.host.hasPermission || !(await this.host.hasPermission(userId, access.permission))) return `needs the ${access.permission} permission`;
+    }
+    const roles = [...(access.roles ?? []), ...(access.rolesSetting ? idsIn(this.data[`setting.${access.rolesSetting}`] ?? '') : [])];
+    if (roles.length && !(await this.hasAnyRole(userId, roles))) return 'needs one of the allowed roles';
+    return null;
   }
 
   private collection(name: string): CollectionDef {
@@ -489,7 +508,7 @@ class Run {
         return;
       }
       case 'sendMessage': {
-        const channelId = (await this.render(b.channelId)).replace(/[<#>]/g, '');
+        const channelId = idsIn(await this.render(b.channelId))[0] ?? '';
         await this.host.send(channelId, await this.message(b));
         return;
       }
@@ -499,9 +518,10 @@ class Run {
       case 'addRole':
       case 'removeRole': {
         const userId = b.userId ? (await this.render(b.userId)).replace(/[<@!>]/g, '') : this.input.userId;
-        const roleId = (await this.render(b.roleId)).replace(/[<@&>]/g, '');
-        if (b.type === 'addRole') await this.host.addRole(userId, roleId);
-        else await this.host.removeRole(userId, roleId);
+        for (const roleId of idsIn(await this.render(b.roleId)).slice(0, LIMITS.rolesPerBlockMax)) {
+          if (b.type === 'addRole') await this.host.addRole(userId, roleId);
+          else await this.host.removeRole(userId, roleId);
+        }
         return;
       }
       case 'setVariable': {
@@ -647,6 +667,20 @@ class Run {
 export async function runTrigger(input: RunInput, host: RunHost): Promise<RunResult> {
   const run = new Run(input, host);
   try {
+    if (host.settings && input.plugin.settings?.length) {
+      Object.assign(run.data, settingData(input.plugin, await host.settings()));
+      for (const def of input.plugin.settings) {
+        if (def.type === 'text' || def.type === 'texts') run.data[`setting.${def.id}`] = await run.render(run.data[`setting.${def.id}`]);
+      }
+    }
+    const why = await run.refused(input.trigger.access);
+    if (why) {
+      if (input.trigger.type !== 'message' && input.trigger.type !== 'memberJoin') {
+        const text = (await run.render(input.trigger.access?.deny)).slice(0, LIMITS.textMax) || 'You are not allowed to use this.';
+        await host.reply({ content: text, ephemeral: true });
+      }
+      return { ok: true, steps: 0, log: [`Not started: the member ${why}`] };
+    }
     const flow = flowOf(input.plugin, input.trigger);
     if (input.trigger.flow && !flow) throw new Error(`Flow "${input.trigger.flow}" is missing`);
     if (flow) {

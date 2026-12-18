@@ -231,6 +231,28 @@ handling.
   says otherwise.
 - The module asks for the `Guilds` and `GuildMessages` intents only (see below).
 
+A plugin can declare **server settings** in Plugin details: what each server may change
+without opening the editor, like the channel to greet in, a role to give, a colour or a few
+texts to pick from at random. Types: text, several texts (one is picked at random each run),
+number (with a lowest and highest), on or off, colour, a choice from a list, a role, a list
+of roles, a channel and a list of channels. A setting can have a group, which becomes a tab.
+Each plugin gets a `<Plugin name> Settings` panel in the bot's own Settings panel list, built
+by the existing settings system, so server admins edit them like any module's settings and
+the values are stored per server the same way. The editor shows how that panel looks.
+
+Values insert as `{setting.<id>}` from the Server settings group of the value menu. A role
+list gives every role (`<@&id>` each) and `{setting.<id>.count}` how many. Role and channel
+pickers in blocks offer "The role each server sets in ...", and colour pickers offer a colour
+setting. Add role and Remove role take up to 10 roles at once. Text settings can use values
+like `{user}` themselves. Limits: 25 settings per plugin.
+
+Every trigger except a member join can say **who may use it**: a Discord permission, roles
+that each server picks in a role setting ("Make an Allowed roles setting" adds one), and
+fixed roles. Anyone else gets a short private answer (yours to word); a message from them is
+ignored. A permission on a slash command also hides the command from members without it. A
+role setting that a server left empty limits no one. The Welcome template uses settings for
+its channel, texts, colour and role.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -249,6 +271,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimePanelHost.test.ts` - 2 tests for registering plugin panels and drawing, paging, opening and removing through the panel system.
 - `test/unit/pluginRuntimeFlows.test.ts` - 12 tests for flows: inputs, the checks across triggers, carried button values and runs from two triggers.
 - `test/unit/pluginRuntimeMessages.test.ts` - 8 tests for messages: rows, embeds, the modern layout, Discord's limits, DMs and every template.
+- `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 
 Small edits to shared files (the places a merge can conflict):
@@ -263,6 +286,8 @@ Small edits to shared files (the places a merge can conflict):
 | `src/bot/types/moduleTypes.ts` | `ModuleHooks` gains an optional `requiredIntents()`. |
 | `src/bot/internalSetup/utils/moduleLoader.ts` | The hooks object picks up `requiredIntents` when the module exports it. |
 | `src/bot/internalSetup/clientInitializer.ts` | One loop after the manifest intents adds each module's `requiredIntents()`. |
+| `src/bot/internalSetup/utils/settings/settingsDiscovery.ts` | `registerSettingsSchema` and `unregisterSettingsSchema`, a map of schemas added at run time that `getCachedSchema` falls back to and `clearSchemaCache` keeps. Re-exported from `settings/index.ts`. |
+| `src/bot/types/settingsTypes.ts` and `settings/settingsBuilder.ts` | A text setting can say `multiline: true`, and its edit form then uses a paragraph box. |
 
 Plugin bodies are sent as `application/x-plugin+json` and parsed by the router with a
 256 kb limit, because the server's global JSON parser stops at 10 kb. That type is not one
@@ -298,7 +323,7 @@ Engine tests: `npm run test:install` once, then `cd test && npx vitest run unit/
 ## How to merge
 
 1. When `main` is ready, rebase or merge `claude/plugin-dev-tab` onto it.
-2. Conflicts can only come from the eight shared files above. Each edit is a line or two:
+2. Conflicts can only come from the shared files above. Each edit is a line or two:
    keep both sides. If `main` changed the Dev Modules render line in `app.jsx`, keep
    `main`'s version and render `<PsDevWorkspace />` there.
 3. If `main` changed the admin bundle list, set the count in `s3Frontend.test.ts` to the

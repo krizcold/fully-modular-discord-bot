@@ -12,8 +12,6 @@ import {
   Guild,
   MessageFlags,
   ModalSubmitInteraction,
-  PermissionFlagsBits,
-  PermissionResolvable,
   StringSelectMenuInteraction,
   TextDisplayBuilder,
 } from 'discord.js';
@@ -28,20 +26,13 @@ import { FORM_PREFIX, LIMITS } from '../engine/limits';
 import {
   formModalCustomId, listDropdownCustomId, listPanelId, panelButtonCustomId, panelKey, PanelView, parseFormModal, parseListDropdown, parsePanelPress,
 } from '../engine/panels';
-import { createDiscordHost, toModal, toPayload } from './discordHost';
+import { createDiscordHost, PERMISSIONS, toModal, toPayload } from './discordHost';
 import { getPlugin, listPlugins } from './store';
 import { recordRun } from './runLog';
+import { dropSettingsSchema, settingsPanelFor } from './settings';
 
 export { panelKey };
 
-const PERMISSIONS: Record<Exclude<PanelPermission, 'none'>, PermissionResolvable> = {
-  manageGuild: PermissionFlagsBits.ManageGuild,
-  administrator: PermissionFlagsBits.Administrator,
-  manageRoles: PermissionFlagsBits.ManageRoles,
-  manageMessages: PermissionFlagsBits.ManageMessages,
-  manageChannels: PermissionFlagsBits.ManageChannels,
-  moderateMembers: PermissionFlagsBits.ModerateMembers,
-};
 
 /** Per panel manager: registered panel ids, with the settings they were registered with. */
 const registeredBy = new WeakMap<object, Map<string, string>>();
@@ -422,12 +413,15 @@ export function syncPanels(client: Client): { registered: string[]; removed: str
       const options = build(client, plugin, panel);
       wanted.set(panelKey(plugin.id, panel.id), { options, signature: signatureOf(options, panel) });
     }
+    const settings = settingsPanelFor(plugin);
+    if (settings) wanted.set(settings.options.id, settings);
   }
   const removed: string[] = [];
   for (const key of [...registered.keys()]) {
     if (wanted.has(key)) continue;
     manager.unregisterPanel?.(key);
     registered.delete(key);
+    dropSettingsSchema(key);
     removed.push(key);
   }
   const added: string[] = [];
@@ -446,6 +440,9 @@ export function dropPanels(client: Client): void {
   const manager = client.panelManager;
   if (!manager) return;
   const registered = registeredFor(manager);
-  for (const key of registered.keys()) manager.unregisterPanel?.(key);
+  for (const key of registered.keys()) {
+    manager.unregisterPanel?.(key);
+    dropSettingsSchema(key);
+  }
   registered.clear();
 }

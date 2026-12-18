@@ -582,14 +582,26 @@ export const TEMPLATES: TemplateSpec[] = [
   {
     key: 'welcome',
     group: 'Start',
-    description: 'A message when someone joins.',
+    description: 'A message when someone joins, with a channel, texts, a colour and a role each server sets.',
     label: 'Welcome message',
     plugin: {
       formatVersion: PLUGIN_FORMAT_VERSION, id: 'welcome', name: 'Welcome', description: 'Greets new members in a channel.', enabled: true, variables: [],
-      triggers: [{
-        id: 'join', type: 'memberJoin',
-        actions: [{ type: 'sendMessage', channelId: '{channel.id}', content: 'Welcome to {server.name}, {user}! You are member #{server.memberCount}.' }],
+      settings: [
+        { id: 'channel', type: 'channel', label: 'Welcome channel', description: "Empty means the server's own welcome channel." },
+        { id: 'texts', type: 'texts', label: 'Welcome texts', default: 'Welcome to {server.name}, {user}!\nGlad you are here, {user}.\n{user} just joined. Say hi!' },
+        { id: 'color', type: 'color', label: 'Colour', default: '#57F287' },
+        { id: 'role', type: 'role', label: 'Role for new members', description: 'Empty gives no role.', group: 'Roles' },
+      ],
+      flows: [{
+        id: 'greet', name: 'Greet', inputs: [],
+        actions: [
+          { type: 'setTemp', name: 'where', value: '{setting.channel}' },
+          { type: 'if', left: '{temp.where}', op: 'isEmpty', then: [{ type: 'setTemp', name: 'where', value: '{channel.id}' }] },
+          { type: 'sendMessage', channelId: '{temp.where}', embeds: [{ description: '{setting.texts}', color: '{setting.color}', footer: 'Member #{server.memberCount}' }] },
+          { type: 'if', left: '{setting.role}', op: 'isNotEmpty', then: [{ type: 'addRole', roleId: '{setting.role}' }] },
+        ],
       }],
+      triggers: [{ id: 'join', type: 'memberJoin', flow: 'greet', actions: [] }],
     },
   },
   {

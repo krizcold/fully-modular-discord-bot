@@ -282,6 +282,18 @@ const PS_CSS = `
 .ps-litem{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .ps-panelset{margin-top:10px;padding:10px 12px;border:1px solid rgba(155,89,182,.4);border-radius:6px}
 .ps-idlist{display:grid;gap:4px}
+.ps-access{margin-top:10px;padding-top:8px;border-top:1px solid var(--ps-line,#3f4147)}
+.ps-setting{display:grid;gap:6px}
+.ps-setprev-box{border:1px solid var(--ps-line,#3f4147);border-left:3px solid #5865F2;border-radius:6px;padding:10px;display:grid;gap:8px;background:rgba(0,0,0,.12)}
+.ps-setprev-title{font-weight:600}
+.ps-setprev-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.ps-setprev-tabs span{font-size:12px;padding:2px 8px;border-radius:10px;background:rgba(255,255,255,.06)}
+.ps-setprev-tabs span.on{background:#5865F2;color:#fff}
+.ps-setprev-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.ps-setprev-row div div{color:#b5bac1;font-size:12px}
+.ps-setprev-btn,.ps-setprev-actions span{font-size:12px;padding:3px 10px;border-radius:4px;background:#4e5058;color:#fff}
+.ps-setprev-actions{display:flex;gap:6px}
+.ps-setprev-actions span:first-child{background:#248046}
 .ps-mrow .ps-mselect{flex:1;max-width:400px}
 .ps-maddrow{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 2px}
 .ps-maddbtn{display:inline-flex;gap:4px;align-items:center;background:transparent;border:1px dashed #4e5058;color:#b5bac1;border-radius:4px;padding:3px 8px;font:inherit;font-size:.78rem;cursor:pointer}
@@ -596,6 +608,12 @@ function psIssuePlace(issuePath, plugin, catalog) {
   if (!t) {
     if (/^variables/.test(issuePath)) return 'Saved values';
     if (/^collections/.test(issuePath)) return 'Saved lists';
+    const sm = /^settings\[(\d+)\]/.exec(issuePath);
+    if (sm) {
+      const d = (plugin.settings || [])[Number(sm[1])];
+      return d ? `Setting "${d.label || d.id}"` : 'Server settings';
+    }
+    if (/^settings/.test(issuePath)) return 'Server settings';
     const pm = /^panels\[(\d+)\]/.exec(issuePath);
     if (pm) {
       const panel = (plugin.panels || [])[Number(pm[1])];
@@ -644,6 +662,63 @@ function psRenamePanel(plugin, from, to) {
   };
 }
 
+// ---- Server settings
+
+const PS_SETTING_TYPES = [
+  { value: 'text', label: 'Text', sample: 'Welcome!' },
+  { value: 'texts', label: 'Texts, one picked at random', sample: 'Nice roll!' },
+  { value: 'number', label: 'Number', sample: '5' },
+  { value: 'toggle', label: 'On or off', sample: 'yes' },
+  { value: 'color', label: 'Colour', sample: '#5865F2' },
+  { value: 'choice', label: 'One of a few choices', sample: 'normal' },
+  { value: 'role', label: 'A role', sample: '@Booster' },
+  { value: 'roles', label: 'A list of roles', sample: '@Mods @Helpers' },
+  { value: 'channel', label: 'A channel', sample: '#general' },
+  { value: 'channels', label: 'A list of channels', sample: '#general #events' },
+];
+
+/** What a setting shows in previews: its default where it has one. */
+function psSettingSample(def) {
+  const type = PS_SETTING_TYPES.find(t => t.value === def.type) || PS_SETTING_TYPES[0];
+  const d = def.default;
+  if (def.type === 'texts' && typeof d === 'string' && d.trim()) return d.split('\n').map(x => x.trim()).filter(Boolean)[0] || type.sample;
+  if (def.type === 'toggle') return d === true ? 'yes' : d === false ? 'no' : type.sample;
+  if (def.type === 'choice') return d || ((def.options || [])[0] || {}).value || type.sample;
+  if (['text', 'number', 'color'].includes(def.type) && d !== undefined && d !== '') return String(d);
+  return type.sample;
+}
+
+function psSettingId(label, taken) {
+  const base = String(label || 'setting').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 16).replace(/-+$/, '') || 'setting';
+  if (!taken.includes(base)) return base;
+  for (let n = 2; n < 100; n++) {
+    const id = `${base.slice(0, 13).replace(/-+$/, '')}-${n}`;
+    if (!taken.includes(id)) return id;
+  }
+  return base;
+}
+
+/** Renames a setting and every {setting.x} and role-list choice that names it. */
+function psRenameSetting(plugin, from, to) {
+  if (!from || !to || from === to) return plugin;
+  const re = new RegExp(`\\{setting\\.${from.replace(/[-]/g, '\\-')}(\\.count)?\\}`, 'g');
+  const fix = x => JSON.parse(JSON.stringify(x).replace(re, (_, c) => `{setting.${to}${c || ''}}`));
+  return {
+    ...plugin,
+    settings: (plugin.settings || []).map(d => (d.id === from ? { ...d, id: to } : d)),
+    triggers: fix(plugin.triggers || []).map(t => (t.access && t.access.rolesSetting === from ? { ...t, access: { ...t.access, rolesSetting: to } } : t)),
+    flows: fix(plugin.flows || []),
+  };
+}
+
+/** Shown colour for a preview: a hex colour, or a colour setting's default. */
+function psShownColor(value, tokens, fallback) {
+  if (/^#[0-9a-f]{6}$/i.test(value || '')) return value;
+  const m = /^\{(setting\.[a-z0-9-]+)\}$/.exec(value || '');
+  const t = m && (tokens || []).find(x => x.token === m[1]);
+  return t && /^#[0-9a-f]{6}$/i.test(t.sample || '') ? t.sample : fallback;
+}
+
 // ---- Placeholders
 
 /** Every value the Insert menu offers for this trigger. */
@@ -680,6 +755,12 @@ function psTokens(catalog, plugin, trigger, blocks) {
   }
   for (const v of plugin.variables || []) {
     if (v.name) list.push({ token: `var.${v.name}`, label: v.name, group: 'Saved values', meaning: PS_SCOPE_LABELS[v.scope] || '', sample: String(v.default ?? '0') });
+  }
+  for (const d of plugin.settings || []) {
+    if (!d.id) continue;
+    const type = PS_SETTING_TYPES.find(t => t.value === d.type) || PS_SETTING_TYPES[0];
+    list.push({ token: `setting.${d.id}`, label: d.label || d.id, group: 'Server settings', meaning: `${type.label}, set by each server`, sample: psSettingSample(d), mention: ['role', 'roles', 'channel', 'channels'].includes(d.type) });
+    if (d.type === 'roles' || d.type === 'channels') list.push({ token: `setting.${d.id}.count`, label: `${d.label || d.id} (how many)`, group: 'Server settings', meaning: 'How many the server picked', sample: '2' });
   }
   const temps = new Map();
   const walk = blocks => (blocks || []).forEach(b => {
@@ -1747,9 +1828,16 @@ function PsPicker({ value, onChange, options, ctx, customLabel = 'Something else
   );
 }
 
+function psSettingRefs(ctx, type) {
+  const kinds = type === 'role' ? { role: 'The role', roles: 'The roles' } : type === 'channel' ? { channel: 'The channel' } : {};
+  return ((ctx.plugin && ctx.plugin.settings) || []).filter(d => d.id && kinds[d.type])
+    .map(d => ({ value: `{setting.${d.id}}`, label: `${kinds[d.type]} each server sets in "${d.label || d.id}"`, group: 'Server settings' }));
+}
+
 function psOptionRefs(ctx, type) {
   const refs = ((ctx.flow && ctx.flow.inputs) || []).filter(x => x.type === type && x.name)
     .map(x => ({ value: `{input.${x.name}.id}`, label: `The one in input "${x.label || x.name}"`, group: 'Flow inputs' }));
+  refs.push(...psSettingRefs(ctx, type));
   const t = ctx.trigger;
   if (!t || t.type !== 'slashCommand') return refs;
   return [...refs, ...(t.options || []).filter(o => o.type === type && o.name).map(o => ({ value: `{option.${o.name}.id}`, label: `The one picked in "${o.name}"`, group: 'From the command' }))];
@@ -2125,6 +2213,62 @@ const PS_PANEL_PERMISSIONS = [
   { value: 'moderateMembers', label: 'Timeout Members' },
   { value: 'none', label: 'No permission needed' },
 ];
+
+const PS_ACCESS_TRIGGERS = ['slashCommand', 'button', 'menu', 'form', 'message'];
+
+/** Who may start a trigger: a permission, roles, and the roles each server picks in a setting. */
+function PsAccess({ value, onChange, ctx }) {
+  const a = value || {};
+  const set = patch => {
+    const next = { ...a, ...patch };
+    for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === '' || (Array.isArray(next[k]) && next[k].length === 0)) delete next[k];
+    onChange(Object.keys(next).length ? next : undefined);
+  };
+  const roleSettings = ((ctx.plugin && ctx.plugin.settings) || []).filter(d => d.id && (d.type === 'role' || d.type === 'roles'));
+  const perm = PS_PANEL_PERMISSIONS.find(x => x.value === a.permission);
+  const parts = [];
+  if (perm && a.permission !== 'none') parts.push(`members with ${perm.label}`);
+  const roleCount = (a.roles || []).length;
+  const rs = roleSettings.find(d => d.id === a.rolesSetting);
+  if (roleCount || rs) parts.push(`with ${[roleCount ? `one of ${roleCount} role${roleCount === 1 ? '' : 's'}` : '', rs ? `a role set in "${rs.label || rs.id}"` : ''].filter(Boolean).join(' or ')}`);
+  const isMessage = ctx.trigger && ctx.trigger.type === 'message';
+  return (
+    <div className="ps-access">
+      <div className="ps-flabel">Who may use it</div>
+      <div className="ps-help" style={{ marginTop: 0 }}>{parts.length ? `Only ${parts.join(', and ')}.` : 'Anyone in the server.'}</div>
+      <div className="ps-f">
+        <span className="ps-flabel">Permission they need</span>
+        <select className="ps-wide" value={a.permission || 'none'} onChange={e => set({ permission: e.target.value === 'none' ? undefined : e.target.value })}>
+          {PS_PANEL_PERMISSIONS.map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+        </select>
+      </div>
+      <div className="ps-f">
+        <span className="ps-flabel">Roles each server picks</span>
+        <select className="ps-wide" value={a.rolesSetting || ''} onChange={e => {
+          if (e.target.value === '__new') { const id = ctx.addSetting && ctx.addSetting('roles', 'Allowed roles'); if (id) set({ rolesSetting: id }); return; }
+          set({ rolesSetting: e.target.value || undefined });
+        }}>
+          <option value="">None</option>
+          {roleSettings.map(d => <option key={d.id} value={d.id}>{d.label || d.id}</option>)}
+          {ctx.addSetting && <option value="__new">Make an "Allowed roles" setting...</option>}
+        </select>
+        <div className="ps-help">Server admins fill it in the bot's settings panel. Left empty there, it limits no one.</div>
+      </div>
+      <div className="ps-f">
+        <span className="ps-flabel">Roles in every server</span>
+        <PsIdList value={a.roles} onChange={roles => set({ roles })} ctx={ctx} kind="role" empty="No fixed roles. Role ids differ per server, so a setting usually fits better." />
+      </div>
+      {!isMessage && (
+        <div className="ps-f">
+          <span className="ps-flabel">What others are told</span>
+          <PsRichText multiline={false} value={a.deny || ''} tokens={ctx.tokens} onChange={v => set({ deny: v })} placeholder="You are not allowed to use this." />
+          <div className="ps-help">Only they see it.</div>
+        </div>
+      )}
+      {isMessage && <div className="ps-help">Messages from anyone else are ignored without an answer.</div>}
+    </div>
+  );
+}
 
 /** A list of role or member ids, added one at a time. */
 function PsIdList({ value, onChange, ctx, kind, empty }) {
@@ -2697,7 +2841,7 @@ function PsMsgEmbed({ e, path, sel, onSelect, tokens, edit, onChange }) {
   const set = (k, v) => onChange(psMsgSet({}, [], { ...e, [k]: v || undefined }));
   const fields = e.fields || [];
   return (
-    <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-embed ps-embed2" style={{ '--ec': e.color || '#5865F2' }} label="Embed">
+    <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-embed ps-embed2" style={{ '--ec': psShownColor(e.color, tokens, '#5865F2') }} label="Embed">
       <div className="ps-ebody">
         <div className="ps-emain">
           {(e.author || on) && (
@@ -2775,7 +2919,7 @@ function PsMsgParts({ parts, base, sel, onSelect, tokens, edit, onPart, onAdd, i
             break;
           case 'container':
             body = (
-              <PsMx path={path} sel={sel} onSelect={onSelect} className={`ps-v2box${p.spoiler ? ' spoiler' : ''}`} style={{ '--ec': p.color || '#4e5058' }} label="Box">
+              <PsMx path={path} sel={sel} onSelect={onSelect} className={`ps-v2box${p.spoiler ? ' spoiler' : ''}`} style={{ '--ec': psShownColor(p.color, tokens, '#4e5058') }} label="Box">
                 <PsMsgParts parts={p.parts} base={[...path, 'parts']} sel={sel} onSelect={onSelect} tokens={tokens} edit={edit} onPart={onPart} onAdd={onAdd} inBox />
                 {edit && <div className="ps-maddrow"><PsPartAdd inBox label="Add to the box" onAdd={type => onAdd([...path, 'parts'], (p.parts || []).length, type)} /></div>}
               </PsMx>
@@ -2901,13 +3045,21 @@ function PsUrl({ label, value, onChange, tokens, help }) {
   );
 }
 
-function PsColorPick({ label, value, onChange, fallback = '#5865F2', allowNone }) {
+function PsColorPick({ label, value, onChange, fallback = '#5865F2', allowNone, ctx }) {
   const ok = /^#[0-9a-f]{6}$/i.test(value || '');
+  const colorSettings = ((ctx && ctx.plugin && ctx.plugin.settings) || []).filter(d => d.id && d.type === 'color');
+  const fromSetting = colorSettings.find(d => value === `{setting.${d.id}}`);
   return (
     <div className="ps-row ps-color">
-      <input type="color" value={ok ? value : fallback} onChange={e => onChange(e.target.value)} title={label} aria-label={label} />
+      {!fromSetting && <input type="color" value={ok ? value : fallback} onChange={e => onChange(e.target.value)} title={label} aria-label={label} />}
       <span className="ps-help" style={{ margin: 0 }}>{label}</span>
-      {allowNone && ok && <button type="button" className="ps-link" onClick={() => onChange(undefined)}>No color</button>}
+      {colorSettings.length > 0 && (
+        <select aria-label={`${label} from a setting`} value={fromSetting ? fromSetting.id : ''} onChange={e => onChange(e.target.value ? `{setting.${e.target.value}}` : fallback)}>
+          <option value="">This colour</option>
+          {colorSettings.map(d => <option key={d.id} value={d.id}>The server's "{d.label || d.id}"</option>)}
+        </select>
+      )}
+      {allowNone && (ok || fromSetting) && <button type="button" className="ps-link" onClick={() => onChange(undefined)}>No color</button>}
     </div>
   );
 }
@@ -2919,7 +3071,7 @@ function PsEmbedProps({ e, onChange, ctx }) {
   return (
     <>
       <div className="ps-desc">Click the title, text or author in the preview to write them there.</div>
-      <PsColorPick label="Side color" value={e.color} onChange={v => set('color', v)} />
+      <PsColorPick label="Side color" value={e.color} onChange={v => set('color', v)} ctx={ctx} />
       <PsUrl label="Link on the title" value={e.url} onChange={v => set('url', v)} tokens={ctx.tokens} />
       <PsUrl label="Author picture" value={e.authorIconUrl} onChange={v => set('authorIconUrl', v)} tokens={ctx.tokens} help="Shown beside the author line. Try the User picture value." />
       <PsUrl label="Link on the author" value={e.authorUrl} onChange={v => set('authorUrl', v)} tokens={ctx.tokens} />
@@ -3042,7 +3194,7 @@ function PsPartProps({ part, onChange, ctx }) {
     case 'container':
       return (
         <>
-          <PsColorPick label="Side color" value={part.color} onChange={v => onChange({ ...part, color: v })} fallback="#4e5058" allowNone />
+          <PsColorPick label="Side color" value={part.color} onChange={v => onChange({ ...part, color: v })} fallback="#4e5058" allowNone ctx={ctx} />
           <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!part.spoiler} onChange={e => onChange({ ...part, spoiler: e.target.checked })} />Hide it until clicked, as a spoiler</label></div>
           <div className="ps-help">Add parts with the button at the bottom of the box. A box cannot hold another box.</div>
         </>
@@ -3556,6 +3708,128 @@ function PsCollections({ collections, onChange }) {
   );
 }
 
+function PsSettingDefault({ d, onChange }) {
+  const set = v => onChange({ ...d, default: v === '' || v === undefined ? undefined : v });
+  switch (d.type) {
+    case 'texts':
+      return <textarea className="ps-wide" rows={3} aria-label="Starting texts" placeholder="One text per line" value={d.default || ''} onChange={e => set(e.target.value)} />;
+    case 'number':
+      return (
+        <div className="ps-row">
+          <input type="number" style={{ width: 80 }} aria-label="Starting number" value={d.default ?? ''} onChange={e => set(e.target.value === '' ? undefined : Number(e.target.value))} />
+          <span className="ps-help" style={{ margin: 0 }}>from</span>
+          <input type="number" style={{ width: 70 }} aria-label="Lowest" placeholder="any" value={d.min ?? ''} onChange={e => onChange({ ...d, min: e.target.value === '' ? undefined : Number(e.target.value) })} />
+          <span className="ps-help" style={{ margin: 0 }}>to</span>
+          <input type="number" style={{ width: 70 }} aria-label="Highest" placeholder="any" value={d.max ?? ''} onChange={e => onChange({ ...d, max: e.target.value === '' ? undefined : Number(e.target.value) })} />
+        </div>
+      );
+    case 'toggle':
+      return <label className="ps-switch"><input type="checkbox" checked={d.default === true} onChange={e => set(e.target.checked)} />On to start with</label>;
+    case 'color':
+      return <div className="ps-row ps-color"><input type="color" aria-label="Starting colour" value={/^#[0-9a-f]{6}$/i.test(d.default || '') ? d.default : '#5865F2'} onChange={e => set(e.target.value)} /><span className="ps-help" style={{ margin: 0 }}>to start with</span></div>;
+    case 'choice': {
+      const options = d.options || [];
+      const setOpts = list => onChange({ ...d, options: list, default: list.some(o => o.value === d.default) ? d.default : undefined });
+      return (
+        <div>
+          {options.map((o, k) => (
+            <div className="ps-row" key={k}>
+              <input type="radio" name={`def-${d.id}`} aria-label="Start with this one" checked={(d.default || (options[0] || {}).value) === o.value} onChange={() => set(o.value)} />
+              <input type="text" style={{ flex: 1 }} aria-label="Choice" value={o.label} onChange={e => setOpts(options.map((x, j) => (j === k ? { label: e.target.value, value: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || `choice-${k + 1}` } : x)))} />
+              <button type="button" className="ps-iconbtn" title="Remove the choice" onClick={() => setOpts(options.filter((_, j) => j !== k))}><PsIcon name="trash" size={13} /></button>
+            </div>
+          ))}
+          {options.length < 25 && <button type="button" className="ps-link" onClick={() => setOpts([...options, { label: `Choice ${options.length + 1}`, value: `choice-${options.length + 1}` }])}>Add a choice</button>}
+        </div>
+      );
+    }
+    case 'role':
+    case 'roles':
+    case 'channel':
+    case 'channels':
+      return <div className="ps-help" style={{ marginTop: 0 }}>Role and channel ids differ per server, so each server picks its own.</div>;
+    default:
+      return <input type="text" className="ps-wide" aria-label="Starting text" value={d.default || ''} onChange={e => set(e.target.value)} />;
+  }
+}
+
+function PsSettings({ plugin, onChange }) {
+  const list = plugin.settings || [];
+  const [ids, setIds] = useState({});
+  const set = (i, d) => onChange({ ...plugin, settings: list.map((x, j) => (j === i ? d : x)) });
+  const add = () => {
+    const id = psSettingId('setting', list.map(x => x.id));
+    onChange({ ...plugin, settings: [...list, { id, type: 'text', label: 'New setting' }] });
+  };
+  return (
+    <div>
+      <div className="ps-help" style={{ marginTop: 0, marginBottom: 6 }}>What each server can change, like a role to give or a colour. Server admins change them in the bot's settings panel, under "{plugin.name || 'this plugin'} Settings". Use them with the Server settings values.</div>
+      {list.map((d, i) => (
+        <div className="ps-card2 ps-setting" key={i}>
+          <div className="ps-row">
+            <input type="text" style={{ flex: 1 }} aria-label="Setting name" placeholder="Name shown to server admins" value={d.label} onChange={e => set(i, { ...d, label: e.target.value })} />
+            <select aria-label="Setting type" value={d.type} onChange={e => set(i, { id: d.id, label: d.label, description: d.description, group: d.group, type: e.target.value, ...(e.target.value === 'choice' ? { options: [{ label: 'Normal', value: 'normal' }, { label: 'Strict', value: 'strict' }] } : {}) })}>
+              {PS_SETTING_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+            <button type="button" className="ps-iconbtn" title="Remove the setting" onClick={() => onChange({ ...plugin, settings: list.filter((_, j) => j !== i) })}><PsIcon name="trash" size={13} /></button>
+          </div>
+          <div className="ps-row">
+            <span className="ps-help" style={{ margin: 0 }}>Value</span>
+            <input type="text" style={{ width: 150 }} aria-label="Setting id" value={ids[i] !== undefined ? ids[i] : d.id}
+              onChange={e => setIds({ ...ids, [i]: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 16) })}
+              onBlur={() => {
+                const next = ids[i];
+                setIds({ ...ids, [i]: undefined });
+                if (next && next !== d.id && !list.some(x => x.id === next)) onChange(psRenameSetting(plugin, d.id, next));
+              }} />
+            <PsVal>{`{setting.${d.id}}`}</PsVal>
+          </div>
+          <input type="text" className="ps-wide" aria-label="Help text" placeholder="Help shown under it (optional)" value={d.description || ''} onChange={e => set(i, { ...d, description: e.target.value || undefined })} />
+          <input type="text" className="ps-wide" aria-label="Group" placeholder="Group, like Rewards (optional)" value={d.group || ''} onChange={e => set(i, { ...d, group: e.target.value || undefined })} />
+          <PsSettingDefault d={d} onChange={v => set(i, v)} />
+        </div>
+      ))}
+      {list.length < 25 && <button type="button" className="btn btn-secondary btn-sm" onClick={add}>Add a setting</button>}
+      {list.length > 0 && <PsSettingsPreview plugin={plugin} />}
+    </div>
+  );
+}
+
+/** Roughly how the bot's settings panel shows these to a server admin. */
+function PsSettingsPreview({ plugin }) {
+  const groups = [];
+  for (const d of plugin.settings || []) {
+    const g = d.group || 'General';
+    let x = groups.find(y => y.name === g);
+    if (!x) groups.push((x = { name: g, items: [] }));
+    x.items.push(d);
+  }
+  groups.sort((a, b) => (a.name === 'General' ? -1 : b.name === 'General' ? 1 : 0));
+  const shown = d => {
+    if (['role', 'roles', 'channel', 'channels'].includes(d.type)) return 'Not set';
+    if (d.type === 'toggle') return d.default === true ? 'On' : 'Off';
+    if (d.type === 'choice') { const o = (d.options || []).find(x => x.value === (d.default || ((d.options || [])[0] || {}).value)); return o ? o.label : 'Not set'; }
+    const v = psSettingSample(d);
+    return d.default === undefined || d.default === '' ? 'Not set' : v;
+  };
+  return (
+    <div className="ps-setprev" aria-label="Settings panel preview">
+      <div className="ps-flabel" style={{ marginTop: 10 }}>In the server</div>
+      <div className="ps-setprev-box">
+        <div className="ps-setprev-title">{plugin.name || 'Plugin'} Settings</div>
+        {groups.length > 1 && <div className="ps-setprev-tabs">{groups.map((g, i) => <span key={g.name} className={i === 0 ? 'on' : ''}>{g.name}</span>)}</div>}
+        {groups[0].items.map(d => (
+          <div key={d.id} className="ps-setprev-row">
+            <div><strong>{d.label || d.id}</strong><div>{shown(d)}</div></div>
+            <span className="ps-setprev-btn">Edit</span>
+          </div>
+        ))}
+        <div className="ps-setprev-actions"><span>Save</span><span>Reset</span></div>
+      </div>
+    </div>
+  );
+}
+
 function PsDetails({ plugin, isNew, idTouched, onChange, onIdTouched }) {
   return (
     <div>
@@ -3574,6 +3848,7 @@ function PsDetails({ plugin, isNew, idTouched, onChange, onIdTouched }) {
       <div className="ps-f"><span className="ps-flabel">What it does</span><input type="text" className="ps-wide" value={plugin.description} onChange={e => onChange({ ...plugin, description: e.target.value })} /></div>
       <div className="ps-f"><span className="ps-flabel">Saved values</span><PsVariables variables={plugin.variables} onChange={variables => onChange({ ...plugin, variables })} /></div>
       <div className="ps-f"><span className="ps-flabel">Saved lists</span><PsCollections collections={plugin.collections} onChange={collections => onChange({ ...plugin, collections })} /></div>
+      <div className="ps-f"><span className="ps-flabel">Server settings</span><PsSettings plugin={plugin} onChange={onChange} /></div>
     </div>
   );
 }
@@ -3812,6 +4087,7 @@ function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onF
             <PsFormPreview form={trigger} tokens={tctx.tokens} />
           </>
         )}
+        {PS_ACCESS_TRIGGERS.includes(trigger.type) && <PsAccess value={trigger.access} onChange={access => onTrigger({ ...trigger, access })} ctx={tctx} />}
         {(flow.inputs || []).length > 0 && (
           <>
             <div className="ps-flabel">What it passes in</div>
@@ -4053,6 +4329,15 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     addVariable(name) {
       if ((plugin.variables || []).some(v => v.name === name)) return;
       update({ ...plugin, variables: [...(plugin.variables || []), { name, scope: 'user', default: 0 }] });
+    },
+    addSetting(type, label) {
+      const id = psSettingId(label, (plugin.settings || []).map(d => d.id));
+      queueMicrotask(() => {
+        setPlugin(p => ({ ...p, settings: [...(p.settings || []), { id, type, label }] }));
+        setDirty(true);
+      });
+      showToast(`Added the "${label}" setting. Change it in Plugin details.`, 'success');
+      return id;
     },
     addCollection() {
       const name = psNextId('list', (plugin.collections || []).map(c => c.name));

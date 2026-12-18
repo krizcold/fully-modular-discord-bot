@@ -40,7 +40,40 @@ export interface TriggerCommon {
   fill?: Record<string, InputSource>;
   /** The editor page it sits on. */
   page?: string;
+  /** Who may start it; empty means anyone. */
+  access?: TriggerAccess;
 }
+
+/** Who may start a trigger. A member needs the permission and, when any roles are named, one of them. */
+export interface TriggerAccess {
+  permission?: PanelPermission;
+  /** Role ids. */
+  roles?: string[];
+  /** A role or role list setting; the roles each server picks join the ones above. */
+  rolesSetting?: string;
+  /** What a member who may not use it is told; a default text when empty. */
+  deny?: string;
+}
+
+/** What a server can change, edited in the bot's settings panel for the plugin. */
+export type PluginSettingType = 'text' | 'texts' | 'number' | 'toggle' | 'color' | 'choice' | 'role' | 'roles' | 'channel' | 'channels';
+
+export interface PluginSettingDef {
+  id: string;
+  type: PluginSettingType;
+  label: string;
+  description?: string;
+  /** Settings with the same group share a section of the settings panel. */
+  group?: string;
+  default?: string | number | boolean | string[];
+  /** For a choice. */
+  options?: Array<{ value: string; label: string }>;
+  /** For a number. */
+  min?: number;
+  max?: number;
+}
+
+export type SettingValues = Record<string, string | number | boolean | string[] | null | undefined>;
 
 /** One chain of blocks that one or more triggers start. */
 export interface FlowDef {
@@ -425,6 +458,8 @@ export interface PluginDef {
   flows?: FlowDef[];
   /** Editor pages; missing on older plugins. */
   pages?: PageDef[];
+  /** What each server can change; missing on older plugins. */
+  settings?: PluginSettingDef[];
   triggers: Trigger[];
   createdAt?: string;
   updatedAt?: string;

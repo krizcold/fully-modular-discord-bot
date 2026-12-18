@@ -13,6 +13,9 @@ import { getModulesDir, getModulesDevDir, getModuleInfo, getModulePath } from '.
 /** Cache for loaded schemas */
 const schemaCache = new Map<string, SettingsSchema>();
 
+/** Schemas added at run time, such as a plugin's; clearing the file cache keeps them. */
+const registeredSchemas = new Map<string, SettingsSchema>();
+
 /** Cache for module list with settings */
 let modulesWithSettingsCache: ModuleWithSettings[] | null = null;
 
@@ -212,7 +215,16 @@ export function clearSchemaCache(): void {
  * @returns Cached schema or undefined
  */
 export function getCachedSchema(moduleName: string): SettingsSchema | undefined {
-  return schemaCache.get(moduleName);
+  return schemaCache.get(moduleName) ?? registeredSchemas.get(moduleName);
+}
+
+/** Adds a schema that has no settingsSchema.json, such as a plugin's, so the settings panel and storage can use it. */
+export function registerSettingsSchema(moduleName: string, schema: SettingsSchema): void {
+  registeredSchemas.set(moduleName, schema);
+}
+
+export function unregisterSettingsSchema(moduleName: string): void {
+  registeredSchemas.delete(moduleName);
 }
 
 /**

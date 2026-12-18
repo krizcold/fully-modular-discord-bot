@@ -72,6 +72,8 @@ export interface SettingDefinition {
   channelTypes?: ChannelType[];
   /** Placeholder text for string/number inputs */
   placeholder?: string;
+  /** A string setting edited in a tall text box, for text that runs over several lines */
+  multiline?: boolean;
 }
 
 /**

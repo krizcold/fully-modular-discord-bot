@@ -21,6 +21,8 @@ import {
   MessageFlags,
   ModalBuilder,
   ModalSubmitInteraction,
+  PermissionFlagsBits,
+  PermissionResolvable,
   SectionBuilder,
   SeparatorBuilder,
   SeparatorSpacingSize,
@@ -32,7 +34,8 @@ import {
   ThumbnailBuilder,
 } from 'discord.js';
 import { resolveEmojisInText } from '@internal/utils/emojiHandler';
-import { OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, VariableDef } from '../engine/types';
+import { OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, PanelPermission, VariableDef } from '../engine/types';
+import { settingsFor } from './settings';
 import { RunHost } from '../engine/executor';
 import { addRecord, changeRecord, changeVar, listRecords, readVar, removeRecord } from './store';
 
@@ -203,6 +206,15 @@ export function toModal(form: OutForm): ModalBuilder {
 /** Component interactions are acknowledged by updating their message; commands and forms by a reply. */
 const isComponent = (origin: Origin): boolean => origin.kind === 'button' || origin.kind === 'menu';
 
+export const PERMISSIONS: Record<Exclude<PanelPermission, 'none'>, PermissionResolvable> = {
+  manageGuild: PermissionFlagsBits.ManageGuild,
+  administrator: PermissionFlagsBits.Administrator,
+  manageRoles: PermissionFlagsBits.ManageRoles,
+  manageMessages: PermissionFlagsBits.ManageMessages,
+  manageChannels: PermissionFlagsBits.ManageChannels,
+  moderateMembers: PermissionFlagsBits.ModerateMembers,
+};
+
 export interface DiscordHostState {
   answered: boolean;
   deferred: boolean;
@@ -286,6 +298,20 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
       } catch {
         return false;
       }
+    },
+
+    async hasPermission(userId, permission) {
+      const flag = permission === 'none' ? null : PERMISSIONS[permission];
+      if (!flag) return true;
+      try {
+        return (await member(userId.replace(/[<@!>]/g, ''))).permissions.has(flag);
+      } catch {
+        return false;
+      }
+    },
+
+    async settings() {
+      return settingsFor(pluginId, guild.id);
     },
 
     async nameOf(kind, id) {

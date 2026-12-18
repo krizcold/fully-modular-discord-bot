@@ -8,6 +8,7 @@
  *   {message.content}                     message triggers
  *   {var.<name>}                          a plugin variable (for the user who fired it, when user-scoped)
  *   {temp.<name>}                         set earlier in this run by Set temp or Random choice
+ *   {setting.<id>}                        this server's value of a plugin setting (see settings.ts)
  *   {random:1-100}                        a whole number in the range
  *
  * An unknown placeholder is left as written, so a typo shows up in the output.

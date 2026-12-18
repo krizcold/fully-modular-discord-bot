@@ -1,6 +1,7 @@
 import {
-  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, EmbedFieldDef, FormFieldDef, MenuDef, MessagePart, MessageParts, RowDef, PanelAccess, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PanelPermission, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
+  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, EmbedFieldDef, FormFieldDef, MenuDef, MessagePart, MessageParts, RowDef, PanelAccess, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PanelPermission, PluginDef, PluginSettingDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, TriggerAccess, ValidationIssue, VariableDef,
 } from './types';
+import { ROLE_SETTINGS, SETTING_ID, SETTING_TYPES, settingsUsed } from './settings';
 import { PANEL_BLOCKS } from './executor';
 import { upgradeLegacyPanel } from './panelUpgrade';
 import { LIMITS } from './limits';
@@ -13,6 +14,8 @@ const COMMAND_NAME = /^[a-z0-9_-]{1,32}$/;
 const BUTTON_ID = /^[a-z0-9-]{1,32}$/;
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
 const HEX_COLOR = /^#?[0-9a-fA-F]{6}$/;
+/** A colour, or a colour setting each server picks. */
+const COLOR_VALUE = /^(?:#?[0-9a-fA-F]{6}|\{setting\.[a-z0-9-]{1,16}\})$/;
 
 const OPTION_TYPES = ['string', 'integer', 'number', 'boolean', 'user', 'channel', 'role'];
 const MATCH_MODES = ['contains', 'equals', 'startsWith', 'regex'];
@@ -104,7 +107,7 @@ function normEmbed(raw: unknown, bag: Bag, path: string): EmbedDef | undefined {
   maxLen(bag, embed.description, LIMITS.embedDescriptionMax, `${path}.description`, 'Embed description');
   maxLen(bag, embed.footer, LIMITS.embedFooterMax, `${path}.footer`, 'Embed footer');
   maxLen(bag, embed.author, LIMITS.embedAuthorMax, `${path}.author`, 'Embed author');
-  if (embed.color !== undefined) need(bag, HEX_COLOR.test(embed.color), `${path}.color`, 'Embed color must be a hex color like #5865F2');
+  if (embed.color !== undefined) need(bag, COLOR_VALUE.test(embed.color), `${path}.color`, 'Embed color must be a hex color like #5865F2, or a colour setting');
   urlField(bag, embed.url, `${path}.url`, 'The title link');
   urlField(bag, embed.authorIconUrl, `${path}.authorIconUrl`, 'The author picture link');
   urlField(bag, embed.authorUrl, `${path}.authorUrl`, 'The author link');
@@ -233,7 +236,7 @@ function normPart(raw: unknown, bag: Bag, path: string, inBox: boolean): Message
       const parts = normParts(raw.parts, bag, `${path}.parts`, true);
       need(bag, parts.length > 0, `${path}.parts`, 'This box is empty');
       const color = optStr(raw.color);
-      if (color !== undefined) need(bag, HEX_COLOR.test(color), `${path}.color`, 'The side color must be a hex color like #5865F2');
+      if (color !== undefined) need(bag, COLOR_VALUE.test(color), `${path}.color`, 'The side color must be a hex color like #5865F2, or a colour setting');
       return { type: 'container', ...(color ? { color } : {}), spoiler: raw.spoiler === true, parts };
     }
   }
@@ -452,6 +455,85 @@ function normAccess(raw: Record<string, any>, bag: Bag, path: string): PanelAcce
   if (roles.length) out.roles = roles;
   const users = ids(raw.users, `${path}.users`, 'members');
   if (users.length) out.users = users;
+  return out;
+}
+
+function normTriggerAccess(raw: unknown, bag: Bag, path: string): TriggerAccess | undefined {
+  if (!isObj(raw)) return undefined;
+  const base = normAccess({ permission: raw.permission, roles: raw.roles }, bag, path);
+  const out: TriggerAccess = {};
+  if (base.permission && base.permission !== 'none') out.permission = base.permission;
+  if (base.roles) out.roles = base.roles;
+  const rolesSetting = optStr(raw.rolesSetting);
+  if (rolesSetting) out.rolesSetting = rolesSetting;
+  const deny = optStr(raw.deny);
+  if (deny) {
+    maxLen(bag, deny, LIMITS.textMax, `${path}.deny`, 'The refusal text');
+    out.deny = deny;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+const SETTING_DEFAULT_TYPES: Record<string, (v: unknown) => boolean> = {
+  number: v => typeof v === 'number' && Number.isFinite(v),
+  toggle: v => typeof v === 'boolean',
+  roles: v => Array.isArray(v),
+  channels: v => Array.isArray(v),
+};
+
+function normSetting(raw: unknown, bag: Bag, path: string): PluginSettingDef {
+  const r = isObj(raw) ? raw : {};
+  const id = str(r.id).toLowerCase();
+  need(bag, SETTING_ID.test(id), `${path}.id`, 'A setting id is 1 to 16 lowercase letters, digits or dashes');
+  const type = SETTING_TYPES.includes(r.type) ? r.type : 'text';
+  if (!SETTING_TYPES.includes(r.type)) bag.errors.push({ path: `${path}.type`, message: `Unknown setting type "${String(r.type)}"` });
+  const label = str(r.label);
+  need(bag, label.length > 0, `${path}.label`, 'Give the setting a name');
+  maxLen(bag, label, LIMITS.settingLabelMax, `${path}.label`, 'The setting name');
+  const out: PluginSettingDef = { id, type, label };
+  const description = optStr(r.description);
+  if (description) {
+    maxLen(bag, description, LIMITS.settingDescriptionMax, `${path}.description`, 'The setting help text');
+    out.description = description;
+  }
+  const group = optStr(r.group);
+  if (group) {
+    maxLen(bag, group, LIMITS.settingGroupMax, `${path}.group`, 'The group name');
+    out.group = group;
+  }
+  if (type === 'choice') {
+    const options = (Array.isArray(r.options) ? r.options : [])
+      .map((o: unknown) => (isObj(o) ? { value: str(o.value) || str(o.label), label: str(o.label) || str(o.value) } : null))
+      .filter((o: { value: string; label: string } | null): o is { value: string; label: string } => !!o && o.value !== '');
+    need(bag, options.length > 0, `${path}.options`, 'A choice needs at least one option');
+    need(bag, options.length <= 25, `${path}.options`, 'At most 25 options');
+    need(bag, new Set(options.map((o: { value: string }) => o.value)).size === options.length, `${path}.options`, 'Two options share a value');
+    out.options = options.slice(0, 25).map((o: { value: string; label: string }) => ({ value: o.value.slice(0, 100), label: o.label.slice(0, 100) }));
+  }
+  if (type === 'number') {
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    const min = num(r.min);
+    const max = num(r.max);
+    if (min !== undefined) out.min = min;
+    if (max !== undefined) out.max = max;
+    need(bag, min === undefined || max === undefined || min <= max, `${path}.min`, 'The lowest value is above the highest');
+  }
+  if (r.default !== undefined && r.default !== null && r.default !== '') {
+    const check = SETTING_DEFAULT_TYPES[type];
+    if (check && !check(r.default)) bag.errors.push({ path: `${path}.default`, message: `The default of "${label || id}" does not fit a ${type} setting` });
+    else if (type === 'color' && !HEX_COLOR.test(String(r.default))) bag.errors.push({ path: `${path}.default`, message: 'A colour is six hex digits, like #5865F2' });
+    else if (type === 'choice' && !(out.options ?? []).some(o => o.value === r.default)) bag.errors.push({ path: `${path}.default`, message: 'The default is not one of the options' });
+    else if (type === 'number' && ((out.min !== undefined && r.default < out.min) || (out.max !== undefined && r.default > out.max))) bag.errors.push({ path: `${path}.default`, message: 'The default is outside the lowest and highest values' });
+    else if (Array.isArray(r.default)) out.default = r.default.map((x: unknown) => str(x).replace(/[<@&#!>]/g, '')).filter((x: string) => SNOWFLAKE.test(x)).slice(0, 25);
+    else if (typeof r.default === 'string') {
+      const text = type === 'role' || type === 'channel' ? r.default.trim().replace(/[<@&#!>]/g, '') : r.default;
+      if ((type === 'role' || type === 'channel') && !SNOWFLAKE.test(text)) bag.errors.push({ path: `${path}.default`, message: `"${text}" is not a Discord id` });
+      else {
+        maxLen(bag, text, LIMITS.settingTextMax, `${path}.default`, 'The default');
+        out.default = text;
+      }
+    } else out.default = r.default;
+  }
   return out;
 }
 
@@ -675,6 +757,8 @@ function normCommon(raw: Record<string, any>, bag: Bag, path: string): TriggerCo
     }
     if (Object.keys(fill).length) out.fill = fill;
   }
+  const access = normTriggerAccess(raw.access, bag, `${path}.access`);
+  if (access) out.access = access;
   return out;
 }
 
@@ -852,6 +936,13 @@ export function validatePlugin(input: unknown): ValidationResult {
   const collections = rawCollections.slice(0, LIMITS.collectionsMax).map((c: unknown, i: number) => normCollection(c, bag, `collections[${i}]`));
   const collectionNames = collections.map((c: CollectionDef) => c.name);
   need(bag, new Set(collectionNames).size === collectionNames.length, 'collections', 'Two lists share a name');
+
+  const rawSettings = Array.isArray(raw.settings) ? raw.settings : [];
+  need(bag, rawSettings.length <= LIMITS.settingsMax, 'settings', `At most ${LIMITS.settingsMax} settings`);
+  const settings = rawSettings.slice(0, LIMITS.settingsMax).map((x: unknown, i: number) => normSetting(x, bag, `settings[${i}]`));
+  const settingIds = settings.map((x: PluginSettingDef) => x.id);
+  need(bag, new Set(settingIds).size === settingIds.length, 'settings', 'Two settings share an id');
+  const settingOf = (id: string) => settings.find((x: PluginSettingDef) => x.id === id);
 
   const rawPanels = Array.isArray(raw.panels) ? raw.panels : [];
   need(bag, rawPanels.length <= LIMITS.panelsMax, 'panels', `At most ${LIMITS.panelsMax} panels`);
@@ -1034,6 +1125,20 @@ export function validatePlugin(input: unknown): ValidationResult {
   flows.forEach((f, k) => {
     if (!triggers.some((t: Trigger) => t.flow === f.id)) bag.warnings.push({ path: `flows[${k}]`, message: `No trigger starts flow "${f.name || f.id}"` });
   });
+  const unknownSettings = (thing: unknown, at: string) => {
+    for (const name of settingsUsed(JSON.stringify(thing))) {
+      if (!settingOf(name)) bag.warnings.push({ path: at, message: `{setting.${name}} is not a setting of this plugin; add it under Settings` });
+    }
+  };
+  flows.forEach((f, k) => unknownSettings(f.actions, `flows[${k}]`));
+  triggers.forEach((t: Trigger, i: number) => {
+    unknownSettings({ ...t, access: undefined }, `triggers[${i}]`);
+    const rs = t.access?.rolesSetting;
+    if (!rs) return;
+    const def = settingOf(rs);
+    if (!def) bag.errors.push({ path: `triggers[${i}].access`, message: `Setting "${rs}" does not exist; pick a role setting or add one under Settings` });
+    else if (!ROLE_SETTINGS.includes(def.type)) bag.errors.push({ path: `triggers[${i}].access`, message: `Setting "${def.label}" is not a role or a role list, so it cannot say who may use this` });
+  });
   const pageIds = pages.map(x => x.id);
   [...triggers.map((t: Trigger, i: number) => ({ page: t.page, at: `triggers[${i}].page` })), ...flows.map((f, k) => ({ page: f.page, at: `flows[${k}].page` }))]
     .forEach(x => { if (x.page && !pageIds.includes(x.page)) bag.warnings.push({ path: x.at, message: `Page "${x.page}" does not exist; it shows on the first page` }); });
@@ -1050,6 +1155,7 @@ export function validatePlugin(input: unknown): ValidationResult {
     panels,
     ...(flows.length ? { flows } : {}),
     ...(pages.length ? { pages } : {}),
+    ...(settings.length ? { settings } : {}),
     triggers,
     createdAt: optStr(raw.createdAt),
     updatedAt: optStr(raw.updatedAt),
