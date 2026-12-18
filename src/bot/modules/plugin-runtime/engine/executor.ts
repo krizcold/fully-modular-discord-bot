@@ -1,10 +1,11 @@
 import {
-  Block, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, MessagePart, MessageParts, OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, RowDef, PluginDef, RecordMatch, StoredRecord, Trigger, VariableDef,
+  Block, BlockType, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, MessagePart, MessageParts, NotifyKind, OutButton, OutEmbed, OutForm, OutList, OutMenu, OutMessage, OutPart, OutRow, RowDef, PluginDef, RecordMatch, StoredRecord, Trigger, VariableDef,
 } from './types';
 import { renderTemplate, TemplateData } from './template';
 import { actionsOf, CARRIED_VALUE, flowOf, resolveInputs } from './flows';
 import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
 import { isModern, messageEmbeds, messageRows } from './message';
+import { plainLabel } from './panels';
 
 /**
  * What the executor needs from the outside world. The Discord side lives in
@@ -18,6 +19,18 @@ export interface RecordHost {
   /** Changes one record in place; null when there is no record with that id. */
   change(collection: string, id: number, change: (values: Record<string, string | number>) => Record<string, string | number>): Promise<StoredRecord | null>;
   remove(collection: string, id: number): Promise<boolean>;
+}
+
+/** Where a run started from a panel puts what the panel shows. */
+export interface PanelOutput {
+  page(message: OutMessage): void;
+  list(list: OutList): void;
+  notify(kind: NotifyKind, text: string, title?: string): void;
+  close(): void;
+  /** The custom id of a button on a panel page. */
+  buttonId(buttonId: string, value?: string): string;
+  /** Shows another of this plugin's panels in place of this one. */
+  open(panelId: string): Promise<void>;
 }
 
 export interface RunHost {
@@ -39,6 +52,10 @@ export interface RunHost {
   records?: RecordHost;
   /** The name of a member, channel or role by id, for {input.x.name}. */
   nameOf?(kind: 'user' | 'channel' | 'role', id: string): Promise<string | undefined>;
+  /** Set when the run was started from a panel. */
+  panel?: PanelOutput;
+  /** Answers what fired the trigger with one of this plugin's panels; false when there is nothing to answer. */
+  openPanel?(panelId: string): Promise<boolean>;
 }
 
 export interface RunInput {
@@ -47,6 +64,11 @@ export interface RunInput {
   data: TemplateData;
   /** The member who fired the trigger. */
   userId: string;
+  /**
+   * Draws a panel again (a list page turn) without changing anything: blocks that save,
+   * send, change roles or wait are skipped.
+   */
+  redraw?: boolean;
 }
 
 export interface RunResult {
@@ -139,15 +161,25 @@ export function recordData(c: CollectionDef, r: StoredRecord, number?: number): 
   return data;
 }
 
-/** Keeps the records every rule matches; rule values are already filled in. */
+/** Keeps the records every rule matches; rule values are already filled in. "id" and "by" match the record number and who added it. */
 export function matchRecords(c: CollectionDef, records: StoredRecord[], rules: Array<{ field: string; op: string; value: string }>): StoredRecord[] {
   const ready = rules.map(rule => {
+    if (rule.field === 'id') return { get: (r: StoredRecord) => String(r.id), op: rule.op, value: rule.value.trim().replace(/^#/, '') };
+    if (rule.field === 'by') return { get: (r: StoredRecord) => r.by ?? '', op: rule.op, value: userIdOf(rule.value) };
     const f = c.fields.find(x => x.name === rule.field);
     if (!f) throw new Error(`collection "${c.name}" has no field "${rule.field}"`);
-    return { field: f.name, op: rule.op, value: f.type === 'user' ? userIdOf(rule.value) : rule.value.trim() };
+    return { get: (r: StoredRecord) => String(r.values[f.name] ?? '').trim(), op: rule.op, value: f.type === 'user' ? userIdOf(rule.value) : rule.value.trim() };
   });
-  return records.filter(r => ready.every(rule => compare(String(r.values[rule.field] ?? '').trim(), rule.op, rule.value)));
+  return records.filter(r => ready.every(rule => compare(rule.get(r), rule.op, rule.value)));
 }
+
+/** Blocks a redraw skips, since they change something or answer someone. */
+export const REDRAW_SKIPS: BlockType[] = [
+  'reply', 'sendMessage', 'sendDM', 'addRole', 'removeRole', 'setVariable', 'addRecord', 'changeRecord', 'removeRecord', 'wait', 'showForm', 'notify', 'closePanel', 'openPanel',
+];
+
+/** Blocks that only work in a run started from a panel. */
+export const PANEL_BLOCKS: BlockType[] = ['showPage', 'showList', 'notify', 'closePanel'];
 
 /** Newest first unless told otherwise; highest and lowest go by a number field, then by age. */
 export function sortRecords(found: StoredRecord[], sort: string | undefined, sortBy?: string): StoredRecord[] {
@@ -213,6 +245,9 @@ class Run {
     return out;
   }
 
+  /** True while a panel page renders, so its buttons start Panel button triggers. */
+  private inPage = false;
+
   private async renderButton(b: ButtonDef): Promise<OutButton | undefined> {
     const label = (await this.render(b.label)).slice(0, 80) || 'Button';
     if (b.style === 'link') {
@@ -226,7 +261,8 @@ class Run {
       if (CARRIED_VALUE.test(v)) carried = v;
       else if (v) this.log.push(`Button "${b.buttonId}" cannot carry "${v.slice(0, 40)}": up to 25 letters, digits or dashes`);
     }
-    return { label, style: b.style, customId: buttonCustomId(this.input.plugin.id, b.buttonId, carried) };
+    const customId = this.inPage && this.host.panel ? this.host.panel.buttonId(b.buttonId, carried) : buttonCustomId(this.input.plugin.id, b.buttonId, carried);
+    return { label, style: b.style, customId };
   }
 
   private async renderMenu(menu: MenuDef | undefined): Promise<OutMenu | undefined> {
@@ -250,6 +286,10 @@ class Run {
 
   private async renderRow(row: RowDef): Promise<OutRow | undefined> {
     if (row.menu) {
+      if (this.inPage) {
+        this.log.push(`Menu "${row.menu.menuId}" was left off the panel page; panels take buttons for now`);
+        return undefined;
+      }
       const menu = await this.renderMenu(row.menu);
       return menu ? { menu } : undefined;
     }
@@ -416,8 +456,29 @@ class Run {
     for (const block of list) {
       this.steps++;
       if (this.steps > LIMITS.stepsPerRunMax) throw new Error(`stopped after ${LIMITS.stepsPerRunMax} steps`);
+      if (this.input.redraw && REDRAW_SKIPS.includes(block.type)) continue;
       await this.block(block);
     }
+  }
+
+  private panelOut(what: string) {
+    if (!this.host.panel) throw new Error(`${what} only works in a flow started from a panel`);
+    return this.host.panel;
+  }
+
+  private async list(b: Extract<Block, { type: 'showList' }>): Promise<OutList> {
+    const c = this.collection(b.collection);
+    const keep = await this.filter(c, b.match);
+    const found = sortRecords((await this.records().list(c.name)).filter(keep), b.sort, b.sortBy);
+    this.data['found.count'] = String(found.length);
+    const items: OutList['items'] = [];
+    for (const [i, r] of found.slice(0, LIMITS.recordsMax).entries()) {
+      const line = (await renderTemplate(b.item, { ...this.data, ...recordData(c, r, i + 1) }, this.resolveVar)).slice(0, LIMITS.panelItemMax);
+      items.push({ id: r.id, line: line || `#${r.id}`, label: plainLabel(line) || `#${r.id}` });
+    }
+    const openLabel = (await this.render(b.openLabel)).slice(0, 80) || 'Open';
+    const empty = (await this.render(b.empty)).slice(0, LIMITS.panelItemMax) || `Nothing in "${c.name}" yet.`;
+    return { items, view: b.view, openLabel, openButton: b.openButton || undefined, empty };
   }
 
   private async block(b: Block): Promise<void> {
@@ -545,6 +606,40 @@ class Run {
         return;
       case 'stop':
         throw new StopRun();
+      case 'showPage': {
+        const panel = this.panelOut('Show panel page');
+        this.inPage = true;
+        try {
+          panel.page(await this.message(b));
+        } finally {
+          this.inPage = false;
+        }
+        return;
+      }
+      case 'showList': {
+        const panel = this.panelOut('Show a list');
+        panel.list(await this.list(b));
+        return;
+      }
+      case 'notify': {
+        const panel = this.panelOut('Show a notice');
+        const text = (await this.render(b.text)).slice(0, LIMITS.textMax);
+        const title = b.title ? (await this.render(b.title)).slice(0, LIMITS.embedTitleMax) : undefined;
+        if (text) panel.notify(b.kind, text, title || undefined);
+        return;
+      }
+      case 'closePanel':
+        this.panelOut('Close the panel').close();
+        return;
+      case 'openPanel': {
+        if (!(this.input.plugin.panels ?? []).some(p => p.id === b.panelId)) throw new Error(`panel "${b.panelId}" is not in this plugin`);
+        if (this.host.panel) {
+          await this.host.panel.open(b.panelId);
+          return;
+        }
+        if (!this.host.openPanel || !(await this.host.openPanel(b.panelId))) this.log.push('Open a panel skipped: only a command, button or menu can open a panel');
+        return;
+      }
     }
   }
 }

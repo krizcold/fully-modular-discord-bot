@@ -236,7 +236,12 @@ bot's shared duration reader once it is on main, instead of a copy here.
   old single-embed format; the checker counts Discord's limits. The editor gained a full
   screen designer edited from the preview. The existing `PanelRenderer.jsx` only draws
   Discord data read-only, so the designer draws its own editable view with the same shapes.
-  Next: step 3, panels inside Build.
+- Step 3, panels inside Build: built. Panel opened and Panel button pressed triggers, and the
+  blocks Show panel page, Show a list, Show a notice, Close the panel and Open a panel. Each
+  panel registers with `PanelManager`, so the panel system's permission checks, user list,
+  Return and Close buttons and list view are the ones every module gets. The panel's settings
+  are edited on its Panel opened trigger; the separate Panels tab is gone. Round 5 panels are
+  upgraded on load. Next: step 4, settings per server.
 
 ## The layers
 

@@ -1,9 +1,11 @@
 import {
-  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, EmbedFieldDef, FormFieldDef, MenuDef, MessagePart, MessageParts, RowDef, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
+  Block, ButtonDef, CollectionDef, FlowDef, FlowInputDef, InputSource, PageDef, TriggerCommon, CommandOptionDef, EmbedDef, EmbedFieldDef, FormFieldDef, MenuDef, MessagePart, MessageParts, RowDef, PanelAccess, PanelButtonDef, PanelDef, PanelListDef, PanelPageDef, PanelPermission, PluginDef, PLUGIN_FORMAT_VERSION, RecordMatch, Trigger, ValidationIssue, VariableDef,
 } from './types';
+import { PANEL_BLOCKS } from './executor';
+import { upgradeLegacyPanel } from './panelUpgrade';
 import { LIMITS } from './limits';
 import { CARRIED_VALUE, checkInputs, INPUT_SOURCES, INPUT_TYPES, triggerGives, triggerTokensUsed } from './flows';
-import { countComponents, embedChars, messageButtons, messageMenus, partsText } from './message';
+import { countComponents, embedChars, isModern, messageButtons, messageMenus, messageRows, partsText } from './message';
 
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -29,7 +31,16 @@ const PANEL_PART_ID = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/;
 const PANEL_BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger'];
 const PANEL_ACTIONS = ['page', 'back', 'removeRecord'];
 /** Trigger types whose interaction can still open a form. */
-const FORM_OPENERS = ['slashCommand', 'button', 'menu'];
+const FORM_OPENERS = ['slashCommand', 'button', 'menu', 'panelButton'];
+/** Trigger types whose interaction can be answered with a panel. */
+const PANEL_OPENERS = ['slashCommand', 'button', 'menu'];
+const PANEL_TRIGGERS = ['panelOpened', 'panelButton'];
+const NOTIFY_KINDS = ['success', 'info', 'warning', 'error'];
+const LIST_VIEWS = ['detailed', 'compact', 'both'];
+const PANEL_PERMISSIONS: PanelPermission[] = ['none', 'manageGuild', 'administrator', 'manageRoles', 'manageMessages', 'manageChannels', 'moderateMembers'];
+const SNOWFLAKE = /^\d{17,20}$/;
+/** Fields every record has besides its own, for filters. */
+const RECORD_KEYS = ['id', 'by'];
 
 export interface ValidationResult {
   ok: boolean;
@@ -389,8 +400,23 @@ function normPanel(raw: unknown, bag: Bag, path: string): PanelDef {
   maxLen(bag, name, LIMITS.panelNameMax, `${path}.name`, 'Panel name');
   const description = str(p.description);
   maxLen(bag, description, LIMITS.panelDescriptionMax, `${path}.description`, 'Panel description');
-  const rawPages = Array.isArray(p.pages) ? p.pages : [];
-  need(bag, rawPages.length > 0, `${path}.pages`, `Panel "${name || id || '?'}" needs a page`);
+  const out: PanelDef = { id, name, description };
+  const category = str(p.category);
+  maxLen(bag, category, LIMITS.panelCategoryMax, `${path}.category`, 'Category');
+  if (category) out.category = category;
+  const icon = str(p.icon);
+  maxLen(bag, icon, 32, `${path}.icon`, 'Icon');
+  if (icon) out.icon = icon;
+  if (p.order !== undefined && p.order !== '') {
+    const order = Number(p.order);
+    need(bag, Number.isInteger(order) && order >= 0 && order <= 999, `${path}.order`, 'The list position is a whole number from 0 to 999');
+    if (Number.isInteger(order)) out.order = order;
+  }
+  if (isObj(p.access)) out.access = normAccess(p.access, bag, `${path}.access`);
+  if (p.requiresChannel === true) out.requiresChannel = true;
+  if (p.persistent === true) out.persistent = true;
+  if (!Array.isArray(p.pages)) return out;
+  const rawPages = p.pages;
   need(bag, rawPages.length <= LIMITS.panelPagesMax, `${path}.pages`, `At most ${LIMITS.panelPagesMax} pages in a panel`);
   const pages = rawPages.slice(0, LIMITS.panelPagesMax).map((x: unknown, i: number) => normPanelPage(x, bag, `${path}.pages[${i}]`));
   const pageIds = pages.map((x: PanelPageDef) => x.id);
@@ -410,7 +436,23 @@ function normPanel(raw: unknown, bag: Bag, path: string): PanelDef {
       }
     });
   });
-  return { id, name, description, pages };
+  return { ...out, pages };
+}
+
+function normAccess(raw: Record<string, any>, bag: Bag, path: string): PanelAccess {
+  const out: PanelAccess = {};
+  if (PANEL_PERMISSIONS.includes(raw.permission)) out.permission = raw.permission;
+  const ids = (v: unknown, at: string, what: string): string[] => {
+    const list = (Array.isArray(v) ? v : []).map(x => str(x).replace(/[<@&!>]/g, '')).filter(Boolean);
+    need(bag, list.length <= 25, at, `At most 25 ${what}`);
+    list.forEach((x, i) => need(bag, SNOWFLAKE.test(x), `${at}[${i}]`, `"${x}" is not a Discord id`));
+    return [...new Set(list.filter(x => SNOWFLAKE.test(x)))].slice(0, 25);
+  };
+  const roles = ids(raw.roles, `${path}.roles`, 'roles');
+  if (roles.length) out.roles = roles;
+  const users = ids(raw.users, `${path}.users`, 'members');
+  if (users.length) out.users = users;
+  return out;
 }
 
 function normBlocks(raw: unknown, bag: Bag, path: string, depth: number): Block[] {
@@ -542,6 +584,44 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
       return { type: 'log', text: str(raw.text) };
     case 'stop':
       return { type: 'stop' };
+    case 'showPage':
+      return { type: 'showPage', ...normMessageParts(raw, bag, path) };
+    case 'showList': {
+      const collection = str(raw.collection);
+      need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
+      const sort = RECORD_SORTS.includes(raw.sort) ? raw.sort : 'newest';
+      const sortBy = sort === 'highest' || sort === 'lowest' ? str(raw.sortBy) : '';
+      if (sort === 'highest' || sort === 'lowest') need(bag, sortBy.length > 0, `${path}.sortBy`, 'Pick the field to sort by');
+      const item = typeof raw.item === 'string' ? raw.item.trim() : '';
+      need(bag, item.length > 0, `${path}.item`, 'Say what each line of the list shows');
+      maxLen(bag, item, LIMITS.panelItemMax, `${path}.item`, 'A list line');
+      const openButton = str(raw.openButton);
+      if (openButton) need(bag, BUTTON_ID.test(openButton), `${path}.openButton`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
+      const openLabel = optStr(raw.openLabel);
+      maxLen(bag, openLabel, LIMITS.panelButtonLabelMax, `${path}.openLabel`, 'Label');
+      const empty = optStr(raw.empty);
+      maxLen(bag, empty, LIMITS.panelItemMax, `${path}.empty`, 'The empty text');
+      return {
+        type: 'showList', collection, match: normMatch(raw.match, bag, `${path}.match`), sort, sortBy: sortBy || undefined, item,
+        view: LIST_VIEWS.includes(raw.view) ? raw.view : 'both',
+        ...(openButton ? { openButton } : {}), ...(openLabel ? { openLabel } : {}), ...(empty ? { empty } : {}),
+      };
+    }
+    case 'notify': {
+      const text = str(raw.text);
+      need(bag, text.length > 0, `${path}.text`, 'Write the notice');
+      maxLen(bag, text, LIMITS.textMax, `${path}.text`, 'Notice');
+      const title = optStr(raw.title);
+      maxLen(bag, title, LIMITS.embedTitleMax, `${path}.title`, 'Title');
+      return { type: 'notify', kind: NOTIFY_KINDS.includes(raw.kind) ? raw.kind : 'info', text, ...(title ? { title } : {}) };
+    }
+    case 'closePanel':
+      return { type: 'closePanel' };
+    case 'openPanel': {
+      const panelId = str(raw.panelId).toLowerCase();
+      need(bag, panelId.length > 0, `${path}.panelId`, 'Pick a panel');
+      return { type: 'openPanel', panelId };
+    }
     default:
       bag.errors.push({ path, message: `Unknown block type "${String(raw.type)}"` });
       return null;
@@ -693,6 +773,15 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
       need(bag, BUTTON_ID.test(menuId), `${path}.menuId`, 'Menu name must be 1 to 32 lowercase letters, digits or dashes');
       return { id, type: 'menu', menuId, actions, ...common };
     }
+    case 'panelOpened':
+    case 'panelButton': {
+      const panelId = str(raw.panelId).toLowerCase();
+      need(bag, panelId.length > 0, `${path}.panelId`, 'Pick the panel');
+      if (raw.type === 'panelOpened') return { id, type: 'panelOpened', panelId, actions, ...common };
+      const buttonId = str(raw.buttonId);
+      need(bag, BUTTON_ID.test(buttonId), `${path}.buttonId`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
+      return { id, type: 'panelButton', panelId, buttonId, actions, ...common };
+    }
     case 'form': {
       const formId = str(raw.formId);
       need(bag, BUTTON_ID.test(formId), `${path}.formId`, 'Form name must be 1 to 32 lowercase letters, digits or dashes');
@@ -769,8 +858,15 @@ export function validatePlugin(input: unknown): ValidationResult {
   const panels = rawPanels.slice(0, LIMITS.panelsMax).map((x: unknown, i: number) => normPanel(x, bag, `panels[${i}]`));
   const panelIds = panels.map((x: PanelDef) => x.id);
   need(bag, new Set(panelIds).size === panelIds.length, 'panels', 'Two panels share an id');
+  const upgraded = { flows: [] as unknown[], triggers: [] as unknown[] };
+  panels.forEach((panel: PanelDef) => {
+    if (!panel.pages) return;
+    const up = upgradeLegacyPanel(panel);
+    upgraded.flows.push(...up.flows);
+    upgraded.triggers.push(...up.triggers);
+  });
   panels.forEach((panel: PanelDef, i: number) => {
-    panel.pages.forEach((pg, k) => {
+    (panel.pages ?? []).forEach((pg, k) => {
       if (!pg.list || !pg.list.collection) return;
       const c = collections.find((x: CollectionDef) => x.name === pg.list!.collection);
       const at = `panels[${i}].pages[${k}].list`;
@@ -784,7 +880,8 @@ export function validatePlugin(input: unknown): ValidationResult {
     });
   });
 
-  const rawFlows = Array.isArray(raw.flows) ? raw.flows : [];
+  for (const panel of panels) delete panel.pages;
+  const rawFlows = [...(Array.isArray(raw.flows) ? raw.flows : []), ...upgraded.flows];
   need(bag, rawFlows.length <= LIMITS.flowsMax, 'flows', `At most ${LIMITS.flowsMax} flows`);
   const flows: FlowDef[] = rawFlows.slice(0, LIMITS.flowsMax).map((x: unknown, i: number) => normFlow(x, bag, `flows[${i}]`));
   const flowIds = flows.map(x => x.id);
@@ -793,7 +890,7 @@ export function validatePlugin(input: unknown): ValidationResult {
   need(bag, rawPages.length <= LIMITS.editorPagesMax, 'pages', `At most ${LIMITS.editorPagesMax} pages`);
   const pages: PageDef[] = rawPages.slice(0, LIMITS.editorPagesMax).map((x: unknown, i: number) => normPage(x, bag, `pages[${i}]`));
 
-  const rawTriggers = Array.isArray(raw.triggers) ? raw.triggers : [];
+  const rawTriggers = [...(Array.isArray(raw.triggers) ? raw.triggers : []), ...upgraded.triggers];
   need(bag, rawTriggers.length <= LIMITS.triggersMax, 'triggers', `At most ${LIMITS.triggersMax} triggers`);
   const triggers = rawTriggers
     .slice(0, LIMITS.triggersMax)
@@ -810,6 +907,26 @@ export function validatePlugin(input: unknown): ValidationResult {
   need(bag, menuTriggers.size === triggers.filter((t: Trigger) => t.type === 'menu').length, 'triggers', 'Two menu triggers share a menu name');
   const forms = new Set(triggers.filter((t: Trigger) => t.type === 'form').map((t: any) => t.formId));
   need(bag, forms.size === triggers.filter((t: Trigger) => t.type === 'form').length, 'triggers', 'Two forms share a name');
+  const panelOf = (id: string) => panels.find((x: PanelDef) => x.id === id);
+  const panelButtons = new Set<string>();
+  const panelOpens = new Set<string>();
+  triggers.forEach((t: Trigger, i: number) => {
+    if (t.type !== 'panelOpened' && t.type !== 'panelButton') return;
+    const panel = panelOf(t.panelId);
+    if (t.panelId && !panel) bag.errors.push({ path: `triggers[${i}].panelId`, message: `Panel "${t.panelId}" does not exist; pick a panel or make one in a Panel opened trigger` });
+    if (t.type === 'panelOpened') {
+      if (panelOpens.has(t.panelId)) bag.errors.push({ path: `triggers[${i}]`, message: `Panel "${panel?.name ?? t.panelId}" already has a Panel opened trigger` });
+      panelOpens.add(t.panelId);
+      return;
+    }
+    const key = `${t.panelId}/${t.buttonId}`;
+    if (panelButtons.has(key)) bag.errors.push({ path: `triggers[${i}]`, message: `Two triggers of panel "${panel?.name ?? t.panelId}" share button "${t.buttonId}"` });
+    panelButtons.add(key);
+  });
+  panels.forEach((panel: PanelDef, i: number) => {
+    if (!panelOpens.has(panel.id)) bag.errors.push({ path: `panels[${i}]`, message: `Panel "${panel.name || panel.id}" needs a Panel opened trigger to show anything` });
+    if (id.length + panel.id.length > LIMITS.panelKeyMax) bag.errors.push({ path: `panels[${i}].id`, message: `Panel id "${panel.id}" is too long for this plugin: the plugin id and the panel id can have ${LIMITS.panelKeyMax} characters together` });
+  });
 
   triggers.forEach((t: Trigger, i: number) => {
     const flowIndex = t.flow ? flows.findIndex(f => f.id === t.flow) : -1;
@@ -830,7 +947,36 @@ export function validatePlugin(input: unknown): ValidationResult {
         }
       }
     }
+    const starters = flow ? triggers.filter((x: Trigger) => x.flow === flow.id) : [t];
+    const panelIds = [...new Set(starters.flatMap((x: Trigger) => (x.type === 'panelOpened' || x.type === 'panelButton' ? [x.panelId] : [])))];
+    const hasButton = (buttonId: string) => panelIds.some(id => panelButtons.has(`${id}/${buttonId}`));
+    const inPanel = PANEL_TRIGGERS.includes(t.type);
     forEachBlock(acts, b => {
+      if (PANEL_BLOCKS.includes(b.type) && !inPanel && t.type !== 'form') {
+        bag.errors.push({ path: at, message: flow ? `Panel blocks only work when a panel starts the flow, and trigger "${t.id}" is not a panel trigger` : 'Panel blocks only work in a Panel opened or Panel button pressed trigger' });
+      }
+      if (PANEL_BLOCKS.includes(b.type) && t.type === 'form') {
+        bag.warnings.push({ path: at, message: `Form "${t.formId}" shows a panel page, so open it from a panel button; opened anywhere else it stops at that block` });
+      }
+      if (b.type === 'reply' && inPanel) {
+        bag.errors.push({ path: at, message: 'A panel has nothing to reply to; use Show panel page' });
+      }
+      if (b.type === 'showPage') {
+        if (messageMenus(b).length) bag.errors.push({ path: at, message: 'Panel pages take buttons for now; move the menu to a message' });
+        if (!isModern(b) && messageRows(b).length > 4) bag.warnings.push({ path: at, message: 'The panel adds a row of its own buttons, so a page has room for 4 rows' });
+        for (const button of messageButtons(b)) {
+          if (button.buttonId && !hasButton(button.buttonId)) {
+            bag.warnings.push({ path: at, message: `Panel button "${button.buttonId}" has no Panel button pressed trigger, so pressing it does nothing` });
+          }
+        }
+      }
+      if (b.type === 'showList' && b.openButton && !hasButton(b.openButton)) {
+        bag.warnings.push({ path: at, message: `The list's Open button "${b.openButton}" has no Panel button pressed trigger, so pressing it does nothing` });
+      }
+      if (b.type === 'openPanel') {
+        if (b.panelId && !panelOf(b.panelId)) bag.errors.push({ path: at, message: `Panel "${b.panelId}" does not exist; pick a panel or make one in a Panel opened trigger` });
+        if (!PANEL_OPENERS.includes(t.type) && !inPanel) bag.warnings.push({ path: at, message: 'Only a command, button or menu can open a panel' });
+      }
       if (b.type === 'setVariable' && b.name && !varNames.includes(b.name)) {
         bag.errors.push({ path: at, message: `Variable "${b.name}" is not declared` });
       }
@@ -856,8 +1002,8 @@ export function validatePlugin(input: unknown): ValidationResult {
           const has = (f: string) => c.fields.some((x: { name: string }) => x.name === f);
           const missing = (f: string) => bag.errors.push({ path: at, message: `List "${c.name}" has no field "${f}"` });
           if (b.type === 'addRecord') Object.keys(b.values).filter(f => !has(f)).forEach(missing);
-          if (b.type === 'findRecords' || b.type === 'countRecords') b.match.filter(m => m.field && !has(m.field)).forEach(m => missing(m.field));
-          if (b.type === 'findRecords' && b.sortBy && !has(b.sortBy)) missing(b.sortBy);
+          if (b.type === 'findRecords' || b.type === 'countRecords' || b.type === 'showList') b.match.filter(m => m.field && !has(m.field) && !RECORD_KEYS.includes(m.field)).forEach(m => missing(m.field));
+          if ((b.type === 'findRecords' || b.type === 'showList') && b.sortBy && !has(b.sortBy)) missing(b.sortBy);
           if (b.type === 'changeRecord' && b.field) {
             if (!has(b.field)) missing(b.field);
             else if (b.op !== 'set' && c.fields.find((x: { name: string; type: string }) => x.name === b.field)?.type !== 'number') {
@@ -872,7 +1018,7 @@ export function validatePlugin(input: unknown): ValidationResult {
       if (b.type === 'showForm') {
         if (b.formId && !forms.has(b.formId)) bag.errors.push({ path: at, message: `Form "${b.formId}" is not defined; add a "Form submitted" trigger for it` });
         if (!FORM_OPENERS.includes(t.type)) {
-          bag.errors.push({ path: at, message: t.type === 'form' ? 'A form cannot open another form' : flow ? `Only a command, button or menu can open a form, and trigger "${t.id}" starts this flow` : 'Only a command, button or menu can open a form' });
+          bag.errors.push({ path: at, message: t.type === 'form' ? 'A form cannot open another form' : flow ? `Only a command, button, menu or panel button can open a form, and trigger "${t.id}" starts this flow` : 'Only a command, button, menu or panel button can open a form' });
         }
       }
     });

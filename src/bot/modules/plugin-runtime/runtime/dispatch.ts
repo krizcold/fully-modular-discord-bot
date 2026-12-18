@@ -17,6 +17,7 @@ import { FORM_PREFIX, LIMITS, MENU_PREFIX } from '../engine/limits';
 import { TemplateData } from '../engine/template';
 import { PluginDef, SlashCommandTrigger, Trigger } from '../engine/types';
 import { createDiscordHost, Origin } from './discordHost';
+import { openPanelFor } from './panels';
 import { getPlugin, listPlugins } from './store';
 import { recordRun } from './runLog';
 
@@ -88,9 +89,17 @@ function optionData(interaction: ChatInputCommandInteraction, trigger: SlashComm
 async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guild: Guild, userId: string, data: TemplateData, origin: Origin): Promise<void> {
   const started = Date.now();
   const host = createDiscordHost(client, plugin.id, guild, origin);
+  if (origin.kind === 'command' || origin.kind === 'button' || origin.kind === 'menu') {
+    const source = origin.interaction;
+    host.openPanel = async panelId => {
+      const ok = await openPanelFor(client, plugin.id, panelId, source);
+      if (ok) host.state.answered = true;
+      return ok;
+    };
+  }
   const result = await runTrigger({ plugin, trigger, data, userId }, host);
   try {
-    if (!result.ok && origin.kind !== 'message' && origin.kind !== 'memberJoin' && !host.state.answered) {
+    if (!result.ok && origin.kind !== 'message' && origin.kind !== 'memberJoin' && origin.kind !== 'panel' && !host.state.answered) {
       const interaction = origin.interaction;
       const content = 'This plugin ran into a problem. The bot owner can see why in Plugin Studio.';
       if (host.state.deferred) await interaction.editReply({ content }).catch(() => undefined);

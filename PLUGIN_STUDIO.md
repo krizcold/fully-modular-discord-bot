@@ -88,18 +88,29 @@ per plugin, 10 fields per list, 1,000 records per list per server, 1,000 charact
 field. The "Suggestion box" template shows all of it. PLUGIN_STUDIO_DESIGN.md has the plan
 beyond this: timers and settings, and their limits.
 
-A plugin can also declare **panels** in the editor's Panels tab. A panel is a page for
-admins: it shows in the bot's admin panel list (category Plugins) and in the web UI's
-panel view, and only people with Manage Server can open it. A panel has 1 to 6 pages.
-A page has a title, text and up to 5 buttons that open another page or go back. One
-page per panel can show a saved list: filters, an order, a line per record, and pages of
-records through `listUtils`, so paging, the detailed and compact views and the Open
-dropdown work like module panels. If the list opens a record on another page, that page
-shows the record as `{record.<field>}` and can have a Remove button, which asks for a yes
-first. The editor shows a live preview with example records. Limits: 3 panels per plugin,
-one list per panel. A panel change reaches the process that saved it at once and other
-processes within about 60 seconds. The Suggestion box template has a panel that lists
-ideas by votes, opens one and removes it.
+A plugin can also have **panels**, built in Build like everything else. A panel is a
+real panel of the bot's panel system: it is listed in the admin panel and the web UI's
+panel view, the panel system checks who may open it, and it adds its own Return and Close
+buttons under every page. Two triggers draw it:
+
+- **Panel opened** runs when someone opens the panel. Its inspector also holds the panel's
+  settings: name, icon, description, where it is listed, its order, the Discord permission
+  needed (Manage Server unless changed), roles or members who may open it, whether it asks
+  for a channel (as Panel channel), and whether it is posted for everyone.
+- **Panel button pressed** runs when a button on a panel page is pressed. The button's value
+  arrives as Carried value, as with message buttons.
+
+Their flows use the Panels blocks: **Show panel page** (a message from the message designer,
+whose preview shows the panel system's buttons), **Show a list** (records from a saved list,
+paged through `listUtils` in the detailed, compact or both views, with an Open button or
+dropdown that presses a panel button with the record's number), **Show a notice**,
+**Close the panel** and **Open a panel** (from a command, button or menu). Page buttons and
+list presses keep everything they need in the custom id, so nothing is stored per viewer.
+Turning a list page draws the page again without running blocks that save, send or wait.
+Limits: 3 panels per plugin; the plugin id and the panel id fit in 50 characters together.
+Panels saved in the round 5 format, with pages, are turned into these triggers and flows
+when they are loaded. The Suggestion box template has a panel that lists ideas by votes,
+opens one and removes it.
 
 A plugin's blocks live in **flows**. A flow is one chain of blocks, and any number of
 triggers can start it: a slash command and a button can run the same chain. A flow can
@@ -234,8 +245,8 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeIntents.test.ts` - 4 tests for the intents the bot asks for at boot.
 - `test/unit/pluginRuntimeForms.test.ts` - 7 tests for forms, menus and their custom ids.
 - `test/unit/pluginRuntimeRecords.test.ts` - 8 tests for saved lists and the Suggestion box template.
-- `test/unit/pluginRuntimePanels.test.ts` - 8 tests for panel checks, pages and buttons.
-- `test/unit/pluginRuntimePanelHost.test.ts` - 2 tests for registering and drawing plugin panels through the panel system.
+- `test/unit/pluginRuntimePanels.test.ts` - 7 tests for panel triggers and blocks, their custom ids, the checks and the upgrade of round 5 panels.
+- `test/unit/pluginRuntimePanelHost.test.ts` - 2 tests for registering plugin panels and drawing, paging, opening and removing through the panel system.
 - `test/unit/pluginRuntimeFlows.test.ts` - 12 tests for flows: inputs, the checks across triggers, carried button values and runs from two triggers.
 - `test/unit/pluginRuntimeMessages.test.ts` - 8 tests for messages: rows, embeds, the modern layout, Discord's limits, DMs and every template.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
@@ -306,6 +317,6 @@ Engine tests: `npm run test:install` once, then `cd test && npx vitest run unit/
 
 ## Ideas for later
 
-Scheduled triggers, panel buttons that run a button trigger, a saved
+Scheduled triggers, a saved
 values viewer, permission checks on plugin commands, a test run with a fake event, sharing
 plugins through the App Store.

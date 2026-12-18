@@ -29,7 +29,9 @@ export type FieldKind =
   /** Filters on the fields of the picked list. */
   | 'recordmatch'
   /** One field of the picked list. */
-  | 'recordfield';
+  | 'recordfield'
+  /** One of this plugin's panels, with its settings. */
+  | 'panel';
 
 export interface FieldSpec {
   key: string;
@@ -131,6 +133,25 @@ export const TRIGGERS: CatalogEntry[] = [
       { key: 'fields', label: 'Fields', kind: 'formfields', help: `Up to ${LIMITS.formFieldsMax}. Each answer can be inserted in the blocks below.` },
     ],
     defaults: { formId: '', title: '', fields: [{ id: 'answer', label: 'Your answer', style: 'short', required: true }], actions: [] },
+  },
+  {
+    type: 'panelOpened',
+    label: 'Panel opened',
+    icon: 'page',
+    description: 'Runs when someone opens one of this plugin\'s panels, from the panel list, the web UI or an Open a panel block. Its blocks draw the first page.',
+    fields: [{ key: 'panelId', label: 'Panel', kind: 'panel', help: 'Its name, where it is listed and who may open it.' }],
+    defaults: { panelId: '', actions: [] },
+  },
+  {
+    type: 'panelButton',
+    label: 'Panel button pressed',
+    icon: 'button',
+    description: 'Runs when someone presses a button on a page of this panel. Its blocks draw the next page.',
+    fields: [
+      { key: 'panelId', label: 'Panel', kind: 'panel' },
+      { key: 'buttonId', label: 'Button', kind: 'text', placeholder: 'settings', help: 'The same button name you gave a button on a panel page.' },
+    ],
+    defaults: { panelId: '', buttonId: '', actions: [] },
   },
 ];
 
@@ -305,6 +326,73 @@ export const BLOCKS: CatalogEntry[] = [
     fields: [{ key: 'text', label: 'Note', kind: 'smarttext' }],
     defaults: { text: '' },
   },
+  {
+    type: 'showPage', label: 'Show panel page', group: 'Panels', icon: 'page',
+    description: 'What the panel shows. The panel system adds its Return and Close buttons under it. Buttons here start Panel button pressed triggers.',
+    fields: [...MESSAGE_FIELDS],
+    defaults: { layout: 'modern', content: '', parts: [{ type: 'container', parts: [{ type: 'text', content: '## Title' }] }] },
+  },
+  {
+    type: 'showList', label: 'Show a list', group: 'Panels', icon: 'list',
+    description: 'Shows records from a saved list on the panel page, a page at a time, with page buttons. Put it after Show panel page.',
+    fields: [
+      { key: 'collection', label: 'List', kind: 'collection' },
+      { key: 'match', label: 'Only records where', kind: 'recordmatch', help: 'With no filter, every record is shown.' },
+      {
+        key: 'sort', label: 'Order', kind: 'select',
+        choices: [
+          { value: 'newest', label: 'Newest first' },
+          { value: 'oldest', label: 'Oldest first' },
+          { value: 'highest', label: 'Highest number first' },
+          { value: 'lowest', label: 'Lowest number first' },
+        ],
+      },
+      { key: 'sortBy', label: 'Sort by', kind: 'recordfield', showWhen: { key: 'sort', in: ['highest', 'lowest'] } },
+      { key: 'item', label: 'Each line', kind: 'smarttext', placeholder: '**#{record.id}** {record.name}' },
+      {
+        key: 'view', label: 'Show it as', kind: 'select',
+        choices: [
+          { value: 'detailed', label: '5 at a time, each with an Open button' },
+          { value: 'compact', label: '15 at a time, with a dropdown to open one' },
+          { value: 'both', label: 'Both, with a button to switch' },
+        ],
+      },
+      { key: 'openButton', label: 'Opening one presses', kind: 'text', placeholder: 'open', help: 'A Panel button pressed trigger with this button name runs, with the record number as {button.value}. Leave empty for a list without Open.' },
+      { key: 'openLabel', label: 'Open button text', kind: 'text', placeholder: 'Open' },
+      { key: 'empty', label: 'When the list is empty', kind: 'smarttext', placeholder: 'Nothing here yet.' },
+    ],
+    defaults: { collection: '', match: [], sort: 'newest', sortBy: '', item: '**#{record.id}**', view: 'detailed', openButton: '', openLabel: 'Open', empty: '' },
+  },
+  {
+    type: 'notify', label: 'Show a notice', group: 'Panels', icon: 'check',
+    description: 'A short notice beside the panel, such as "Saved".',
+    fields: [
+      {
+        key: 'kind', label: 'Kind', kind: 'select',
+        choices: [
+          { value: 'success', label: 'Done' },
+          { value: 'info', label: 'Information' },
+          { value: 'warning', label: 'Warning' },
+          { value: 'error', label: 'Error' },
+        ],
+      },
+      { key: 'title', label: 'Title', kind: 'smarttext', placeholder: 'Saved' },
+      { key: 'text', label: 'Text', kind: 'smarttext' },
+    ],
+    defaults: { kind: 'success', title: '', text: '' },
+  },
+  {
+    type: 'closePanel', label: 'Close the panel', group: 'Panels', icon: 'stop',
+    description: 'Closes the panel, as its Close button does.',
+    fields: [],
+    defaults: {},
+  },
+  {
+    type: 'openPanel', label: 'Open a panel', group: 'Panels', icon: 'page',
+    description: 'Answers a command, button or menu with one of this plugin\'s panels, for the person who used it.',
+    fields: [{ key: 'panelId', label: 'Panel', kind: 'panel' }],
+    defaults: { panelId: '' },
+  },
 ];
 
 export interface PlaceholderSpec {
@@ -336,7 +424,9 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'menu.value', label: 'Picked value', group: 'Menu', meaning: 'The value of the choice that was picked (the first, when several were)', sample: 'red', triggers: ['menu'] },
   { token: 'menu.label', label: 'Picked label', group: 'Menu', meaning: 'The label of the choice that was picked', sample: 'Red', triggers: ['menu'] },
   { token: 'menu.values', label: 'All picked values', group: 'Menu', meaning: 'Every picked value, separated by commas', sample: 'red, blue', triggers: ['menu'] },
-  { token: 'button.value', label: 'Carried value', group: 'Button', meaning: 'The value the pressed button carries, set on the button', sample: '123456789012345678', triggers: ['button'] },
+  { token: 'button.value', label: 'Carried value', group: 'Button', meaning: 'The value the pressed button carries, set on the button', sample: '123456789012345678', triggers: ['button', 'panelButton'] },
+  { token: 'panel.name', label: 'Panel name', group: 'Panel', meaning: 'The name of the panel', sample: 'Suggestions', triggers: ['panelOpened', 'panelButton'] },
+  { token: 'panel.channel', label: 'Panel channel', group: 'Panel', meaning: 'Mentions the channel picked when the panel asks for one', sample: '#ideas', triggers: ['panelOpened', 'panelButton'] },
   { token: 'record.id', label: 'Record number', group: 'Saved lists', meaning: 'The number of the record found, added or changed just before', sample: '12' },
   { token: 'record.by', label: 'Added by', group: 'Saved lists', meaning: 'Mentions who added the record', sample: '@maya' },
   { token: 'record.number', label: 'Position in results', group: 'Saved lists', meaning: 'Inside Find in a list: 1 for the first record, 2 for the next', sample: '1' },
@@ -390,20 +480,47 @@ export const TEMPLATES: TemplateSpec[] = [
     plugin: {
       formatVersion: PLUGIN_FORMAT_VERSION, id: 'suggestions', name: 'Suggestion box', description: 'Collects ideas from members.', enabled: true, variables: [],
       collections: [{ name: 'ideas', fields: [{ name: 'idea', type: 'text' }, { name: 'from', type: 'user' }, { name: 'votes', type: 'number' }] }],
-      panels: [{
-        id: 'ideas', name: 'Suggestions', description: 'Page through the ideas and remove the ones that are done.',
-        pages: [
-          {
-            id: 'all', title: 'Suggestions', text: '{found.count} ideas, most votes first.', buttons: [],
-            list: { collection: 'ideas', match: [], sort: 'highest', sortBy: 'votes', item: '**#{record.id}** {record.idea}\n-# {record.votes} votes, from {record.from}', openPage: 'idea' },
-          },
-          {
-            id: 'idea', title: 'Idea #{record.id}', text: '{record.idea}\n\nFrom {record.from}, with **{record.votes}** votes.',
-            buttons: [{ label: 'Remove idea', style: 'danger', action: 'removeRecord' }, { label: 'Back to the list', style: 'secondary', action: 'back' }],
-          },
-        ],
-      }],
+      panels: [{ id: 'ideas', name: 'Suggestions', description: 'Page through the ideas and remove the ones that are done.', category: 'Plugins', icon: '\u{1F4A1}', access: { permission: 'manageGuild' } }],
+      flows: [
+        {
+          id: 'ideas-list', name: 'Idea list', inputs: [],
+          actions: [
+            { type: 'countRecords', collection: 'ideas', match: [], name: 'total' },
+            { type: 'showPage', layout: 'modern', content: '', parts: [{ type: 'container', parts: [{ type: 'text', content: '## Suggestions\n{temp.total} ideas, most votes first.' }] }] },
+            { type: 'showList', collection: 'ideas', match: [], sort: 'highest', sortBy: 'votes', item: '**#{record.id}** {record.idea}\n-# {record.votes} votes, from {record.from}', view: 'both', openButton: 'open', openLabel: 'Open', empty: 'No ideas yet. Members add them with /suggest.' },
+          ],
+        },
+        {
+          id: 'idea-page', name: 'One idea', inputs: [],
+          actions: [{
+            type: 'findRecords', collection: 'ideas', match: [{ field: 'id', op: 'equals', value: '{button.value}' }], sort: 'newest', limit: 1,
+            then: [{
+              type: 'showPage', layout: 'modern', content: '', parts: [{
+                type: 'container', parts: [
+                  { type: 'text', content: '## Idea #{record.id}\n{record.idea}\n\nFrom {record.from}, with **{record.votes}** votes.' },
+                  { type: 'row', buttons: [{ label: 'Remove idea', style: 'danger', buttonId: 'remove', value: '{record.id}' }, { label: 'Back to the list', style: 'secondary', buttonId: 'list' }] },
+                ],
+              }],
+            }],
+            else: [{ type: 'showPage', layout: 'modern', content: '', parts: [{ type: 'container', parts: [{ type: 'text', content: 'That idea is not in the list any more.' }, { type: 'row', buttons: [{ label: 'Back to the list', style: 'secondary', buttonId: 'list' }] }] }] }],
+          }],
+        },
+        {
+          id: 'idea-remove', name: 'Remove an idea', inputs: [],
+          actions: [
+            { type: 'removeRecord', collection: 'ideas', recordId: '{button.value}' },
+            { type: 'notify', kind: 'success', title: 'Removed', text: 'Idea #{button.value} is gone.' },
+            { type: 'countRecords', collection: 'ideas', match: [], name: 'total' },
+            { type: 'showPage', layout: 'modern', content: '', parts: [{ type: 'container', parts: [{ type: 'text', content: '## Suggestions\n{temp.total} ideas, most votes first.' }] }] },
+            { type: 'showList', collection: 'ideas', match: [], sort: 'highest', sortBy: 'votes', item: '**#{record.id}** {record.idea}\n-# {record.votes} votes, from {record.from}', view: 'both', openButton: 'open', openLabel: 'Open', empty: 'No ideas yet. Members add them with /suggest.' },
+          ],
+        },
+      ],
       triggers: [
+        { id: 'ideas-open', type: 'panelOpened', panelId: 'ideas', flow: 'ideas-list', actions: [] },
+        { id: 'ideas-back', type: 'panelButton', panelId: 'ideas', buttonId: 'list', flow: 'ideas-list', actions: [] },
+        { id: 'idea-open', type: 'panelButton', panelId: 'ideas', buttonId: 'open', flow: 'idea-page', actions: [] },
+        { id: 'idea-remove-btn', type: 'panelButton', panelId: 'ideas', buttonId: 'remove', flow: 'idea-remove', actions: [] },
         {
           id: 'suggest-cmd', type: 'slashCommand', name: 'suggest', description: 'Suggest an idea', testOnly: true,
           options: [{ name: 'idea', description: 'Your idea', type: 'string', required: true }],

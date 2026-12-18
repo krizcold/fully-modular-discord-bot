@@ -56,7 +56,7 @@ export function sourceKind(trigger: Trigger, source: InputSource): InputType | '
     case 'here': return 'channel';
     case 'form': return trigger.type === 'form' && trigger.fields.some(f => f.id === source.field) ? 'text' : null;
     case 'menu': return trigger.type === 'menu' ? 'text' : null;
-    case 'carried': return trigger.type === 'button' ? 'any' : null;
+    case 'carried': return trigger.type === 'button' || trigger.type === 'panelButton' ? 'any' : null;
     case 'value': return 'any';
     default: return null;
   }
@@ -212,7 +212,7 @@ export function triggerGives(trigger: Trigger, token: { kind: string; name: stri
     case 'form': return trigger.type === 'form' && trigger.fields.some(f => f.id === token.name);
     case 'menu': return trigger.type === 'menu';
     case 'message': return token.name === 'id' ? ['button', 'menu', 'message'].includes(trigger.type) : trigger.type === 'message';
-    case 'button': return trigger.type === 'button';
+    case 'button': return trigger.type === 'button' || trigger.type === 'panelButton';
     default: return true;
   }
 }

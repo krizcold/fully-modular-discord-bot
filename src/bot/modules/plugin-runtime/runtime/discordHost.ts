@@ -42,7 +42,9 @@ export type Origin =
   | { kind: 'menu'; interaction: StringSelectMenuInteraction }
   | { kind: 'form'; interaction: ModalSubmitInteraction }
   | { kind: 'message'; message: Message }
-  | { kind: 'memberJoin'; member: GuildMember };
+  | { kind: 'memberJoin'; member: GuildMember }
+  /** A panel press: runtime/panels.ts answers it with a PanelResponse, so the host replies to nothing. */
+  | { kind: 'panel' };
 
 const BUTTON_STYLES: Record<string, ButtonStyle> = {
   primary: ButtonStyle.Primary,

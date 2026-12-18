@@ -17,6 +17,7 @@ import {
 } from '@internal/utils/dataManager';
 import { PluginDef, StoredRecord, VariableDef } from '../engine/types';
 import { LIMITS } from '../engine/limits';
+import { validatePlugin } from '../engine/validate';
 
 export const MODULE_NAME = 'plugin-runtime';
 const PLUGINS_FILE = 'plugins.json';
@@ -55,6 +56,9 @@ function readDoc(): PluginsDoc {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.doc;
   const doc = loadGlobalModuleData<PluginsDoc>(PLUGINS_FILE, MODULE_NAME, { plugins: {} });
   const safe: PluginsDoc = { plugins: doc && typeof doc.plugins === 'object' && doc.plugins ? doc.plugins : {} };
+  for (const [id, plugin] of Object.entries(safe.plugins)) {
+    if ((plugin.panels ?? []).some(p => Array.isArray(p.pages))) safe.plugins[id] = validatePlugin(plugin).plugin;
+  }
   cache = { doc: safe, at: Date.now() };
   return safe;
 }

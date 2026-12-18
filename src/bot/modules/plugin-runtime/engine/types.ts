@@ -135,7 +135,25 @@ export interface FormTrigger extends TriggerCommon {
   actions: Block[];
 }
 
-export type Trigger = SlashCommandTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger | MenuTrigger | FormTrigger;
+/** Someone opened one of this plugin's panels, from the panel list, the web UI or an Open a panel block. */
+export interface PanelOpenedTrigger extends TriggerCommon {
+  id: string;
+  type: 'panelOpened';
+  panelId: string;
+  actions: Block[];
+}
+
+/** A button on a page of one of this plugin's panels was pressed. */
+export interface PanelButtonTrigger extends TriggerCommon {
+  id: string;
+  type: 'panelButton';
+  panelId: string;
+  /** Matches the buttonId of a button on a panel page. */
+  buttonId: string;
+  actions: Block[];
+}
+
+export type Trigger = SlashCommandTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger | MenuTrigger | FormTrigger | PanelOpenedTrigger | PanelButtonTrigger;
 export type TriggerType = Trigger['type'];
 
 export type VariableScope = 'guild' | 'user' | 'global';
@@ -292,9 +310,50 @@ export type Block =
   | { type: 'removeRecord'; collection: string; recordId: string }
   | { type: 'countRecords'; collection: string; match: RecordMatch[]; name: string }
   | { type: 'log'; text: string }
-  | { type: 'stop' };
+  | { type: 'stop' }
+  /** What the panel shows: a message from the designer. */
+  | ({ type: 'showPage' } & MessageParts)
+  /** Records from a saved list on the panel page, a page at a time, with Open buttons that start a panel button trigger. */
+  | ({ type: 'showList' } & PanelListBlock)
+  /** A short notice beside the panel. */
+  | { type: 'notify'; kind: NotifyKind; text: string; title?: string }
+  | { type: 'closePanel' }
+  /** Answers a command, button or menu with one of this plugin's panels. */
+  | { type: 'openPanel'; panelId: string };
 
 export type BlockType = Block['type'];
+
+export type NotifyKind = 'success' | 'info' | 'warning' | 'error';
+
+export type PanelListView = 'detailed' | 'compact' | 'both';
+
+export interface PanelListBlock {
+  collection: string;
+  match: RecordMatch[];
+  sort: RecordSort;
+  sortBy?: string;
+  /** One line per record, with {record.*} values. */
+  item: string;
+  /** detailed: a line and an Open button each; compact: short lines and a dropdown; both: a switch between the two. */
+  view: PanelListView;
+  /** The panel button trigger an Open press starts, with the record's number as {button.value}. */
+  openButton?: string;
+  openLabel?: string;
+  /** Shown when the list is empty. */
+  empty?: string;
+}
+
+/** Who may open a panel, on top of the panel system's own checks. */
+export type PanelPermission = 'none' | 'manageGuild' | 'administrator' | 'manageRoles' | 'manageMessages' | 'manageChannels' | 'moderateMembers';
+
+export interface PanelAccess {
+  /** A Discord permission the member needs; default manageGuild. */
+  permission?: PanelPermission;
+  /** Members with any of these roles may open it; empty means no role is needed. */
+  roles?: string[];
+  /** Only these members may open it; empty means anyone who passes the other checks. */
+  users?: string[];
+}
 
 export type PanelButtonAction = 'page' | 'back' | 'removeRecord';
 
@@ -327,12 +386,27 @@ export interface PanelPageDef {
   buttons: PanelButtonDef[];
 }
 
-/** A panel admins open from the admin panel or the web UI, built from pages. */
+/**
+ * A panel, listed in the admin panel and the web UI like a module's. What it shows comes from
+ * the flows its Panel opened and Panel button pressed triggers start.
+ */
 export interface PanelDef {
   id: string;
   name: string;
   description: string;
-  pages: PanelPageDef[];
+  /** Where it is listed; default "Plugins". */
+  category?: string;
+  /** An emoji beside its name in the list. */
+  icon?: string;
+  /** Lower comes first in the list. */
+  order?: number;
+  access?: PanelAccess;
+  /** The web UI asks which channel it is for, as {panel.channel}. */
+  requiresChannel?: boolean;
+  /** Stays as a message that can be updated, instead of a private one. */
+  persistent?: boolean;
+  /** Round 5 format, turned into triggers and flows on load (engine/panelUpgrade.ts). */
+  pages?: PanelPageDef[];
 }
 
 export interface PluginDef {
@@ -388,6 +462,16 @@ export interface OutMessage {
   rows?: OutRow[];
   parts?: OutPart[];
   ephemeral?: boolean;
+}
+
+/** A Show a list block, ready for the host to draw. */
+export interface OutList {
+  items: Array<{ id: number; line: string; label: string }>;
+  view: PanelListView;
+  openLabel: string;
+  /** The Panel button pressed trigger an Open press starts. */
+  openButton?: string;
+  empty: string;
 }
 
 /** A form ready for the host to open. */

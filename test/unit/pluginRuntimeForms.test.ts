@@ -78,7 +78,7 @@ describe('plugin forms', () => {
       { id: 'dupe', type: 'form', formId: 'big', title: '', fields: [], actions: [] },
     ]));
     const messages = r.errors.map(e => e.message);
-    expect(messages).toContain('Only a command, button or menu can open a form');
+    expect(messages).toContain('Only a command, button, menu or panel button can open a form');
     expect(messages).toContain('Form "missing" is not defined; add a "Form submitted" trigger for it');
     expect(messages).toContain('A form cannot open another form');
     expect(messages).toContain('Discord allows at most 5 fields in a form');

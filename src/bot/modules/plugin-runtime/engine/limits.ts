@@ -35,6 +35,9 @@ export const LIMITS = {
   panelPagesMax: 6,
   panelButtonsMax: 5,
   panelNameMax: 45,
+  panelCategoryMax: 32,
+  /** Plugin id plus panel id, so a page button's custom id with a 32 character button name fits in 100. */
+  panelKeyMax: 50,
   panelDescriptionMax: 100,
   panelTitleMax: 200,
   panelItemMax: 300,

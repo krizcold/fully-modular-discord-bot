@@ -9,7 +9,7 @@ var { useState, useEffect, useRef, useLayoutEffect } = React;
 
 const PS_CONTENT_TYPE = 'application/x-plugin+json';
 const PS_TOKEN_RE = /\{([a-zA-Z0-9_.:-]+)\}/g;
-const PS_GROUP_COLORS = { Trigger: '#1abc9c', Messages: '#5865F2', Members: '#3ba55d', Data: '#f0a020', 'Saved lists': '#e67e22', Logic: '#eb459e', Other: '#888' };
+const PS_GROUP_COLORS = { Trigger: '#1abc9c', Messages: '#5865F2', Members: '#3ba55d', Data: '#f0a020', 'Saved lists': '#e67e22', Logic: '#eb459e', Panels: '#9b59b6', Other: '#888' };
 const PS_BUTTON_STYLES = [
   { value: 'primary', label: 'Blue' },
   { value: 'secondary', label: 'Grey' },
@@ -277,6 +277,11 @@ const PS_CSS = `
 .ps-mx.within{outline-color:rgba(88,101,242,.35)}
 .ps-mcontent{margin:2px 0}
 .ps-mrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.ps-panelnav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed #4e5058;opacity:.8}
+.ps-lprev{display:grid;gap:6px;margin-top:8px;padding:10px 12px;border-left:3px solid #9b59b6;background:rgba(155,89,182,.08);border-radius:4px;max-width:560px}
+.ps-litem{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ps-panelset{margin-top:10px;padding:10px 12px;border:1px solid rgba(155,89,182,.4);border-radius:6px}
+.ps-idlist{display:grid;gap:4px}
 .ps-mrow .ps-mselect{flex:1;max-width:400px}
 .ps-maddrow{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 2px}
 .ps-maddbtn{display:inline-flex;gap:4px;align-items:center;background:transparent;border:1px dashed #4e5058;color:#b5bac1;border-radius:4px;padding:3px 8px;font:inherit;font-size:.78rem;cursor:pointer}
@@ -591,12 +596,10 @@ function psIssuePlace(issuePath, plugin, catalog) {
   if (!t) {
     if (/^variables/.test(issuePath)) return 'Saved values';
     if (/^collections/.test(issuePath)) return 'Saved lists';
-    const pm = /^panels\[(\d+)\](?:\.pages\[(\d+)\])?/.exec(issuePath);
+    const pm = /^panels\[(\d+)\]/.exec(issuePath);
     if (pm) {
       const panel = (plugin.panels || [])[Number(pm[1])];
-      const page = panel && pm[2] !== undefined ? (panel.pages || [])[Number(pm[2])] : null;
-      const name = panel ? `Panel "${panel.name || panel.id}"` : 'A panel';
-      return page ? `${name}, page "${page.id}"` : name;
+      return panel ? `Panel "${panel.name || panel.id}"` : 'A panel';
     }
     if (/^panels/.test(issuePath)) return 'Panels';
     if (/^(id|name|description)/.test(issuePath)) return 'Plugin details';
@@ -612,46 +615,33 @@ function psIssuePlace(issuePath, plugin, catalog) {
   return `${where}, ${entry ? entry.label : 'a block'}`;
 }
 
-/** Where a panel issue points: the panel and page to open. */
-function psPanelTarget(issuePath) {
-  const m = /^panels\[(\d+)\](?:\.pages\[(\d+)\])?/.exec(issuePath || '');
-  return m ? { panel: Number(m[1]), page: m[2] === undefined ? 0 : Number(m[2]) } : null;
+/** The panel a flow's panel triggers belong to, or '' when no panel trigger starts it. */
+function psFlowPanel(plugin, flow) {
+  if (!flow) return '';
+  const t = (plugin.triggers || []).find(x => x.flow === flow.id && (x.type === 'panelOpened' || x.type === 'panelButton') && x.panelId);
+  return t ? t.panelId : '';
 }
 
-/** The page whose list items open `page`, if any. */
-function psPanelListPage(panel) {
-  return (panel.pages || []).find(p => p.list) || null;
+/** Whether pressing button `id` starts something: a panel button trigger on a panel page, a button trigger elsewhere. */
+function psHasButtonTrigger(ctx, id) {
+  if (ctx.panelId) return ctx.plugin.triggers.some(t => t.type === 'panelButton' && t.panelId === ctx.panelId && t.buttonId === id);
+  return ctx.plugin.triggers.some(t => t.type === 'button' && t.buttonId === id);
 }
 
-/** Values a panel page can show. `where` is 'page' for its title and text, 'item' for a list line. */
-function psPanelTokens(catalog, plugin, panel, page, where) {
-  const keep = ['user', 'user.name', 'user.username', 'user.id', 'server.name', 'server.memberCount', 'server.id', 'bot.name', 'random:1-6'];
-  const list = (catalog.placeholders || [])
-    .filter(p => keep.includes(p.token))
-    .map(p => (p.group === 'Who started it'
-      ? { ...p, group: 'Who opened it', meaning: (p.meaning || '').replace('the user who started this', 'the person who opened the panel') }
-      : { ...p }));
-  const lp = psPanelListPage(panel);
-  const opened = lp && lp.list.openPage && lp.list.openPage === page.id && lp !== page;
-  const listDef = where === 'item' ? page.list : opened ? lp.list : null;
-  if (where === 'page' && page.list) {
-    list.push({ token: 'found.count', label: 'Records shown', group: 'Saved lists', meaning: 'How many records this list shows', sample: '3' });
-  }
-  const c = listDef && (plugin.collections || []).find(x => x.name === listDef.collection);
-  if (listDef) {
-    list.push({ token: 'record.id', label: 'Record number', group: 'Saved lists', meaning: where === 'item' ? 'The number of this record' : 'The number of the record that was opened', sample: '12' });
-    list.push({ token: 'record.by', label: 'Added by', group: 'Saved lists', meaning: 'Mentions who added the record', sample: '@maya' });
-    if (where === 'item') list.push({ token: 'record.number', label: 'Place in the list', group: 'Saved lists', meaning: '1 for the first line, 2 for the next', sample: '1' });
-    for (const f of (c && c.fields) || []) {
-      if (!f.name) continue;
-      const sample = f.type === 'number' ? '5' : f.type === 'user' ? '@maya' : 'Some text';
-      list.push({ token: `record.${f.name}`, label: f.name, group: 'Saved lists', meaning: `The ${f.name} of the record`, sample, mention: f.type === 'user' });
-    }
-  }
-  for (const v of plugin.variables || []) {
-    if (v.name) list.push({ token: `var.${v.name}`, label: v.name, group: 'Saved values', meaning: PS_SCOPE_LABELS[v.scope] || '', sample: String(v.default ?? '0') });
-  }
-  return list;
+/** Every panel id in a plugin's triggers and Open a panel blocks renamed from `from` to `to`. */
+function psRenamePanel(plugin, from, to) {
+  const walk = blocks => (blocks || []).map(b => {
+    let n = b.type === 'openPanel' && b.panelId === from ? { ...b, panelId: to } : b;
+    if (n.then) n = { ...n, then: walk(n.then) };
+    if (n.else) n = { ...n, else: walk(n.else) };
+    return n;
+  });
+  return {
+    ...plugin,
+    panels: (plugin.panels || []).map(x => (x.id === from ? { ...x, id: to } : x)),
+    triggers: (plugin.triggers || []).map(t => ({ ...(t.panelId === from ? { ...t, panelId: to } : t), actions: walk(t.actions) })),
+    flows: (plugin.flows || []).map(f => ({ ...f, actions: walk(f.actions) })),
+  };
 }
 
 // ---- Placeholders
@@ -1863,7 +1853,7 @@ function PsButtons({ value, onChange, ctx }) {
   return (
     <div>
       {list.map((b, i) => {
-        const hasTrigger = ctx.plugin.triggers.some(t => t.type === 'button' && t.buttonId === b.buttonId);
+        const hasTrigger = psHasButtonTrigger(ctx, b.buttonId);
         return (
           <div className="ps-card2" key={i}>
             <div className="ps-row">
@@ -2126,6 +2116,118 @@ function PsRecordField({ value, onChange, ctx, obj, numbersOnly }) {
 }
 
 /** One form field from the catalog. `obj` is the block or trigger the field belongs to. */
+const PS_PANEL_PERMISSIONS = [
+  { value: 'manageGuild', label: 'Manage Server' },
+  { value: 'administrator', label: 'Administrator' },
+  { value: 'manageRoles', label: 'Manage Roles' },
+  { value: 'manageChannels', label: 'Manage Channels' },
+  { value: 'manageMessages', label: 'Manage Messages' },
+  { value: 'moderateMembers', label: 'Timeout Members' },
+  { value: 'none', label: 'No permission needed' },
+];
+
+/** A list of role or member ids, added one at a time. */
+function PsIdList({ value, onChange, ctx, kind, empty }) {
+  const ids = value || [];
+  const [typed, setTyped] = useState('');
+  const roles = (ctx.guild && ctx.guild.roles) || [];
+  const nameOf = id => {
+    if (kind !== 'role') return id;
+    const r = roles.find(x => x.id === id);
+    return r ? `@${r.name}` : id;
+  };
+  const okId = v => /^\d{17,20}$/.test(v);
+  return (
+    <div className="ps-idlist">
+      {ids.length === 0 && <div className="ps-help" style={{ marginTop: 0 }}>{empty}</div>}
+      {ids.map((id, i) => (
+        <div key={id} className="ps-row">
+          <span style={{ flex: 1 }}><PsVal>{nameOf(id)}</PsVal></span>
+          <button type="button" className="ps-link" onClick={() => onChange(ids.filter((_, j) => j !== i))}>Remove</button>
+        </div>
+      ))}
+      {kind === 'role' && roles.length > 0
+        ? (
+          <select className="ps-wide" aria-label="Add a role" value="" onChange={e => { if (e.target.value && !ids.includes(e.target.value)) onChange([...ids, e.target.value]); }}>
+            <option value="">Add a role...</option>
+            {roles.filter(r => !ids.includes(r.id)).map(r => <option key={r.id} value={r.id}>@{r.name}</option>)}
+          </select>
+        )
+        : (
+          <div className="ps-row">
+            <input type="text" style={{ flex: 1 }} aria-label={kind === 'role' ? 'Role ID' : 'Member ID'} placeholder={kind === 'role' ? 'A role ID' : "A member's ID"} value={typed} onChange={e => setTyped(e.target.value.replace(/\D/g, ''))} />
+            <button type="button" className="btn btn-secondary btn-sm" disabled={!okId(typed) || ids.includes(typed)} onClick={() => { onChange([...ids, typed]); setTyped(''); }}>Add</button>
+          </div>
+        )}
+    </div>
+  );
+}
+
+/** Where a panel is listed and who may open it; edited on its Panel opened trigger. */
+function PsPanelSettings({ panel, ctx }) {
+  const limits = ctx.catalog.limits || {};
+  const set = (key, v) => ctx.setPanel(panel.id, { ...panel, [key]: v });
+  const access = panel.access || {};
+  const setAccess = (key, v) => ctx.setPanel(panel.id, { ...panel, access: { ...access, [key]: v } });
+  const [idText, setIdText] = useState(panel.id);
+  useEffect(() => { setIdText(panel.id); }, [panel.id]);
+  return (
+    <div className="ps-panelset">
+      <div className="ps-row">
+        <div className="ps-f" style={{ flex: 2 }}><span className="ps-flabel">Panel name</span><input type="text" className="ps-wide" maxLength={limits.panelNameMax || 45} value={panel.name || ''} onChange={e => set('name', e.target.value)} /></div>
+        <div className="ps-f" style={{ width: 70 }}><span className="ps-flabel">Icon</span><input type="text" className="ps-wide" maxLength={8} placeholder="🧩" value={panel.icon || ''} onChange={e => set('icon', e.target.value || undefined)} /></div>
+      </div>
+      <div className="ps-f"><span className="ps-flabel">Description</span><input type="text" className="ps-wide" maxLength={limits.panelDescriptionMax || 100} placeholder="Shown in the list of panels" value={panel.description || ''} onChange={e => set('description', e.target.value)} /></div>
+      <div className="ps-row">
+        <div className="ps-f" style={{ flex: 2 }}><span className="ps-flabel">Listed under</span><input type="text" className="ps-wide" maxLength={limits.panelCategoryMax || 32} placeholder="Plugins" value={panel.category || ''} onChange={e => set('category', e.target.value || undefined)} /></div>
+        <div className="ps-f" style={{ width: 90 }}><span className="ps-flabel">Order</span><input type="number" className="ps-wide" min={0} max={999} placeholder="Any" value={panel.order ?? ''} onChange={e => set('order', e.target.value === '' ? undefined : Number(e.target.value))} /></div>
+      </div>
+      <div className="ps-f">
+        <span className="ps-flabel">Panel id</span>
+        <input type="text" className="ps-wide" value={idText} onChange={e => setIdText(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} onBlur={() => { if (idText && idText !== panel.id) ctx.renamePanel(panel.id, idText); else setIdText(panel.id); }} />
+        <div className="ps-help">Triggers and Open a panel blocks follow a new id.</div>
+      </div>
+      <div className="ps-flabel" style={{ marginTop: 10 }}>Who may open it</div>
+      <div className="ps-f">
+        <span className="ps-sub">Discord permission they need</span>
+        <select className="ps-wide" value={access.permission || 'manageGuild'} onChange={e => setAccess('permission', e.target.value)}>
+          {PS_PANEL_PERMISSIONS.map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+        </select>
+      </div>
+      <div className="ps-f"><span className="ps-sub">Or one of these roles</span><PsIdList kind="role" value={access.roles} onChange={v => setAccess('roles', v)} ctx={ctx} empty="No roles: the permission decides." /></div>
+      <div className="ps-f"><span className="ps-sub">Only these members</span><PsIdList kind="user" value={access.users} onChange={v => setAccess('users', v)} ctx={ctx} empty="Anyone who passes the checks above." /></div>
+      <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!panel.requiresChannel} onChange={e => set('requiresChannel', e.target.checked || undefined)} />Ask which channel it is for, as Panel channel</label></div>
+      <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!panel.persistent} onChange={e => set('persistent', e.target.checked || undefined)} />Post it as a message everyone can see, instead of a private one</label></div>
+      <div className="ps-help">The panel system adds its Return and Close buttons under every page, and lists the panel in the admin panel and the web UI.</div>
+      <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={() => { if (confirm(`Delete the panel "${panel.name || panel.id}"? Its triggers stay and say what is missing.`)) ctx.removePanel(panel.id); }}>Delete this panel</button>
+    </div>
+  );
+}
+
+function PsPanelPicker({ value, onChange, ctx, withSettings }) {
+  const panels = ctx.plugin.panels || [];
+  const limits = ctx.catalog.limits || {};
+  const panel = panels.find(x => x.id === value);
+  return (
+    <div>
+      <select className="ps-wide" value={panel ? value : ''} onChange={e => {
+        if (e.target.value === '__new') {
+          const id = ctx.newPanelId();
+          onChange(id);
+          ctx.addPanel(id);
+        } else onChange(e.target.value);
+      }}>
+        <option value="">Pick a panel</option>
+        {panels.map(x => <option key={x.id} value={x.id}>{x.icon ? `${x.icon} ` : ''}{x.name || x.id}</option>)}
+        {panels.length < (limits.panelsMax || 3) && <option value="__new">Make a new panel...</option>}
+      </select>
+      {value && !panel && <div className="ps-help">This plugin has no panel <PsVal>{value}</PsVal>.</div>}
+      {panel && withSettings && <PsPanelSettings panel={panel} ctx={ctx} />}
+      {panel && !withSettings && <div className="ps-help">Its name and who may open it are set on its Panel opened trigger.</div>}
+    </div>
+  );
+}
+
 function PsField({ field, obj, onChange, ctx }) {
   if (field.kind === 'blocks' || !psFieldVisible(field, obj)) return null;
   const v = obj[field.key];
@@ -2195,6 +2297,9 @@ function PsField({ field, obj, onChange, ctx }) {
       break;
     case 'collection':
       input = <PsCollectionPicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      break;
+    case 'panel':
+      input = <PsPanelPicker value={v ?? ''} onChange={set} ctx={ctx} withSettings={ctx.trigger === obj && obj.type === 'panelOpened'} />;
       break;
     case 'recordvalues':
       input = <PsRecordValues value={v} onChange={set} ctx={ctx} obj={obj} />;
@@ -2685,6 +2790,42 @@ function PsMsgParts({ parts, base, sel, onSelect, tokens, edit, onPart, onAdd, i
   );
 }
 
+/** The Return and Close buttons the panel system adds under every panel page. */
+function PsPanelNav() {
+  return (
+    <div className="ps-panelnav" title="Added by the panel system">
+      <div className="ps-mbtns" style={{ marginTop: 0 }}>
+        <span className="ps-mbtn">Return to Panel List</span>
+        <span className="ps-mbtn danger">Close</span>
+      </div>
+      <span className="ps-help" style={{ margin: 0 }}>Added by the panel system</span>
+    </div>
+  );
+}
+
+/** What a Show a list block adds to a panel page, with sample records. */
+function PsListPreview({ list, tokens }) {
+  const view = list.view === 'compact' ? 'compact' : 'detailed';
+  const lines = [1, 2, 3].map(n => (list.item || '').replace(/\{record\.(id|number)\}/g, String(n)));
+  const canOpen = !!list.openButton;
+  return (
+    <div className="ps-lprev" aria-label="Preview of the list">
+      {lines.map((line, i) => (
+        <div key={i} className="ps-litem">
+          <PsMsgText value={line} tokens={tokens} placeholder="Each line" />
+          {canOpen && view === 'detailed' && <span className="ps-mbtn secondary">{list.openLabel || 'Open'}</span>}
+        </div>
+      ))}
+      {canOpen && view === 'compact' && <div className="ps-mselect">{(list.openLabel || 'Open')}...</div>}
+      <div className="ps-mbtns">
+        <span className="ps-mbtn secondary">◀</span><span className="ps-mbtn secondary">Page 1 of 2</span><span className="ps-mbtn secondary">▶</span>
+        {canOpen && list.view === 'both' && <span className="ps-mbtn secondary">Switch View</span>}
+      </div>
+      <span className="ps-help" style={{ margin: 0 }}>Example records. Page buttons come from the panel system's list view.</span>
+    </div>
+  );
+}
+
 function PsMsgView({ block, msg, tokens, sel, onSelect, edit, onMsg, ctx }) {
   const sampleOf = t => psTokenInfo(t, tokens).sample || '';
   const now = new Date();
@@ -2740,7 +2881,9 @@ function PsMsgView({ block, msg, tokens, sel, onSelect, edit, onMsg, ctx }) {
           <span className="ps-mtime">Today at {now.getHours()}:{String(now.getMinutes()).padStart(2, '0')}</span>
         </div>
         {body}
-        {block && block.ephemeral && <div className="ps-eph">Only you can see this</div>}
+        {ctx && ctx.panelList && <PsListPreview list={ctx.panelList} tokens={tokens} />}
+        {ctx && ctx.panelPage && <PsPanelNav />}
+        {block && (block.ephemeral || (ctx && ctx.panelPage && !ctx.panelPersistent)) && <div className="ps-eph">Only you can see this</div>}
       </div>
     </div>
   );
@@ -2793,7 +2936,7 @@ function PsEmbedProps({ e, onChange, ctx }) {
 }
 
 function PsButtonEditor({ b, onChange, ctx }) {
-  const hasTrigger = ctx.plugin.triggers.some(t => t.type === 'button' && t.buttonId === b.buttonId);
+  const hasTrigger = psHasButtonTrigger(ctx, b.buttonId);
   return (
     <>
       <div className="ps-row">
@@ -2810,7 +2953,7 @@ function PsButtonEditor({ b, onChange, ctx }) {
             {b.buttonId && !hasTrigger && (
               <div className="ps-help">Nothing happens when it is pressed yet. <button type="button" className="ps-link" onClick={() => ctx.addButtonTrigger(b.buttonId)}>Add what happens when it is pressed</button></div>
             )}
-            {b.buttonId && hasTrigger && <div className="ps-help">Pressing it starts the <PsVal>{b.buttonId}</PsVal> button trigger.</div>}
+            {b.buttonId && hasTrigger && <div className="ps-help">Pressing it starts the <PsVal>{b.buttonId}</PsVal> {ctx.panelId ? 'panel button' : 'button'} trigger.</div>}
             <div className="ps-flabel" style={{ marginTop: 6 }}>Value it carries (optional)</div>
             <PsRichText value={b.value || ''} onChange={v => onChange({ ...b, value: v || undefined })} tokens={ctx.tokens} multiline={false} placeholder="For example a member's ID" />
             <div className="ps-help">The flow it starts can use this, such as which member the button is about. After values are filled in it must be up to 25 letters, digits or dashes; an ID fits.</div>
@@ -3107,6 +3250,8 @@ function psTriggerTitle(trigger, catalog) {
   if (trigger.type === 'menu') return `Menu "${trigger.menuId || '?'}"`;
   if (trigger.type === 'form') return `Form "${trigger.title || trigger.formId || '?'}"`;
   if (trigger.type === 'message') return `Message ${trigger.text ? `"${trigger.text}"` : ''}`.trim();
+  if (trigger.type === 'panelOpened') return `Panel "${trigger.panelId || '?'}" opened`;
+  if (trigger.type === 'panelButton') return `Panel "${trigger.panelId || '?'}", button "${trigger.buttonId || '?'}"`;
   const entry = catalog.triggers.find(t => t.type === trigger.type);
   return entry ? entry.label : trigger.type;
 }
@@ -3172,6 +3317,20 @@ function psBlockSummary(block, ctx) {
     case 'showForm': {
       const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);
       return form ? <>Opens <PsVal>{form.title || form.formId}</PsVal></> : 'no form picked yet';
+    }
+    case 'showPage': {
+      const msg = psMsgOf(block);
+      const first = [];
+      if (msg.layout === 'modern') forEachPsPart(msg.parts, p => { if ((p.type === 'text' || p.type === 'section') && p.content) first.push(p.content); });
+      else if (msg.content) first.push(msg.content);
+      return first.length ? <PsInlineValues text={first[0].split('\n')[0]} tokens={tokens} /> : psMsgSummary(msg);
+    }
+    case 'showList': return block.collection ? <>Records from <PsVal>{block.collection}</PsVal>{block.openButton ? <>, Open presses <PsVal>{block.openButton}</PsVal></> : null}</> : 'no list picked yet';
+    case 'notify': return <PsInlineValues text={block.title || block.text || ''} tokens={tokens} />;
+    case 'closePanel': return 'Closes the panel';
+    case 'openPanel': {
+      const panel = (ctx.plugin.panels || []).find(p => p.id === block.panelId);
+      return panel ? <>Opens <PsVal>{panel.name || panel.id}</PsVal></> : 'no panel picked yet';
     }
     default: return '';
   }
@@ -3415,258 +3574,6 @@ function PsDetails({ plugin, isNew, idTouched, onChange, onIdTouched }) {
       <div className="ps-f"><span className="ps-flabel">What it does</span><input type="text" className="ps-wide" value={plugin.description} onChange={e => onChange({ ...plugin, description: e.target.value })} /></div>
       <div className="ps-f"><span className="ps-flabel">Saved values</span><PsVariables variables={plugin.variables} onChange={variables => onChange({ ...plugin, variables })} /></div>
       <div className="ps-f"><span className="ps-flabel">Saved lists</span><PsCollections collections={plugin.collections} onChange={collections => onChange({ ...plugin, collections })} /></div>
-    </div>
-  );
-}
-
-// ---- Panels
-
-const PS_PANEL_STYLES = [
-  { value: 'primary', label: 'Blue' },
-  { value: 'secondary', label: 'Grey' },
-  { value: 'success', label: 'Green' },
-  { value: 'danger', label: 'Red' },
-];
-
-const PS_PANEL_ACTIONS = [
-  { value: 'page', label: 'Opens a page' },
-  { value: 'back', label: 'Goes back' },
-  { value: 'removeRecord', label: 'Removes the record' },
-];
-
-const PS_LIST_SORTS = [
-  { value: 'newest', label: 'Newest first' },
-  { value: 'oldest', label: 'Oldest first' },
-  { value: 'highest', label: 'Highest number first' },
-  { value: 'lowest', label: 'Lowest number first' },
-];
-
-function psPartId(v) {
-  return v.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 16);
-}
-
-function psNewPanel(plugin) {
-  const id = psNextId('panel', (plugin.panels || []).map(p => p.id));
-  return { id, name: 'New panel', description: '', pages: [{ id: 'main', title: 'New panel', text: 'Write what this panel shows.', buttons: [] }] };
-}
-
-function PsPanelPreview({ panel, page, plugin, catalog }) {
-  const tokens = psPanelTokens(catalog, plugin, panel, page, 'page');
-  const html = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), true);
-  const lp = psPanelListPage(panel);
-  const opened = lp && lp !== page && lp.list.openPage === page.id;
-  const buttons = [...(page.buttons || [])].filter(b => b.action !== 'removeRecord' || opened);
-  if (opened && !buttons.some(b => b.action === 'back')) buttons.push({ label: 'Back', style: 'secondary', action: 'back' });
-  let items = null;
-  if (page.list) {
-    const itemTokens = psPanelTokens(catalog, plugin, panel, page, 'item');
-    items = [1, 2, 3].map(n => {
-      const local = itemTokens.map(t => (t.token === 'record.id' ? { ...t, sample: String(13 - n) } : t.token === 'record.number' ? { ...t, sample: String(n) } : t));
-      return psMdToHtml(page.list.item || '', t => psSampleHtml(t, local), true);
-    });
-  }
-  return (
-    <div className="ps-msg" aria-label="Preview of the panel in Discord">
-      <div className="ps-avatar" />
-      <div className="ps-mbody">
-        <div><span className="ps-mname">{psTokenInfo('bot.name', tokens).sample || 'Your bot'}</span><span className="ps-app">APP</span></div>
-        <div className="ps-embed" style={{ '--ec': '#5865F2', maxWidth: 'none' }}>
-          <div className="ps-et" style={{ fontSize: '1.1rem' }} dangerouslySetInnerHTML={{ __html: html(page.title || 'Untitled page') }} />
-          {page.text && <div className="ps-mtext" dangerouslySetInnerHTML={{ __html: html(page.text) }} />}
-          {items && items.map((h, i) => (
-            <div className="ps-pitem" key={i}>
-              <div className="ps-mtext" dangerouslySetInnerHTML={{ __html: h }} />
-              {page.list.openPage && <span className="ps-mbtn">Open</span>}
-            </div>
-          ))}
-          {items && <div className="ps-pfoot">Example records. The real list pages through every record that matches.</div>}
-          {buttons.length > 0 && <div className="ps-mbtns">{buttons.map((b, i) => <span key={i} className={`ps-mbtn ${b.style || 'secondary'}`}>{b.label || 'Button'}</span>)}</div>}
-        </div>
-        <div className="ps-eph">Only you can see this</div>
-      </div>
-    </div>
-  );
-}
-
-function PsPanelPage({ panel, page, plugin, catalog, ctx, onChange, onRemove, onRename }) {
-  const limits = catalog.limits || {};
-  const tokens = psPanelTokens(catalog, plugin, panel, page, 'page');
-  const itemTokens = page.list ? psPanelTokens(catalog, plugin, panel, page, 'item') : [];
-  const lp = psPanelListPage(panel);
-  const isDetail = !!(lp && lp !== page && lp.list.openPage === page.id);
-  const others = (panel.pages || []).filter(x => x !== page);
-  const listCtx = { ...ctx, tokens };
-  const setList = l => onChange({ ...page, list: l });
-  const setButton = (i, b) => onChange({ ...page, buttons: page.buttons.map((x, j) => (j === i ? b : x)) });
-  const canList = !lp || lp === page;
-  return (
-    <div>
-      <div className="ps-f">
-        <span className="ps-flabel">Page id</span>
-        <input type="text" className="ps-wide" value={page.id} onChange={e => onRename(psPartId(e.target.value))} aria-label="Page id" />
-        <div className="ps-help">Buttons use it to open this page. Lowercase letters, numbers and dashes.</div>
-      </div>
-      <div className="ps-f"><span className="ps-flabel">Title</span><PsRichText multiline={false} value={page.title || ''} tokens={tokens} onChange={v => onChange({ ...page, title: v })} /></div>
-      <div className="ps-f"><span className="ps-flabel">Text</span><PsRichText value={page.text || ''} tokens={tokens} onChange={v => onChange({ ...page, text: v })} placeholder="What the page says" /></div>
-
-      <div className="ps-psub">Saved list</div>
-      {!page.list && canList && (
-        <div>
-          <div className="ps-help" style={{ marginBottom: 6 }}>A page can show the records of one saved list, a few at a time, with buttons to move between pages.</div>
-          {(plugin.collections || []).length === 0
-            ? <div className="ps-help">This plugin has no saved lists yet. Add one in Plugin details first.</div>
-            : <button type="button" className="btn btn-secondary btn-sm" onClick={() => setList({ collection: plugin.collections[0].name, match: [], sort: 'newest', sortBy: '', item: '**#{record.id}**', openPage: '' })}>Show a saved list here</button>}
-        </div>
-      )}
-      {!page.list && !canList && <div className="ps-help">Page "{lp.id}" already shows this panel's list. A panel shows one list.</div>}
-      {page.list && (
-        <div className="ps-card2">
-          <div className="ps-f">
-            <span className="ps-sub">List</span>
-            <select className="ps-wide" value={page.list.collection} onChange={e => setList({ ...page.list, collection: e.target.value, match: [], sortBy: '' })}>
-              {(plugin.collections || []).map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
-            </select>
-          </div>
-          <div className="ps-f"><span className="ps-sub">Only records where</span><PsRecordMatch value={page.list.match} onChange={m => setList({ ...page.list, match: m })} ctx={listCtx} obj={page.list} /></div>
-          <div className="ps-f">
-            <span className="ps-sub">Order</span>
-            <select className="ps-wide" value={page.list.sort} onChange={e => setList({ ...page.list, sort: e.target.value })}>
-              {PS_LIST_SORTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </div>
-          {['highest', 'lowest'].includes(page.list.sort) && (
-            <div className="ps-f"><span className="ps-sub">Sort by</span><PsRecordField value={page.list.sortBy || ''} onChange={v => setList({ ...page.list, sortBy: v })} ctx={listCtx} obj={page.list} numbersOnly /></div>
-          )}
-          <div className="ps-f">
-            <span className="ps-sub">Each line shows</span>
-            <PsRichText value={page.list.item || ''} tokens={itemTokens} onChange={v => setList({ ...page.list, item: v })} placeholder="For example the record number and its text" />
-          </div>
-          <div className="ps-f">
-            <span className="ps-sub">Open a record on</span>
-            <select className="ps-wide" value={page.list.openPage || ''} onChange={e => setList({ ...page.list, openPage: e.target.value })}>
-              <option value="">Nothing, only list them</option>
-              {others.map(x => <option key={x.id} value={x.id}>Page "{x.id}"</option>)}
-            </select>
-            <div className="ps-help">{others.length ? 'Each line gets an Open button that shows the record on that page.' : 'Add another page to show one record at a time.'}</div>
-          </div>
-          <button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={() => onChange({ ...page, list: undefined })}>Stop showing a list here</button>
-        </div>
-      )}
-      {isDetail && <div className="ps-help">This page shows the record opened from page "{lp.id}". Its values are in the Saved lists group of Insert.</div>}
-
-      <div className="ps-psub">Buttons</div>
-      {(page.buttons || []).map((b, i) => (
-        <div className="ps-card2" key={i}>
-          <div className="ps-row">
-            <input type="text" style={{ flex: 1 }} placeholder="Label" value={b.label} onChange={e => setButton(i, { ...b, label: e.target.value })} aria-label="Button label" />
-            <select value={b.style || 'secondary'} onChange={e => setButton(i, { ...b, style: e.target.value })} aria-label="Button colour">
-              {PS_PANEL_STYLES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-            <button type="button" className="ps-iconbtn" title="Remove the button" onClick={() => onChange({ ...page, buttons: page.buttons.filter((_, j) => j !== i) })}><PsIcon name="trash" size={13} /></button>
-          </div>
-          <div className="ps-row">
-            <select value={b.action} onChange={e => setButton(i, { ...b, action: e.target.value, page: e.target.value === 'page' ? (b.page || (others[0] || {}).id || '') : undefined })} aria-label="What the button does">
-              {PS_PANEL_ACTIONS.filter(a => a.value !== 'removeRecord' || isDetail || b.action === 'removeRecord').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-            {b.action === 'page' && (
-              <select value={b.page || ''} onChange={e => setButton(i, { ...b, page: e.target.value })} aria-label="Page it opens">
-                <option value="">Pick a page</option>
-                {others.map(x => <option key={x.id} value={x.id}>Page "{x.id}"</option>)}
-              </select>
-            )}
-          </div>
-          {b.action === 'removeRecord' && <div className="ps-help">It asks for a yes before the record goes.</div>}
-        </div>
-      ))}
-      {(page.buttons || []).length < (limits.panelButtonsMax || 5) && (
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange({ ...page, buttons: [...(page.buttons || []), { label: 'Button', style: 'secondary', action: others.length ? 'page' : 'back', page: others.length ? others[0].id : undefined }] })}>Add a button</button>
-      )}
-      {isDetail && !(page.buttons || []).some(b => b.action === 'back') && <div className="ps-help">A Back button is added for you.</div>}
-      {(panel.pages || []).length > 1 && (
-        <div style={{ marginTop: 12 }}><button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={onRemove}>Delete this page</button></div>
-      )}
-    </div>
-  );
-}
-
-function PsPanels({ plugin, catalog, ctx, onChange, focus }) {
-  const panels = plugin.panels || [];
-  const limits = catalog.limits || {};
-  const [sel, setSel] = useState(() => focus || { panel: 0, page: 0 });
-  useEffect(() => { if (focus) setSel(focus); }, [focus]);
-  const panel = panels[Math.min(sel.panel, panels.length - 1)];
-  const pi = panel ? panels.indexOf(panel) : 0;
-  const page = panel ? panel.pages[Math.min(sel.page, panel.pages.length - 1)] : null;
-  const gi = page ? panel.pages.indexOf(page) : 0;
-  const setPanel = next => onChange({ ...plugin, panels: panels.map((x, j) => (j === pi ? next : x)) });
-  const setPage = next => setPanel({ ...panel, pages: panel.pages.map((x, j) => (j === gi ? next : x)) });
-
-  function addPanel() {
-    const next = psNewPanel(plugin);
-    onChange({ ...plugin, panels: [...panels, next] });
-    setSel({ panel: panels.length, page: 0 });
-  }
-
-  function renamePage(id) {
-    const old = page.id;
-    const pages = panel.pages.map((x, j) => {
-      const y = j === gi ? { ...x, id } : { ...x };
-      if (y.list && y.list.openPage === old) y.list = { ...y.list, openPage: id };
-      y.buttons = (y.buttons || []).map(b => (b.action === 'page' && b.page === old ? { ...b, page: id } : b));
-      return y;
-    });
-    setPanel({ ...panel, pages });
-  }
-
-  function removePage() {
-    if (!confirm(`Delete page "${page.id}"?`)) return;
-    const old = page.id;
-    const pages = panel.pages.filter((_, j) => j !== gi).map(x => ({
-      ...x,
-      list: x.list && x.list.openPage === old ? { ...x.list, openPage: '' } : x.list,
-      buttons: (x.buttons || []).filter(b => !(b.action === 'page' && b.page === old)),
-    }));
-    setPanel({ ...panel, pages });
-    setSel({ panel: pi, page: 0 });
-  }
-
-  function addPage() {
-    const id = psNextId('page', panel.pages.map(x => x.id));
-    setPanel({ ...panel, pages: [...panel.pages, { id, title: 'New page', text: '', buttons: [{ label: 'Back', style: 'secondary', action: 'back' }] }] });
-    setSel({ panel: pi, page: panel.pages.length });
-  }
-
-  return (
-    <div className="ps-section">
-      <h3><PsIcon name="list" />Panels</h3>
-      <div className="ps-help" style={{ marginBottom: 10 }}>A panel is a page for server admins in the bot's admin panel and in this web UI. It can show a saved list, open one record at a time and remove records. Only people with Manage Server can open it.</div>
-      <div className="ps-pnav" role="tablist" aria-label="Panels">
-        {panels.map((x, i) => <button type="button" role="tab" key={i} aria-selected={i === pi} className={i === pi ? 'on' : ''} onClick={() => setSel({ panel: i, page: 0 })}>{x.name || x.id}</button>)}
-        {panels.length < (limits.panelsMax || 3) && <button type="button" onClick={addPanel}><PsIcon name="plus" size={13} /> Add a panel</button>}
-      </div>
-      {!panel && <div className="ps-empty" style={{ padding: 16 }}>This plugin has no panels. Add one to give admins a page where they can read and tidy its saved lists.</div>}
-      {panel && (
-        <div className="ps-pgrid">
-          <div>
-            <div className="ps-row">
-              <div className="ps-f" style={{ flex: 2 }}><span className="ps-flabel">Panel name</span><input type="text" className="ps-wide" maxLength={limits.panelNameMax || 45} value={panel.name} onChange={e => setPanel({ ...panel, name: e.target.value })} /></div>
-              <div className="ps-f" style={{ flex: 1 }}><span className="ps-flabel">Panel id</span><input type="text" className="ps-wide" value={panel.id} onChange={e => setPanel({ ...panel, id: psPartId(e.target.value) })} /></div>
-            </div>
-            <div className="ps-f"><span className="ps-flabel">Description</span><input type="text" className="ps-wide" maxLength={limits.panelDescriptionMax || 100} placeholder="Shown in the list of panels" value={panel.description || ''} onChange={e => setPanel({ ...panel, description: e.target.value })} /></div>
-            <div className="ps-psub">Pages</div>
-            <div className="ps-pnav" role="tablist" aria-label="Pages">
-              {panel.pages.map((x, i) => <button type="button" role="tab" key={i} aria-selected={i === gi} className={i === gi ? 'on' : ''} onClick={() => setSel({ panel: pi, page: i })}>{i === 0 ? `${x.id} (first)` : x.id}</button>)}
-              {panel.pages.length < (limits.panelPagesMax || 6) && <button type="button" onClick={addPage}><PsIcon name="plus" size={13} /> Add a page</button>}
-            </div>
-            <PsPanelPage key={`${pi}:${gi}`} panel={panel} page={page} plugin={plugin} catalog={catalog} ctx={ctx} onChange={setPage} onRemove={removePage} onRename={renamePage} />
-            <div style={{ marginTop: 14 }}><button type="button" className="ps-link" style={{ color: '#f23f43' }} onClick={() => { if (confirm(`Delete the panel "${panel.name || panel.id}"?`)) { onChange({ ...plugin, panels: panels.filter((_, j) => j !== pi) }); setSel({ panel: 0, page: 0 }); } }}>Delete this panel</button></div>
-          </div>
-          <div>
-            <div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span><span className="ps-help" style={{ margin: 0 }}>Values show example text</span></div>
-            <PsPanelPreview panel={panel} page={page} plugin={plugin} catalog={catalog} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -3922,12 +3829,30 @@ function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onF
   const block = psGetBlock(flow.actions || [], sel.path);
   if (!block) return <div className="ps-pane ps-insp"><div className="ps-desc">Click a block to change it.</div></div>;
   const entry = catalog.blocks.find(b => b.type === block.type) || { label: block.type, fields: [], group: 'Other' };
-  const isMessage = ['reply', 'sendMessage', 'sendDM'].includes(block.type);
+  const isMessage = ['reply', 'sendMessage', 'sendDM', 'showPage'].includes(block.type);
+  const panelId = psFlowPanel(ctx.plugin, flow);
+  const panelDef = (ctx.plugin.panels || []).find(p => p.id === panelId);
+  let bctx = isMessage ? { ...ctx, issues, blockIssuePath: psBlockIssuePath(sel.flow, sel.path) } : ctx;
+  if (block.type === 'showPage') {
+    const here = psListAt(flow.actions || [], sel.path.slice(0, -1)) || [];
+    const listBlock = here.slice(sel.path[sel.path.length - 1] + 1).find(b => b.type === 'showList');
+    bctx = { ...bctx, panelPage: true, panelId, panelPersistent: !!(panelDef && panelDef.persistent), panelList: listBlock || null, addButtonTrigger: id => ctx.addPanelButtonTrigger(panelId, id) };
+  }
   return (
     <div className="ps-pane ps-insp">
       <h3 style={{ '--c': PS_GROUP_COLORS[entry.group] || PS_GROUP_COLORS.Other }}><PsIcon name={entry.icon} />{entry.label}</h3>
       <div className="ps-desc">{entry.description}</div>
-      {entry.fields.map(f => <PsField key={f.key} field={f} obj={block} onChange={onBlock} ctx={isMessage ? { ...ctx, issues, blockIssuePath: psBlockIssuePath(sel.flow, sel.path) } : ctx} />)}
+      {entry.fields.map(f => <PsField key={f.key} field={f} obj={block} onChange={onBlock} ctx={bctx} />)}
+      {block.type === 'showList' && (
+        <>
+          <div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span></div>
+          <PsListPreview list={block} tokens={ctx.tokens} />
+          {block.openButton && !psHasButtonTrigger({ ...ctx, panelId }, block.openButton) && (
+            <div className="ps-help">Opening a record does nothing yet. <button type="button" className="ps-link" onClick={() => ctx.addPanelButtonTrigger(panelId, block.openButton)}>Add what happens when one is opened</button></div>
+          )}
+        </>
+      )}
+      {['showPage', 'showList', 'notify', 'closePanel'].includes(block.type) && !panelId && <div className="ps-help">This block only works in a flow started by a Panel opened or Panel button pressed trigger.</div>}
       {block.type === 'if' && <div className="ps-help">Put blocks in the Yes and No paths on the canvas.</div>}
       {block.type === 'findRecords' && <div className="ps-help">Put blocks in the For each record and None found paths on the canvas. Inside the first path, <PsVal>Record number</PsVal> and the list's fields are in the Saved lists group of Insert.</div>}
       {block.type === 'showForm' && (() => {
@@ -4069,7 +3994,6 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   const [showDetails, setShowDetails] = useState(isNew || initial.triggers.length === 0);
   const [idTouched, setIdTouched] = useState(!!initial.id);
   const [adding, setAdding] = useState(null);
-  const [panelFocus, setPanelFocus] = useState(null);
   const checkTimer = useRef(null);
   const addBtn = useRef(null);
   const addMenu = useRef(null);
@@ -4132,12 +4056,44 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     },
     addCollection() {
       const name = psNextId('list', (plugin.collections || []).map(c => c.name));
-      update({ ...plugin, collections: [...(plugin.collections || []), { name, fields: [{ name: 'text', type: 'text' }] }] });
+      queueMicrotask(() => {
+        setPlugin(p => ({ ...p, collections: [...(p.collections || []), { name, fields: [{ name: 'text', type: 'text' }] }] }));
+        setDirty(true);
+      });
       showToast(`Added the "${name}" list. Name it and add its fields in Plugin details.`, 'success');
       return name;
     },
     openDetails() {
       setShowDetails(true);
+    },
+    newPanelId() {
+      return psNextId('panel', (plugin.panels || []).map(x => x.id));
+    },
+    addPanel(id) {
+      queueMicrotask(() => {
+        setPlugin(p => ({ ...p, panels: [...(p.panels || []), { id, name: 'New panel', description: '' }] }));
+        setDirty(true);
+      });
+    },
+    setPanel(id, next) {
+      setPlugin(p => ({ ...p, panels: (p.panels || []).map(x => (x.id === id ? next : x)) }));
+      setDirty(true);
+    },
+    renamePanel(from, to) {
+      if ((plugin.panels || []).some(x => x.id === to)) { showToast(`This plugin already has a panel "${to}".`, 'error'); return; }
+      setPlugin(p => psRenamePanel(p, from, to));
+      setDirty(true);
+    },
+    removePanel(id) {
+      setPlugin(p => ({ ...p, panels: (p.panels || []).filter(x => x.id !== id) }));
+      setDirty(true);
+    },
+    addPanelButtonTrigger(panelId, buttonId) {
+      const id = psNextId(`${panelId || 'panel'}-${buttonId}`.slice(0, 40), plugin.triggers.map(t => t.id));
+      const entry = catalog.triggers.find(t => t.type === 'panelButton');
+      setPlugin(p => newFlowWith(p, { id, type: 'panelButton', ...psClone(entry.defaults), panelId, buttonId }));
+      setDirty(true);
+      showToast(`Added a flow for the "${buttonId}" panel button. It is next to this one on the canvas.`, 'success');
     },
     addButtonTrigger(buttonId) {
       const id = psNextId(`${buttonId}-btn`.replace(/-btn-btn$/, '-btn'), plugin.triggers.map(t => t.id));
@@ -4246,12 +4202,24 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
     const entry = catalog.triggers.find(t => t.type === type);
     const id = psNextId(type.toLowerCase(), plugin.triggers.map(t => t.id));
     const trigger = { id, type, ...psClone(entry.defaults) };
+    let base = plugin;
+    if (type === 'panelOpened' || type === 'panelButton') {
+      const panels = plugin.panels || [];
+      const opened = new Set(plugin.triggers.filter(t => t.type === 'panelOpened').map(t => t.panelId));
+      const free = type === 'panelOpened' ? panels.find(x => !opened.has(x.id)) : panels[0];
+      if (free) trigger.panelId = free.id;
+      else if (type === 'panelOpened' && panels.length < ((catalog.limits || {}).panelsMax || 3)) {
+        const pid = psNextId('panel', panels.map(x => x.id));
+        base = { ...plugin, panels: [...panels, { id: pid, name: 'New panel', description: '' }] };
+        trigger.panelId = pid;
+      }
+    }
     const k = adding && adding.flow;
     if (k !== null && k !== undefined && flows[k]) {
-      update({ ...plugin, triggers: [...plugin.triggers, { ...trigger, flow: flows[k].id }] });
+      update({ ...base, triggers: [...base.triggers, { ...trigger, flow: flows[k].id }] });
       select({ kind: 'trigger', flow: k, trigger: plugin.triggers.length });
     } else {
-      update(newFlowWith(plugin, trigger));
+      update(newFlowWith(base, trigger));
       select({ kind: 'trigger', flow: flows.length, trigger: plugin.triggers.length });
     }
     setAdding(null);
@@ -4271,9 +4239,15 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   }
 
   function goToIssue(path) {
-    const pt = psPanelTarget(path);
-    if (pt) { setPanelFocus(pt); setView('panels'); return; }
-    if (/^panels/.test(path || '')) { setView('panels'); return; }
+    const pm = /^panels\[(\d+)\]/.exec(path || '');
+    if (pm) {
+      const panel = (plugin.panels || [])[Number(pm[1])];
+      const j = panel ? plugin.triggers.findIndex(t => t.type === 'panelOpened' && t.panelId === panel.id) : -1;
+      if (j >= 0) { goToIssue(`triggers[${j}]`); return; }
+      setView('build');
+      showToast('Add a Panel opened trigger for this panel: it draws the first page.', 'info');
+      return;
+    }
     const t = psIssueTarget(path);
     setView('build');
     if (!t) { setShowDetails(true); return; }
@@ -4392,7 +4366,6 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
         <label className="ps-switch" title="When off, nothing in this plugin runs"><input type="checkbox" checked={plugin.enabled} onChange={e => update({ ...plugin, enabled: e.target.checked })} />{plugin.enabled ? 'On' : 'Off'}</label>
         <span className="ps-seg">
           <button className={view === 'build' ? 'on' : ''} onClick={() => setView('build')}>Build</button>
-          <button className={view === 'panels' ? 'on' : ''} onClick={() => setView('panels')}>Panels{(plugin.panels || []).length ? ` (${plugin.panels.length})` : ''}</button>
           {!isNew && <button className={view === 'runs' ? 'on' : ''} onClick={() => setView('runs')}>Runs</button>}
           <button className={view === 'json' ? 'on' : ''} onClick={() => { setJsonText(JSON.stringify(plugin, null, 2)); setView('json'); }}>JSON</button>
         </span>
@@ -4417,7 +4390,6 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
 
       {view === 'runs' && <PsRuns pluginId={plugin.id} />}
 
-      {view === 'panels' && <PsPanels plugin={plugin} catalog={catalog} ctx={ctx} onChange={update} focus={panelFocus} />}
 
       {view === 'build' && (
         <div className="ps-work">
