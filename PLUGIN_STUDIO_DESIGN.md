@@ -181,7 +181,7 @@ members with role bonuses.
 | Who may use it: a list of roles or a permission | 5 | built for triggers (step 4); panels by a role setting still open |
 | Draw N different records at random; the top N with ties | 2 | built (step 9) |
 | One step that changes several records, safe against two presses at once | 3 | built (step 9) |
-| Reaction added or removed, message or channel deleted, member changed, bot started | 4 | step 9 |
+| Reaction added or removed, message or channel deleted, member changed, bot started | 4 | built (step 9) |
 | Right-click commands on a message or a member | 1 | built (step 9) |
 | A short window that ends without a press (15 seconds) | 1 | built (step 6) |
 | Mentions that notify only chosen members | 2 | built (step 9) |
@@ -274,7 +274,10 @@ bot's shared duration reader once it is on main, instead of a copy here.
   member they mention, no one, or only the members and roles listed.
 - Step 9, right-click commands: built. A command under Apps on a message or a member, with the
   member and the message as values, published with the slash commands. The Quote book template
-  shows one. Next: more triggers.
+  shows one.
+- Step 9, server events: built. Reactions, deleted messages and channels, members leaving or
+  changing, and the bot starting. The Star board and Server log templates show them. Next:
+  panel access by a role setting.
 
 ## The layers
 

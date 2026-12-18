@@ -49,6 +49,8 @@ in the UI.
 | --- | --- |
 | Slash command (with string, integer, number, boolean, user, channel and role options) | Reply (text, embed, buttons; can be ephemeral) |
 | Right-click command on a message or a member (under Apps) | |
+| Reaction added or taken away, message deleted, channel deleted | |
+| Member leaves, member gets or loses a role or changes nickname, bot started | |
 | Message received (contains, equals, starts with, regex; optional channel) | Send message to a channel, send DM |
 | Member joined | Add role, remove role |
 | Button pressed (buttons made by the plugin's own messages) | Change saved variable (per user, per server or global), set temp value, random choice |
@@ -359,6 +361,25 @@ commands**, and keeps a name apart from every other command, because the command
 a command by name alone. Discord takes 5 of each kind per scope, counting other modules' ones;
 Publish leaves the rest off and says which. The Quote book template shows one.
 
+**Server events.** More triggers run on what happens in a server:
+
+- **Reaction added or removed**, for one emoji (a standard one, or a server emoji by name) or
+  any, in one channel or all. It gives `{reaction.emoji}`, the message's text and link, and
+  the member who reacted as `{user}`. It can reply to or change its message.
+- **Message deleted** gives the message's text and who wrote it, for messages the bot saw since
+  it last started; for older ones both are empty. The bot's own messages never run it.
+- **Channel deleted** gives the channel's old name as `{channel.name}`.
+- **Member leaves** and **Member changed** (gets a role, loses a role, or changes nickname;
+  for a role, one role or any) need the Server Members intent, as Member joins does. A change
+  gives `{change.role}` or `{change.before}` and `{change.after}`. A member the bot had not
+  seen before the change is skipped, since there is nothing to compare.
+- **Bot started** runs once in every server after the bot logs in, and not again when the
+  module is reloaded.
+
+None of them has anything to reply to, so Reply is flagged; Who may use it does not apply to
+the ones no member starts. One event runs at most 5 triggers across plugins. The Star board
+and Server log templates show them.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -384,6 +405,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeFormFields.test.ts` - 12 tests for every kind of form field, choices and buttons from saved lists, answer checks, sending a form back, drafts and the Event sign-up template.
 - `test/unit/pluginRuntimeRecordsSafe.test.ts` - 18 tests for random order, ties and places, the run's random numbers, adding only when nothing matches, limits on a change, changing every match, two runs at the same moment against the real store, the checks on these options and the Giveaway template.
 - `test/unit/pluginRuntimeMentions.test.ts` - 4 tests for reading the Notify only list, what each message may notify, what Discord is sent and the checks.
+- `test/unit/pluginRuntimeEvents.test.ts` - 12 tests for the server event triggers: what is saved, what each gives, emoji and member change matching, and runs through dispatch.
 - `test/unit/pluginRuntimeContextMenus.test.ts` - 14 tests for right-click commands: names, limits, what they give, what Discord is sent, publish changes and a Quote book run.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.

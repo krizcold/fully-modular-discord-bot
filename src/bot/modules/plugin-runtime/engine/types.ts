@@ -143,6 +143,58 @@ export interface MemberJoinTrigger extends TriggerCommon {
   actions: Block[];
 }
 
+export interface ReactionTrigger extends TriggerCommon {
+  id: string;
+  type: 'reaction';
+  change: 'added' | 'removed';
+  /** A standard emoji, a server emoji's name or id, or <:name:id>; empty means any. */
+  emoji?: string;
+  /** Only reactions in this channel; empty means any channel. */
+  channelId?: string;
+  /** Default true. */
+  ignoreBots?: boolean;
+  actions: Block[];
+}
+
+export interface MessageDeletedTrigger extends TriggerCommon {
+  id: string;
+  type: 'messageDeleted';
+  channelId?: string;
+  /** Default true. A message the bot never saw has no known writer and still runs it. */
+  ignoreBots?: boolean;
+  actions: Block[];
+}
+
+export interface ChannelDeletedTrigger extends TriggerCommon {
+  id: string;
+  type: 'channelDeleted';
+  actions: Block[];
+}
+
+export interface MemberLeaveTrigger extends TriggerCommon {
+  id: string;
+  type: 'memberLeave';
+  actions: Block[];
+}
+
+export type MemberChange = 'roleAdded' | 'roleRemoved' | 'nickname';
+
+export interface MemberUpdateTrigger extends TriggerCommon {
+  id: string;
+  type: 'memberUpdate';
+  change: MemberChange;
+  /** For a role change: only this role; empty means any role. */
+  roleId?: string;
+  actions: Block[];
+}
+
+/** Runs in each server when the bot has logged in. */
+export interface BotStartedTrigger extends TriggerCommon {
+  id: string;
+  type: 'botStarted';
+  actions: Block[];
+}
+
 export interface ButtonTrigger extends TriggerCommon {
   id: string;
   type: 'button';
@@ -242,7 +294,7 @@ export interface ScheduleTrigger extends TriggerCommon {
   actions: Block[];
 }
 
-export type Trigger = SlashCommandTrigger | ContextMenuTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger | MenuTrigger | FormTrigger | PanelOpenedTrigger | PanelButtonTrigger | TimerTrigger | ScheduleTrigger;
+export type Trigger = SlashCommandTrigger | ContextMenuTrigger | MessageTrigger | MemberJoinTrigger | ReactionTrigger | MessageDeletedTrigger | ChannelDeletedTrigger | MemberLeaveTrigger | MemberUpdateTrigger | BotStartedTrigger | ButtonTrigger | MenuTrigger | FormTrigger | PanelOpenedTrigger | PanelButtonTrigger | TimerTrigger | ScheduleTrigger;
 export type TriggerType = Trigger['type'];
 
 export type VariableScope = 'guild' | 'user' | 'global';

@@ -5,10 +5,17 @@ import {
   ChatInputCommandInteraction,
   Client,
   ContextMenuCommandInteraction,
+  DMChannel,
   Guild,
   GuildMember,
   Message,
   MessageFlags,
+  MessageReaction,
+  NonThreadGuildBasedChannel,
+  PartialGuildMember,
+  PartialMessage,
+  PartialMessageReaction,
+  PartialUser,
   ModalSubmitInteraction,
   StringSelectMenuInteraction,
   User,
@@ -16,7 +23,7 @@ import {
 import { buildForm, messageMatches, parseButtonCustomId, parseLocalCustomId, RunInput, runTrigger } from '../engine/executor';
 import { DRAFT_PREFIX, FORM_PREFIX, MENU_PREFIX } from '../engine/limits';
 import { TemplateData } from '../engine/template';
-import { PluginDef, ScheduleTrigger, SlashCommandTrigger, Trigger } from '../engine/types';
+import { MemberUpdateTrigger, PluginDef, ReactionTrigger, ScheduleTrigger, SlashCommandTrigger, Trigger } from '../engine/types';
 import { createDiscordHost, Origin, toModal } from './discordHost';
 import { readAnswers } from './forms';
 import { openPanelFor } from './panels';
@@ -24,7 +31,7 @@ import { getPlugin, listPlugins } from './store';
 import { recordRun } from './runLog';
 import { PlannedRun } from './timers';
 
-/** Message triggers one message may fire, across all plugins. */
+/** Message triggers one message may fire, across all plugins; the same holds for one reaction, deletion or member change. */
 const MESSAGE_RUNS_MAX = 5;
 
 function baseData(guild: Guild, user: User | null, member: GuildMember | null, channel: { id: string; name?: string } | null): TemplateData {
@@ -285,6 +292,151 @@ export async function runMemberJoin(client: Client, member: GuildMember): Promis
       if (trigger.type !== 'memberJoin') continue;
       const data = baseData(member.guild, member.user, member, system ? { id: system.id, name: system.name } : null);
       await execute(client, plugin, trigger, member.guild, member.id, data, { kind: 'memberJoin', member });
+    }
+  }
+}
+
+/** The enabled triggers of one type, across all plugins, at most MESSAGE_RUNS_MAX of them. */
+function triggersOf<T extends Trigger['type']>(type: T, keep: (t: Extract<Trigger, { type: T }>) => boolean = () => true): Array<{ plugin: PluginDef; trigger: Extract<Trigger, { type: T }> }> {
+  const out: Array<{ plugin: PluginDef; trigger: Extract<Trigger, { type: T }> }> = [];
+  for (const plugin of listPlugins()) {
+    if (!plugin.enabled) continue;
+    for (const trigger of plugin.triggers) {
+      if (trigger.type !== type || !keep(trigger as Extract<Trigger, { type: T }>)) continue;
+      out.push({ plugin, trigger: trigger as Extract<Trigger, { type: T }> });
+      if (out.length >= MESSAGE_RUNS_MAX) return out;
+    }
+  }
+  return out;
+}
+
+const VARIATION = /\uFE0F/g;
+
+/** Whether a reaction's emoji is the one a trigger names: a standard emoji, a server emoji's name or id, or <:name:id>. */
+export function emojiMatches(wanted: string | undefined, emoji: { id: string | null; name: string | null }): boolean {
+  const want = (wanted ?? '').trim().replace(VARIATION, '');
+  if (!want) return true;
+  const custom = /^<a?:([^:]+):(\d{17,20})>$/.exec(want);
+  if (custom) return emoji.id === custom[2];
+  if (emoji.id && want === emoji.id) return true;
+  const name = (emoji.name ?? '').replace(VARIATION, '');
+  return name === want || name === want.replace(/^:|:$/g, '');
+}
+
+function emojiText(emoji: { id: string | null; name: string | null; animated?: boolean | null }): string {
+  return emoji.id ? `<${emoji.animated ? 'a' : ''}:${emoji.name ?? '_'}:${emoji.id}>` : emoji.name ?? '';
+}
+
+export async function runReaction(client: Client, reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser, change: ReactionTrigger['change']): Promise<void> {
+  const guild = reaction.message.guildId ? client.guilds.cache.get(reaction.message.guildId) : undefined;
+  if (!guild || user.id === client.user?.id) return;
+  const channelId = reaction.message.channelId;
+  const runs = triggersOf('reaction', t => t.change === change && (!t.channelId || t.channelId === channelId) && emojiMatches(t.emoji, reaction.emoji));
+  if (runs.length === 0) return;
+  const who = user.partial ? await user.fetch().catch(() => null) : user;
+  if (!who) return;
+  const message = reaction.message.partial ? await reaction.message.fetch().catch(() => null) : reaction.message;
+  const member = await guild.members.fetch(who.id).catch(() => null);
+  const channel = guild.channels.cache.get(channelId);
+  for (const { plugin, trigger } of runs) {
+    if (trigger.ignoreBots !== false && who.bot) continue;
+    const data: TemplateData = {
+      ...baseData(guild, who, member, channel ? { id: channel.id, name: channel.name } : { id: channelId }),
+      'message.id': reaction.message.id,
+      'message.content': message?.content ?? '',
+      'reaction.emoji': emojiText(reaction.emoji),
+      'reaction.emoji.id': reaction.emoji.id ?? '',
+    };
+    await execute(client, plugin, trigger, guild, who.id, data, { kind: 'event' });
+  }
+}
+
+export async function runMessageDeleted(client: Client, message: Message | PartialMessage): Promise<void> {
+  if (!message.guildId) return;
+  const guild = client.guilds.cache.get(message.guildId);
+  const author = message.author;
+  if (!guild || (author && author.id === client.user?.id)) return;
+  const runs = triggersOf('messageDeleted', t => (!t.channelId || t.channelId === message.channelId) && !(t.ignoreBots !== false && (author?.bot || message.webhookId)));
+  if (runs.length === 0) return;
+  const channel = guild.channels.cache.get(message.channelId);
+  const member = author ? guild.members.cache.get(author.id) ?? null : null;
+  for (const { plugin, trigger } of runs) {
+    const data: TemplateData = {
+      ...baseData(guild, author ?? null, member, channel ? { id: channel.id, name: channel.name } : { id: message.channelId }),
+      'message.id': message.id,
+      'message.content': message.content ?? '',
+    };
+    await execute(client, plugin, trigger, guild, author?.id ?? '', data, { kind: 'event' });
+  }
+}
+
+export async function runChannelDeleted(client: Client, channel: DMChannel | NonThreadGuildBasedChannel): Promise<void> {
+  if (channel.isDMBased()) return;
+  const gone = channel;
+  const runs = triggersOf('channelDeleted');
+  for (const { plugin, trigger } of runs) {
+    const data: TemplateData = { ...baseData(gone.guild, null, null, { id: gone.id, name: gone.name }), 'channel': `#${gone.name}` };
+    await execute(client, plugin, trigger, gone.guild, '', data, { kind: 'event' });
+  }
+}
+
+/** The server's welcome channel, where member triggers say {channel}. */
+function systemChannelOf(guild: Guild): { id: string; name?: string } | null {
+  const system = guild.systemChannel;
+  return system ? { id: system.id, name: system.name } : null;
+}
+
+export async function runMemberLeave(client: Client, member: GuildMember | PartialGuildMember): Promise<void> {
+  if (member.id === client.user?.id) return;
+  const runs = triggersOf('memberLeave');
+  for (const { plugin, trigger } of runs) {
+    const data = baseData(member.guild, member.user, member.partial ? null : member, systemChannelOf(member.guild));
+    await execute(client, plugin, trigger, member.guild, member.id, data, { kind: 'event' });
+  }
+}
+
+/** What changed between two copies of a member, for one Member changed trigger. */
+export function memberChanges(trigger: MemberUpdateTrigger, before: { roles: string[]; nickname: string | null }, after: { roles: string[]; nickname: string | null }): TemplateData[] {
+  if (trigger.change === 'nickname') {
+    return before.nickname === after.nickname ? [] : [{ 'change.before': before.nickname ?? '', 'change.after': after.nickname ?? '' }];
+  }
+  const [from, to] = trigger.change === 'roleAdded' ? [before.roles, after.roles] : [after.roles, before.roles];
+  return to.filter(id => !from.includes(id) && (!trigger.roleId || trigger.roleId === id)).map(id => ({ 'change.role': `<@&${id}>`, 'change.role.id': id }));
+}
+
+export async function runMemberUpdate(client: Client, before: GuildMember | PartialGuildMember, after: GuildMember): Promise<void> {
+  // A copy from before the bot saw this member has no roles or nickname to compare.
+  if (before.partial || after.id === client.user?.id) return;
+  const runs = triggersOf('memberUpdate');
+  if (runs.length === 0) return;
+  const rolesOf = (m: GuildMember) => [...m.roles.cache.keys()].filter(id => id !== m.guild.id);
+  const was = { roles: rolesOf(before), nickname: before.nickname };
+  const now = { roles: rolesOf(after), nickname: after.nickname };
+  let count = 0;
+  for (const { plugin, trigger } of runs) {
+    for (const change of memberChanges(trigger, was, now)) {
+      if (++count > MESSAGE_RUNS_MAX) return;
+      const roleId = change['change.role.id'];
+      if (roleId) change['change.role.name'] = after.guild.roles.cache.get(roleId)?.name ?? '';
+      const data = { ...baseData(after.guild, after.user, after, systemChannelOf(after.guild)), ...change };
+      await execute(client, plugin, trigger, after.guild, after.id, data, { kind: 'event' });
+    }
+  }
+}
+
+const STARTED = Symbol.for('pluginRuntime.startedFor');
+
+/** Bot started triggers, once per login: a module reload calls onReady again, so the login time is kept on the client. */
+export async function runBotStarted(client: Client): Promise<void> {
+  const holder = client as unknown as Record<symbol, number | undefined>;
+  const at = client.readyTimestamp ?? 0;
+  if (!at || holder[STARTED] === at) return;
+  holder[STARTED] = at;
+  const starters = listPlugins().flatMap(plugin => (plugin.enabled ? plugin.triggers.filter(t => t.type === 'botStarted').map(trigger => ({ plugin, trigger })) : []));
+  if (starters.length === 0) return;
+  for (const guild of client.guilds.cache.values()) {
+    for (const { plugin, trigger } of starters) {
+      await execute(client, plugin, trigger, guild, '', baseData(guild, null, null, null), { kind: 'event' });
     }
   }
 }

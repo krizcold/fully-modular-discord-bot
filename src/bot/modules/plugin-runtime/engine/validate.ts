@@ -9,7 +9,7 @@ import { CARRIED_VALUE, checkInputs, INPUT_SOURCES, INPUT_TYPES, triggerGives, t
 import { countComponents, embedChars, isModern, looksLikeMessageRef, messageButtons, messageMenus, messageRows, partsText } from './message';
 import { MATH_OPS, ONE_NUMBER_OPS, readNumber, TEXT_SEPARATORS } from './math';
 import { readDuration, readTime, TIME_OPS } from './time';
-import { TIME_TRIGGERS } from './executor';
+import { EVENT_TRIGGERS, TIME_TRIGGERS, UNATTENDED_TRIGGERS } from './executor';
 import { choiceCap, CHOICE_KINDS, MENTION_KINDS } from './forms';
 
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -17,6 +17,8 @@ const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const COMMAND_NAME = /^[a-z0-9_-]{1,32}$/;
 const CONTEXT_MENU_NAME = /^[-_'\p{L}\p{N} ]{1,32}$/u;
 const CONTEXT_TARGETS = ['message', 'user'];
+const MEMBER_CHANGES = ['roleAdded', 'roleRemoved', 'nickname'];
+const EMOJI_MAX = 64;
 const BUTTON_ID = /^[a-z0-9-]{1,32}$/;
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
 const HEX_COLOR = /^#?[0-9a-fA-F]{6}$/;
@@ -713,8 +715,8 @@ function normBlocks(raw: unknown, bag: Bag, path: string, depth: number): Block[
   return out;
 }
 
-/** Triggers that come with a message: the one a button or menu is on, or the one that was sent. */
-const HAS_MESSAGE = ['button', 'menu', 'message'];
+/** Triggers that come with a message: the one a button, menu or reaction is on, the one that was sent, or the one right-clicked. */
+const hasMessage = (t: Trigger): boolean => ['button', 'menu', 'message', 'reaction'].includes(t.type) || (t.type === 'contextMenu' && t.target === 'message');
 
 const MESSAGE_REF_HINT = 'Pick a message: one kept by an earlier block, the message a button is on, or a message link (right-click a message, Copy Message Link)';
 
@@ -1178,6 +1180,30 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
     }
     case 'memberJoin':
       return { id, type: 'memberJoin', actions, ...common };
+    case 'reaction': {
+      const emoji = str(raw.emoji).trim();
+      need(bag, emoji.length <= EMOJI_MAX, `${path}.emoji`, `An emoji is at most ${EMOJI_MAX} characters`);
+      return {
+        id, type: 'reaction', change: raw.change === 'removed' ? 'removed' : 'added',
+        emoji: emoji.slice(0, EMOJI_MAX), channelId: optStr(raw.channelId), ignoreBots: raw.ignoreBots !== false, actions, ...common,
+      };
+    }
+    case 'messageDeleted':
+      return { id, type: 'messageDeleted', channelId: optStr(raw.channelId), ignoreBots: raw.ignoreBots !== false, actions, ...common };
+    case 'memberUpdate': {
+      const change = MEMBER_CHANGES.includes(raw.change) ? raw.change : 'roleAdded';
+      const roleId = change === 'nickname' ? undefined : optStr(raw.roleId);
+      need(bag, !roleId || SNOWFLAKE.test(roleId), `${path}.roleId`, 'Pick a role');
+      return { id, type: 'memberUpdate', change, ...(roleId ? { roleId } : {}), actions, ...common };
+    }
+    case 'channelDeleted':
+    case 'memberLeave':
+    case 'botStarted':
+      if (common.access) {
+        bag.warnings.push({ path: `${path}.access`, message: 'Who may use it does not apply to this trigger, since no member starts it, so it was left off' });
+        delete common.access;
+      }
+      return { id, type: raw.type, actions, ...common };
     case 'button': {
       const buttonId = str(raw.buttonId);
       need(bag, BUTTON_ID.test(buttonId), `${path}.buttonId`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
@@ -1477,8 +1503,13 @@ export function validatePlugin(input: unknown): ValidationResult {
       }
       if (b.type === 'reply' && t.type === 'memberJoin') {
         bag.warnings.push({ path: at, message: 'A member join has nothing to reply to; use Send message instead' });
+      } else if (b.type === 'reply' && EVENT_TRIGGERS.includes(t.type)) {
+        bag.warnings.push({ path: at, message: t.type === 'reaction' ? 'A reaction has nothing to reply to; use Send message or Reply to a message instead' : 'This trigger has nothing to reply to; use Send message instead' });
       }
-      if ((b.type === 'editMessage' || b.type === 'replyToMessage' || b.type === 'deleteMessage' || b.type === 'removeButtons') && /\{message\.(link|id)\}/.test(b.target) && !HAS_MESSAGE.includes(t.type)) {
+      if ((t.type === 'channelDeleted' || t.type === 'botStarted') && (b.type === 'sendDM' || (b.type === 'cooldown' && b.per === 'member'))) {
+        bag.errors.push({ path: at, message: b.type === 'sendDM' ? 'This trigger has no member to send a direct message to' : 'This trigger has no member, so its wait must be for the whole server' });
+      }
+      if ((b.type === 'editMessage' || b.type === 'replyToMessage' || b.type === 'deleteMessage' || b.type === 'removeButtons') && /\{message\.(link|id)\}/.test(b.target) && !hasMessage(t)) {
         bag.errors.push({ path: at, message: flow ? `Trigger "${t.id}" starts this flow and has no message of its own; keep the message with an earlier block or save its link in a list` : 'This trigger has no message of its own; keep the message with an earlier block or save its link in a list' });
       }
       if (b.type === 'reply' && TIME_TRIGGERS.includes(t.type)) {

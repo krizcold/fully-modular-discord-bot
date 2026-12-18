@@ -14,21 +14,21 @@ export const PRIVILEGED: Record<PrivilegedIntent, {
   effect: string;
   bit: GatewayIntentBits;
   flags: number[];
-  trigger: string;
+  triggers: string[];
 }> = {
   MessageContent: {
     label: 'Message Content',
     effect: 'Message triggers only see messages that mention the bot.',
     bit: GatewayIntentBits.MessageContent,
     flags: [ApplicationFlagsBitField.Flags.GatewayMessageContent, ApplicationFlagsBitField.Flags.GatewayMessageContentLimited],
-    trigger: 'message',
+    triggers: ['message'],
   },
   GuildMembers: {
     label: 'Server Members',
-    effect: 'Member join triggers do not run.',
+    effect: 'Member join, leave and change triggers do not run.',
     bit: GatewayIntentBits.GuildMembers,
     flags: [ApplicationFlagsBitField.Flags.GatewayGuildMembers, ApplicationFlagsBitField.Flags.GatewayGuildMembersLimited],
-    trigger: 'memberJoin',
+    triggers: ['memberJoin', 'memberLeave', 'memberUpdate'],
   },
 };
 
@@ -36,7 +36,7 @@ export const PRIVILEGED: Record<PrivilegedIntent, {
 export function neededIntents(plugins: PluginDef[] = listPlugins()): Array<{ intent: PrivilegedIntent; usedBy: string[] }> {
   const out: Array<{ intent: PrivilegedIntent; usedBy: string[] }> = [];
   for (const intent of Object.keys(PRIVILEGED) as PrivilegedIntent[]) {
-    const usedBy = plugins.filter(p => p.enabled && p.triggers.some(t => t.type === PRIVILEGED[intent].trigger)).map(p => p.name || p.id);
+    const usedBy = plugins.filter(p => p.enabled && p.triggers.some(t => PRIVILEGED[intent].triggers.includes(t.type))).map(p => p.name || p.id);
     if (usedBy.length) out.push({ intent, usedBy });
   }
   return out;

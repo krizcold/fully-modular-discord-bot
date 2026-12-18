@@ -44,6 +44,9 @@ const OPTION_KIND: Record<OptionType, InputType> = {
   string: 'text', integer: 'number', number: 'number', boolean: 'boolean', user: 'user', channel: 'channel', role: 'role',
 };
 
+/** Triggers with no member who started them and no channel they happened in. */
+export const NO_MEMBER = ['schedule', 'channelDeleted', 'botStarted'];
+
 /** What kind of value a source gives on this trigger; null when the trigger cannot give it at all. */
 export function sourceKind(trigger: Trigger, source: InputSource): InputType | 'any' | null {
   switch (source.from) {
@@ -52,8 +55,8 @@ export function sourceKind(trigger: Trigger, source: InputSource): InputType | '
       const o = (trigger.options ?? []).find(x => x.name === source.option);
       return o ? OPTION_KIND[o.type] : null;
     }
-    case 'actor': return trigger.type === 'schedule' ? null : 'user';
-    case 'here': return trigger.type === 'schedule' ? null : 'channel';
+    case 'actor': return NO_MEMBER.includes(trigger.type) ? null : 'user';
+    case 'here': return NO_MEMBER.includes(trigger.type) ? null : 'channel';
     case 'form': return trigger.type === 'form' && trigger.fields.some(f => f.id === source.field) ? 'text' : null;
     case 'menu': return trigger.type === 'menu' ? 'text' : null;
     case 'carried': return trigger.type === 'button' || trigger.type === 'panelButton' || trigger.type === 'timer' ? 'any' : null;
@@ -200,7 +203,7 @@ export async function resolveInputs(trigger: Trigger, flow: FlowDef, data: Templ
   return out;
 }
 
-const TRIGGER_TOKEN = /\{(option|form|menu|message|button|timer|target)\.([A-Za-z0-9_-]+)|\{(target)\}/g;
+const TRIGGER_TOKEN = /\{(option|form|menu|message|button|timer|target|reaction|change)\.([A-Za-z0-9_-]+)|\{(target)\}/g;
 
 /** Trigger-only placeholders ({option.x}, {form.x}, ...) a list of blocks uses. */
 export function triggerTokensUsed(blocks: Block[]): Array<{ kind: string; name: string }> {
@@ -221,9 +224,13 @@ export function triggerGives(trigger: Trigger, token: { kind: string; name: stri
     case 'menu': return trigger.type === 'menu';
     case 'message': {
       if (trigger.type === 'contextMenu') return trigger.target === 'message';
+      if (trigger.type === 'reaction') return true;
+      if (trigger.type === 'messageDeleted') return token.name === 'id' || token.name === 'content';
       return token.name === 'id' || token.name === 'link' ? ['button', 'menu', 'message'].includes(trigger.type) : trigger.type === 'message';
     }
     case 'target': return trigger.type === 'contextMenu';
+    case 'reaction': return trigger.type === 'reaction';
+    case 'change': return trigger.type === 'memberUpdate' && (token.name === 'role' ? trigger.change !== 'nickname' : trigger.change === 'nickname');
     case 'button': return trigger.type === 'button' || trigger.type === 'panelButton';
     case 'timer': return trigger.type === 'timer';
     default: return true;

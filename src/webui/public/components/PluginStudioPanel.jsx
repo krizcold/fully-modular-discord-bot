@@ -359,6 +359,8 @@ const PS_ICON_PATHS = {
   page: 'M4 2h6l3 3v9H4zM10 2v3h3',
   slash: 'M10.5 2.5 5.5 13.5',
   pointer: 'M4 2.5v10l2.8-2.6 1.9 4.1 1.8-.8-1.9-4.1h3.9z',
+  smile: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12M5.5 9.5c.6 1 1.4 1.5 2.5 1.5s1.9-.5 2.5-1.5M6 6.5v.5M10 6.5v.5',
+  power: 'M8 2v6M4.8 4.2a5 5 0 1 0 6.4 0',
   message: 'M2.5 3.5h11v7.5H7L4 13.5V11H2.5z',
   userPlus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M12.5 5v4M10.5 7h4',
   userMinus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M10.5 7h4',
@@ -582,6 +584,15 @@ function psTimeParts(token, label, group) {
   ];
 }
 
+/** Triggers with no member who started them and no channel they happened in. */
+const PS_NO_MEMBER = ['schedule', 'channelDeleted', 'botStarted'];
+/** Member triggers, whose channel is the server's welcome channel. */
+const PS_MEMBER_EVENTS = ['memberJoin', 'memberLeave', 'memberUpdate'];
+const PS_ACTOR_LABELS = {
+  memberJoin: 'The member who joined', memberLeave: 'The member who left', memberUpdate: 'The member who changed',
+  timer: 'The member who planned it', button: 'The person who pressed it', reaction: 'The person who reacted', messageDeleted: 'Who wrote the message',
+};
+
 /** Where a trigger can take a flow input from, for the fill picker. */
 function psFillSources(trigger) {
   const list = [];
@@ -595,11 +606,11 @@ function psFillSources(trigger) {
   if (trigger.type === 'menu') list.push({ key: 'menu', source: { from: 'menu' }, label: 'The picked menu value', kind: 'text' });
   if (trigger.type === 'timer') list.push({ key: 'carried', source: { from: 'carried' }, label: 'The value the plan carries', kind: 'any' });
   if (trigger.type === 'contextMenu') list.push({ key: 'target', source: { from: 'target' }, label: trigger.target === 'user' ? 'The member right-clicked' : 'Who wrote the message right-clicked', kind: 'user' });
-  if (trigger.type !== 'schedule') {
-    const actor = trigger.type === 'memberJoin' ? 'The member who joined' : trigger.type === 'timer' ? 'The member who planned it' : 'The person who started it';
+  if (!PS_NO_MEMBER.includes(trigger.type)) {
+    const actor = PS_ACTOR_LABELS[trigger.type] || 'The person who started it';
     list.push({ key: 'actor', source: { from: 'actor' }, label: actor, kind: 'user' });
   }
-  if (trigger.type !== 'memberJoin' && trigger.type !== 'schedule') list.push({ key: 'here', source: { from: 'here' }, label: trigger.type === 'timer' ? 'The channel it was planned in' : 'The channel it happened in', kind: 'channel' });
+  if (!PS_NO_MEMBER.includes(trigger.type) && !PS_MEMBER_EVENTS.includes(trigger.type)) list.push({ key: 'here', source: { from: 'here' }, label: trigger.type === 'timer' ? 'The channel it was planned in' : 'The channel it happened in', kind: 'channel' });
   list.push({ key: 'value', source: { from: 'value', value: '' }, label: 'A value I write', kind: 'any' });
   return list;
 }
@@ -1933,10 +1944,10 @@ function psOptionRefs(ctx, type) {
 
 function PsChannelPicker({ value, onChange, ctx, allowAny }) {
   const kind = ctx.trigger && ctx.trigger.type;
-  const here = kind === 'memberJoin' ? "The server's welcome channel" : kind === 'timer' ? 'The channel it was planned in' : 'The channel where it happened';
+  const here = PS_MEMBER_EVENTS.includes(kind) ? "The server's welcome channel" : kind === 'timer' ? 'The channel it was planned in' : 'The channel where it happened';
   const options = [];
   if (allowAny) options.push({ value: '', label: 'Any channel' });
-  else if (kind === 'schedule') options.push({ value: '', label: 'Pick a channel' });
+  else if (PS_NO_MEMBER.includes(kind)) options.push({ value: '', label: 'Pick a channel' });
   else options.push({ value: '{channel.id}', label: here });
   options.push(...psOptionRefs(ctx, 'channel'));
   for (const c of (ctx.guild && ctx.guild.channels) || []) options.push({ value: c.id, label: `#${c.name}`, group: c.parent ? `Channels in ${c.parent}` : 'Channels' });
@@ -1944,8 +1955,8 @@ function PsChannelPicker({ value, onChange, ctx, allowAny }) {
   return <PsPicker value={value} onChange={v => onChange(v === '__none' ? value : v)} options={options} ctx={ctx} customLabel="Another channel (ID)..." customHelp="Right-click a channel in Discord with Developer Mode on, then Copy Channel ID." />;
 }
 
-function PsRolePicker({ value, onChange, ctx }) {
-  const options = [{ value: '', label: 'Pick a role' }, ...psOptionRefs(ctx, 'role')];
+function PsRolePicker({ value, onChange, ctx, allowAny }) {
+  const options = [{ value: '', label: allowAny ? 'Any role' : 'Pick a role' }, ...psOptionRefs(ctx, 'role')];
   for (const r of (ctx.guild && ctx.guild.roles) || []) {
     if (!r.managed && r.name !== '@everyone') options.push({ value: r.id, label: `@${r.name}`, group: 'Roles' });
   }
@@ -2696,7 +2707,7 @@ function PsField({ field, obj, onChange, ctx }) {
       input = <PsChannelPicker value={v ?? ''} onChange={set} ctx={ctx} allowAny={field.key === 'channelId' && ctx.trigger === obj} />;
       break;
     case 'role':
-      input = <PsRolePicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      input = <PsRolePicker value={v ?? ''} onChange={set} ctx={ctx} allowAny={ctx.trigger === obj} />;
       break;
     case 'user':
       input = <PsUserPicker value={v ?? ''} onChange={set} ctx={ctx} />;
@@ -3774,6 +3785,8 @@ function psTriggerTitle(trigger, catalog) {
   if (trigger.type === 'panelOpened') return `Panel "${trigger.panelId || '?'}" opened`;
   if (trigger.type === 'timer') return `Planned run "${trigger.timerId || '?'}"`;
   if (trigger.type === 'schedule') return `Every ${trigger.minutes || '?'} minutes`;
+  if (trigger.type === 'reaction') return `${trigger.emoji || 'Any'} reaction ${trigger.change === 'removed' ? 'taken away' : 'added'}`;
+  if (trigger.type === 'memberUpdate') return `Member ${{ roleAdded: 'gets a role', roleRemoved: 'loses a role', nickname: 'changes nickname' }[trigger.change] || 'changes'}`;
   if (trigger.type === 'panelButton') return `Panel "${trigger.panelId || '?'}", button "${trigger.buttonId || '?'}"`;
   const entry = catalog.triggers.find(t => t.type === trigger.type);
   return entry ? entry.label : trigger.type;
@@ -4351,8 +4364,8 @@ function PsFillEditor({ trigger, index, flow, issues, onTrigger, ctx }) {
           if (trigger.type === 'button') fixes.push({ label: 'Use the value the button carries', run: () => setFill(input.name, { from: 'carried' }) });
           if (trigger.type === 'timer') fixes.push({ label: 'Use the value the plan carries', run: () => setFill(input.name, { from: 'carried' }) });
           if (input.type === 'user' && trigger.type === 'contextMenu') fixes.push({ label: trigger.target === 'user' ? 'Use the member right-clicked' : 'Use who wrote the message', run: () => setFill(input.name, { from: 'target' }) });
-          if (input.type === 'user' && trigger.type !== 'schedule') fixes.push({ label: trigger.type === 'button' ? 'Use the person who pressed it' : trigger.type === 'timer' ? 'Use the member who planned it' : 'Use the person who started it', run: () => setFill(input.name, { from: 'actor' }) });
-          if (input.type === 'channel' && trigger.type !== 'memberJoin' && trigger.type !== 'schedule') fixes.push({ label: trigger.type === 'timer' ? 'Use the channel it was planned in' : 'Use the channel it happened in', run: () => setFill(input.name, { from: 'here' }) });
+          if (input.type === 'user' && !PS_NO_MEMBER.includes(trigger.type)) fixes.push({ label: `Use ${(PS_ACTOR_LABELS[trigger.type] || 'The person who started it').replace(/^./, c => c.toLowerCase())}`, run: () => setFill(input.name, { from: 'actor' }) });
+          if (input.type === 'channel' && !PS_NO_MEMBER.includes(trigger.type) && !PS_MEMBER_EVENTS.includes(trigger.type)) fixes.push({ label: trigger.type === 'timer' ? 'Use the channel it was planned in' : 'Use the channel it happened in', run: () => setFill(input.name, { from: 'here' }) });
           if (trigger.type === 'form' && (trigger.fields || []).length < 5) {
             fixes.push({ label: 'Add a form field for it', run: () => onTrigger({ ...trigger, fields: [...(trigger.fields || []), { id: input.name, label, style: 'short', required: true }] }) });
           }
@@ -5284,7 +5297,7 @@ function PsTemplateGallery({ templates, onPick, onImport }) {
   }
   const iconFor = t => {
     const trig = (t.plugin.triggers || [])[0];
-    return trig ? ({ slashCommand: 'slash', contextMenu: 'pointer', message: 'message', memberJoin: 'userPlus', button: 'button', menu: 'menu', form: 'form', timer: 'alarm', schedule: 'repeat' }[trig.type] || 'bolt') : 'plus';
+    return trig ? ({ slashCommand: 'slash', contextMenu: 'pointer', reaction: 'smile', memberLeave: 'userMinus', memberUpdate: 'tag', messageDeleted: 'trash', channelDeleted: 'hash', botStarted: 'power', message: 'message', memberJoin: 'userPlus', button: 'button', menu: 'menu', form: 'form', timer: 'alarm', schedule: 'repeat' }[trig.type] || 'bolt') : 'plus';
   };
   return groups.map(g => (
     <div key={g.name} style={{ marginBottom: 12 }}>

@@ -261,6 +261,12 @@ export const REDRAW_SKIPS: BlockType[] = [
 
 /** Triggers that time starts, with no member or interaction behind them. */
 export const TIME_TRIGGERS = ['timer', 'schedule'];
+/** Triggers no member starts, so who may use it does not apply. */
+export const UNATTENDED_TRIGGERS = [...TIME_TRIGGERS, 'channelDeleted', 'botStarted', 'memberLeave'];
+/** Triggers with no interaction: a member who may not use one is not told. */
+export const QUIET_TRIGGERS = ['message', 'memberJoin', 'reaction', 'messageDeleted', 'memberUpdate'];
+/** Triggers with nothing to reply to, apart from the time ones. */
+export const EVENT_TRIGGERS = ['memberJoin', 'reaction', 'messageDeleted', 'channelDeleted', 'memberLeave', 'memberUpdate', 'botStarted'];
 
 /** Blocks that only work in a run started from a panel. */
 export const PANEL_BLOCKS: BlockType[] = ['showPage', 'showList', 'notify', 'closePanel'];
@@ -1157,9 +1163,9 @@ export async function runTrigger(input: RunInput, host: RunHost): Promise<RunRes
         if (def.type === 'text' || def.type === 'texts') run.data[`setting.${def.id}`] = await run.render(run.data[`setting.${def.id}`]);
       }
     }
-    const why = TIME_TRIGGERS.includes(input.trigger.type) ? null : await run.refused(input.trigger.access);
+    const why = UNATTENDED_TRIGGERS.includes(input.trigger.type) ? null : await run.refused(input.trigger.access);
     if (why) {
-      if (input.trigger.type !== 'message' && input.trigger.type !== 'memberJoin') {
+      if (!QUIET_TRIGGERS.includes(input.trigger.type)) {
         const text = (await run.render(input.trigger.access?.deny)).slice(0, LIMITS.textMax) || 'You are not allowed to use this.';
         await host.reply({ content: text, ephemeral: true });
       }

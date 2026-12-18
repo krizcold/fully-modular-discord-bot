@@ -5,7 +5,7 @@ import { registerModalHandler } from '@internal/events/interactionCreate/modalSu
 import { ModuleContext } from '../../types/moduleTypes';
 import { BUTTON_PREFIX, DRAFT_PREFIX, FORM_PREFIX, MENU_PREFIX } from './engine/limits';
 import { installCommands } from './runtime/commands';
-import { runButton, runDraftButton, runForm, runMenu, runPlanned, runRound } from './runtime/dispatch';
+import { runBotStarted, runButton, runDraftButton, runForm, runMenu, runPlanned, runRound } from './runtime/dispatch';
 import { setupPluginIpc, teardownPluginIpc } from './runtime/ipc';
 import { intentsForLogin } from './runtime/intents';
 import { invalidateCache } from './runtime/store';
@@ -60,6 +60,7 @@ function startTime(client: Client): void {
 export async function onReady(context: ModuleContext): Promise<void> {
   install('Ready', context.client);
   startTime(context.client);
+  runBotStarted(context.client).catch(error => console.error('[PluginRuntime] Bot started trigger failed:', error));
 }
 
 export async function onUnload(context: ModuleContext): Promise<void> {

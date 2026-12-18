@@ -50,7 +50,9 @@ export type Origin =
   /** A panel press: runtime/panels.ts answers it with a PanelResponse, so the host replies to nothing. */
   | { kind: 'panel' }
   /** A planned run or an Every N minutes round: nothing to reply to. */
-  | { kind: 'time' };
+  | { kind: 'time' }
+  /** A reaction, a deletion, a member leaving or changing, or the bot starting: nothing to reply to. */
+  | { kind: 'event' };
 
 const BUTTON_STYLES: Record<string, ButtonStyle> = {
   primary: ButtonStyle.Primary,
