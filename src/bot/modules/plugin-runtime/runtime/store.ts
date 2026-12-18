@@ -245,6 +245,63 @@ export function changeRecord(
   return changed;
 }
 
+/** Changes every record keep accepts in one save; the changed records. */
+export function changeManyRecords(
+  pluginId: string,
+  guildId: string | null,
+  collection: string,
+  keep: (r: StoredRecord) => boolean,
+  change: (values: Record<string, string | number>) => Record<string, string | number>,
+): StoredRecord[] {
+  let changed: StoredRecord[] = [];
+  writeRecordsDoc(pluginId, guildId, doc => {
+    changed = [];
+    const list = doc.lists[collection];
+    if (!list) return doc;
+    const items = list.items.map(r => {
+      if (!keep(r)) return r;
+      const next = { ...r, values: change({ ...r.values }) };
+      changed.push(next);
+      return next;
+    });
+    return changed.length ? { lists: { ...doc.lists, [collection]: { ...list, items } } } : doc;
+  });
+  return changed;
+}
+
+/** Adds the record unless one already passes clash, in one save, so two runs cannot both add it. */
+export function addRecordUnless(
+  pluginId: string,
+  guildId: string | null,
+  collection: string,
+  by: string,
+  values: Record<string, string | number>,
+  clash: (r: StoredRecord) => boolean,
+): { added: StoredRecord } | { existing: StoredRecord } {
+  let result: { added: StoredRecord } | { existing: StoredRecord } | null = null;
+  let full = false;
+  writeRecordsDoc(pluginId, guildId, doc => {
+    result = null;
+    full = false;
+    const list = doc.lists[collection] ?? { next: 1, items: [] };
+    const existing = [...list.items].reverse().find(clash);
+    if (existing) {
+      result = { existing };
+      return doc;
+    }
+    if (list.items.length >= LIMITS.recordsMax) {
+      full = true;
+      return doc;
+    }
+    const added: StoredRecord = { id: list.next, createdAt: new Date().toISOString(), by, values };
+    result = { added };
+    return { lists: { ...doc.lists, [collection]: { next: list.next + 1, items: [...list.items, added] } } };
+  });
+  if (full) throw new Error(`list "${collection}" is full (${LIMITS.recordsMax} records); remove some first`);
+  if (!result) throw new Error(`the record was not added to "${collection}"`);
+  return result;
+}
+
 export function removeRecord(pluginId: string, guildId: string | null, collection: string, id: number): boolean {
   let removed = false;
   writeRecordsDoc(pluginId, guildId, doc => {

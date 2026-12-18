@@ -179,8 +179,8 @@ members with role bonuses.
 | Buttons, menus and form choices made from a saved list | 3 | built (step 8) |
 | Forms with round buttons, tick boxes and role, member or channel menus, filled in | 4 | built (step 8) |
 | Who may use it: a list of roles or a permission | 5 | built for triggers (step 4); panels by a role setting still open |
-| Draw N different records at random; the top N with ties | 2 | step 9 |
-| One step that changes several records, safe against two presses at once | 3 | step 9 |
+| Draw N different records at random; the top N with ties | 2 | built (step 9) |
+| One step that changes several records, safe against two presses at once | 3 | built (step 9) |
 | Reaction added or removed, message or channel deleted, member changed, bot started | 4 | step 9 |
 | Right-click commands on a message or a member | 1 | step 9 |
 | A short window that ends without a press (15 seconds) | 1 | built (step 6) |
@@ -265,8 +265,11 @@ bot's shared duration reader once it is on main, instead of a copy here.
 - Step 8, choices from saved lists, richer forms and drafts: built. Form fields of eight
   kinds, checks on typed answers, choices and buttons made from a saved list, Send the form
   back, and answers kept for a day behind a Fix my answers button. The Event sign-up
-  template shows them. Next: step 9, random draws and ties, safe changes to several records,
-  more triggers, right-click commands and chosen mentions.
+  template shows them.
+- Step 9, first part, random draws and safe changes: built. Find in a list in random order,
+  ties and places when going by a number, Add to a list only when no record matches, limits
+  on Change a record, and Change every match, each checked and saved in one go. The Giveaway
+  template shows them. Next: more triggers, right-click commands and chosen mentions.
 
 ## The layers
 

@@ -376,7 +376,7 @@ export interface RecordMatch {
   value?: string;
 }
 
-export type RecordSort = 'newest' | 'oldest' | 'highest' | 'lowest';
+export type RecordSort = 'newest' | 'oldest' | 'highest' | 'lowest' | 'random';
 
 /** One saved record as the store keeps it. */
 export interface StoredRecord {
@@ -437,9 +437,14 @@ export type Block =
   | { type: 'showForm'; formId: string }
   /** Sends the form back to the member with what is wrong, keeping their answers to fix; the run stops. */
   | { type: 'returnForm'; problem: string }
-  | { type: 'addRecord'; collection: string; values: Record<string, string> }
-  | { type: 'findRecords'; collection: string; match: RecordMatch[]; sort: RecordSort; sortBy?: string; limit: number; then: Block[]; else?: Block[] }
-  | { type: 'changeRecord'; collection: string; recordId: string; field: string; op: 'set' | 'add' | 'subtract'; value: string }
+  /** With unless, adds only when no record passes those filters; else runs with the record that did. */
+  | { type: 'addRecord'; collection: string; values: Record<string, string>; unless?: RecordMatch[]; else?: Block[] }
+  /** With ties, records level with the last one shown come too; {record.rank} gives tied records the same place. */
+  | { type: 'findRecords'; collection: string; match: RecordMatch[]; sort: RecordSort; sortBy?: string; limit: number; ties?: boolean; then: Block[]; else?: Block[] }
+  /** max and min stop an add or take-away that would pass them; else runs then, or when there is no such record. */
+  | { type: 'changeRecord'; collection: string; recordId: string; field: string; op: 'set' | 'add' | 'subtract'; value: string; max?: string; min?: string; else?: Block[] }
+  /** Changes every record that passes the filters in one save; {found.count} says how many. */
+  | { type: 'changeRecords'; collection: string; match: RecordMatch[]; field: string; op: 'set' | 'add' | 'subtract'; value: string }
   | { type: 'removeRecord'; collection: string; recordId: string }
   | { type: 'countRecords'; collection: string; match: RecordMatch[]; name: string }
   | { type: 'log'; text: string }

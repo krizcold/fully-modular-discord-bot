@@ -835,7 +835,7 @@ function psTokens(catalog, plugin, trigger, blocks) {
     if (['reply', 'sendMessage', 'replyToMessage'].includes(b.type) && b.keepAs && !(b.type === 'reply' && b.ephemeral) && !temps.has(b.keepAs)) temps.set(b.keepAs, 'kept');
     if (b.type === 'if' || b.type === 'findRecords') { walk(b.then); walk(b.else); }
     if (b.type === 'repeat') walk(b.then);
-    if (b.type === 'cooldown') walk(b.else);
+    if (b.type === 'cooldown' || b.type === 'addRecord' || b.type === 'changeRecord') walk(b.else);
   });
   walk(blocks !== undefined ? blocks : trigger && trigger.actions);
   for (const [name, sample] of temps) {
@@ -2170,6 +2170,7 @@ const PS_LIST_SORTS = [
   { value: 'oldest', label: 'Oldest first' },
   { value: 'highest', label: 'Highest number first' },
   { value: 'lowest', label: 'Lowest number first' },
+  { value: 'random', label: 'In random order' },
 ];
 
 /** A new list source on the plugin's first list, showing its first text field. */
@@ -3831,14 +3832,18 @@ function psBlockSummary(block, ctx) {
       if (!block.timerId) return 'no planned run picked yet';
       return block.value ? <><PsVal>{block.timerId}</PsVal> carrying <PsInlineValues text={block.value} tokens={tokens} /></> : <>every <PsVal>{block.timerId}</PsVal></>;
     case 'cooldown': return <><PsInlineValues text={block.duration || '?'} tokens={tokens} /> {block.per === 'server' ? 'for the whole server' : 'per member'}</>;
-    case 'addRecord': return block.collection ? <>Adds to <PsVal>{block.collection}</PsVal></> : 'no list picked yet';
+    case 'addRecord': {
+      if (!block.collection) return 'no list picked yet';
+      const once = (block.unless || []).some(m => m.field);
+      return <>Adds to <PsVal>{block.collection}</PsVal>{once && ' unless a record matches'}</>;
+    }
     case 'findRecords': case 'countRecords': {
       if (!block.collection) return 'no list picked yet';
       const rules = (block.match || []).filter(m => m.field);
       const opLabel = op => (PS_MATCH_OPS.find(o => o.value === op) || {}).label || op;
       return (
         <>
-          {block.type === 'countRecords' ? 'Counts' : `Up to ${block.limit || 10} from`} <PsVal>{block.collection}</PsVal>
+          {block.type === 'countRecords' ? 'Counts' : block.sort === 'random' ? `Draws ${block.limit || 10} at random from` : `Up to ${block.limit || 10}${block.ties && ['highest', 'lowest'].includes(block.sort) ? ' and ties' : ''} from`} <PsVal>{block.collection}</PsVal>
           {rules.map((m, i) => <React.Fragment key={i}>{i === 0 ? ' where ' : ' and '}<PsVal>{m.field}</PsVal> {opLabel(m.op)} {!['isEmpty', 'isNotEmpty'].includes(m.op) && <PsInlineValues text={m.value || '?'} tokens={tokens} />}</React.Fragment>)}
           {block.type === 'countRecords' && <> as <PsVal>{block.name || 'total'}</PsVal></>}
         </>
@@ -3846,7 +3851,20 @@ function psBlockSummary(block, ctx) {
     }
     case 'changeRecord': {
       const op = { set: 'set to', add: '+', subtract: '-' }[block.op] || block.op;
-      return block.collection ? <><PsVal>{block.collection}</PsVal> <PsInlineValues text={block.recordId || ''} tokens={tokens} />: {block.field ? <PsVal>{block.field}</PsVal> : 'pick a field'} {op} <PsInlineValues text={block.value || ''} tokens={tokens} /></> : 'no list picked yet';
+      const limited = block.op !== 'set' && (block.max || block.min);
+      return block.collection ? (
+        <>
+          <PsVal>{block.collection}</PsVal> <PsInlineValues text={block.recordId || ''} tokens={tokens} />: {block.field ? <PsVal>{block.field}</PsVal> : 'pick a field'} {op} <PsInlineValues text={block.value || ''} tokens={tokens} />
+          {limited && block.max && <>, at most <PsInlineValues text={block.max} tokens={tokens} /></>}
+          {limited && block.min && <>, at least <PsInlineValues text={block.min} tokens={tokens} /></>}
+        </>
+      ) : 'no list picked yet';
+    }
+    case 'changeRecords': {
+      if (!block.collection) return 'no list picked yet';
+      const op = { set: 'set to', add: '+', subtract: '-' }[block.op] || block.op;
+      const rules = (block.match || []).filter(m => m.field);
+      return <>Every <PsVal>{block.collection}</PsVal> record{rules.length ? ' that matches' : ''}: {block.field ? <PsVal>{block.field}</PsVal> : 'pick a field'} {op} <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
     }
     case 'removeRecord': return block.collection ? <>From <PsVal>{block.collection}</PsVal>: <PsInlineValues text={block.recordId || ''} tokens={tokens} /></> : 'no list picked yet';
     case 'if': {
@@ -4008,6 +4026,17 @@ function PsNode({ block, path, ops, ctx }) {
           </div>
         </>
       )}
+      {psElseBranch(block) && (
+        <>
+          <div className="ps-slot" />
+          <div className="ps-branches">
+            <div className="ps-branch no">
+              <span className="ps-blabel">{psElseBranch(block)}</span>
+              <PsBlockList blocks={block.else} listPath={[...path, 'else']} ops={ops} ctx={ctx} />
+            </div>
+          </div>
+        </>
+      )}
       {(block.type === 'if' || block.type === 'findRecords') && (
         <>
           <div className="ps-slot" />
@@ -4025,6 +4054,14 @@ function PsNode({ block, path, ops, ctx }) {
       )}
     </>
   );
+}
+
+/** The one extra path Add to a list and Change a record get once they have something to catch. */
+function psElseBranch(block) {
+  const busy = (block.else || []).length > 0;
+  if (block.type === 'addRecord') return busy || (block.unless || []).some(m => m.field) ? 'Already there' : null;
+  if (block.type === 'changeRecord') return busy || (block.op !== 'set' && (block.max || block.min)) ? 'Can\'t change' : null;
+  return null;
 }
 
 function PsPalette({ catalog, plugin, onAdd }) {
@@ -4548,7 +4585,10 @@ function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onF
       {block.type === 'if' && <div className="ps-help">Put blocks in the Yes and No paths on the canvas.</div>}
       {block.type === 'cooldown' && <div className="ps-help">Put blocks in the While waiting path on the canvas to answer in your own words. <PsVal>Wait left</PsVal> and <PsVal>Ready again</PsVal> are in the Time group of Insert. With nothing there, the member is told when they can use it again.</div>}
       {block.type === 'repeat' && <div className="ps-help">Put blocks in the Each time path on the canvas. Inside it, <PsVal>Time number</PsVal> and <PsVal>Times in all</PsVal> are in the Repeat group of Insert. Use Add to a text there to build one line per time.</div>}
-      {block.type === 'findRecords' && <div className="ps-help">Put blocks in the For each record and None found paths on the canvas. Inside the first path, <PsVal>Record number</PsVal> and the list's fields are in the Saved lists group of Insert.</div>}
+      {block.type === 'findRecords' && <div className="ps-help">Put blocks in the For each record and None found paths on the canvas. Inside the first path, <PsVal>Record number</PsVal>, <PsVal>Place in ranking</PsVal> and the list's fields are in the Saved lists group of Insert.</div>}
+      {block.type === 'addRecord' && (block.unless || []).some(m => m.field) && <div className="ps-help">When a record already matches, nothing is added and the Already there path on the canvas runs with that record. The check and the add happen together, so two presses at the same moment add only one.</div>}
+      {block.type === 'changeRecord' && block.op !== 'set' && (block.max || block.min) && <div className="ps-help">A change that would go past the limit is left out, and the Can't change path on the canvas runs instead. It also runs when there is no record with that number.</div>}
+      {block.type === 'changeRecords' && <div className="ps-help">Every matching record changes in one go. <PsVal>Records found</PsVal> then says how many changed.</div>}
       {block.type === 'showForm' && (() => {
         const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);
         return form ? <><div className="ps-prevhead"><span className="ps-flabel" style={{ margin: 0 }}>Preview</span></div><PsFormPreview form={form} tokens={ctx.tokens} /></> : null;

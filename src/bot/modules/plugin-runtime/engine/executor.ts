@@ -23,6 +23,10 @@ export interface RecordHost {
   /** Changes one record in place; null when there is no record with that id. */
   change(collection: string, id: number, change: (values: Record<string, string | number>) => Record<string, string | number>): Promise<StoredRecord | null>;
   remove(collection: string, id: number): Promise<boolean>;
+  /** Changes every record keep accepts in one save, so no other run comes between; the changed records. */
+  changeMany?(collection: string, keep: (r: StoredRecord) => boolean, change: (values: Record<string, string | number>) => Record<string, string | number>): Promise<StoredRecord[]>;
+  /** Adds the record unless one passes clash, in one save; the record that clashed otherwise. */
+  addUnless?(collection: string, by: string, values: Record<string, string | number>, clash: (r: StoredRecord) => boolean): Promise<{ added: StoredRecord } | { existing: StoredRecord }>;
 }
 
 /** Where a run started from a panel puts what the panel shows. */
@@ -110,6 +114,8 @@ export interface RunHost {
   hasPermission?(userId: string, permission: PanelPermission): Promise<boolean>;
   /** The time now in ms; Date.now() when missing. */
   now?(): number;
+  /** A number from 0 up to 1 for random picks; Math.random() when missing. */
+  random?(): number;
   timers?: TimerHost;
   waits?: WaitHost;
   messages?: MessageHost;
@@ -237,7 +243,7 @@ export function matchRecords(c: CollectionDef, records: StoredRecord[], rules: A
 
 /** Blocks a redraw skips, since they change something or answer someone. */
 export const REDRAW_SKIPS: BlockType[] = [
-  'reply', 'sendMessage', 'sendDM', 'addRole', 'removeRole', 'setVariable', 'addRecord', 'changeRecord', 'removeRecord', 'wait', 'showForm', 'notify', 'closePanel', 'openPanel',
+  'reply', 'sendMessage', 'sendDM', 'addRole', 'removeRole', 'setVariable', 'addRecord', 'changeRecord', 'changeRecords', 'removeRecord', 'wait', 'showForm', 'notify', 'closePanel', 'openPanel',
   'planRun', 'cancelRun', 'cooldown', 'editMessage', 'replyToMessage', 'deleteMessage', 'removeButtons', 'returnForm',
 ];
 
@@ -247,12 +253,56 @@ export const TIME_TRIGGERS = ['timer', 'schedule'];
 /** Blocks that only work in a run started from a panel. */
 export const PANEL_BLOCKS: BlockType[] = ['showPage', 'showList', 'notify', 'closePanel'];
 
+const sortKey = (r: StoredRecord, sortBy: string) => asNumber(r.values[sortBy] ?? '') ?? Number.NEGATIVE_INFINITY;
+
 /** Newest first unless told otherwise; highest and lowest go by a number field, then by age. */
-export function sortRecords(found: StoredRecord[], sort: string | undefined, sortBy?: string): StoredRecord[] {
+export function sortRecords(found: StoredRecord[], sort: string | undefined, sortBy?: string, rand: () => number = Math.random): StoredRecord[] {
   if (sort === 'oldest') return found.sort((x, y) => x.id - y.id);
+  if (sort === 'random') {
+    for (let i = found.length - 1; i > 0; i--) {
+      const j = Math.min(i, Math.floor(rand() * (i + 1)));
+      [found[i], found[j]] = [found[j], found[i]];
+    }
+    return found;
+  }
   if (sort === 'newest' || !sortBy || (sort !== 'highest' && sort !== 'lowest')) return found.sort((x, y) => y.id - x.id);
-  const key = (r: StoredRecord) => asNumber(r.values[sortBy] ?? '') ?? Number.NEGATIVE_INFINITY;
+  const key = (r: StoredRecord) => sortKey(r, sortBy);
   return found.sort((x, y) => (sort === 'highest' ? key(y) - key(x) : key(x) - key(y)) || x.id - y.id);
+}
+
+/**
+ * The records Find in a list shows from a sorted list, each with its place.
+ * Going by a number, tied records share a place (1, 1, 3) and, with ties, the ones level with the last one shown come too.
+ */
+export function pickRecords(found: StoredRecord[], limit: number, sort: string | undefined, sortBy?: string, ties = false): Array<{ record: StoredRecord; rank: number }> {
+  const ranked = (sort === 'highest' || sort === 'lowest') && !!sortBy;
+  let end = Math.min(limit, found.length);
+  if (ranked && ties && end > 0) {
+    const last = sortKey(found[end - 1], sortBy!);
+    while (end < found.length && end < LIMITS.findLimitMax && sortKey(found[end], sortBy!) === last) end++;
+  }
+  const out: Array<{ record: StoredRecord; rank: number }> = [];
+  for (let i = 0; i < end; i++) {
+    const tied = ranked && i > 0 && sortKey(found[i], sortBy!) === sortKey(found[i - 1], sortBy!);
+    out.push({ record: found[i], rank: tied ? out[i - 1].rank : i + 1 });
+  }
+  return out;
+}
+
+/** What Change a record and Change every match do to a field; past is set when a limit stops it. */
+function fieldChange(field: string, op: 'set' | 'add' | 'subtract', value: string | number, max: number | null = null, min: number | null = null) {
+  const state = { past: false };
+  const apply = (current: Record<string, string | number>): Record<string, string | number> => {
+    if (op === 'set') return { ...current, [field]: value };
+    const base = asNumber(current[field] ?? 0) ?? 0;
+    const next = op === 'add' ? base + (value as number) : base - (value as number);
+    if ((max !== null && next > max) || (min !== null && next < min)) {
+      state.past = true;
+      return current;
+    }
+    return { ...current, [field]: next };
+  };
+  return { apply, state };
 }
 
 class StopRun {}
@@ -277,7 +327,12 @@ class Run {
     return String(await this.host.getVar(def, this.input.userId));
   };
 
-  render = (text: string | undefined): Promise<string> => renderTemplate(text ?? '', this.data, this.resolveVar);
+  rand = (): number => {
+    const n = this.host.random?.() ?? Math.random();
+    return Number.isFinite(n) && n >= 0 && n < 1 ? n : 0;
+  };
+
+  render = (text: string | undefined): Promise<string> => renderTemplate(text ?? '', this.data, this.resolveVar, this.rand);
 
   nowMs(): number {
     return this.host.now?.() ?? Date.now();
@@ -796,12 +851,12 @@ class Run {
         this.data[`temp.${b.name}`] = await this.render(b.value);
         return;
       case 'randomChoice': {
-        const pick = b.choices[Math.floor(Math.random() * b.choices.length)] ?? '';
+        const pick = b.choices[Math.floor(this.rand() * b.choices.length)] ?? '';
         this.data[`temp.${b.name}`] = await this.render(pick);
         return;
       }
       case 'math': {
-        const result = calculate(b.op, await this.render(b.left), await this.render(b.right ?? ''), b.decimals);
+        const result = calculate(b.op, await this.render(b.left), await this.render(b.right ?? ''), b.decimals, this.rand);
         if (result.note) this.log.push(`Calculate ${b.name}: ${result.note}`);
         this.data[`temp.${b.name}`] = result.value;
         return;
@@ -944,7 +999,24 @@ class Run {
         for (const f of c.fields) {
           if (b.values[f.name] !== undefined && b.values[f.name] !== '') values[f.name] = await this.fieldValue(c, f.name, b.values[f.name]);
         }
-        this.show(c, await this.records().add(c.name, this.input.userId, values));
+        if (!b.unless?.length) {
+          this.show(c, await this.records().add(c.name, this.input.userId, values));
+          return;
+        }
+        const clash = await this.filter(c, b.unless);
+        const host = this.records();
+        let result: { added: StoredRecord } | { existing: StoredRecord };
+        if (host.addUnless) result = await host.addUnless(c.name, this.input.userId, values, clash);
+        else {
+          const existing = (await host.list(c.name)).find(clash);
+          result = existing ? { existing } : { added: await host.add(c.name, this.input.userId, values) };
+        }
+        if ('added' in result) {
+          this.show(c, result.added);
+          return;
+        }
+        this.show(c, result.existing);
+        await this.blocks(b.else ?? []);
         return;
       }
       case 'findRecords':
@@ -956,15 +1028,16 @@ class Run {
           this.data[`temp.${b.name}`] = String(found.length);
           return;
         }
-        sortRecords(found, b.sort, b.sortBy);
+        sortRecords(found, b.sort, b.sortBy, this.rand);
         this.data['found.count'] = String(found.length);
         if (found.length === 0) {
           await this.blocks(b.else ?? []);
           return;
         }
         const limit = Math.max(1, Math.min(b.limit, LIMITS.findLimitMax));
-        for (const [i, r] of found.slice(0, limit).entries()) {
-          this.show(c, r, i + 1);
+        for (const [i, { record, rank }] of pickRecords(found, limit, b.sort, b.sortBy, b.ties).entries()) {
+          this.show(c, record, i + 1);
+          this.data['record.rank'] = String(rank);
           await this.blocks(b.then);
         }
         return;
@@ -975,17 +1048,33 @@ class Run {
         const f = c.fields.find(x => x.name === b.field);
         if (!f) throw new Error(`collection "${c.name}" has no field "${b.field}"`);
         const value = b.op === 'set' ? await this.fieldValue(c, f.name, b.value) : asNumber(await this.render(b.value)) ?? 0;
-        const changed = id === null ? null : await this.records().change(c.name, id, current => {
-          const next = { ...current };
-          if (b.op === 'set') next[f.name] = value;
-          else {
-            const base = asNumber(current[f.name] ?? 0) ?? 0;
-            next[f.name] = b.op === 'add' ? base + (value as number) : base - (value as number);
-          }
-          return next;
-        });
+        const bound = async (text: string | undefined) => (b.op === 'set' || !text ? null : asNumber(await this.render(text)));
+        const { apply, state } = fieldChange(f.name, b.op, value, await bound(b.max), await bound(b.min));
+        const changed = id === null ? null : await this.records().change(c.name, id, apply);
         if (changed) this.show(c, changed);
-        else this.log.push(`No record ${id === null ? 'number was given' : `#${id}`} in "${c.name}" to change`);
+        if (changed && !state.past) return;
+        if (!b.else?.length) this.log.push(changed ? `Record #${id} in "${c.name}" was left as it is, since ${f.name} would pass its limit` : `No record ${id === null ? 'number was given' : `#${id}`} in "${c.name}" to change`);
+        await this.blocks(b.else ?? []);
+        return;
+      }
+      case 'changeRecords': {
+        const c = this.collection(b.collection);
+        const f = c.fields.find(x => x.name === b.field);
+        if (!f) throw new Error(`collection "${c.name}" has no field "${b.field}"`);
+        const value = b.op === 'set' ? await this.fieldValue(c, f.name, b.value) : asNumber(await this.render(b.value)) ?? 0;
+        const keep = await this.filter(c, b.match);
+        const { apply } = fieldChange(f.name, b.op, value);
+        const host = this.records();
+        let changed: StoredRecord[];
+        if (host.changeMany) changed = await host.changeMany(c.name, keep, apply);
+        else {
+          changed = [];
+          for (const r of (await host.list(c.name)).filter(keep)) {
+            const next = await host.change(c.name, r.id, apply);
+            if (next) changed.push(next);
+          }
+        }
+        this.data['found.count'] = String(changed.length);
         return;
       }
       case 'removeRecord': {

@@ -9,7 +9,7 @@ no compile and no module reload.
 | Path | What it holds |
 | --- | --- |
 | `engine/` | Pure logic with no discord.js import: the plugin format (`types.ts`), its limits, `validate.ts`, the `{placeholder}` renderer, the block runner (`executor.ts`), flows shared by several triggers with their inputs (`flows.ts`), both message layouts and their counts (`message.ts`) and the catalog the editor is drawn from. Unit-tested in `test/unit/pluginRuntimeEngine.test.ts`. |
-| `runtime/store.ts` | Plugins, the published command list and plugin variables and saved-list records, through `dataManager` (JSON or Postgres). |
+| `runtime/store.ts` | Plugins, the published command list and plugin variables and saved-list records, through `dataManager` (JSON or Postgres). Adding only when nothing matches and changing every match are checked and written in one save. |
 | `runtime/discordHost.ts` | The executor's host for Discord: replies, sends, DMs, roles, variables. Keeps every channel, role and member inside the server the trigger fired in. |
 | `runtime/panels.ts` | Registers each plugin panel with `PanelManager`, runs its Panel opened and Panel button pressed triggers, and draws what they show with `createV2Response` and `listUtils`. `engine/panels.ts` builds and reads the custom ids; `engine/panelUpgrade.ts` turns round 5 panels into triggers and flows. |
 | `runtime/settings.ts` | Turns a plugin's settings into a settings schema, registers it with the settings system (`registerSettingsSchema`) and its panel with `PanelManager`, and reads a server's values for runs. `engine/settings.ts` checks ids, formats values as `{setting.x}` and names the settings module (`plg-` and a short hash, so the panel's custom ids fit). |

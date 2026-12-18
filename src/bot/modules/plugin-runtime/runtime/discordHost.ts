@@ -34,7 +34,7 @@ import { resolveEmojisInText } from '@internal/utils/emojiHandler';
 import { MessageRef, OutButton, OutEmbed, OutMenu, OutMessage, OutPart, OutRow, PanelPermission, VariableDef } from '../engine/types';
 import { settingsFor } from './settings';
 import { RunHost } from '../engine/executor';
-import { addRecord, changeRecord, changeVar, listRecords, readVar, removeRecord } from './store';
+import { addRecord, addRecordUnless, changeManyRecords, changeRecord, changeVar, listRecords, readVar, removeRecord } from './store';
 import { cancelRuns, planRun, readWait, setWait } from './timers';
 import { clearDraft, readDraft, setDraft } from './drafts';
 import { toModal } from './forms';
@@ -430,6 +430,12 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
       },
       async remove(collection, id) {
         return removeRecord(pluginId, guild.id, collection, id);
+      },
+      async changeMany(collection, keep, change) {
+        return changeManyRecords(pluginId, guild.id, collection, keep, change);
+      },
+      async addUnless(collection, by, values, clash) {
+        return addRecordUnless(pluginId, guild.id, collection, by, values, clash);
       },
     },
 

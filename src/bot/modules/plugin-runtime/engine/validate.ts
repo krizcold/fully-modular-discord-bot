@@ -33,10 +33,10 @@ const FIELD_KINDS = ['text', 'choice', 'radio', 'checkboxes', 'tick', 'user', 'r
 const FIELD_CHECKS = ['number', 'whole', 'duration', 'link'];
 const RECORD_FIELD_TYPES = ['text', 'number', 'user', 'time'];
 const RECORD_MATCH_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty'];
-const RECORD_SORTS = ['newest', 'oldest', 'highest', 'lowest'];
+const RECORD_SORTS = ['newest', 'oldest', 'highest', 'lowest', 'random'];
 const COLLECTION_NAME = /^[a-z0-9_-]{1,32}$/;
-/** {record.id}, {record.by} and {record.number} are always there, so no field may take those names. */
-const RESERVED_FIELDS = ['id', 'by', 'number'];
+/** {record.id}, {record.by}, {record.number} and {record.rank} are always there, so no field may take those names. */
+const RESERVED_FIELDS = ['id', 'by', 'number', 'rank'];
 const PANEL_PART_ID = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/;
 const PANEL_BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger'];
 const PANEL_ACTIONS = ['page', 'back', 'removeRecord'];
@@ -909,7 +909,10 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
       need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
       const values: Record<string, string> = {};
       if (isObj(raw.values)) for (const [k, v] of Object.entries(raw.values)) if (str(v) !== '') values[k] = str(v);
-      return { type: 'addRecord', collection, values };
+      const unless = normMatch(raw.unless, bag, `${path}.unless`).filter(m => m.field);
+      const otherwise = normBlocks(raw.else, bag, `${path}.else`, depth + 1);
+      if (!unless.length && otherwise.length) bag.warnings.push({ path: `${path}.else`, message: 'The Already there path never runs; add a rule under Only when no record matches' });
+      return { type: 'addRecord', collection, values, ...(unless.length ? { unless } : {}), ...(unless.length || otherwise.length ? { else: otherwise } : {}) };
     }
     case 'findRecords': {
       const collection = str(raw.collection);
@@ -922,6 +925,7 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
       return {
         type: 'findRecords', collection, match: normMatch(raw.match, bag, `${path}.match`), sort, sortBy: sortBy || undefined,
         limit: Number.isInteger(limit) && limit >= 1 ? Math.min(limit, LIMITS.findLimitMax) : 10,
+        ...(raw.ties === true && (sort === 'highest' || sort === 'lowest') ? { ties: true } : {}),
         then: normBlocks(raw.then, bag, `${path}.then`, depth + 1),
         else: normBlocks(raw.else, bag, `${path}.else`, depth + 1),
       };
@@ -939,7 +943,27 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
       const field = str(raw.field);
       need(bag, field.length > 0, `${path}.field`, 'Pick the field to change');
       const recordId = str(raw.recordId) || '{record.id}';
-      return { type: 'changeRecord', collection, recordId, field, op: SET_OPS.includes(raw.op) ? raw.op : 'set', value: str(raw.value) };
+      const op = SET_OPS.includes(raw.op) ? raw.op : 'set';
+      const max = op === 'set' ? '' : str(raw.max);
+      const min = op === 'set' ? '' : str(raw.min);
+      for (const [key, text] of [['max', max], ['min', min]]) {
+        need(bag, text === '' || /\{[^}]+\}/.test(text) || Number.isFinite(Number(text)), `${path}.${key}`, 'A limit is a number or an inserted value');
+      }
+      if (max && min && Number.isFinite(Number(max)) && Number.isFinite(Number(min)) && Number(min) > Number(max)) bag.warnings.push({ path: `${path}.min`, message: 'The lowest it can go is above the highest, so nothing can change' });
+      const otherwise = normBlocks(raw.else, bag, `${path}.else`, depth + 1);
+      return {
+        type: 'changeRecord', collection, recordId, field, op, value: str(raw.value),
+        ...(max ? { max } : {}), ...(min ? { min } : {}), ...(otherwise.length ? { else: otherwise } : {}),
+      };
+    }
+    case 'changeRecords': {
+      const collection = str(raw.collection);
+      need(bag, collection.length > 0, `${path}.collection`, 'Pick a list');
+      const field = str(raw.field);
+      need(bag, field.length > 0, `${path}.field`, 'Pick the field to change');
+      const match = normMatch(raw.match, bag, `${path}.match`);
+      if (!match.some(m => m.field)) bag.warnings.push({ path: `${path}.match`, message: 'With no filter, every record in the list changes' });
+      return { type: 'changeRecords', collection, match, field, op: SET_OPS.includes(raw.op) ? raw.op : 'set', value: str(raw.value) };
     }
     case 'removeRecord': {
       const collection = str(raw.collection);
@@ -1202,6 +1226,7 @@ export function forEachBlock(blocks: Block[], fn: (b: Block) => void): void {
       forEachBlock(b.then, fn);
       forEachBlock(b.else ?? [], fn);
     }
+    if (b.type === 'addRecord' || b.type === 'changeRecord') forEachBlock(b.else ?? [], fn);
     if (b.type === 'repeat') forEachBlock(b.then, fn);
     if (b.type === 'cooldown') forEachBlock(b.else ?? [], fn);
   }
@@ -1412,9 +1437,10 @@ export function validatePlugin(input: unknown): ValidationResult {
           const has = (f: string) => c.fields.some((x: { name: string }) => x.name === f);
           const missing = (f: string) => bag.errors.push({ path: at, message: `List "${c.name}" has no field "${f}"` });
           if (b.type === 'addRecord') Object.keys(b.values).filter(f => !has(f)).forEach(missing);
-          if (b.type === 'findRecords' || b.type === 'countRecords' || b.type === 'showList') b.match.filter(m => m.field && !has(m.field) && !RECORD_KEYS.includes(m.field)).forEach(m => missing(m.field));
+          if (b.type === 'addRecord') (b.unless ?? []).filter(m => m.field && !has(m.field) && !RECORD_KEYS.includes(m.field)).forEach(m => missing(m.field));
+          if (b.type === 'findRecords' || b.type === 'countRecords' || b.type === 'showList' || b.type === 'changeRecords') b.match.filter(m => m.field && !has(m.field) && !RECORD_KEYS.includes(m.field)).forEach(m => missing(m.field));
           if ((b.type === 'findRecords' || b.type === 'showList') && b.sortBy && !has(b.sortBy)) missing(b.sortBy);
-          if (b.type === 'changeRecord' && b.field) {
+          if ((b.type === 'changeRecord' || b.type === 'changeRecords') && b.field) {
             if (!has(b.field)) missing(b.field);
             else if (b.op !== 'set' && c.fields.find((x: { name: string; type: string }) => x.name === b.field)?.type !== 'number') {
               bag.errors.push({ path: at, message: `Only a number field can be added to or taken away from; "${b.field}" is not one` });

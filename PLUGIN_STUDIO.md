@@ -331,6 +331,18 @@ with their answers filled in. Those answers are kept per server for a day. The E
 template shows all of this. The web UI's panel view still draws only typed answers, so a
 form with picks opened from a panel works in Discord only.
 
+**Random draws and safe changes.** Find in a list can go **in random order**, drawing that
+many records with none twice. Going by a number, it can **also show records tied with the
+last one**, and `{record.rank}` gives tied records the same place (1, 1, 3). Add to a list
+can add **only when no record matches**; otherwise its **Already there** path runs with the
+record that matched. Change a record can stop at **no higher than** or **no lower than** a
+limit; a change that would pass it is left out and its **Can't change** path runs. **Change
+every match** changes one field of every matching record. These checks and changes are made
+in one save, so two members pressing at the same moment cannot both take the last seat or
+enter twice. Random choice, Calculate and `{random:1-6}` share one source of random numbers
+that tests can fix. The Giveaway template draws winners at random; the Poll and Event sign-up
+templates now use the safe checks. `rank` is no longer free as a field name.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -354,6 +366,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeTimers.test.ts` - 8 tests for storing planned runs, the limit, rounds every N minutes, waits and the shared clock.
 - `test/unit/pluginRuntimeEdits.test.ts` - 13 tests for message links, keeping messages, changing, answering, stripping and deleting them, the checks, the Poll template and the Discord payloads.
 - `test/unit/pluginRuntimeFormFields.test.ts` - 12 tests for every kind of form field, choices and buttons from saved lists, answer checks, sending a form back, drafts and the Event sign-up template.
+- `test/unit/pluginRuntimeRecordsSafe.test.ts` - 18 tests for random order, ties and places, the run's random numbers, adding only when nothing matches, limits on a change, changing every match, two runs at the same moment against the real store, the checks on these options and the Giveaway template.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 

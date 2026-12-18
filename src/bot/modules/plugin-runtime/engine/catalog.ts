@@ -431,8 +431,10 @@ export const BLOCKS: CatalogEntry[] = [
     fields: [
       { key: 'collection', label: 'List', kind: 'collection' },
       { key: 'values', label: 'Values', kind: 'recordvalues', help: 'Left empty, a text field stays empty and a number field starts at 0.' },
+      { key: 'unless', label: 'Only when no record matches', kind: 'recordmatch', help: 'Leave it empty to always add. When a record matches, nothing is added and the Already there path runs with that record, even if two members press at the same moment.' },
+      { key: 'else', label: 'Already there', kind: 'blocks' },
     ],
-    defaults: { collection: '', values: {} },
+    defaults: { collection: '', values: {}, unless: [], else: [] },
   },
   {
     type: 'findRecords', label: 'Find in a list', group: 'Saved lists', icon: 'search',
@@ -447,26 +449,43 @@ export const BLOCKS: CatalogEntry[] = [
           { value: 'oldest', label: 'Oldest first' },
           { value: 'highest', label: 'Highest number first' },
           { value: 'lowest', label: 'Lowest number first' },
+          { value: 'random', label: 'In random order' },
         ],
       },
       { key: 'sortBy', label: 'Sort by', kind: 'recordfield', showWhen: { key: 'sort', in: ['highest', 'lowest'] } },
-      { key: 'limit', label: 'At most', kind: 'number', help: `1 to ${LIMITS.findLimitMax} records.` },
+      { key: 'limit', label: 'At most', kind: 'number', help: `1 to ${LIMITS.findLimitMax} records. In random order, this many are drawn and none twice.` },
+      { key: 'ties', label: 'Also show records tied with the last one', kind: 'boolean', help: `Records level with the last one shown come too, up to ${LIMITS.findLimitMax}. Place in ranking gives tied records the same place.`, showWhen: { key: 'sort', in: ['highest', 'lowest'] } },
       { key: 'then', label: 'For each record', kind: 'blocks' },
       { key: 'else', label: 'None found', kind: 'blocks' },
     ],
-    defaults: { collection: '', match: [], sort: 'newest', sortBy: '', limit: 10, then: [], else: [] },
+    defaults: { collection: '', match: [], sort: 'newest', sortBy: '', limit: 10, ties: false, then: [], else: [] },
   },
   {
     type: 'changeRecord', label: 'Change a record', group: 'Saved lists', icon: 'edit',
-    description: 'Changes one field of a record. Inside Find in a list, it changes the record being looked at.',
+    description: 'Changes one field of a record. Inside Find in a list, it changes the record being looked at. With a limit, the check and the change happen together, so two members cannot both take the last seat.',
     fields: [
       { key: 'collection', label: 'List', kind: 'collection' },
       { key: 'recordId', label: 'Record number', kind: 'smarttext', placeholder: '{record.id}', help: 'Leave it as Record number to change the record found or added just before.' },
       { key: 'field', label: 'Field', kind: 'recordfield' },
       { key: 'op', label: 'Do this', kind: 'select', choices: [{ value: 'set', label: 'Set it to' }, { value: 'add', label: 'Add' }, { value: 'subtract', label: 'Take away' }] },
       { key: 'value', label: 'Amount or value', kind: 'smarttext' },
+      { key: 'max', label: 'No higher than', kind: 'smarttext', placeholder: '{record.seats}', help: 'Leave it empty for no limit. A change that would go past it is left out and the Can\'t change path runs.', showWhen: { key: 'op', in: ['add', 'subtract'] } },
+      { key: 'min', label: 'No lower than', kind: 'smarttext', placeholder: '0', help: 'Leave it empty for no limit.', showWhen: { key: 'op', in: ['add', 'subtract'] } },
+      { key: 'else', label: 'Can\'t change', kind: 'blocks' },
     ],
-    defaults: { collection: '', recordId: '{record.id}', field: '', op: 'set', value: '' },
+    defaults: { collection: '', recordId: '{record.id}', field: '', op: 'set', value: '', max: '', min: '', else: [] },
+  },
+  {
+    type: 'changeRecords', label: 'Change every match', group: 'Saved lists', icon: 'edit',
+    description: 'Changes one field of every record that passes the filters, all in one go. Records found then says how many changed.',
+    fields: [
+      { key: 'collection', label: 'List', kind: 'collection' },
+      { key: 'match', label: 'Only records where', kind: 'recordmatch', help: 'With no filter, every record changes.' },
+      { key: 'field', label: 'Field', kind: 'recordfield' },
+      { key: 'op', label: 'Do this', kind: 'select', choices: [{ value: 'set', label: 'Set it to' }, { value: 'add', label: 'Add' }, { value: 'subtract', label: 'Take away' }] },
+      { key: 'value', label: 'Amount or value', kind: 'smarttext' },
+    ],
+    defaults: { collection: '', match: [], field: '', op: 'set', value: '' },
   },
   {
     type: 'removeRecord', label: 'Remove a record', group: 'Saved lists', icon: 'trash',
@@ -604,7 +623,8 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'record.id', label: 'Record number', group: 'Saved lists', meaning: 'The number of the record found, added or changed just before', sample: '12' },
   { token: 'record.by', label: 'Added by', group: 'Saved lists', meaning: 'Mentions who added the record', sample: '@maya' },
   { token: 'record.number', label: 'Position in results', group: 'Saved lists', meaning: 'Inside Find in a list: 1 for the first record, 2 for the next', sample: '1' },
-  { token: 'found.count', label: 'Records found', group: 'Saved lists', meaning: 'How many records the last Find in a list matched', sample: '3' },
+  { token: 'record.rank', label: 'Place in ranking', group: 'Saved lists', meaning: 'Inside Find in a list ordered by a number: tied records share a place, as in 1, 1, 3', sample: '1' },
+  { token: 'found.count', label: 'Records found', group: 'Saved lists', meaning: 'How many records the last Find in a list matched, or Change every match changed', sample: '3' },
   { token: 'loop.number', label: 'Time number', group: 'Repeat', meaning: 'Inside Repeat: 1 the first time, 2 the next', sample: '1' },
   { token: 'loop.count', label: 'Times in all', group: 'Repeat', meaning: 'Inside Repeat: how many times it runs', sample: '3' },
   { token: 'now', label: 'Now', group: 'Time', meaning: 'The date and time now, shown in each reader\'s time zone', sample: 'December 18, 2026 4:20 PM' },
@@ -938,10 +958,10 @@ export const TEMPLATES: TemplateSpec[] = [
           id: 'vote', name: 'Count a vote', inputs: [{ name: 'pick', type: 'text', label: 'Yes or no' }, { name: 'poll', type: 'number', label: 'Poll number' }],
           actions: [
             {
-              type: 'findRecords', collection: 'votes', match: [{ field: 'poll', op: 'equals', value: '{input.poll}' }, { field: 'member', op: 'equals', value: '{user.id}' }], sort: 'newest', limit: 1,
-              then: [{ type: 'reply', ephemeral: true, content: 'You already voted in this poll.' }, { type: 'stop' }],
+              type: 'addRecord', collection: 'votes', values: { poll: '{input.poll}', member: '{user.id}' },
+              unless: [{ field: 'poll', op: 'equals', value: '{input.poll}' }, { field: 'member', op: 'equals', value: '{user.id}' }],
+              else: [{ type: 'reply', ephemeral: true, content: 'You already voted in this poll.' }, { type: 'stop' }],
             },
-            { type: 'addRecord', collection: 'votes', values: { poll: '{input.poll}', member: '{user.id}' } },
             {
               type: 'if', left: '{input.pick}', op: 'equals', right: 'yes',
               then: [{ type: 'changeRecord', collection: 'polls', recordId: '{input.poll}', field: 'yes', op: 'add', value: '1' }],
@@ -1138,16 +1158,60 @@ export const TEMPLATES: TemplateSpec[] = [
             type: 'findRecords', collection: 'events', match: [{ field: 'id', op: 'equals', value: '{form.event}' }], sort: 'newest', limit: 1,
             then: [
               {
-                type: 'if', left: '{record.taken}', op: 'lessThan', right: '{record.seats}',
-                then: [
-                  { type: 'changeRecord', collection: 'events', recordId: '{record.id}', field: 'taken', op: 'add', value: '1' },
-                  { type: 'addRecord', collection: 'signups', values: { event: '{form.event}', member: '{user.id}', guests: '{form.guests}', friend: '{form.friend.id}' } },
-                  { type: 'reply', ephemeral: true, content: 'You are signed up for **{form.event.label}**. See you there, {user}!' },
-                ],
+                type: 'changeRecord', collection: 'events', recordId: '{record.id}', field: 'taken', op: 'add', value: '1', max: '{record.seats}',
                 else: [{ type: 'returnForm', problem: '**{form.event.label}** is full. Please pick another event.' }],
               },
+              {
+                type: 'addRecord', collection: 'signups', values: { event: '{form.event}', member: '{user.id}', guests: '{form.guests}', friend: '{form.friend.id}' },
+                unless: [{ field: 'event', op: 'equals', value: '{form.event}' }, { field: 'member', op: 'equals', value: '{user.id}' }],
+                else: [
+                  { type: 'changeRecord', collection: 'events', recordId: '{form.event}', field: 'taken', op: 'subtract', value: '1' },
+                  { type: 'reply', ephemeral: true, content: 'You are already signed up for **{form.event.label}**.' },
+                  { type: 'stop' },
+                ],
+              },
+              { type: 'reply', ephemeral: true, content: 'You are signed up for **{form.event.label}**. See you there, {user}!' },
             ],
           }],
+        },
+      ],
+    },
+  },
+  {
+    key: 'giveaway',
+    group: 'Start',
+    description: 'Members enter once with a button and /draw picks winners at random. Pressing Enter twice is caught, even when both presses land together.',
+    label: 'Giveaway (random draw)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'giveaway', name: 'Giveaway', description: 'Runs a giveaway with an Enter button and a random draw.', enabled: true, variables: [],
+      collections: [{ name: 'entries', fields: [{ name: 'member', type: 'user' }] }],
+      triggers: [
+        {
+          id: 'giveaway-cmd', type: 'slashCommand', name: 'giveaway', description: 'Start a giveaway with an Enter button', testOnly: true,
+          options: [{ name: 'prize', description: 'What the winner gets', type: 'string', required: true }],
+          actions: [{ type: 'reply', content: '**Giveaway: {option.prize}**\nPress Enter to join. Winners are drawn with /draw.', rows: [{ buttons: [{ label: 'Enter', style: 'success', buttonId: 'enter' }] }] }],
+        },
+        {
+          id: 'enter-btn', type: 'button', buttonId: 'enter',
+          actions: [
+            {
+              type: 'addRecord', collection: 'entries', values: { member: '{user.id}' },
+              unless: [{ field: 'member', op: 'equals', value: '{user.id}' }],
+              else: [{ type: 'reply', ephemeral: true, content: 'You are already in. Good luck!' }, { type: 'stop' }],
+            },
+            { type: 'reply', ephemeral: true, content: 'You are in, {user}. Good luck!' },
+          ],
+        },
+        {
+          id: 'draw-cmd', type: 'slashCommand', name: 'draw', description: 'Draw three winners at random', testOnly: true, options: [],
+          actions: [
+            {
+              type: 'findRecords', collection: 'entries', match: [], sort: 'random', limit: 3,
+              then: [{ type: 'addText', name: 'winners', value: '{record.number}. {record.member}', separator: 'line' }],
+              else: [{ type: 'reply', ephemeral: true, content: 'No one has entered yet.' }, { type: 'stop' }],
+            },
+            { type: 'reply', content: '**The winners are**\n{temp.winners}\nOut of {found.count} entries. Congratulations!' },
+          ],
         },
       ],
     },
