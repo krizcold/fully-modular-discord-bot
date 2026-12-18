@@ -43,6 +43,11 @@ export const LIMITS = {
   panelItemMax: 300,
   panelButtonLabelMax: 80,
   flowsMax: 25,
+  /** Times one Repeat block runs its blocks. */
+  repeatMax: 50,
+  mathDecimalsMax: 6,
+  /** Characters in a text built with Add to a text. */
+  builtTextMax: 4000,
   rolesPerBlockMax: 10,
   settingsMax: 25,
   settingLabelMax: 40,

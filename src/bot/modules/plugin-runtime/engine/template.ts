@@ -7,7 +7,8 @@
  *   {option.<name>}                       a slash command option
  *   {message.content}                     message triggers
  *   {var.<name>}                          a plugin variable (for the user who fired it, when user-scoped)
- *   {temp.<name>}                         set earlier in this run by Set temp or Random choice
+ *   {temp.<name>}                         set earlier in this run by Set temp, Random choice, Calculate or Add to a text
+ *   {loop.number} {loop.count}            inside Repeat: this time's number and how many times in all
  *   {setting.<id>}                        this server's value of a plugin setting (see settings.ts)
  *   {random:1-100}                        a whole number in the range
  *

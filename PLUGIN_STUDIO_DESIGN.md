@@ -170,9 +170,9 @@ members with role bonuses.
 | Buttons that carry a value | 4 | built |
 | Panels: list with states, a page per record, buttons that run a flow | 4 | built (step 3) |
 | Settings per server: roles, colours, texts with several variants | 7 | built (step 4) |
-| Arithmetic on values of the run, the highest of several, limits | 4 | step 5 |
-| Repeat a step N times, build text in a loop | 2 | step 5 |
-| One line per record in a message (lists, standings, bars) | 4 | step 5 |
+| Arithmetic on values of the run, the highest of several, limits | 4 | built (step 5) |
+| Repeat a step N times, build text in a loop | 2 | built (step 5) |
+| One line per record in a message (lists, standings, bars) | 4 | built (step 5) |
 | Time: now, a stored time, a wait per member with shorter ones by role | 3 | step 6 |
 | At a time, every N minutes, surviving a restart | 3 | step 6 |
 | Edit, reply to or delete a message sent before; remove its buttons | 4 | step 7 |
@@ -249,7 +249,11 @@ bot's shared duration reader once it is on main, instead of a copy here.
   `{setting.x}`; role, channel and colour pickers offer settings. Triggers gained "who may
   use it" (a permission, roles from a setting, fixed roles), and a permission on a slash
   command sets its default member permissions. Still open: limiting who opens a panel by a
-  role setting. Next: step 5, arithmetic, repeat N times and one line per record.
+  role setting.
+- Step 5, numbers and built text: built. Calculate (13 operations, decimals), Repeat (up to
+  50 times, `{loop.number}`, nests) and Add to a text (one line per record or per time).
+  The checker catches fixed values that are not numbers, a division by 0 and a repeat count
+  out of range. The Dice roller template shows them together. Next: step 6, time.
 
 ## The layers
 

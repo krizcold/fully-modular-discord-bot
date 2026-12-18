@@ -7,6 +7,7 @@ import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
 import { isModern, messageEmbeds, messageRows } from './message';
 import { plainLabel } from './panels';
 import { idsIn, settingData } from './settings';
+import { calculate, joinText } from './math';
 
 /**
  * What the executor needs from the outside world. The Discord side lives in
@@ -543,6 +544,31 @@ class Run {
       case 'randomChoice': {
         const pick = b.choices[Math.floor(Math.random() * b.choices.length)] ?? '';
         this.data[`temp.${b.name}`] = await this.render(pick);
+        return;
+      }
+      case 'math': {
+        const result = calculate(b.op, await this.render(b.left), await this.render(b.right ?? ''), b.decimals);
+        if (result.note) this.log.push(`Calculate ${b.name}: ${result.note}`);
+        this.data[`temp.${b.name}`] = result.value;
+        return;
+      }
+      case 'addText':
+        this.data[`temp.${b.name}`] = joinText(this.data[`temp.${b.name}`] ?? '', await this.render(b.value), b.separator);
+        return;
+      case 'repeat': {
+        const asked = Math.floor(asNumber(await this.render(b.times)) ?? 0);
+        const times = Math.max(0, Math.min(asked, LIMITS.repeatMax));
+        if (asked > LIMITS.repeatMax) this.log.push(`Repeat ran ${LIMITS.repeatMax} times, the most it may, not ${asked}`);
+        const outer = { number: this.data['loop.number'], count: this.data['loop.count'] };
+        for (let i = 1; i <= times; i++) {
+          this.data['loop.number'] = String(i);
+          this.data['loop.count'] = String(times);
+          await this.blocks(b.then);
+        }
+        if (outer.number === undefined) delete this.data['loop.number'];
+        else this.data['loop.number'] = outer.number;
+        if (outer.count === undefined) delete this.data['loop.count'];
+        else this.data['loop.count'] = outer.count;
         return;
       }
       case 'if': {

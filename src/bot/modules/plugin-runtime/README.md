@@ -23,7 +23,9 @@ no compile and no module reload.
 Triggers: slash command, message received, member joined, button pressed.
 
 Blocks: reply, send message, send DM, add role, remove role, change variable,
-set temp value, random choice, if / otherwise, wait, stop, debug log.
+set temp value, random choice, calculate, add to a text, if / otherwise, repeat,
+wait, stop, debug log, the saved list blocks and the panel blocks. `engine/math.ts`
+holds the number reading and the operations of Calculate.
 
 To add a block: add its type to `engine/types.ts`, a check to `engine/validate.ts`,
 a case to `engine/executor.ts` and an entry to `engine/catalog.ts`. The editor

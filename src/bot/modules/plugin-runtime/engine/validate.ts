@@ -7,6 +7,7 @@ import { upgradeLegacyPanel } from './panelUpgrade';
 import { LIMITS } from './limits';
 import { CARRIED_VALUE, checkInputs, INPUT_SOURCES, INPUT_TYPES, triggerGives, triggerTokensUsed } from './flows';
 import { countComponents, embedChars, isModern, messageButtons, messageMenus, messageRows, partsText } from './message';
+import { MATH_OPS, ONE_NUMBER_OPS, readNumber, TEXT_SEPARATORS } from './math';
 
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -23,6 +24,7 @@ const SCOPES = ['guild', 'user', 'global'];
 const BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger', 'link'];
 const CONDITION_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty', 'hasRole'];
 const SET_OPS = ['set', 'add', 'subtract'];
+const SEPARATORS = Object.keys(TEXT_SEPARATORS);
 const FIELD_STYLES = ['short', 'paragraph'];
 const RECORD_FIELD_TYPES = ['text', 'number', 'user'];
 const RECORD_MATCH_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty'];
@@ -597,6 +599,44 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
       need(bag, choices.length <= LIMITS.choicesMax, `${path}.choices`, `At most ${LIMITS.choicesMax} choices`);
       return { type: 'randomChoice', name, choices: choices.slice(0, LIMITS.choicesMax) };
     }
+    case 'math': {
+      const name = str(raw.name);
+      need(bag, VAR_NAME.test(name), `${path}.name`, 'Name the result: letters, digits or _ (starting with a letter)');
+      const op = MATH_OPS.includes(raw.op) ? raw.op : 'add';
+      const left = str(raw.left);
+      need(bag, left.length > 0, `${path}.left`, 'Give the first number (a number or a value)');
+      const two = !ONE_NUMBER_OPS.includes(op);
+      const right = two ? str(raw.right) : undefined;
+      if (two) need(bag, (right ?? '').length > 0, `${path}.right`, op === 'random' ? 'Give the highest number' : 'Give the second number (a number or a value)');
+      for (const [key, text] of [['left', left], ['right', right ?? '']] as const) {
+        if (text && !text.includes('{') && readNumber(text) === null) bag.errors.push({ path: `${path}.${key}`, message: `"${text.slice(0, 40)}" is not a number` });
+      }
+      if (op === 'divide' || op === 'remainder') need(bag, right === undefined || right.includes('{') || readNumber(right) !== 0, `${path}.right`, 'Dividing by 0 gives no number');
+      let decimals: number | undefined;
+      if (raw.decimals !== undefined && raw.decimals !== '' && raw.decimals !== null) {
+        const d = Number(raw.decimals);
+        need(bag, Number.isInteger(d) && d >= 0 && d <= LIMITS.mathDecimalsMax, `${path}.decimals`, `Decimals must be 0 to ${LIMITS.mathDecimalsMax}`);
+        if (Number.isInteger(d) && d >= 0 && d <= LIMITS.mathDecimalsMax) decimals = d;
+      }
+      return { type: 'math', name, left, op, ...(two ? { right } : {}), ...(decimals !== undefined ? { decimals } : {}) };
+    }
+    case 'addText': {
+      const name = str(raw.name);
+      need(bag, VAR_NAME.test(name), `${path}.name`, 'Name the text: letters, digits or _ (starting with a letter)');
+      const separator = SEPARATORS.includes(raw.separator) ? raw.separator : 'line';
+      return { type: 'addText', name, value: str(raw.value), separator };
+    }
+    case 'repeat': {
+      const times = str(raw.times).trim();
+      need(bag, times.length > 0, `${path}.times`, 'Say how many times (a number or a value)');
+      if (times && !times.includes('{')) {
+        const n = readNumber(times);
+        need(bag, n !== null && Number.isInteger(n) && n >= 1 && n <= LIMITS.repeatMax, `${path}.times`, `Repeat 1 to ${LIMITS.repeatMax} times`);
+      }
+      const then = normBlocks(raw.then, bag, `${path}.then`, depth + 1);
+      if (raw.then !== undefined && then.length === 0) bag.warnings.push({ path: `${path}.then`, message: 'Repeat has no blocks to run; add some under Each time' });
+      return { type: 'repeat', times, then };
+    }
     case 'if': {
       const op = CONDITION_OPS.includes(raw.op) ? raw.op : 'equals';
       const left = str(raw.left);
@@ -902,6 +942,7 @@ export function forEachBlock(blocks: Block[], fn: (b: Block) => void): void {
       forEachBlock(b.then, fn);
       forEachBlock(b.else ?? [], fn);
     }
+    if (b.type === 'repeat') forEachBlock(b.then, fn);
   }
 }
 

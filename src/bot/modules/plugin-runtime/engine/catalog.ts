@@ -216,6 +216,48 @@ export const BLOCKS: CatalogEntry[] = [
     defaults: { name: '', choices: [] },
   },
   {
+    type: 'math', label: 'Calculate', group: 'Data', icon: 'calc',
+    description: 'Works out a number from two numbers or values, and keeps it for this run. Text that is not a number counts as 0.',
+    fields: [
+      { key: 'name', label: 'Keep the result as', kind: 'text', placeholder: 'total' },
+      { key: 'left', label: 'First number', kind: 'smarttext', placeholder: '{var.points}' },
+      {
+        key: 'op', label: 'Do this', kind: 'select',
+        choices: [
+          { value: 'add', label: 'Add' },
+          { value: 'subtract', label: 'Take away' },
+          { value: 'multiply', label: 'Multiply by' },
+          { value: 'divide', label: 'Divide by' },
+          { value: 'remainder', label: 'Remainder after dividing by' },
+          { value: 'power', label: 'To the power of' },
+          { value: 'min', label: 'The lower of it and' },
+          { value: 'max', label: 'The higher of it and' },
+          { value: 'random', label: 'A random whole number up to' },
+          { value: 'round', label: 'Round it' },
+          { value: 'floor', label: 'Round it down' },
+          { value: 'ceil', label: 'Round it up' },
+          { value: 'abs', label: 'Drop its minus sign' },
+        ],
+      },
+      { key: 'right', label: 'Second number', kind: 'smarttext', placeholder: '1', showWhen: { key: 'op', in: ['add', 'subtract', 'multiply', 'divide', 'remainder', 'power', 'min', 'max', 'random'] } },
+      { key: 'decimals', label: 'Decimals', kind: 'number', help: `Empty keeps up to ${LIMITS.mathDecimalsMax} and drops trailing zeros. 2 always shows two, like 4.50.` },
+    ],
+    defaults: { name: '', left: '', op: 'add', right: '', decimals: '' },
+  },
+  {
+    type: 'addText', label: 'Add to a text', group: 'Data', icon: 'textadd',
+    description: 'Adds a piece to a text kept for this run. Inside Find in a list or Repeat it builds one line per record or per time.',
+    fields: [
+      { key: 'name', label: 'Text name', kind: 'text', placeholder: 'lines' },
+      { key: 'value', label: 'Add this', kind: 'smarttext', placeholder: '{record.number}. {record.name}' },
+      {
+        key: 'separator', label: 'Between pieces', kind: 'select',
+        choices: [{ value: 'line', label: 'A new line' }, { value: 'space', label: 'A space' }, { value: 'comma', label: 'A comma' }, { value: 'none', label: 'Nothing' }],
+      },
+    ],
+    defaults: { name: '', value: '', separator: 'line' },
+  },
+  {
     type: 'if', label: 'Check a condition', group: 'Logic', icon: 'branch',
     description: 'Runs the Yes blocks or the No blocks. Text comparisons ignore capital letters.',
     fields: [
@@ -239,6 +281,15 @@ export const BLOCKS: CatalogEntry[] = [
       { key: 'else', label: 'No', kind: 'blocks' },
     ],
     defaults: { left: '', op: 'equals', right: '', then: [], else: [] },
+  },
+  {
+    type: 'repeat', label: 'Repeat', group: 'Logic', icon: 'repeat',
+    description: `Runs the blocks inside it a number of times, up to ${LIMITS.repeatMax}. Inside, Time number counts 1, 2, 3.`,
+    fields: [
+      { key: 'times', label: 'How many times', kind: 'smarttext', placeholder: '3' },
+      { key: 'then', label: 'Each time', kind: 'blocks' },
+    ],
+    defaults: { times: '3', then: [] },
   },
   {
     type: 'wait', label: 'Wait', group: 'Logic', icon: 'clock',
@@ -431,6 +482,8 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'record.by', label: 'Added by', group: 'Saved lists', meaning: 'Mentions who added the record', sample: '@maya' },
   { token: 'record.number', label: 'Position in results', group: 'Saved lists', meaning: 'Inside Find in a list: 1 for the first record, 2 for the next', sample: '1' },
   { token: 'found.count', label: 'Records found', group: 'Saved lists', meaning: 'How many records the last Find in a list matched', sample: '3' },
+  { token: 'loop.number', label: 'Time number', group: 'Repeat', meaning: 'Inside Repeat: 1 the first time, 2 the next', sample: '1' },
+  { token: 'loop.count', label: 'Times in all', group: 'Repeat', meaning: 'Inside Repeat: how many times it runs', sample: '3' },
   { token: 'bot.name', label: 'Bot name', group: 'Bot', meaning: 'The bot\'s name on the server', sample: 'Cookie Bot' },
   { token: 'bot.avatar', label: 'Bot picture', group: 'Bot', meaning: 'A link to the bot\'s profile picture', sample: 'https://cdn.discordapp.com/embed/avatars/2.png' },
   { token: 'bot.ping', label: 'Bot ping (ms)', group: 'Bot', meaning: 'The bot\'s connection delay in milliseconds', sample: '48' },
@@ -532,13 +585,12 @@ export const TEMPLATES: TemplateSpec[] = [
         {
           id: 'ideas-cmd', type: 'slashCommand', name: 'ideas', description: 'Show the latest ideas', testOnly: true, options: [],
           actions: [
-            { type: 'setTemp', name: 'list', value: '' },
             {
               type: 'findRecords', collection: 'ideas', match: [], sort: 'newest', limit: 5,
-              then: [{ type: 'setTemp', name: 'list', value: '{temp.list}\n**#{record.id}** {record.idea} ({record.votes} votes, from {record.from})' }],
+              then: [{ type: 'addText', name: 'list', value: '**#{record.id}** {record.idea} ({record.votes} votes, from {record.from})', separator: 'line' }],
               else: [{ type: 'reply', content: 'No ideas yet. Add one with /suggest.' }, { type: 'stop' }],
             },
-            { type: 'reply', content: '**Latest ideas** ({found.count} in all){temp.list}' },
+            { type: 'reply', content: '**Latest ideas** ({found.count} in all)\n{temp.list}' },
           ],
         },
         {
@@ -602,6 +654,39 @@ export const TEMPLATES: TemplateSpec[] = [
         ],
       }],
       triggers: [{ id: 'join', type: 'memberJoin', flow: 'greet', actions: [] }],
+    },
+  },
+  {
+    key: 'dice',
+    group: 'Start',
+    description: 'Rolls dice with Repeat, adds them up with Calculate and lists each roll with Add to a text.',
+    label: 'Dice roller',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'dice', name: 'Dice roller', description: 'A /roll command that rolls several dice.', enabled: true, variables: [],
+      flows: [{
+        id: 'roll', name: 'Roll', inputs: [],
+        actions: [
+          { type: 'math', name: 'dice', left: '{option.dice}', op: 'max', right: '1' },
+          { type: 'math', name: 'sides', left: '{option.sides}', op: 'max', right: '2' },
+          { type: 'setTemp', name: 'total', value: '0' },
+          {
+            type: 'repeat', times: '{temp.dice}',
+            then: [
+              { type: 'math', name: 'roll', left: '1', op: 'random', right: '{temp.sides}' },
+              { type: 'math', name: 'total', left: '{temp.total}', op: 'add', right: '{temp.roll}' },
+              { type: 'addText', name: 'rolls', value: '{temp.roll}', separator: 'comma' },
+            ],
+          },
+          { type: 'reply', content: '{user} rolled {temp.dice}d{temp.sides}: {temp.rolls}\n**Total: {temp.total}**' },
+        ],
+      }],
+      triggers: [{
+        id: 'roll-cmd', type: 'slashCommand', name: 'roll', description: 'Roll some dice', testOnly: true, flow: 'roll',
+        options: [
+          { name: 'dice', description: `How many dice (1 to ${LIMITS.repeatMax})`, type: 'integer', required: true },
+          { name: 'sides', description: 'Sides on each die', type: 'integer', required: true },
+        ],
+      }],
     },
   },
   {

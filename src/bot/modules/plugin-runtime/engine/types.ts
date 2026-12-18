@@ -325,6 +325,12 @@ export type ConditionOp =
   | 'equals' | 'notEquals' | 'contains' | 'startsWith'
   | 'greaterThan' | 'lessThan' | 'isEmpty' | 'isNotEmpty' | 'hasRole';
 
+export type MathOp =
+  | 'add' | 'subtract' | 'multiply' | 'divide' | 'remainder' | 'power'
+  | 'min' | 'max' | 'random' | 'round' | 'floor' | 'ceil' | 'abs';
+
+export type TextSeparator = 'line' | 'space' | 'comma' | 'none';
+
 export type Block =
   | ({ type: 'reply'; ephemeral?: boolean } & MessageParts)
   | ({ type: 'sendMessage'; channelId: string } & MessageParts)
@@ -334,6 +340,12 @@ export type Block =
   | { type: 'setVariable'; name: string; op: 'set' | 'add' | 'subtract'; value: string; userId?: string }
   | { type: 'setTemp'; name: string; value: string }
   | { type: 'randomChoice'; name: string; choices: string[] }
+  /** Works out a number and keeps it as {temp.<name>}. */
+  | { type: 'math'; name: string; left: string; op: MathOp; right?: string; decimals?: number }
+  /** Adds a piece to the text kept as {temp.<name>}, such as one line per record. */
+  | { type: 'addText'; name: string; value: string; separator: TextSeparator }
+  /** Runs its blocks a number of times, with {loop.number} and {loop.count}. */
+  | { type: 'repeat'; times: string; then: Block[] }
   | { type: 'if'; left: string; op: ConditionOp; right?: string; then: Block[]; else?: Block[] }
   | { type: 'wait'; seconds: number }
   | { type: 'showForm'; formId: string }

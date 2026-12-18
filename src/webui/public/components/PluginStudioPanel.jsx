@@ -138,6 +138,8 @@ const PS_CSS = `
 .ps-blabel{font-size:.75rem;font-weight:700;padding:1px 10px;border-radius:10px}
 .ps-branch.yes .ps-blabel{background:#244a33;color:#9fe0b4}
 .ps-branch.no .ps-blabel{background:#4a2b2b;color:#f0b0b0}
+.ps-branch.loop{max-width:560px}
+.ps-branch.loop .ps-blabel{background:#2b3a55;color:#a9c4f5}
 .ps-empty{font-size:.8rem;color:var(--ps-muted);border:1px dashed #4a4d55;border-radius:6px;padding:8px 12px;text-align:center;width:100%;max-width:440px}
 .ps-empty.over{border-color:var(--ps-accent);color:#fff}
 .ps-empty .ps-plus{display:inline-flex;position:static;vertical-align:middle;margin-left:4px}
@@ -375,6 +377,9 @@ const PS_ICON_PATHS = {
   search: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.5 10.5l3.5 3.5',
   edit: 'M10.5 2.5l3 3-8 8h-3v-3zM9 4l3 3',
   hash: 'M6 2.5 5 13.5M11 2.5l-1 11M2.5 6h11M2 10h11',
+  calc: 'M3.5 2h9v12h-9zM5.5 4.5h5M5.5 8h1M9.5 8h1M5.5 11h1M9.5 11h1',
+  repeat: 'M3 7V5.5A1.5 1.5 0 0 1 4.5 4H12M10 2l2 2-2 2M13 9v1.5a1.5 1.5 0 0 1-1.5 1.5H4M6 14l-2-2 2-2',
+  textadd: 'M2.5 4h7M2.5 8h7M2.5 12h4M12 9v5M9.5 11.5h5',
   list: 'M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01',
   image: 'M2.5 3h11v10h-11zM2.5 11l3.5-3.5 3 3 2-2 2.5 2.5M10.5 6h.01',
   line: 'M2 8h12M2 4.5h12M2 11.5h12',
@@ -764,10 +769,11 @@ function psTokens(catalog, plugin, trigger, blocks) {
   }
   const temps = new Map();
   const walk = blocks => (blocks || []).forEach(b => {
-    if ((b.type === 'setTemp' || b.type === 'randomChoice' || b.type === 'countRecords') && b.name && !temps.has(b.name)) {
-      temps.set(b.name, b.type === 'randomChoice' ? ((b.choices || [])[0] || '') : b.type === 'countRecords' ? '3' : (b.value || ''));
+    if (['setTemp', 'randomChoice', 'countRecords', 'math', 'addText'].includes(b.type) && b.name && !temps.has(b.name)) {
+      temps.set(b.name, b.type === 'randomChoice' ? ((b.choices || [])[0] || '') : b.type === 'countRecords' || b.type === 'math' ? '3' : (b.value || ''));
     }
     if (b.type === 'if' || b.type === 'findRecords') { walk(b.then); walk(b.else); }
+    if (b.type === 'repeat') walk(b.then);
   });
   walk(blocks !== undefined ? blocks : trigger && trigger.actions);
   for (const [name, sample] of temps) list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'Set earlier in this run', sample });
@@ -3439,6 +3445,14 @@ function psBlockSummary(block, ctx) {
     }
     case 'setTemp': return <><PsVal>{block.name || 'name'}</PsVal> = <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
     case 'randomChoice': return <><PsVal>{block.name || 'name'}</PsVal>: one of {(block.choices || []).length} choices</>;
+    case 'math': {
+      const field = ctx.catalog.blocks.find(b => b.type === 'math').fields.find(f => f.key === 'op');
+      const op = ((field.choices.find(c => c.value === block.op) || {}).label || block.op).toLowerCase();
+      const one = ['round', 'floor', 'ceil', 'abs'].includes(block.op);
+      return <><PsVal>{block.name || 'name'}</PsVal> = <PsInlineValues text={block.left || '?'} tokens={tokens} />, {op}{!one && <> <PsInlineValues text={block.right || '?'} tokens={tokens} /></>}</>;
+    }
+    case 'addText': return <><PsVal>{block.name || 'name'}</PsVal> + <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
+    case 'repeat': return <><PsInlineValues text={block.times || '?'} tokens={tokens} /> times</>;
     case 'addRecord': return block.collection ? <>Adds to <PsVal>{block.collection}</PsVal></> : 'no list picked yet';
     case 'findRecords': case 'countRecords': {
       if (!block.collection) return 'no list picked yet';
@@ -3593,6 +3607,17 @@ function PsNode({ block, path, ops, ctx }) {
           <button type="button" className="ps-iconbtn" title="Delete" onClick={e => { e.stopPropagation(); ops.remove(path); }}><PsIcon name="trash" size={13} /></button>
         </div>
       </div>
+      {block.type === 'repeat' && (
+        <>
+          <div className="ps-slot" />
+          <div className="ps-branches">
+            <div className="ps-branch loop">
+              <span className="ps-blabel">Each time</span>
+              <PsBlockList blocks={block.then} listPath={[...path, 'then']} ops={ops} ctx={ctx} />
+            </div>
+          </div>
+        </>
+      )}
       {(block.type === 'if' || block.type === 'findRecords') && (
         <>
           <div className="ps-slot" />
@@ -4130,6 +4155,7 @@ function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onF
       )}
       {['showPage', 'showList', 'notify', 'closePanel'].includes(block.type) && !panelId && <div className="ps-help">This block only works in a flow started by a Panel opened or Panel button pressed trigger.</div>}
       {block.type === 'if' && <div className="ps-help">Put blocks in the Yes and No paths on the canvas.</div>}
+      {block.type === 'repeat' && <div className="ps-help">Put blocks in the Each time path on the canvas. Inside it, <PsVal>Time number</PsVal> and <PsVal>Times in all</PsVal> are in the Repeat group of Insert. Use Add to a text there to build one line per time.</div>}
       {block.type === 'findRecords' && <div className="ps-help">Put blocks in the For each record and None found paths on the canvas. Inside the first path, <PsVal>Record number</PsVal> and the list's fields are in the Saved lists group of Insert.</div>}
       {block.type === 'showForm' && (() => {
         const form = ctx.plugin.triggers.find(t => t.type === 'form' && t.formId === block.formId);

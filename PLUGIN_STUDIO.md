@@ -253,6 +253,24 @@ ignored. A permission on a slash command also hides the command from members wit
 role setting that a server left empty limits no one. The Welcome template uses settings for
 its channel, texts, colour and role.
 
+Three blocks work with numbers and text built over a run:
+
+- **Calculate** keeps a number as `{temp.<name>}`: add, take away, multiply, divide, the
+  remainder, a power, the lower or higher of two, a random whole number in a range, and
+  rounding (with a number of decimals), rounding down or up, and dropping a minus sign. A
+  value that is not a number counts as 0 and the run log says so; dividing by 0 gives an
+  empty result. Results print without float noise (0.1 + 0.2 is 0.3).
+- **Repeat** runs its blocks up to 50 times, with `{loop.number}` (1, 2, 3) and
+  `{loop.count}` inside. The count can be a value, such as a command option; above 50 it
+  runs 50 times and notes it. Repeats can nest.
+- **Add to a text** adds a piece to `{temp.<name>}` with a new line, a space, a comma or
+  nothing between pieces. Inside Find in a list it builds one line per record (the
+  Suggestion box's /ideas uses it), and inside Repeat a bar or a list of rolls. A built text
+  holds up to 4,000 characters.
+
+The "Dice roller" template uses all three: `/roll dice sides` rolls each die, lists the
+rolls and adds them up.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -271,6 +289,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimePanelHost.test.ts` - 2 tests for registering plugin panels and drawing, paging, opening and removing through the panel system.
 - `test/unit/pluginRuntimeFlows.test.ts` - 12 tests for flows: inputs, the checks across triggers, carried button values and runs from two triggers.
 - `test/unit/pluginRuntimeMessages.test.ts` - 8 tests for messages: rows, embeds, the modern layout, Discord's limits, DMs and every template.
+- `test/unit/pluginRuntimeMath.test.ts` - 12 tests for Calculate, Repeat, Add to a text and the Dice roller template.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 
