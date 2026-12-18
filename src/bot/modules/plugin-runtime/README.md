@@ -28,7 +28,9 @@ set temp value, random choice, calculate, add to a text, if / otherwise, repeat,
 wait, stop, debug log, the saved list blocks and the panel blocks. `engine/math.ts`
 holds the number reading and the operations of Calculate. The time blocks (work out a
 time, plan a run, cancel planned runs, wait between uses) use `engine/time.ts`, and
-`runtime/timers.ts` stores planned runs and waits and runs the one shared clock.
+`runtime/timers.ts` stores planned runs and waits and runs the one shared clock. The
+message blocks (change, reply to, delete a message, remove buttons) read message links with
+`readMessageRef` in `engine/message.ts`; the Discord side is `messages` in `runtime/discordHost.ts`.
 
 To add a block: add its type to `engine/types.ts`, a check to `engine/validate.ts`,
 a case to `engine/executor.ts` and an entry to `engine/catalog.ts`. The editor

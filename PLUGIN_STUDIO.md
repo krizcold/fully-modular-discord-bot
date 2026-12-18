@@ -296,6 +296,26 @@ DM or a per-member wait in a run every N minutes. The "Reminders and daily rewar
 shows all of it: `/remind`, `/daily` with a shorter wait for a role setting, and `/fish`,
 where a button has 15 seconds to catch the fish.
 
+Messages sent before can be changed later:
+
+- **Reply** and **Send message** can keep the message they send under a name, as
+  `{temp.<name>}`, a message link, with `.id` and `.channel`. A reply only its user can see
+  cannot be found again, so it is not kept. Saving the link in a list (a text field) lets a
+  later run, such as a planned run, find the message.
+- **Change a message** replaces a message the bot sent, buttons included, in the same layout.
+  On the message a button or menu is on, the press itself updates it, so Discord shows no
+  "interaction failed".
+- **Reply to a message** answers with a Discord reply, notifying its author only when asked.
+- **Remove buttons** takes the buttons and menus off a message and keeps its text and pictures.
+- **Delete a message** deletes one; a message the bot did not send needs Manage Messages.
+
+Each picks its message from a list: one kept earlier in the run, the message a button or
+menu is on (`{message.link}`), a link saved in a list, a carried value, or a link pasted from
+Copy Message Link. Every message must be in the server the run is in. The checker flags a
+message that is not a link and `{message.link}` under a trigger with no message. The "Poll with
+a closing time" template counts votes in its own message and closes itself; the fish game in
+the Reminders template now takes its Catch button off when the fish gets away.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -317,6 +337,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeMath.test.ts` - 12 tests for Calculate, Repeat, Add to a text and the Dice roller template.
 - `test/unit/pluginRuntimeTime.test.ts` - 22 tests for durations and times, Work out a time, time fields, planned runs, cancelling, waits, the checks and the Reminders template.
 - `test/unit/pluginRuntimeTimers.test.ts` - 8 tests for storing planned runs, the limit, rounds every N minutes, waits and the shared clock.
+- `test/unit/pluginRuntimeEdits.test.ts` - 13 tests for message links, keeping messages, changing, answering, stripping and deleting them, the checks, the Poll template and the Discord payloads.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 

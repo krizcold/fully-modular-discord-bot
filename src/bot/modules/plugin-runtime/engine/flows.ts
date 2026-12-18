@@ -211,7 +211,7 @@ export function triggerGives(trigger: Trigger, token: { kind: string; name: stri
     case 'option': return trigger.type === 'slashCommand' && (trigger.options ?? []).some(o => o.name === token.name);
     case 'form': return trigger.type === 'form' && trigger.fields.some(f => f.id === token.name);
     case 'menu': return trigger.type === 'menu';
-    case 'message': return token.name === 'id' ? ['button', 'menu', 'message'].includes(trigger.type) : trigger.type === 'message';
+    case 'message': return token.name === 'id' || token.name === 'link' ? ['button', 'menu', 'message'].includes(trigger.type) : trigger.type === 'message';
     case 'button': return trigger.type === 'button' || trigger.type === 'panelButton';
     case 'timer': return trigger.type === 'timer';
     default: return true;

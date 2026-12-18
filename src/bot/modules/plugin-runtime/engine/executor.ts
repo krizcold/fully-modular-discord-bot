@@ -1,10 +1,10 @@
 import {
-  Block, BlockType, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, MessagePart, MessageParts, NotifyKind, OutButton, OutEmbed, OutForm, OutList, OutMenu, OutMessage, OutPart, OutRow, RowDef, PanelPermission, PluginDef, RecordMatch, SettingValues, StoredRecord, Trigger, TriggerAccess, VariableDef,
+  Block, BlockType, ButtonDef, CollectionDef, ConditionOp, EmbedDef, MenuDef, MessagePart, MessageParts, MessageRef, NotifyKind, OutButton, OutEmbed, OutForm, OutList, OutMenu, OutMessage, OutPart, OutRow, RowDef, PanelPermission, PluginDef, RecordMatch, SettingValues, StoredRecord, Trigger, TriggerAccess, VariableDef,
 } from './types';
 import { renderTemplate, TemplateData } from './template';
 import { actionsOf, CARRIED_VALUE, flowOf, resolveInputs } from './flows';
 import { BUTTON_PREFIX, FORM_PREFIX, LIMITS, MENU_PREFIX } from './limits';
-import { isModern, messageEmbeds, messageRows } from './message';
+import { isModern, messageEmbeds, messageLink, messageRows, readMessageRef, sentData } from './message';
 import { plainLabel } from './panels';
 import { idsIn, settingData } from './settings';
 import { calculate, joinText } from './math';
@@ -61,10 +61,22 @@ export interface WaitHost {
   set(key: string, until: number): Promise<void>;
 }
 
+/** Messages the bot sent before, found by where they are. */
+export interface MessageHost {
+  edit(ref: MessageRef, message: OutMessage): Promise<void>;
+  /** A Discord reply to the message; answers where the reply went. */
+  replyTo(ref: MessageRef, message: OutMessage, ping: boolean): Promise<MessageRef | void>;
+  remove(ref: MessageRef): Promise<void>;
+  removeButtons(ref: MessageRef): Promise<void>;
+}
+
 export interface RunHost {
-  /** Answer what fired the trigger; false when there is nothing to answer (a member join). */
-  reply(message: OutMessage): Promise<boolean>;
-  send(channelId: string, message: OutMessage): Promise<void>;
+  /**
+   * Answer what fired the trigger; false when there is nothing to answer (a member join).
+   * A host may answer where the answer went, and should when the message asks to be kept.
+   */
+  reply(message: OutMessage): Promise<boolean | MessageRef>;
+  send(channelId: string, message: OutMessage): Promise<void | MessageRef>;
   dm(userId: string, message: OutMessage): Promise<void>;
   addRole(userId: string, roleId: string): Promise<void>;
   removeRole(userId: string, roleId: string): Promise<void>;
@@ -92,6 +104,7 @@ export interface RunHost {
   now?(): number;
   timers?: TimerHost;
   waits?: WaitHost;
+  messages?: MessageHost;
 }
 
 export interface RunInput {
@@ -214,7 +227,7 @@ export function matchRecords(c: CollectionDef, records: StoredRecord[], rules: A
 /** Blocks a redraw skips, since they change something or answer someone. */
 export const REDRAW_SKIPS: BlockType[] = [
   'reply', 'sendMessage', 'sendDM', 'addRole', 'removeRole', 'setVariable', 'addRecord', 'changeRecord', 'removeRecord', 'wait', 'showForm', 'notify', 'closePanel', 'openPanel',
-  'planRun', 'cancelRun', 'cooldown',
+  'planRun', 'cancelRun', 'cooldown', 'editMessage', 'replyToMessage', 'deleteMessage', 'removeButtons',
 ];
 
 /** Triggers that time starts, with no member or interaction behind them. */
@@ -552,16 +565,47 @@ class Run {
     return { items, view: b.view, openLabel, openButton: b.openButton || undefined, empty };
   }
 
+  /** Keeps where a message went as {temp.<name>}, a message link, with .id and .channel. */
+  private keepSent(name: string, ref: MessageRef | null): void {
+    Object.assign(this.data, sentData(`temp.${name}`, this.data['server.id'] ?? '', ref));
+    if (!ref) this.log.push(`Not kept as ${name}: the bot could not tell where the message went`);
+  }
+
   private async block(b: Block): Promise<void> {
     switch (b.type) {
       case 'reply': {
-        const msg = { ...(await this.message(b)), ephemeral: b.ephemeral === true };
-        if (!(await this.host.reply(msg))) this.log.push('Reply skipped: this trigger has nothing to reply to');
+        const keep = b.keepAs && b.ephemeral !== true ? b.keepAs : '';
+        const msg = { ...(await this.message(b)), ephemeral: b.ephemeral === true, ...(keep ? { keep: true } : {}) };
+        const sent = await this.host.reply(msg);
+        if (!sent) this.log.push('Reply skipped: this trigger has nothing to reply to');
+        if (b.keepAs && b.ephemeral === true) this.log.push(`Not kept as ${b.keepAs}: a reply only they can see cannot be found again`);
+        if (keep) this.keepSent(keep, typeof sent === 'object' ? sent : null);
         return;
       }
       case 'sendMessage': {
         const channelId = idsIn(await this.render(b.channelId))[0] ?? '';
-        await this.host.send(channelId, await this.message(b));
+        const sent = await this.host.send(channelId, { ...(await this.message(b)), ...(b.keepAs ? { keep: true } : {}) });
+        if (b.keepAs) this.keepSent(b.keepAs, sent || null);
+        return;
+      }
+      case 'editMessage':
+      case 'replyToMessage':
+      case 'deleteMessage':
+      case 'removeButtons': {
+        if (!this.host.messages) throw new Error('changing earlier messages is not available here');
+        const text = await this.render(b.target);
+        const ref = readMessageRef(text, this.data['channel.id'] ?? '');
+        const what = { editMessage: 'Change a message', replyToMessage: 'Reply to a message', deleteMessage: 'Delete a message', removeButtons: 'Remove buttons' }[b.type];
+        if (!ref) throw new Error(text ? `${what}: "${text.slice(0, 60)}" is not a message link` : `${what}: no message given`);
+        if (ref.guildId && this.data['server.id'] && ref.guildId !== this.data['server.id']) throw new Error(`${what}: that message is in another server`);
+        const at = { channelId: ref.channelId, messageId: ref.messageId };
+        if (b.type === 'editMessage') await this.host.messages.edit(at, await this.message(b));
+        else if (b.type === 'deleteMessage') await this.host.messages.remove(at);
+        else if (b.type === 'removeButtons') await this.host.messages.removeButtons(at);
+        else {
+          const sent = await this.host.messages.replyTo(at, { ...(await this.message(b)), ...(b.keepAs ? { keep: true } : {}) }, b.ping === true);
+          if (b.keepAs) this.keepSent(b.keepAs, sent || null);
+        }
         return;
       }
       case 'sendDM':
@@ -833,6 +877,8 @@ export async function runTrigger(input: RunInput, host: RunHost): Promise<RunRes
   const run = new Run(input, host);
   try {
     Object.assign(run.data, timeData('now', run.nowSeconds()));
+    const here = input.data['message.id'] && input.data['channel.id'] && input.data['server.id'];
+    if (here && !input.data['message.link']) run.data['message.link'] = messageLink(input.data['server.id'], { channelId: input.data['channel.id'], messageId: input.data['message.id'] });
     if (host.settings && input.plugin.settings?.length) {
       Object.assign(run.data, settingData(input.plugin, await host.settings()));
       for (const def of input.plugin.settings) {

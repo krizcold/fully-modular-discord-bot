@@ -796,6 +796,7 @@ function psTokens(catalog, plugin, trigger, blocks) {
       temps.set(b.name, b.type === 'randomChoice' ? ((b.choices || [])[0] || '') : b.type === 'countRecords' || b.type === 'math' ? '3' : (b.value || ''));
     }
     if (b.type === 'time' && b.name && !temps.has(b.name)) temps.set(b.name, b.op === 'between' ? 'between' : 'time');
+    if (['reply', 'sendMessage', 'replyToMessage'].includes(b.type) && b.keepAs && !(b.type === 'reply' && b.ephemeral) && !temps.has(b.keepAs)) temps.set(b.keepAs, 'kept');
     if (b.type === 'if' || b.type === 'findRecords') { walk(b.then); walk(b.else); }
     if (b.type === 'repeat') walk(b.then);
     if (b.type === 'cooldown') walk(b.else);
@@ -805,6 +806,10 @@ function psTokens(catalog, plugin, trigger, blocks) {
     if (sample === 'between') {
       list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'How long, worked out earlier in this run', sample: '1 hour 30 minutes' });
       list.push({ token: `temp.${name}.seconds`, label: `${name} (seconds)`, group: 'This run', meaning: 'The same length in seconds, below zero when the second time is first', sample: '5400' });
+    } else if (sample === 'kept') {
+      list.push({ token: `temp.${name}`, label: `${name} (message)`, group: 'This run', meaning: 'A message sent earlier in this run, as a link', sample: 'https://discord.com/channels/1/2/3', kept: true });
+      list.push({ token: `temp.${name}.id`, label: `${name} (message ID)`, group: 'This run', meaning: 'That message\'s own ID', sample: '123456789012345678' });
+      list.push({ token: `temp.${name}.channel`, label: `${name} (its channel ID)`, group: 'This run', meaning: 'The ID of the channel it is in', sample: '234567890123456789' });
     } else if (sample === 'time') {
       list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'A time worked out earlier in this run', sample: PS_TIME_SAMPLES[''] });
       list.push(...psTimeParts(`temp.${name}`, name, 'This run'));
@@ -2143,6 +2148,32 @@ function PsFormPicker({ value, onChange, ctx }) {
   );
 }
 
+function PsMessageRefPicker({ value, onChange, ctx }) {
+  const tokens = ctx.tokens || [];
+  const has = t => tokens.some(x => x.token === t);
+  const options = [{ value: '', label: 'Pick a message' }];
+  if (has('message.link')) {
+    const kinds = new Set(psFlowStarts(ctx).map(t => t.type));
+    options.push({ value: '{message.link}', label: kinds.size === 1 && kinds.has('message') ? 'The message that started it' : 'The message the button or menu is on' });
+  }
+  for (const t of tokens.filter(x => x.kept)) options.push({ value: `{${t.token}}`, label: `The message kept as "${t.token.slice(5)}"`, group: 'Sent earlier in this run' });
+  for (const c of ctx.plugin.collections || []) {
+    for (const f of c.fields || []) {
+      if (f.type === 'text' && f.name && has(`record.${f.name}`)) options.push({ value: `{record.${f.name}}`, label: `The link in "${f.name}" of the record found`, group: 'Saved in a list' });
+    }
+  }
+  if (has('timer.value')) options.push({ value: '{timer.value}', label: 'The value the plan carries', group: 'Carried' });
+  if (has('button.value')) options.push({ value: '{button.value}', label: 'The value the button carries', group: 'Carried' });
+  const seen = new Set();
+  const unique = options.filter(o => (seen.has(o.value) ? false : (seen.add(o.value), true)));
+  return <PsPicker value={value} onChange={onChange} options={unique} ctx={ctx} customLabel="A message link..." customHelp="In Discord, right-click a message and pick Copy Message Link, then paste it here." />;
+}
+
+function psFlowStarts(ctx) {
+  if (ctx.flow) return psFlowTriggers(ctx.plugin, ctx.flow).map(x => x.t);
+  return ctx.trigger ? [ctx.trigger] : [];
+}
+
 function PsTimerPicker({ value, onChange, ctx }) {
   const timers = ctx.plugin.triggers.filter(t => t.type === 'timer' && t.timerId);
   return (
@@ -2492,6 +2523,9 @@ function PsField({ field, obj, onChange, ctx }) {
     case 'timer':
       input = <PsTimerPicker value={v ?? ''} onChange={set} ctx={ctx} />;
       break;
+    case 'messageref':
+      input = <PsMessageRefPicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      break;
     case 'variable':
       input = <PsVariablePicker value={v ?? ''} onChange={set} ctx={ctx} />;
       break;
@@ -2548,7 +2582,7 @@ function PsMessagePreview({ block, tokens }) {
 
 // ---- Message designer: classic messages (text, embeds, rows) and the modern layout (parts), edited from the preview
 
-const PS_MSG_TYPES = ['reply', 'sendMessage', 'sendDM'];
+const PS_MSG_TYPES = ['reply', 'sendMessage', 'sendDM', 'editMessage', 'replyToMessage'];
 
 /** Older blocks keep one embed, a button list and a menu; the designer works on embeds and rows. */
 function psUpgradeMessage(block) {
@@ -3481,7 +3515,10 @@ function psBlockSummary(block, ctx) {
     return r ? `@${r.name}` : id ? <PsInlineValues text={id} tokens={tokens} /> : 'no role picked yet';
   };
   switch (block.type) {
-    case 'reply': case 'sendMessage': case 'sendDM': {
+    case 'deleteMessage': return block.target ? <>Deletes <PsInlineValues text={block.target} tokens={tokens} /></> : 'no message picked yet';
+    case 'removeButtons': return block.target ? <>Takes the buttons off <PsInlineValues text={block.target} tokens={tokens} /></> : 'no message picked yet';
+    case 'reply': case 'sendMessage': case 'sendDM': case 'editMessage': case 'replyToMessage': {
+      if ((block.type === 'editMessage' || block.type === 'replyToMessage') && !block.target) return 'no message picked yet';
       const msg = psMsgOf(block);
       if (msg.layout === 'modern') {
         const first = [];
@@ -4212,7 +4249,7 @@ function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onF
   const block = psGetBlock(flow.actions || [], sel.path);
   if (!block) return <div className="ps-pane ps-insp"><div className="ps-desc">Click a block to change it.</div></div>;
   const entry = catalog.blocks.find(b => b.type === block.type) || { label: block.type, fields: [], group: 'Other' };
-  const isMessage = ['reply', 'sendMessage', 'sendDM', 'showPage'].includes(block.type);
+  const isMessage = ['reply', 'sendMessage', 'sendDM', 'editMessage', 'replyToMessage', 'showPage'].includes(block.type);
   const panelId = psFlowPanel(ctx.plugin, flow);
   const panelDef = (ctx.plugin.panels || []).find(p => p.id === panelId);
   let bctx = isMessage ? { ...ctx, issues, blockIssuePath: psBlockIssuePath(sel.flow, sel.path) } : ctx;

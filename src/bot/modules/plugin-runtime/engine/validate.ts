@@ -6,7 +6,7 @@ import { PANEL_BLOCKS } from './executor';
 import { upgradeLegacyPanel } from './panelUpgrade';
 import { LIMITS } from './limits';
 import { CARRIED_VALUE, checkInputs, INPUT_SOURCES, INPUT_TYPES, triggerGives, triggerTokensUsed } from './flows';
-import { countComponents, embedChars, isModern, messageButtons, messageMenus, messageRows, partsText } from './message';
+import { countComponents, embedChars, isModern, looksLikeMessageRef, messageButtons, messageMenus, messageRows, partsText } from './message';
 import { MATH_OPS, ONE_NUMBER_OPS, readNumber, TEXT_SEPARATORS } from './math';
 import { readDuration, readTime, TIME_OPS } from './time';
 import { TIME_TRIGGERS } from './executor';
@@ -576,19 +576,51 @@ function normBlocks(raw: unknown, bag: Bag, path: string, depth: number): Block[
   return out;
 }
 
+/** Triggers that come with a message: the one a button or menu is on, or the one that was sent. */
+const HAS_MESSAGE = ['button', 'menu', 'message'];
+
+const MESSAGE_REF_HINT = 'Pick a message: one kept by an earlier block, the message a button is on, or a message link (right-click a message, Copy Message Link)';
+
+function normMessageRef(raw: Record<string, any>, bag: Bag, path: string): string {
+  const target = str(raw.target).trim();
+  if (!target) bag.errors.push({ path: `${path}.target`, message: MESSAGE_REF_HINT });
+  else if (!target.includes('{') && !looksLikeMessageRef(target)) bag.errors.push({ path: `${path}.target`, message: `"${target.slice(0, 40)}" is not a message link. ${MESSAGE_REF_HINT}` });
+  return target;
+}
+
+function normKeepAs(raw: Record<string, any>, bag: Bag, path: string): string {
+  const keepAs = str(raw.keepAs).trim();
+  if (keepAs) need(bag, VAR_NAME.test(keepAs), `${path}.keepAs`, 'Name it with letters, digits or _ (starting with a letter)');
+  return VAR_NAME.test(keepAs) ? keepAs : '';
+}
+
 function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block | null {
   if (!isObj(raw)) {
     bag.errors.push({ path, message: 'Block must be an object' });
     return null;
   }
   switch (raw.type) {
-    case 'reply':
-      return { type: 'reply', ephemeral: raw.ephemeral === true, ...normMessageParts(raw, bag, path) };
+    case 'reply': {
+      const keepAs = normKeepAs(raw, bag, path);
+      if (keepAs && raw.ephemeral === true) bag.warnings.push({ path: `${path}.keepAs`, message: 'A reply only they can see cannot be found again, so it is not kept' });
+      return { type: 'reply', ephemeral: raw.ephemeral === true, ...(keepAs ? { keepAs } : {}), ...normMessageParts(raw, bag, path) };
+    }
     case 'sendMessage': {
       const channelId = str(raw.channelId);
       need(bag, channelId.length > 0, `${path}.channelId`, 'Pick a channel (an id or a {template})');
-      return { type: 'sendMessage', channelId, ...normMessageParts(raw, bag, path) };
+      const keepAs = normKeepAs(raw, bag, path);
+      return { type: 'sendMessage', channelId, ...(keepAs ? { keepAs } : {}), ...normMessageParts(raw, bag, path) };
     }
+    case 'editMessage':
+      return { type: 'editMessage', target: normMessageRef(raw, bag, path), ...normMessageParts(raw, bag, path) };
+    case 'replyToMessage': {
+      const target = normMessageRef(raw, bag, path);
+      const keepAs = normKeepAs(raw, bag, path);
+      return { type: 'replyToMessage', target, ping: raw.ping === true, ...(keepAs ? { keepAs } : {}), ...normMessageParts(raw, bag, path) };
+    }
+    case 'deleteMessage':
+    case 'removeButtons':
+      return { type: raw.type, target: normMessageRef(raw, bag, path) };
     case 'sendDM':
       return { type: 'sendDM', ...normMessageParts(raw, bag, path) };
     case 'addRole':
@@ -1217,7 +1249,7 @@ export function validatePlugin(input: unknown): ValidationResult {
       if (b.type === 'setVariable' && b.name && !varNames.includes(b.name)) {
         bag.errors.push({ path: at, message: `Variable "${b.name}" is not declared` });
       }
-      if (b.type === 'reply' || b.type === 'sendMessage' || b.type === 'sendDM') {
+      if (b.type === 'reply' || b.type === 'sendMessage' || b.type === 'sendDM' || b.type === 'editMessage' || b.type === 'replyToMessage') {
         for (const button of messageButtons(b)) {
           if (button.buttonId && !buttonTriggers.has(button.buttonId)) {
             bag.warnings.push({ path: at, message: `Button "${button.buttonId}" has no button trigger, so pressing it does nothing` });
@@ -1251,6 +1283,9 @@ export function validatePlugin(input: unknown): ValidationResult {
       }
       if (b.type === 'reply' && t.type === 'memberJoin') {
         bag.warnings.push({ path: at, message: 'A member join has nothing to reply to; use Send message instead' });
+      }
+      if ((b.type === 'editMessage' || b.type === 'replyToMessage' || b.type === 'deleteMessage' || b.type === 'removeButtons') && /\{message\.(link|id)\}/.test(b.target) && !HAS_MESSAGE.includes(t.type)) {
+        bag.errors.push({ path: at, message: flow ? `Trigger "${t.id}" starts this flow and has no message of its own; keep the message with an earlier block or save its link in a list` : 'This trigger has no message of its own; keep the message with an earlier block or save its link in a list' });
       }
       if (b.type === 'reply' && TIME_TRIGGERS.includes(t.type)) {
         bag.warnings.push({ path: at, message: 'A run that time starts has nothing to reply to; use Send message instead' });

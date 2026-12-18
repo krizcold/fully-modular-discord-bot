@@ -175,7 +175,7 @@ members with role bonuses.
 | One line per record in a message (lists, standings, bars) | 4 | built (step 5) |
 | Time: now, a stored time, a wait per member with shorter ones by role | 3 | built (step 6) |
 | At a time, every N minutes, surviving a restart | 3 | built (step 6) |
-| Edit, reply to or delete a message sent before; remove its buttons | 4 | step 7 |
+| Edit, reply to or delete a message sent before; remove its buttons | 4 | built (step 7) |
 | Buttons, menus and form choices made from a saved list | 3 | step 8 |
 | Forms with round buttons, tick boxes and role, member or channel menus, filled in | 4 | step 8 |
 | Who may use it: a list of roles or a permission | 5 | built for triggers (step 4); panels by a role setting still open |
@@ -257,8 +257,12 @@ bot's shared duration reader once it is on main, instead of a copy here.
 - Step 6, time: built. Planned time reached and Every N minutes triggers, Plan a run,
   Cancel planned runs, Work out a time and Wait between uses, a time field for saved
   lists, and one shared clock. Planned runs and waits are saved per server. The
-  Reminders and daily reward template shows them. Next: step 7, editing, replying to or
-  deleting earlier messages.
+  Reminders and daily reward template shows them.
+- Step 7, earlier messages: built. Reply and Send message keep what they send as a message
+  link; Change a message, Reply to a message, Remove buttons and Delete a message act on a
+  kept message, the one a button is on, or a saved link, only inside the same server. The
+  Poll with a closing time template shows them. Next: step 8, choices from saved lists,
+  richer forms and drafts.
 
 ## The layers
 

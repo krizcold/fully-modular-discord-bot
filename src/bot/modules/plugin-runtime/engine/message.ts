@@ -3,7 +3,42 @@
  * Older plugins hold one embed, one row of buttons and one menu; newer ones
  * hold embeds and rows, or the modern layout's parts.
  */
-import { ButtonDef, EmbedDef, MenuDef, MessagePart, MessageParts, RowDef } from './types';
+import { ButtonDef, EmbedDef, MenuDef, MessagePart, MessageParts, MessageRef, RowDef } from './types';
+
+const LINK = /^<?https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(\d{17,20}|@me)\/(\d{17,20})\/(\d{17,20})>?$/;
+const PAIR = /^(\d{17,20})[/-](\d{17,20})$/;
+const ONE = /^\d{17,20}$/;
+
+/**
+ * Reads where a message is: a message link (Copy Message Link), "channel/message", or a
+ * bare message id, which means a message in `hereChannel`. Answers null for anything else.
+ */
+export function readMessageRef(text: string, hereChannel: string): (MessageRef & { guildId?: string }) | null {
+  const t = text.trim();
+  let m = LINK.exec(t);
+  if (m) return { channelId: m[2], messageId: m[3], ...(m[1] !== '@me' ? { guildId: m[1] } : {}) };
+  m = PAIR.exec(t);
+  if (m) return { channelId: m[1], messageId: m[2] };
+  if (ONE.test(t) && ONE.test(hereChannel)) return { channelId: hereChannel, messageId: t };
+  return null;
+}
+
+/** Whether a fixed text, with no {value} in it, can name a message. */
+export function looksLikeMessageRef(text: string): boolean {
+  const t = text.trim();
+  return LINK.test(t) || PAIR.test(t) || ONE.test(t);
+}
+
+/** A message link for a message in a server. */
+export function messageLink(guildId: string, ref: MessageRef): string {
+  return `https://discord.com/channels/${guildId}/${ref.channelId}/${ref.messageId}`;
+}
+
+/** The values a kept message gives: its link, its id and its channel's id. */
+export function sentData(name: string, guildId: string, ref: MessageRef | null): Record<string, string> {
+  if (!ref) return { [name]: '', [`${name}.id`]: '', [`${name}.channel`]: '' };
+  return { [name]: messageLink(guildId, ref), [`${name}.id`]: ref.messageId, [`${name}.channel`]: ref.channelId };
+}
 
 export function isModern(m: MessageParts): boolean {
   return m.layout === 'modern';

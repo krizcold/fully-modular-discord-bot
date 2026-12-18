@@ -34,7 +34,7 @@ import {
   ThumbnailBuilder,
 } from 'discord.js';
 import { resolveEmojisInText } from '@internal/utils/emojiHandler';
-import { OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, PanelPermission, VariableDef } from '../engine/types';
+import { MessageRef, OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, PanelPermission, VariableDef } from '../engine/types';
 import { settingsFor } from './settings';
 import { RunHost } from '../engine/executor';
 import { addRecord, changeRecord, changeVar, listRecords, readVar, removeRecord } from './store';
@@ -206,6 +206,34 @@ export function toModal(form: OutForm): ModalBuilder {
   return modal;
 }
 
+const refOf = (m: Message): MessageRef => ({ channelId: m.channelId, messageId: m.id });
+
+/** Takes buttons and menus out of a modern layout message's components, keeping its text and pictures. */
+export function withoutButtons(components: any[]): any[] {
+  const out: any[] = [];
+  for (const c of components) {
+    if (c.type === 1) continue;
+    if (c.type === 9 && c.accessory && c.accessory.type === 2) {
+      out.push(...(c.components ?? []));
+      continue;
+    }
+    if (c.type === 17) {
+      out.push({ ...c, components: withoutButtons(c.components ?? []) });
+      continue;
+    }
+    out.push(c);
+  }
+  return out;
+}
+
+/** An edit replaces the whole message: what the new one leaves out is cleared. */
+export function editPayload(payload: MessageCreateOptions): any {
+  if (typeof payload.flags === 'number' && (payload.flags & MessageFlags.IsComponentsV2)) {
+    return { components: payload.components ?? [], flags: MessageFlags.IsComponentsV2, allowedMentions: payload.allowedMentions };
+  }
+  return { content: payload.content ?? '', embeds: payload.embeds ?? [], components: payload.components ?? [], allowedMentions: payload.allowedMentions };
+}
+
 /** Component interactions are acknowledged by updating their message; commands and forms by a reply. */
 const isComponent = (origin: Origin): boolean => origin.kind === 'button' || origin.kind === 'menu';
 
@@ -241,32 +269,99 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
     return found;
   };
 
+  const fetchMessage = async (ref: MessageRef): Promise<Message> => {
+    if (!SNOWFLAKE.test(ref.channelId) || !SNOWFLAKE.test(ref.messageId)) throw new Error('that is not a message link');
+    const channel = await client.channels.fetch(ref.channelId).catch(() => null);
+    if (!channel || !('guildId' in channel) || channel.guildId !== guild.id) throw new Error('that message is not in this server');
+    if (!channel.isTextBased() || !('messages' in channel)) throw new Error('that channel has no messages');
+    const found = await (channel as any).messages.fetch(ref.messageId).catch(() => null);
+    if (!found) throw new Error('that message was not found; it may have been deleted');
+    return found as Message;
+  };
+
+  const botsOwn = (m: Message): void => {
+    if (m.author.id !== client.user?.id) throw new Error('that message was not sent by the bot, so it cannot be changed');
+  };
+
+  /** The button or menu interaction when the change is to its own message and nothing answered it yet. */
+  const ownUpdate = (ref: MessageRef): ButtonInteraction | StringSelectMenuInteraction | null => {
+    if (!interaction || !isComponent(origin) || state.answered || state.deferred) return null;
+    const component = interaction as ButtonInteraction | StringSelectMenuInteraction;
+    return component.message?.id === ref.messageId && !component.replied && !component.deferred ? component : null;
+  };
+
+  const changeTo = async (ref: MessageRef, body: any): Promise<void> => {
+    const own = ownUpdate(ref);
+    if (own) {
+      await own.update(body);
+      state.answered = true;
+      return;
+    }
+    const found = await fetchMessage(ref);
+    botsOwn(found);
+    await found.edit(body);
+  };
+
   const host: RunHost & { state: DiscordHostState; finish(): Promise<void> } = {
     state,
+
+    messages: {
+      async edit(ref, msg) {
+        const payload = toPayload(client, guild, msg);
+        const modern = typeof payload.flags === 'number' && (payload.flags & MessageFlags.IsComponentsV2) !== 0;
+        const own = ownUpdate(ref);
+        const found = own ? (own.message as Message) : await fetchMessage(ref);
+        botsOwn(found);
+        if (found.flags.has(MessageFlags.IsComponentsV2) && !modern) throw new Error('that message uses the modern layout, so the new one must too');
+        await changeTo(ref, editPayload(payload));
+      },
+      async replyTo(ref, msg, ping) {
+        const found = await fetchMessage(ref);
+        const sent = await found.reply({ ...toPayload(client, guild, msg), allowedMentions: { ...ALLOWED_MENTIONS, repliedUser: ping } });
+        return refOf(sent);
+      },
+      async remove(ref) {
+        const found = await fetchMessage(ref);
+        if (found.author.id !== client.user?.id && !found.deletable) throw new Error('the bot may not delete that message; it needs Manage Messages in that channel');
+        await found.delete();
+      },
+      async removeButtons(ref) {
+        const own = ownUpdate(ref);
+        const found = own ? (own.message as Message) : await fetchMessage(ref);
+        botsOwn(found);
+        if (found.flags.has(MessageFlags.IsComponentsV2)) {
+          await changeTo(ref, { components: withoutButtons(found.components.map(c => c.toJSON())) });
+        } else {
+          await changeTo(ref, { components: [] });
+        }
+      },
+    },
 
     async reply(msg) {
       const payload = toPayload(client, guild, msg);
       if (interaction) {
         const answer = withFlags(payload, msg.ephemeral);
+        let sent: Message | null = null;
         if (state.deferred && !state.answered) {
           if (msg.ephemeral || msg.parts) {
             await interaction.deleteReply().catch(() => undefined);
-            await interaction.followUp(answer);
+            sent = await interaction.followUp(answer);
           } else {
-            await interaction.editReply(payload as any);
+            sent = await interaction.editReply(payload as any);
           }
         } else if (state.answered || interaction.replied) {
-          await interaction.followUp(answer);
+          sent = await interaction.followUp(answer);
         } else {
           await interaction.reply(answer);
+          if (msg.keep) sent = await interaction.fetchReply().catch(() => null);
         }
         state.answered = true;
-        return true;
+        return sent && !msg.ephemeral ? refOf(sent) : true;
       }
       if (origin.kind === 'message') {
-        await origin.message.reply({ ...payload, allowedMentions: { ...ALLOWED_MENTIONS, repliedUser: true } });
+        const sent = await origin.message.reply({ ...payload, allowedMentions: { ...ALLOWED_MENTIONS, repliedUser: true } });
         state.answered = true;
-        return true;
+        return refOf(sent);
       }
       return false;
     },
@@ -276,7 +371,8 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
       const channel = await client.channels.fetch(channelId);
       if (!channel || !('guildId' in channel) || channel.guildId !== guild.id) throw new Error(`channel ${channelId} is not in this server`);
       if (!channel.isTextBased() || !('send' in channel)) throw new Error(`channel ${channelId} is not a text channel`);
-      await (channel as any).send(toPayload(client, guild, msg));
+      const sent: Message = await (channel as any).send(toPayload(client, guild, msg));
+      return refOf(sent);
     },
 
     async dm(userId, msg) {

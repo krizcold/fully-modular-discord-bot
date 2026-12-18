@@ -13,6 +13,8 @@ export type FieldKind =
   /** One line of text that may hold inserted values. */
   | 'smarttext'
   | 'channel' | 'role' | 'user'
+  /** A message sent before: a kept one, the one a button is on, or a message link. */
+  | 'messageref'
   | 'blocks' | 'embed' | 'buttons' | 'options' | 'variable' | 'scope'
   /** A whole message: layout, text, embeds, rows of buttons and menus, or the modern layout's parts. */
   | 'message'
@@ -58,6 +60,16 @@ export interface CatalogEntry {
 }
 
 const DURATION_HELP = 'Like 30s, 10m, 1.5h, 2d or 2 hours and 5 minutes. A plain number counts as minutes.';
+
+const KEEP_AS: FieldSpec = {
+  key: 'keepAs', label: 'Keep it as', kind: 'text', placeholder: 'post',
+  help: 'Optional. Later blocks can change, answer or delete the message as {temp.<name>}. Save that value in a list to find the message in another run.',
+};
+
+const TARGET: FieldSpec = {
+  key: 'target', label: 'Which message', kind: 'messageref',
+  help: 'One kept by an earlier block, the message a button is on, a link saved in a list, or a link from Copy Message Link in Discord.',
+};
 
 const MESSAGE_FIELDS: FieldSpec[] = [
   {
@@ -179,13 +191,13 @@ export const BLOCKS: CatalogEntry[] = [
   {
     type: 'reply', label: 'Reply', group: 'Messages', icon: 'reply',
     description: 'Answers the command, button or message that started this.',
-    fields: [...MESSAGE_FIELDS, { key: 'ephemeral', label: 'Only the user who used it can see the reply', kind: 'boolean', help: 'Works for commands and buttons.' }],
+    fields: [...MESSAGE_FIELDS, { key: 'ephemeral', label: 'Only the user who used it can see the reply', kind: 'boolean', help: 'Works for commands and buttons.' }, KEEP_AS],
     defaults: { content: '', ephemeral: false },
   },
   {
     type: 'sendMessage', label: 'Send message', group: 'Messages', icon: 'send',
     description: 'Posts a message in a channel.',
-    fields: [{ key: 'channelId', label: 'Channel', kind: 'channel' }, ...MESSAGE_FIELDS],
+    fields: [{ key: 'channelId', label: 'Channel', kind: 'channel' }, ...MESSAGE_FIELDS, KEEP_AS],
     defaults: { channelId: '{channel.id}', content: '' },
   },
   {
@@ -193,6 +205,30 @@ export const BLOCKS: CatalogEntry[] = [
     description: 'Sends a private message to the user who started this.',
     fields: [...MESSAGE_FIELDS],
     defaults: { content: '' },
+  },
+  {
+    type: 'editMessage', label: 'Change a message', group: 'Messages', icon: 'edit',
+    description: 'Changes a message the bot sent before, such as a poll\'s count or a giveaway that ended. The new message replaces the old one, buttons included, and keeps the same layout.',
+    fields: [TARGET, ...MESSAGE_FIELDS],
+    defaults: { target: '{message.link}', content: '' },
+  },
+  {
+    type: 'replyToMessage', label: 'Reply to a message', group: 'Messages', icon: 'reply',
+    description: 'Answers a message with a Discord reply, which shows the message it answers above it.',
+    fields: [TARGET, ...MESSAGE_FIELDS, { key: 'ping', label: 'Notify its author', kind: 'boolean' }, KEEP_AS],
+    defaults: { target: '', content: '', ping: false },
+  },
+  {
+    type: 'deleteMessage', label: 'Delete a message', group: 'Messages', icon: 'trash',
+    description: 'Deletes a message. A message the bot did not send needs the Manage Messages permission in its channel.',
+    fields: [TARGET],
+    defaults: { target: '' },
+  },
+  {
+    type: 'removeButtons', label: 'Remove buttons', group: 'Messages', icon: 'button',
+    description: 'Takes the buttons and menus off a message the bot sent and keeps the rest, so nobody can press them any more.',
+    fields: [TARGET],
+    defaults: { target: '{message.link}' },
   },
   {
     type: 'addRole', label: 'Add role', group: 'Members', icon: 'userPlus',
@@ -551,6 +587,7 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'channel', label: 'Channel (mention)', group: 'Channel', meaning: 'Mentions the channel it happened in (for a member join, the server\'s welcome channel)', sample: '#general' },
   { token: 'channel.name', label: 'Channel name', group: 'Channel', meaning: 'The channel name', sample: 'general' },
   { token: 'channel.id', label: 'Channel ID', group: 'Channel', meaning: 'The channel ID', sample: '345678901234567890' },
+  { token: 'message.link', label: 'This message (link)', group: 'Message', meaning: 'A link to the message the button or menu is on, or the message that matched', sample: 'https://discord.com/channels/1/2/3', triggers: ['button', 'menu', 'message'] },
   { token: 'message.content', label: 'Message text', group: 'Message', meaning: 'The text of the message that matched', sample: 'good morning everyone', triggers: ['message'] },
   { token: 'menu.value', label: 'Picked value', group: 'Menu', meaning: 'The value of the choice that was picked (the first, when several were)', sample: 'red', triggers: ['menu'] },
   { token: 'menu.label', label: 'Picked label', group: 'Menu', meaning: 'The label of the choice that was picked', sample: 'Red', triggers: ['menu'] },
@@ -827,24 +864,27 @@ export const TEMPLATES: TemplateSpec[] = [
         {
           id: 'catch', name: 'Catch game', inputs: [],
           actions: [
-            { type: 'reply', content: 'A fish jumps! Press Catch within 15 seconds.', rows: [{ buttons: [{ label: 'Catch', style: 'success', buttonId: 'catch', value: '{user.id}' }] }] },
-            { type: 'planRun', timerId: 'escaped', when: 'after', after: '15s', value: '{user.id}' },
+            { type: 'reply', keepAs: 'fish', content: 'A fish jumps! Press Catch within 15 seconds.', rows: [{ buttons: [{ label: 'Catch', style: 'success', buttonId: 'catch', value: '{user.id}' }] }] },
+            { type: 'planRun', timerId: 'escaped', when: 'after', after: '15s', value: '{temp.fish}' },
           ],
         },
         {
           id: 'caught', name: 'Caught it', inputs: [],
           actions: [
-            { type: 'cancelRun', timerId: 'escaped', value: '{button.value}' },
+            { type: 'cancelRun', timerId: 'escaped', value: '{message.link}' },
             {
               type: 'if', left: '{cancelled.count}', op: 'equals', right: '0',
               then: [{ type: 'reply', ephemeral: true, content: 'Too late, it got away.' }],
-              else: [{ type: 'reply', content: '{user} caught the fish!' }],
+              else: [{ type: 'editMessage', target: '{message.link}', content: '{user} caught the fish!' }],
             },
           ],
         },
         {
           id: 'escaped', name: 'It got away', inputs: [],
-          actions: [{ type: 'sendMessage', channelId: '{channel.id}', content: 'The fish got away from {user}.' }],
+          actions: [
+            { type: 'removeButtons', target: '{timer.value}' },
+            { type: 'replyToMessage', target: '{timer.value}', content: 'The fish got away from {user}.' },
+          ],
         },
       ],
       triggers: [
@@ -860,6 +900,75 @@ export const TEMPLATES: TemplateSpec[] = [
         { id: 'fish-cmd', type: 'slashCommand', name: 'fish', description: 'Try to catch a fish', testOnly: true, flow: 'catch', options: [] },
         { id: 'catch-btn', type: 'button', buttonId: 'catch', flow: 'caught' },
         { id: 'escaped-time', type: 'timer', timerId: 'escaped', flow: 'escaped' },
+      ],
+    },
+  },
+  {
+    key: 'poll',
+    group: 'Start',
+    description: 'A yes or no poll whose message counts the votes as they come in, and closes itself on time.',
+    label: 'Poll with a closing time (change messages)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'poll', name: 'Poll', description: 'Yes or no polls that close on time.', enabled: true, variables: [],
+      collections: [
+        { name: 'polls', fields: [{ name: 'question', type: 'text' }, { name: 'yes', type: 'number' }, { name: 'no', type: 'number' }, { name: 'post', type: 'text' }, { name: 'ends', type: 'time' }] },
+        { name: 'votes', fields: [{ name: 'poll', type: 'number' }, { name: 'member', type: 'user' }] },
+      ],
+      flows: [
+        {
+          id: 'start', name: 'Start a poll', inputs: [],
+          actions: [
+            { type: 'time', name: 'ends', op: 'later', from: '', amount: '{option.minutes}m' },
+            { type: 'addRecord', collection: 'polls', values: { question: '{option.question}', yes: '0', no: '0', ends: '{temp.ends}' } },
+            {
+              type: 'reply', keepAs: 'post', content: '**{record.question}**\nYes: 0, No: 0\nCloses {record.ends.relative}.',
+              rows: [{ buttons: [{ label: 'Yes', style: 'success', buttonId: 'yes', value: '{record.id}' }, { label: 'No', style: 'danger', buttonId: 'no', value: '{record.id}' }] }],
+            },
+            { type: 'changeRecord', collection: 'polls', recordId: '{record.id}', field: 'post', op: 'set', value: '{temp.post}' },
+            { type: 'planRun', timerId: 'close', when: 'at', at: '{record.ends}', value: '{record.id}' },
+          ],
+        },
+        {
+          id: 'vote', name: 'Count a vote', inputs: [{ name: 'pick', type: 'text', label: 'Yes or no' }, { name: 'poll', type: 'number', label: 'Poll number' }],
+          actions: [
+            {
+              type: 'findRecords', collection: 'votes', match: [{ field: 'poll', op: 'equals', value: '{input.poll}' }, { field: 'member', op: 'equals', value: '{user.id}' }], sort: 'newest', limit: 1,
+              then: [{ type: 'reply', ephemeral: true, content: 'You already voted in this poll.' }, { type: 'stop' }],
+            },
+            { type: 'addRecord', collection: 'votes', values: { poll: '{input.poll}', member: '{user.id}' } },
+            {
+              type: 'if', left: '{input.pick}', op: 'equals', right: 'yes',
+              then: [{ type: 'changeRecord', collection: 'polls', recordId: '{input.poll}', field: 'yes', op: 'add', value: '1' }],
+              else: [{ type: 'changeRecord', collection: 'polls', recordId: '{input.poll}', field: 'no', op: 'add', value: '1' }],
+            },
+            {
+              type: 'editMessage', target: '{message.link}', content: '**{record.question}**\nYes: {record.yes}, No: {record.no}\nCloses {record.ends.relative}.',
+              rows: [{ buttons: [{ label: 'Yes', style: 'success', buttonId: 'yes', value: '{record.id}' }, { label: 'No', style: 'danger', buttonId: 'no', value: '{record.id}' }] }],
+            },
+          ],
+        },
+        {
+          id: 'close', name: 'Close the poll', inputs: [],
+          actions: [{
+            type: 'findRecords', collection: 'polls', match: [{ field: 'id', op: 'equals', value: '{timer.value}' }], sort: 'newest', limit: 1,
+            then: [
+              { type: 'editMessage', target: '{record.post}', content: '**{record.question}**\nYes: {record.yes}, No: {record.no}\nThis poll is closed.' },
+              { type: 'replyToMessage', target: '{record.post}', content: 'The poll is closed: {record.yes} yes and {record.no} no.' },
+            ],
+          }],
+        },
+      ],
+      triggers: [
+        {
+          id: 'poll-cmd', type: 'slashCommand', name: 'poll', description: 'Start a yes or no poll', testOnly: true, flow: 'start',
+          options: [
+            { name: 'question', description: 'What to ask', type: 'string', required: true },
+            { name: 'minutes', description: 'How many minutes it stays open', type: 'integer', required: true },
+          ],
+        },
+        { id: 'yes-btn', type: 'button', buttonId: 'yes', flow: 'vote', fill: { pick: { from: 'value', value: 'yes' }, poll: { from: 'carried' } } },
+        { id: 'no-btn', type: 'button', buttonId: 'no', flow: 'vote', fill: { pick: { from: 'value', value: 'no' }, poll: { from: 'carried' } } },
+        { id: 'close-time', type: 'timer', timerId: 'close', flow: 'close' },
       ],
     },
   },

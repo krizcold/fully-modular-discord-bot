@@ -353,8 +353,16 @@ export type TextSeparator = 'line' | 'space' | 'comma' | 'none';
 export type TimeOp = 'later' | 'earlier' | 'read' | 'between';
 
 export type Block =
-  | ({ type: 'reply'; ephemeral?: boolean } & MessageParts)
-  | ({ type: 'sendMessage'; channelId: string } & MessageParts)
+  /** keepAs keeps the sent message as {temp.<keepAs>} (a message link) for later blocks. */
+  | ({ type: 'reply'; ephemeral?: boolean; keepAs?: string } & MessageParts)
+  | ({ type: 'sendMessage'; channelId: string; keepAs?: string } & MessageParts)
+  /** Changes a message the bot sent; `target` is a message link, "channel/message" or a message id here. */
+  | ({ type: 'editMessage'; target: string } & MessageParts)
+  /** Answers a message with a Discord reply, pinging its author when ping is true. */
+  | ({ type: 'replyToMessage'; target: string; ping?: boolean; keepAs?: string } & MessageParts)
+  | { type: 'deleteMessage'; target: string }
+  /** Takes the buttons and menus off a message the bot sent, keeping its text. */
+  | { type: 'removeButtons'; target: string }
   | ({ type: 'sendDM' } & MessageParts)
   | { type: 'addRole'; roleId: string; userId?: string }
   | { type: 'removeRole'; roleId: string; userId?: string }
@@ -538,6 +546,14 @@ export interface OutMessage {
   rows?: OutRow[];
   parts?: OutPart[];
   ephemeral?: boolean;
+  /** Set when a block keeps the message, so the host finds out where it went. */
+  keep?: boolean;
+}
+
+/** Where a message is: its channel and its own id. */
+export interface MessageRef {
+  channelId: string;
+  messageId: string;
 }
 
 /** A Show a list block, ready for the host to draw. */
