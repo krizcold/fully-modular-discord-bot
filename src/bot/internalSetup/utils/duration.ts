@@ -1,6 +1,7 @@
 /**
  * The one reader and writer of lengths of time people type ("1h30m", "1.5h", "90 minutes"), for every module.
  * Both work in milliseconds. Limits (a minimum, a maximum, whether 0 is allowed) belong to the caller.
+ * A caller refuses 0 where a length must be positive, and caps a delay above 2^31-1 ms (about 24.8 days) or schedules it in steps, since setTimeout fires such a delay at once.
  */
 
 export type DurationUnit = 'week' | 'day' | 'hour' | 'minute' | 'second';
@@ -25,7 +26,8 @@ const UNIT_OF = new Map<string, DurationUnit>(
   (Object.keys(UNIT_WORDS) as DurationUnit[]).flatMap(unit => UNIT_WORDS[unit].map(word => [word, unit] as const)),
 );
 
-const NUMBER = '\\d+(?:[.,]\\d+)?|\\.\\d+';
+const NUMBER = '\\d+(?:[.,]\\d{1,2}(?!\\d))?|\\.\\d{1,2}(?!\\d)';
+const MONTH_LETTER = /(?<![A-Za-z])M(?![A-Za-z])/;
 const PART = new RegExp(`(${NUMBER})\\s*([a-z]+)`, 'y');
 const BETWEEN = /\s*(?:,\s*)?(?:and\s+)?/y;
 const BARE = new RegExp(`^(?:${NUMBER})$`);
@@ -49,8 +51,11 @@ export interface ParseDurationOptions {
  * Milliseconds, or null when any part of the text is not understood: a text is never read in part.
  * Understood: 30s, 15m, 1h, 2d, 1w, words ("2 hours and 5 minutes"), decimals with a point or a comma (1.5h, 1,5h)
  * and several units in any order, each at most once. 0 is understood as 0.
+ * A comma or a point counts as a decimal mark only before one or two digits, so "1,000s" and "1.000s" are refused.
+ * A lone upper-case M is refused because it could mean months ("m" is minutes).
  */
 export function parseDuration(text: string, options: ParseDurationOptions = {}): number | null {
+  if (MONTH_LETTER.test(text)) return null;
   const typed = text.trim().toLowerCase();
   if (BARE.test(typed)) return options.bareUnit ? total(amountOf(typed) * UNIT_MS[options.bareUnit]) : null;
 
@@ -87,7 +92,7 @@ const SHORT: Array<[DurationUnit, string]> = [
   ['second', 's'],
 ];
 
-/** "1d 2h 30m": every unit that is not zero, so parseDuration reads the same length back. "0s" for less than a second. */
+/** "1d 2h 30m": every unit that is not zero, truncated to whole seconds, so parseDuration reads the same length back for whole seconds only. "0s" for less than a second. */
 export function formatDuration(ms: number): string {
   let rest = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000) * 1000) : 0;
   const parts: string[] = [];

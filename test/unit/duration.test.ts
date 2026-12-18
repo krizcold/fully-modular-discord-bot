@@ -26,12 +26,16 @@ describe('parseDuration', () => {
     ['1 day, 2 hours, and 5 mins', 26 * H + 5 * M],
     ['  90 MIN  ', 90 * M],
     ['1.5m', 90 * S],
+    ['1,25m', 75 * S],
+    ['1m', M],
     ['0m', 0],
+    ['0.25h', 15 * M],
+    ['.5h', 30 * M],
   ])('reads %s', (text, ms) => {
     expect(parseDuration(text)).toBe(ms);
   });
 
-  it.each(['', '   ', 'soon', '5', '1.5', '-1h', '1h -5m', '1..5h', '1.2.3h', '1h30', '1h foo', 'foo 1h', '1h1h', '1h 2 hours', '3 months', '1 hourly', '1:30', '1h,', '1h and', ',1h', 'and 1h', '9'.repeat(400) + 'd'])(
+  it.each(['', '   ', 'soon', '5', '1.5', '-1h', '1h -5m', '1..5h', '1.2.3h', '1h30', '1h foo', 'foo 1h', '1h1h', '1h 2 hours', '3 months', '1 hourly', '1:30', '1h,', '1h and', ',1h', '1,000s', '1.000s', '1.500m', '0.125h', '1M', '3M 2d', 'and 1h', '9'.repeat(400) + 'd'])(
     'does not read %j, not even in part',
     text => {
       expect(parseDuration(text)).toBeNull();
@@ -43,6 +47,7 @@ describe('parseDuration', () => {
     expect(parseDuration('1.5', { bareUnit: 'hour' })).toBe(90 * M);
     expect(parseDuration('0', { bareUnit: 'minute' })).toBe(0);
     expect(parseDuration('2h', { bareUnit: 'minute' })).toBe(2 * H);
+    expect(parseDuration('10,000', { bareUnit: 'second' })).toBeNull();
   });
 
   it('reads a clock only when the caller asks for it', () => {
@@ -57,6 +62,7 @@ describe('formatDuration', () => {
   it.each([
     [0, '0s'],
     [999, '0s'],
+    [1500, '1s'],
     [-5, '0s'],
     [NaN, '0s'],
     [90 * M, '1h 30m'],
