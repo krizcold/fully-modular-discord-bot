@@ -150,6 +150,8 @@ export interface SerializedButton {
 export interface SerializedSelectMenu {
   type: 'select';
   customId: string;
+  label?: string;
+  description?: string;
   placeholder?: string;
   options: Array<{
     label: string;
@@ -160,6 +162,7 @@ export interface SerializedSelectMenu {
   }>;
   minValues?: number;
   maxValues?: number;
+  required?: boolean;
   disabled?: boolean;
 }
 
@@ -167,6 +170,7 @@ export interface SerializedTextInput {
   type: 'text_input';
   customId: string;
   label: string;
+  description?: string;
   style: number; // 1 = Short, 2 = Paragraph
   value?: string;
   placeholder?: string;
@@ -186,7 +190,59 @@ export interface SerializedFileUpload {
   accept?: string; // File type filter (e.g., '.json')
 }
 
-export type SerializedComponent = SerializedButton | SerializedSelectMenu | SerializedTextInput | SerializedFileUpload;
+export interface SerializedChoiceOption {
+  label: string;
+  value: string;
+  description?: string;
+  default?: boolean;
+}
+
+export interface SerializedCheckbox {
+  type: 'checkbox';
+  customId: string;
+  label: string;
+  description?: string;
+  default: boolean;
+}
+
+export interface SerializedCheckboxGroup {
+  type: 'checkbox_group';
+  customId: string;
+  label: string;
+  description?: string;
+  options: SerializedChoiceOption[];
+  required: boolean;
+  minValues: number;
+  maxValues: number;
+}
+
+export interface SerializedRadioGroup {
+  type: 'radio_group';
+  customId: string;
+  label: string;
+  description?: string;
+  options: SerializedChoiceOption[];
+  required: boolean;
+}
+
+/** A modal part the web panel cannot show; the web form refuses to submit a modal that holds one. */
+export interface SerializedDiscordOnly {
+  type: 'discord_only';
+  componentType: number;
+  label?: string;
+  description?: string;
+}
+
+export type SerializedComponent =
+  | SerializedButton
+  | SerializedSelectMenu
+  | SerializedTextInput
+  | SerializedFileUpload
+  | SerializedCheckbox
+  | SerializedCheckboxGroup
+  | SerializedRadioGroup
+  | SerializedTextDisplay
+  | SerializedDiscordOnly;
 
 export interface SerializedActionRow {
   type: 'action_row';
@@ -395,7 +451,7 @@ function serializeTextInput(input: TextInputBuilder): SerializedTextInput {
     style: data.style,
     value: data.value,
     placeholder: data.placeholder,
-    required: data.required,
+    required: data.required ?? true,
     minLength: data.min_length,
     maxLength: data.max_length
   };
@@ -405,14 +461,34 @@ function serializeTextInput(input: TextInputBuilder): SerializedTextInput {
  * Serialize a Discord ModalBuilder to plain JSON
  * Handles both ActionRow components (TextInput) and Label components (FileUpload)
  */
-function serializeEntityPick(component: any) {
+/** Discord's defaults for a pick in a pop-up: min_values 1 and required true; a min_values of 0 makes it optional. */
+function requiredPick(component: any): { required: boolean; minValues: number } {
   const minValues = component.min_values ?? 1;
+  return { required: minValues === 0 ? false : (component.required ?? true), minValues };
+}
+
+function serializeEntityPick(component: any) {
   return {
-    required: minValues === 0 ? false : (component.required ?? true),
-    minValues,
+    ...requiredPick(component),
     maxValues: component.max_values ?? 1,
     defaultValues: (component.default_values ?? []).map((value: { id: string }) => value.id),
   };
+}
+
+function serializeChoiceOptions(options: any[] | undefined): SerializedChoiceOption[] {
+  return (options ?? []).map(opt => ({
+    label: opt.label,
+    value: opt.value,
+    description: opt.description,
+    default: opt.default,
+  }));
+}
+
+const MEDIA_FILE_TYPES: Record<string, string> = { image: 'image/*', video: 'video/*', audio: 'audio/*' };
+
+function fileTypesAccept(fileTypes: string[] | undefined): string {
+  if (!fileTypes || fileTypes.length === 0) return '.json';
+  return fileTypes.map(type => MEDIA_FILE_TYPES[type] ?? type).join(',');
 }
 
 export function serializeModal(modal: ModalBuilder): SerializedModal {
@@ -431,6 +507,8 @@ export function serializeModal(modal: ModalBuilder): SerializedModal {
         if (component.type === 4) { // TextInput type
           const textInput = new TextInputBuilder(component);
           serializedComponents.push(serializeTextInput(textInput));
+        } else {
+          serializedComponents.push({ type: 'discord_only', componentType: component.type });
         }
       }
     }
@@ -440,24 +518,60 @@ export function serializeModal(modal: ModalBuilder): SerializedModal {
       const innerComponent = labelData.component;
       const componentType = innerComponent.type;
 
-      // ComponentType.FileUpload = 18
-      if (componentType === 18) {
+      // ComponentType.FileUpload = 19
+      if (componentType === 19) {
         serializedComponents.push({
           type: 'file_upload',
           customId: innerComponent.custom_id || 'file_upload',
           label: labelData.label || 'File',
           description: labelData.description,
+          ...requiredPick(innerComponent),
+          maxValues: innerComponent.max_values ?? 1,
+          accept: fileTypesAccept(innerComponent.file_types)
+        } as SerializedFileUpload);
+      }
+      // ComponentType.Checkbox = 23
+      else if (componentType === 23) {
+        serializedComponents.push({
+          type: 'checkbox',
+          customId: innerComponent.custom_id,
+          label: labelData.label,
+          description: labelData.description,
+          default: innerComponent.default === true,
+        });
+      }
+      // ComponentType.CheckboxGroup = 22
+      else if (componentType === 22) {
+        const options = serializeChoiceOptions(innerComponent.options);
+        serializedComponents.push({
+          type: 'checkbox_group',
+          customId: innerComponent.custom_id,
+          label: labelData.label,
+          description: labelData.description,
+          options,
           required: innerComponent.required ?? true,
           minValues: innerComponent.min_values ?? 1,
-          maxValues: innerComponent.max_values ?? 1,
-          accept: '.json' // Default to JSON files for config uploads
-        } as SerializedFileUpload);
+          maxValues: innerComponent.max_values ?? options.length,
+        });
+      }
+      // ComponentType.RadioGroup = 21
+      else if (componentType === 21) {
+        serializedComponents.push({
+          type: 'radio_group',
+          customId: innerComponent.custom_id,
+          label: labelData.label,
+          description: labelData.description,
+          options: serializeChoiceOptions(innerComponent.options),
+          required: innerComponent.required ?? true,
+        });
       }
       // ComponentType.StringSelect = 3
       else if (componentType === 3) {
         serializedComponents.push({
           type: 'select',
           customId: innerComponent.custom_id,
+          label: labelData.label,
+          description: labelData.description,
           placeholder: innerComponent.placeholder,
           options: innerComponent.options?.map((opt: any) => ({
             label: opt.label,
@@ -465,8 +579,8 @@ export function serializeModal(modal: ModalBuilder): SerializedModal {
             description: opt.description,
             default: opt.default
           })) || [],
-          minValues: innerComponent.min_values,
-          maxValues: innerComponent.max_values,
+          ...requiredPick(innerComponent),
+          maxValues: innerComponent.max_values ?? 1,
           disabled: innerComponent.disabled
         });
       }
@@ -506,8 +620,18 @@ export function serializeModal(modal: ModalBuilder): SerializedModal {
       // ComponentType.TextInput = 4 (text input in label)
       else if (componentType === 4) {
         const textInput = new TextInputBuilder(innerComponent);
-        serializedComponents.push(serializeTextInput(textInput));
+        serializedComponents.push({ ...serializeTextInput(textInput), label: labelData.label ?? '', description: labelData.description });
       }
+      else {
+        serializedComponents.push({ type: 'discord_only', componentType, label: labelData.label, description: labelData.description });
+      }
+    }
+    // ComponentType.TextDisplay = 10
+    else if (rowType === 10) {
+      serializedComponents.push({ type: 'text_display', content: labelData.content ?? '' });
+    }
+    else {
+      serializedComponents.push({ type: 'discord_only', componentType: rowType });
     }
 
     // Only add row if it has components

@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { BUILT_FILES } from '../frontendBuild';
 import { requireGuildWebUIEnabled, checkGuildAdmin, answerGuildListError } from '../auth/oauthMiddleware';
-import { validGuildId } from '../../bot/internalSetup/utils/panelRequestShape';
+import { MAX_BODY_BYTES, validGuildId } from '../../bot/internalSetup/utils/panelRequestShape';
 
 export type AccessKind = 'public' | 'manager' | 'signed-in' | 'admin' | 'operator' | 'dev';
 export type AccessMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'WS';
@@ -219,6 +219,23 @@ function refuse(res: Response, status: number, error: string, extra: Record<stri
 
 const readJsonBody = express.json({ limit: '10kb' });
 
+/** The pop-up submit routes: the member page's and the owner socket's. */
+const PANEL_SUBMIT_PATHS = ['/guild/api/panels/modal', '/api/panels/modal'];
+
+/** A pop-up submit (an upload in it as base64) may take what a request row to another machine carries. */
+export function panelSubmitJson() {
+  return express.json({ limit: MAX_BODY_BYTES });
+}
+const readPanelSubmit = panelSubmitJson();
+
+export function isPanelSubmitPath(urlPath: string): boolean {
+  const lower = urlPath.toLowerCase().replace(/\/+$/, '');
+  return PANEL_SUBMIT_PATHS.includes(lower);
+}
+
+export const PANEL_SUBMIT_TOO_LARGE =
+  `This pop-up's answer is larger than the ${MAX_BODY_BYTES / 1024} KB the web panel takes, so nothing was changed. Submit the pop-up in Discord instead.`;
+
 function guildIdOf(row: AccessRow, req: Request, params: Record<string, string>): unknown {
   if (row.guildFrom === 'param') return params.guildId;
   if (row.guildFrom === 'query') return req.query.guildId;
@@ -244,7 +261,8 @@ export function accessControl(table: AccessTable): RequestHandler {
           error => (answerGuildListError(req, res, error) ? undefined : next(error)),
         );
       };
-      if (row.guildFrom === 'body') readJsonBody(req, res, error => (error ? next(error) : decide()));
+      const readBody = isPanelSubmitPath(row.path) ? readPanelSubmit : readJsonBody;
+      if (row.guildFrom === 'body') readBody(req, res, error => (error ? next(error) : decide()));
       else decide();
     });
   };

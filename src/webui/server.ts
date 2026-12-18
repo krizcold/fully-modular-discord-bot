@@ -28,7 +28,7 @@ import { createGraveyardRoutes } from './routes/graveyard';
 import { createBackupRoutes } from './routes/backups';
 import { createKeyFileRoutes } from './routes/keyfiles';
 import { pathGuard, pathMiss } from './middleware/pathGuard';
-import { accessControl, accessTableFor } from './middleware/accessTable';
+import { accessControl, accessTableFor, isPanelSubmitPath, PANEL_SUBMIT_TOO_LARGE, panelSubmitJson } from './middleware/accessTable';
 import { configureOAuth, isGuildWebUIEnabled } from './auth/oauthConfig';
 import { requireGuildWebUIEnabled } from './auth/oauthMiddleware';
 import { getSessionMiddleware } from './auth/sessionManager';
@@ -81,6 +81,10 @@ function answerErrors(app: Express): void {
       method: req.method,
       ip: req.ip
     });
+    if ((err as { type?: string }).type === 'entity.too.large' && isPanelSubmitPath(req.originalUrl.split('?')[0])) {
+      res.status(413).json({ success: false, error: PANEL_SUBMIT_TOO_LARGE });
+      return;
+    }
     const isProduction = process.env.NODE_ENV === 'production';
     res.status(500).json({
       error: 'An error occurred',
@@ -199,6 +203,7 @@ export async function createNetworkApp(botManager: BotManager, migration: Migrat
   );
 
   // Request body size limits to prevent DoS
+  app.use('/guild/api/panels/modal', panelSubmitJson());
   app.use(express.json({ limit: '10kb' }));
   app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 
@@ -262,6 +267,7 @@ export function createSocketApp(botManager: BotManager, migration: MigrationServ
 
   // A file that holds keys and a module's keys take the 64 KiB a body sent through smdb on stdin may have.
   app.use(['/api/keyfiles', '/api/appstore/credentials'], express.json({ limit: '64kb' }));
+  app.use('/api/panels/modal', panelSubmitJson());
   app.use(express.json({ limit: '10kb' }));
 
   noStoreForApi(app);

@@ -328,6 +328,32 @@ function V2File({ url, filename }) {
   );
 }
 
+// The modal parts the web form shows, with the Discord component type each submits as; a text display submits nothing.
+const MODAL_PART_TYPES = {
+  text_input: 4, select: 3, user_select: 5, role_select: 6, channel_select: 8, file_upload: 19,
+  radio_group: 21, checkbox_group: 22, checkbox: 23, text_display: null,
+};
+
+// A submit travels as JSON, in a request row of at most 16 KiB when another machine holds the server
+// (panelRequestShape.ts MAX_BODY_BYTES); 1 KiB of it is kept for the panel, modal, server and user ids.
+const WEB_SUBMIT_MAX_BYTES = 15 * 1024;
+// Base64 makes a file a third larger: 10 KiB of files is 13,656 bytes of the submit, leaving room for the other parts.
+const WEB_UPLOAD_MAX_BYTES = 10 * 1024;
+const WEB_UPLOAD_TOO_LARGE = 'The web panel sends at most 10 KB of files with one pop-up. Send a larger file from the pop-up in Discord.';
+
+function pickedCount(value) {
+  if (Array.isArray(value)) return value.length;
+  return value === undefined || value === null || value === '' ? 0 : 1;
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
 // Modal Renderer - Renders Discord-style modal as a form
 function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
   const { useState, useEffect, useRef } = React;
@@ -358,6 +384,10 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
         .catch(err => console.error('Failed to fetch channels:', err));
     }
   }, [modal.customId, guildId, hasChannelSelect]);
+
+  const discordOnly = modal.components?.some(row =>
+    row.components?.some(c => !Object.prototype.hasOwnProperty.call(MODAL_PART_TYPES, c.type))
+  );
 
   // Check if modal has role_select components
   const hasRoleSelect = modal.components?.some(row =>
@@ -397,6 +427,22 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
             const defaults = component.defaultValues || [];
             initialValues[component.customId] = component.maxValues > 1 ? defaults : (defaults[0] || '');
           }
+          if (component.type === 'user_select' || component.type === 'channel_select') {
+            initialValues[component.customId] = component.defaultValues || [];
+          }
+          if (component.type === 'select') {
+            const defaults = (component.options || []).filter(o => o.default).map(o => o.value);
+            initialValues[component.customId] = component.maxValues > 1 ? defaults : (defaults[0] || '');
+          }
+          if (component.type === 'checkbox') {
+            initialValues[component.customId] = component.default === true;
+          }
+          if (component.type === 'checkbox_group') {
+            initialValues[component.customId] = (component.options || []).filter(o => o.default).map(o => o.value);
+          }
+          if (component.type === 'radio_group') {
+            initialValues[component.customId] = (component.options || []).find(o => o.default)?.value ?? null;
+          }
         });
       });
     }
@@ -414,50 +460,110 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
 
   // Handle file selection
   function handleFileChange(customId, event) {
-    const file = event.target.files?.[0];
-    if (!file) {
+    const files = Array.from(event.target.files || []);
+    const tooLarge = files.reduce((sum, file) => sum + file.size, 0) > WEB_UPLOAD_MAX_BYTES;
+    if (files.length === 0 || tooLarge) {
       setFileData(prev => {
         const updated = { ...prev };
         delete updated[customId];
         return updated;
       });
+      if (tooLarge) setValidationError(WEB_UPLOAD_TOO_LARGE);
       return;
     }
 
-    // Read file content as text (for JSON files)
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const content = e.target.result;
-      setFileData(prev => ({
-        ...prev,
-        [customId]: {
-          name: file.name,
-          size: file.size,
-          type: file.type,
-          content: content
-        }
-      }));
-      setValidationError(null);
-    };
-    reader.onerror = () => {
-      setValidationError(`Failed to read file: ${file.name}`);
-    };
-    reader.readAsText(file);
+    Promise.all(files.map(file => file.arrayBuffer().then(buffer => {
+      const bytes = new Uint8Array(buffer);
+      return { name: file.name, size: file.size, type: file.type, base64: bytesToBase64(bytes), bytes };
+    })))
+      .then(read => {
+        setFileData(prev => ({ ...prev, [customId]: read }));
+        setValidationError(null);
+      })
+      .catch(() => setValidationError(`Failed to read file: ${files.map(file => file.name).join(', ')}`));
   }
 
   function handleSubmit(e) {
     e.preventDefault();
     setValidationError(null);
 
+    if (discordOnly) {
+      setValidationError('This pop-up has a part the web panel cannot show. Open it in Discord to submit it.');
+      return;
+    }
+
     // Check for required file uploads
     if (modal.components) {
       for (const row of modal.components) {
         for (const component of (row.components || [])) {
-          if (component.type === 'file_upload' && component.required) {
-            if (!fileData[component.customId]) {
+          if (component.type === 'file_upload') {
+            const count = (fileData[component.customId] || []).length;
+            const min = component.minValues ?? 1;
+            const max = component.maxValues ?? 1;
+            if (component.required && count === 0) {
               setValidationError(`Please select a file for: ${component.label}`);
               return;
             }
+            if (count > 0 && count < min) {
+              setValidationError(`Select at least ${min} files for: ${component.label}`);
+              return;
+            }
+            if (count > max) {
+              setValidationError(`Select at most ${max} ${max === 1 ? 'file' : 'files'} for: ${component.label}`);
+              return;
+            }
+          }
+          if (component.type === 'text_input') {
+            const text = formValues[component.customId] || '';
+            if (component.required && text === '') {
+              setValidationError(`Please fill in: ${component.label}`);
+              return;
+            }
+            if (text !== '' && component.minLength && text.length < component.minLength) {
+              setValidationError(`Write at least ${component.minLength} characters for: ${component.label}`);
+              return;
+            }
+          }
+          if (component.type === 'select') {
+            const count = pickedCount(formValues[component.customId]);
+            const min = component.minValues ?? 1;
+            const max = component.maxValues ?? 1;
+            const label = component.label || component.placeholder || 'the select';
+            if (component.required && count === 0) {
+              setValidationError(`Please pick an option for: ${label}`);
+              return;
+            }
+            if (count > 0 && count < min) {
+              setValidationError(`Pick at least ${min} for: ${label}`);
+              return;
+            }
+            if (count > max) {
+              setValidationError(`Pick at most ${max} for: ${label}`);
+              return;
+            }
+          }
+          if (component.type === 'channel_select' && component.required && (formValues[component.customId] || []).length === 0) {
+            setValidationError(`Pick a channel for ${component.label} in Discord: the web panel cannot change channels here.`);
+            return;
+          }
+          if (component.type === 'checkbox_group') {
+            const picked = formValues[component.customId] || [];
+            if ((component.required || picked.length > 0) && picked.length < component.minValues) {
+              setValidationError(`Pick at least ${component.minValues} for: ${component.label}`);
+              return;
+            }
+            if (picked.length > component.maxValues) {
+              setValidationError(`Pick at most ${component.maxValues} for: ${component.label}`);
+              return;
+            }
+          }
+          if (component.type === 'radio_group' && component.required && !formValues[component.customId]) {
+            setValidationError(`Please pick an option for: ${component.label}`);
+            return;
+          }
+          if (component.type === 'user_select' && component.required && (formValues[component.customId] || []).length === 0) {
+            setValidationError(`Pick a user for ${component.label} in Discord: the web panel has no member list.`);
+            return;
           }
         }
       }
@@ -481,10 +587,10 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
     }
 
     // Validate uploaded JSON files
-    for (const [key, file] of Object.entries(fileData)) {
+    for (const file of Object.values(fileData).flat()) {
       if (file.name?.endsWith('.json')) {
         try {
-          JSON.parse(file.content);
+          JSON.parse(new TextDecoder().decode(file.bytes));
         } catch (err) {
           setValidationError(`Invalid JSON in ${file.name}: ${err.message}`);
           return;
@@ -500,9 +606,23 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
     // Merge file data into form values as special format
     // The backend will recognize _file_ prefixed values as file uploads
     const submissionValues = { ...formValues };
-    for (const [customId, file] of Object.entries(fileData)) {
-      submissionValues[`_file_${customId}`] = file.content;
-      submissionValues[`_filename_${customId}`] = file.name;
+    for (const row of (modal.components || [])) {
+      for (const component of (row.components || [])) {
+        if (component.customId && MODAL_PART_TYPES[component.type]) {
+          submissionValues[`_type_${component.customId}`] = MODAL_PART_TYPES[component.type];
+        }
+      }
+    }
+    for (const [customId, files] of Object.entries(fileData)) {
+      const one = files.length === 1;
+      submissionValues[`_file_${customId}`] = one ? files[0].base64 : files.map(file => file.base64);
+      submissionValues[`_filename_${customId}`] = one ? files[0].name : files.map(file => file.name);
+      submissionValues[`_filetype_${customId}`] = one ? files[0].type : files.map(file => file.type);
+    }
+
+    if (new TextEncoder().encode(JSON.stringify(submissionValues)).length > WEB_SUBMIT_MAX_BYTES) {
+      setValidationError('This pop-up holds more than the 15 KB the web panel can send, files at most 10 KB of it. Submit it in Discord.');
+      return;
     }
 
     onSubmit(modalId, submissionValues);
@@ -531,6 +651,7 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
             if (component.type === 'text_input') {
               const isTextarea = component.style === 2; // PARAGRAPH style
               const isJsonField = component.customId === 'config_json';
+              const shownText = formValues[component.customId] !== undefined ? formValues[component.customId] : (component.value || '');
 
               return (
                 <div key={compIdx} style={{ marginBottom: '15px' }}>
@@ -543,17 +664,22 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                     {component.label}
                     {component.required && <span style={{ color: '#ed4245' }}> *</span>}
                   </label>
+                  {component.description && (
+                    <p style={{ color: '#72767d', fontSize: '0.85em', marginBottom: '8px' }}>
+                      {component.description}
+                    </p>
+                  )}
 
                   {isTextarea && isJsonField ? (
                     <JsonEditor
-                      value={formValues[component.customId] !== undefined ? formValues[component.customId] : (component.value || '')}
+                      value={shownText}
                       onChange={(value) => handleInputChange(component.customId, value)}
                       disabled={executing}
                       maxLength={component.maxLength}
                     />
                   ) : isTextarea ? (
                     <textarea
-                      value={formValues[component.customId] || component.value || ''}
+                      value={shownText}
                       onChange={(e) => handleInputChange(component.customId, e.target.value)}
                       placeholder={component.placeholder}
                       required={component.required}
@@ -590,7 +716,7 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                   ) : (
                     <input
                       type="text"
-                      value={formValues[component.customId] || component.value || ''}
+                      value={shownText}
                       onChange={(e) => handleInputChange(component.customId, e.target.value)}
                       placeholder={component.placeholder}
                       required={component.required}
@@ -611,7 +737,7 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
 
                   {component.maxLength && !isJsonField && (
                     <div style={{ fontSize: '0.8em', color: '#72767d', marginTop: '4px' }}>
-                      {(formValues[component.customId] || component.value || '').length} / {component.maxLength}
+                      {shownText.length} / {component.maxLength}
                     </div>
                   )}
                 </div>
@@ -619,7 +745,11 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
             }
             // File Upload Component
             if (component.type === 'file_upload') {
-              const selectedFile = fileData[component.customId];
+              const selectedFiles = fileData[component.customId] || [];
+              const selectedFile = selectedFiles.length === 0 ? null : {
+                name: selectedFiles.map(file => file.name).join(', '),
+                size: selectedFiles.reduce((sum, file) => sum + file.size, 0),
+              };
               return (
                 <div key={compIdx} style={{ marginBottom: '15px' }}>
                   <label style={{
@@ -644,6 +774,7 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                     <input
                       type="file"
                       accept={component.accept || '.json'}
+                      multiple={(component.maxValues ?? 1) > 1}
                       onChange={(e) => handleFileChange(component.customId, e)}
                       disabled={executing}
                       ref={(el) => fileInputRefs.current[component.customId] = el}
@@ -703,8 +834,45 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                     color: '#dcddde',
                     fontWeight: '500'
                   }}>
-                    {component.placeholder || 'Select an option'}
+                    {component.label || component.placeholder || 'Select an option'}
+                    {component.required && <span style={{ color: '#ed4245' }}> *</span>}
                   </label>
+                  {component.description && (
+                    <p style={{ color: '#72767d', fontSize: '0.85em', marginBottom: '8px' }}>
+                      {component.description}
+                    </p>
+                  )}
+                  {component.maxValues > 1 ? (() => {
+                    const picked = Array.isArray(formValues[component.customId]) ? formValues[component.customId] : [];
+                    const toggle = (value) => handleInputChange(
+                      component.customId,
+                      picked.includes(value) ? picked.filter(p => p !== value) : [...picked, value]
+                    );
+                    return (
+                      <div style={{
+                        backgroundColor: '#40444b', border: '1px solid #202225', borderRadius: '4px',
+                        padding: '8px 10px', maxHeight: '220px', overflowY: 'auto',
+                      }}>
+                        {(component.options || []).map((option, optIdx) => (
+                          <label key={optIdx} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', color: '#dcddde', marginBottom: '6px', cursor: executing ? 'not-allowed' : 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              value={option.value}
+                              checked={picked.includes(option.value)}
+                              disabled={executing || component.disabled || (!picked.includes(option.value) && picked.length >= component.maxValues)}
+                              onChange={() => toggle(option.value)}
+                            />
+                            <span>
+                              {option.label}
+                              {option.description && (
+                                <span style={{ display: 'block', color: '#72767d', fontSize: '0.85em' }}>{option.description}</span>
+                              )}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    );
+                  })() : (
                   <select
                     value={formValues[component.customId] || (component.options?.find(o => o.default)?.value) || ''}
                     onChange={(e) => handleInputChange(component.customId, e.target.value)}
@@ -720,6 +888,9 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                       cursor: executing ? 'not-allowed' : 'pointer'
                     }}
                   >
+                    {!component.options?.some(o => o.default) && (
+                      <option value="">{component.placeholder || '-- Select --'}</option>
+                    )}
                     {component.options?.map((option, optIdx) => (
                       <option key={optIdx} value={option.value}>
                         {option.label}
@@ -727,6 +898,7 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                       </option>
                     ))}
                   </select>
+                  )}
                 </div>
               );
             }
@@ -820,9 +992,9 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                 </div>
               );
             }
-            // Channel Select: shown read-only; it is not submitted, so a submit records no change to it
+            // Channel Select: shown read-only and submitted with the channels the pop-up picked, as an untouched Discord submit
             if (component.type === 'channel_select') {
-              const stored = component.defaultValues || [];
+              const stored = formValues[component.customId] || [];
               return (
                 <div key={compIdx} style={{ marginBottom: '15px' }}>
                   <label style={{
@@ -832,6 +1004,7 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                     fontWeight: '500'
                   }}>
                     {component.label || 'Select Channel'}
+                    {component.required && <span style={{ color: '#ed4245' }}> *</span>}
                   </label>
                   {component.description && (
                     <p style={{ color: '#72767d', fontSize: '0.85em', marginBottom: '8px' }}>
@@ -850,7 +1023,115 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
                 </div>
               );
             }
-            return null;
+            if (component.type === 'checkbox') {
+              return (
+                <div key={compIdx} style={{ marginBottom: '15px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#dcddde', fontWeight: '500', cursor: executing ? 'not-allowed' : 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={formValues[component.customId] === true}
+                      onChange={(e) => handleInputChange(component.customId, e.target.checked)}
+                      disabled={executing}
+                    />
+                    <span>{component.label}</span>
+                  </label>
+                  {component.description && (
+                    <p style={{ color: '#72767d', fontSize: '0.85em', marginTop: '4px' }}>
+                      {component.description}
+                    </p>
+                  )}
+                </div>
+              );
+            }
+            if (component.type === 'checkbox_group' || component.type === 'radio_group') {
+              const isGroup = component.type === 'checkbox_group';
+              const picked = formValues[component.customId];
+              const isPicked = (value) => isGroup ? (picked || []).includes(value) : picked === value;
+              const pick = (value) => handleInputChange(
+                component.customId,
+                isGroup ? (isPicked(value) ? picked.filter(p => p !== value) : [...(picked || []), value]) : value
+              );
+              return (
+                <div key={compIdx} style={{ marginBottom: '15px' }}>
+                  <label style={{
+                    display: 'block',
+                    marginBottom: '5px',
+                    color: '#dcddde',
+                    fontWeight: '500'
+                  }}>
+                    {component.label}
+                    {component.required && <span style={{ color: '#ed4245' }}> *</span>}
+                  </label>
+                  {component.description && (
+                    <p style={{ color: '#72767d', fontSize: '0.85em', marginBottom: '8px' }}>
+                      {component.description}
+                    </p>
+                  )}
+                  {(component.options || []).map((option, optIdx) => (
+                    <label key={optIdx} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', color: '#dcddde', marginBottom: '6px', cursor: executing ? 'not-allowed' : 'pointer' }}>
+                      <input
+                        type={isGroup ? 'checkbox' : 'radio'}
+                        name={component.customId}
+                        value={option.value}
+                        checked={isPicked(option.value)}
+                        onChange={() => pick(option.value)}
+                        disabled={executing}
+                      />
+                      <span>
+                        {option.label}
+                        {option.description && (
+                          <span style={{ display: 'block', color: '#72767d', fontSize: '0.85em' }}>{option.description}</span>
+                        )}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              );
+            }
+            // User Select: the web panel has no member list, so it shows and submits the users the pop-up picked
+            if (component.type === 'user_select') {
+              const picked = formValues[component.customId] || [];
+              return (
+                <div key={compIdx} style={{ marginBottom: '15px' }}>
+                  <label style={{
+                    display: 'block',
+                    marginBottom: '5px',
+                    color: '#dcddde',
+                    fontWeight: '500'
+                  }}>
+                    {component.label || 'Select User'}
+                    {component.required && <span style={{ color: '#ed4245' }}> *</span>}
+                  </label>
+                  {component.description && (
+                    <p style={{ color: '#72767d', fontSize: '0.85em', marginBottom: '8px' }}>
+                      {component.description}
+                    </p>
+                  )}
+                  <div style={{ color: '#dcddde', padding: '10px', backgroundColor: '#2f3136', borderRadius: '4px' }}>
+                    {picked.length === 0 ? 'None' : picked.map(id => `User ${id}`).join(', ')}
+                  </div>
+                  <p style={{ color: '#72767d', fontSize: '0.85em', marginTop: '6px' }}>
+                    Users are changed from Discord.
+                  </p>
+                </div>
+              );
+            }
+            if (component.type === 'text_display') {
+              return <V2TextDisplay key={compIdx} content={component.content} />;
+            }
+            // Any other part (discord_only or a type this form does not know) blocks the submit
+            return (
+              <div key={compIdx} style={{ marginBottom: '15px' }}>
+                {component.label && (
+                  <label style={{ display: 'block', marginBottom: '5px', color: '#dcddde', fontWeight: '500' }}>
+                    {component.label}
+                  </label>
+                )}
+                <div style={{ color: '#faa61a', padding: '10px', backgroundColor: '#2f3136', border: '1px solid #faa61a', borderRadius: '4px' }}>
+                  This part works only in Discord. Open the pop-up in Discord to submit it.
+                </div>
+              </div>
+            );
           })}
         </div>
       ))}
@@ -858,15 +1139,15 @@ function ModalRenderer({ modal, onSubmit, onCancel, executing, guildId }) {
       <div style={{ display: 'flex', gap: '10px' }}>
         <button
           type="submit"
-          disabled={executing}
+          disabled={executing || discordOnly}
           style={{
             padding: '10px 20px',
             backgroundColor: '#5865F2',
             color: '#fff',
             border: 'none',
             borderRadius: '4px',
-            cursor: executing ? 'not-allowed' : 'pointer',
-            opacity: executing ? 0.5 : 1,
+            cursor: executing || discordOnly ? 'not-allowed' : 'pointer',
+            opacity: executing || discordOnly ? 0.5 : 1,
             fontSize: '0.95em',
             fontWeight: '500'
           }}
