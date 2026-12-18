@@ -24,7 +24,7 @@
   "author": "kriz_cold",
   "license": "GPL-3.0-only",
   "dependencies": {
-    "@discordjs/voice": "^0.18.0",
+    "@discordjs/voice": "^0.19.2",
     "@oauth-everything/passport-discord": "^1.0.2",
     "@types/pg": "^8.21.0",
     "axios": "^1.12.2",
