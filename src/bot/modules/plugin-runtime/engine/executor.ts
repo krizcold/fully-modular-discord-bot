@@ -8,6 +8,7 @@ import { isModern, messageEmbeds, messageRows } from './message';
 import { plainLabel } from './panels';
 import { idsIn, settingData } from './settings';
 import { calculate, joinText } from './math';
+import { formatDuration, readDuration, readTime, timeData } from './time';
 
 /**
  * What the executor needs from the outside world. The Discord side lives in
@@ -33,6 +34,31 @@ export interface PanelOutput {
   buttonId(buttonId: string, value?: string): string;
   /** Shows another of this plugin's panels in place of this one. */
   open(panelId: string): Promise<void>;
+}
+
+/** A run of a Planned time reached trigger, saved until its time. */
+export interface PlanRequest {
+  timerId: string;
+  /** When it runs, in ms. */
+  at: number;
+  value: string;
+  userId: string;
+  channelId: string;
+}
+
+/** Planned runs of the plugin that runs, in the server it runs in. */
+export interface TimerHost {
+  /** Throws when the plugin has too many planned runs here. */
+  plan(request: PlanRequest): Promise<void>;
+  /** How many planned runs were removed. */
+  cancel(timerId: string, value?: string): Promise<number>;
+}
+
+/** Waits between uses for the plugin that runs, in the server it runs in. */
+export interface WaitHost {
+  /** When the wait ends, in ms; undefined when there is none. */
+  until(key: string): Promise<number | undefined>;
+  set(key: string, until: number): Promise<void>;
 }
 
 export interface RunHost {
@@ -62,6 +88,10 @@ export interface RunHost {
   settings?(): Promise<SettingValues>;
   /** Whether the member has a Discord permission in this server. */
   hasPermission?(userId: string, permission: PanelPermission): Promise<boolean>;
+  /** The time now in ms; Date.now() when missing. */
+  now?(): number;
+  timers?: TimerHost;
+  waits?: WaitHost;
 }
 
 export interface RunInput {
@@ -161,6 +191,7 @@ export function recordData(c: CollectionDef, r: StoredRecord, number?: number): 
   for (const f of c.fields) {
     const v = r.values[f.name];
     if (f.type === 'user') data[`record.${f.name}`] = v ? `<@${v}>` : '';
+    else if (f.type === 'time') Object.assign(data, timeData(`record.${f.name}`, typeof v === 'number' && v > 0 ? v : null));
     else data[`record.${f.name}`] = v === undefined ? (f.type === 'number' ? '0' : '') : String(v);
   }
   if (number !== undefined) data['record.number'] = String(number);
@@ -168,13 +199,14 @@ export function recordData(c: CollectionDef, r: StoredRecord, number?: number): 
 }
 
 /** Keeps the records every rule matches; rule values are already filled in. "id" and "by" match the record number and who added it. */
-export function matchRecords(c: CollectionDef, records: StoredRecord[], rules: Array<{ field: string; op: string; value: string }>): StoredRecord[] {
+export function matchRecords(c: CollectionDef, records: StoredRecord[], rules: Array<{ field: string; op: string; value: string }>, nowSeconds = Math.floor(Date.now() / 1000)): StoredRecord[] {
   const ready = rules.map(rule => {
     if (rule.field === 'id') return { get: (r: StoredRecord) => String(r.id), op: rule.op, value: rule.value.trim().replace(/^#/, '') };
     if (rule.field === 'by') return { get: (r: StoredRecord) => r.by ?? '', op: rule.op, value: userIdOf(rule.value) };
     const f = c.fields.find(x => x.name === rule.field);
     if (!f) throw new Error(`collection "${c.name}" has no field "${rule.field}"`);
-    return { get: (r: StoredRecord) => String(r.values[f.name] ?? '').trim(), op: rule.op, value: f.type === 'user' ? userIdOf(rule.value) : rule.value.trim() };
+    const value = f.type === 'user' ? userIdOf(rule.value) : f.type === 'time' ? String(readTime(rule.value, nowSeconds) ?? rule.value.trim()) : rule.value.trim();
+    return { get: (r: StoredRecord) => String(r.values[f.name] ?? '').trim(), op: rule.op, value };
   });
   return records.filter(r => ready.every(rule => compare(rule.get(r), rule.op, rule.value)));
 }
@@ -182,7 +214,11 @@ export function matchRecords(c: CollectionDef, records: StoredRecord[], rules: A
 /** Blocks a redraw skips, since they change something or answer someone. */
 export const REDRAW_SKIPS: BlockType[] = [
   'reply', 'sendMessage', 'sendDM', 'addRole', 'removeRole', 'setVariable', 'addRecord', 'changeRecord', 'removeRecord', 'wait', 'showForm', 'notify', 'closePanel', 'openPanel',
+  'planRun', 'cancelRun', 'cooldown',
 ];
+
+/** Triggers that time starts, with no member or interaction behind them. */
+export const TIME_TRIGGERS = ['timer', 'schedule'];
 
 /** Blocks that only work in a run started from a panel. */
 export const PANEL_BLOCKS: BlockType[] = ['showPage', 'showList', 'notify', 'closePanel'];
@@ -218,6 +254,14 @@ class Run {
   };
 
   render = (text: string | undefined): Promise<string> => renderTemplate(text ?? '', this.data, this.resolveVar);
+
+  nowMs(): number {
+    return this.host.now?.() ?? Date.now();
+  }
+
+  nowSeconds(): number {
+    return Math.floor(this.nowMs() / 1000);
+  }
 
   private async renderUrl(url: string | undefined): Promise<string | undefined> {
     if (!url) return undefined;
@@ -453,6 +497,12 @@ class Run {
       return n;
     }
     if (f.type === 'user') return userIdOf(text);
+    if (f.type === 'time') {
+      if (text.trim() === '') return 0;
+      const t = readTime(text, this.nowSeconds());
+      if (t === null) throw new Error(`"${field}" needs a time, not "${text.slice(0, 40)}"`);
+      return t;
+    }
     return text;
   }
 
@@ -463,7 +513,8 @@ class Run {
 
   private async filter(c: CollectionDef, match: RecordMatch[]): Promise<(r: StoredRecord) => boolean> {
     const rules = await Promise.all(match.map(async m => ({ field: m.field, op: m.op, value: await this.render(m.value ?? '') })));
-    return r => matchRecords(c, [r], rules).length === 1;
+    const now = this.nowSeconds();
+    return r => matchRecords(c, [r], rules, now).length === 1;
   }
 
   private async recordId(raw: string): Promise<number | null> {
@@ -574,6 +625,94 @@ class Run {
       case 'if': {
         const yes = await this.condition(b.left, b.op, b.right ?? '');
         await this.blocks(yes ? b.then : b.else ?? []);
+        return;
+      }
+      case 'time': {
+        const key = `temp.${b.name}`;
+        const now = this.nowSeconds();
+        const fromText = (await this.render(b.from)).trim();
+        const from = fromText === '' ? now : readTime(fromText, now);
+        const fail = (why: string) => {
+          this.log.push(`Work out a time ${b.name}: ${why}, so the result is empty`);
+          Object.assign(this.data, timeData(key, null), { [`${key}.seconds`]: '' });
+        };
+        if (from === null) return fail(`"${fromText.slice(0, 40)}" is not a time`);
+        if (b.op === 'between') {
+          const toText = (await this.render(b.to)).trim();
+          const to = toText === '' ? now : readTime(toText, now);
+          if (to === null) return fail(`"${toText.slice(0, 40)}" is not a time`);
+          this.data[key] = formatDuration(Math.abs(to - from));
+          this.data[`${key}.seconds`] = String(to - from);
+          return;
+        }
+        let at = from;
+        if (b.op === 'later' || b.op === 'earlier') {
+          const amountText = (await this.render(b.amount)).trim();
+          const d = readDuration(amountText);
+          if (d === null) return fail(`"${amountText.slice(0, 40)}" is not a length of time`);
+          at = b.op === 'later' ? from + d : from - d;
+        }
+        Object.assign(this.data, timeData(key, at));
+        return;
+      }
+      case 'planRun': {
+        if (!this.host.timers) throw new Error('planned runs are not available here');
+        const now = this.nowSeconds();
+        let at: number | null;
+        if (b.when === 'at') {
+          const text = (await this.render(b.at)).trim();
+          at = readTime(text, now);
+          if (at === null) throw new Error(`Plan a run: "${text.slice(0, 40)}" is not a time`);
+        } else {
+          const text = (await this.render(b.after)).trim();
+          const d = readDuration(text);
+          if (d === null) throw new Error(`Plan a run: "${text.slice(0, 40)}" is not a length of time`);
+          at = now + d;
+        }
+        if (at - now > LIMITS.planDelayMaxSeconds) throw new Error(`Plan a run: ${formatDuration(at - now)} away is more than the ${LIMITS.planDelayMaxSeconds / 86400} days allowed`);
+        if (at - now < LIMITS.planDelayMinSeconds) {
+          this.log.push(`Plan a run ${b.timerId}: planned ${LIMITS.planDelayMinSeconds} seconds from now, the soonest it may run`);
+          at = now + LIMITS.planDelayMinSeconds;
+        }
+        const value = (await this.render(b.value)).trim().slice(0, LIMITS.timerValueMax);
+        await this.host.timers.plan({ timerId: b.timerId, at: at * 1000, value, userId: this.input.userId, channelId: this.data['channel.id'] ?? '' });
+        Object.assign(this.data, timeData('plan.time', at));
+        return;
+      }
+      case 'cancelRun': {
+        if (!this.host.timers) throw new Error('planned runs are not available here');
+        const value = b.value ? (await this.render(b.value)).trim() : '';
+        const count = await this.host.timers.cancel(b.timerId, value === '' ? undefined : value);
+        this.data['cancelled.count'] = String(count);
+        return;
+      }
+      case 'cooldown': {
+        if (!this.host.waits) throw new Error('waits between uses are not available here');
+        const who = b.per === 'server' ? 'server' : this.input.userId;
+        if (!who) throw new Error('a wait per member needs a member, and no member started this run');
+        const key = `${b.name}:${who}`;
+        const now = this.nowMs();
+        const until = await this.host.waits.until(key);
+        if (until !== undefined && until > now) {
+          this.data['cooldown.left'] = formatDuration(Math.ceil((until - now) / 1000));
+          this.data['cooldown.ready'] = `<t:${Math.ceil(until / 1000)}:R>`;
+          this.log.push(`Wait ${b.name}: ${this.data['cooldown.left']} left`);
+          if (b.else?.length) await this.blocks(b.else);
+          else if (!(await this.host.reply({ content: `You can use this again ${this.data['cooldown.ready']}.`, ephemeral: true }))) this.log.push('Reply skipped: this trigger has nothing to reply to');
+          throw new StopRun();
+        }
+        const durationText = (await this.render(b.duration)).trim();
+        let seconds = readDuration(durationText);
+        if (seconds === null) throw new Error(`Wait ${b.name}: "${durationText.slice(0, 40)}" is not a length of time`);
+        if (b.shorterRoles && b.shorterDuration && who !== 'server') {
+          const roles = idsIn(await this.render(b.shorterRoles));
+          if (roles.length && (await this.hasAnyRole(who, roles))) {
+            const shorter = readDuration((await this.render(b.shorterDuration)).trim());
+            if (shorter !== null && shorter < seconds) seconds = shorter;
+          }
+        }
+        seconds = Math.min(seconds, LIMITS.cooldownMaxSeconds);
+        if (seconds > 0) await this.host.waits.set(key, now + seconds * 1000);
         return;
       }
       case 'wait': {
@@ -693,13 +832,14 @@ class Run {
 export async function runTrigger(input: RunInput, host: RunHost): Promise<RunResult> {
   const run = new Run(input, host);
   try {
+    Object.assign(run.data, timeData('now', run.nowSeconds()));
     if (host.settings && input.plugin.settings?.length) {
       Object.assign(run.data, settingData(input.plugin, await host.settings()));
       for (const def of input.plugin.settings) {
         if (def.type === 'text' || def.type === 'texts') run.data[`setting.${def.id}`] = await run.render(run.data[`setting.${def.id}`]);
       }
     }
-    const why = await run.refused(input.trigger.access);
+    const why = TIME_TRIGGERS.includes(input.trigger.type) ? null : await run.refused(input.trigger.access);
     if (why) {
       if (input.trigger.type !== 'message' && input.trigger.type !== 'memberJoin') {
         const text = (await run.render(input.trigger.access?.deny)).slice(0, LIMITS.textMax) || 'You are not allowed to use this.';

@@ -208,7 +208,7 @@ describe('helpers', () => {
   it('describes every block and trigger it accepts', () => {
     const catalog = getCatalog();
     expect(catalog.blocks.length).toBeGreaterThan(5);
-    expect(catalog.triggers.map(t => t.type).sort()).toEqual(['button', 'form', 'memberJoin', 'menu', 'message', 'panelButton', 'panelOpened', 'slashCommand']);
+    expect(catalog.triggers.map(t => t.type).sort()).toEqual(['button', 'form', 'memberJoin', 'menu', 'message', 'panelButton', 'panelOpened', 'schedule', 'slashCommand', 'timer']);
   });
 });
 

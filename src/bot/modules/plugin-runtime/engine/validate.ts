@@ -8,6 +8,8 @@ import { LIMITS } from './limits';
 import { CARRIED_VALUE, checkInputs, INPUT_SOURCES, INPUT_TYPES, triggerGives, triggerTokensUsed } from './flows';
 import { countComponents, embedChars, isModern, messageButtons, messageMenus, messageRows, partsText } from './message';
 import { MATH_OPS, ONE_NUMBER_OPS, readNumber, TEXT_SEPARATORS } from './math';
+import { readDuration, readTime, TIME_OPS } from './time';
+import { TIME_TRIGGERS } from './executor';
 
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -26,7 +28,7 @@ const CONDITION_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greater
 const SET_OPS = ['set', 'add', 'subtract'];
 const SEPARATORS = Object.keys(TEXT_SEPARATORS);
 const FIELD_STYLES = ['short', 'paragraph'];
-const RECORD_FIELD_TYPES = ['text', 'number', 'user'];
+const RECORD_FIELD_TYPES = ['text', 'number', 'user', 'time'];
 const RECORD_MATCH_OPS = ['equals', 'notEquals', 'contains', 'startsWith', 'greaterThan', 'lessThan', 'isEmpty', 'isNotEmpty'];
 const RECORD_SORTS = ['newest', 'oldest', 'highest', 'lowest'];
 const COLLECTION_NAME = /^[a-z0-9_-]{1,32}$/;
@@ -539,6 +541,21 @@ function normSetting(raw: unknown, bag: Bag, path: string): PluginSettingDef {
   return out;
 }
 
+const DURATION_HINT = 'like 30s, 10m, 1.5h or 2d';
+
+/** A length of time written without values must read as one; answers its seconds when it does. */
+function fixedDuration(bag: Bag, text: string, path: string, label: string): number | null {
+  if (!text || text.includes('{')) return null;
+  const d = readDuration(text);
+  if (d === null) bag.errors.push({ path, message: `${label}: "${text.slice(0, 40)}" is not a length of time, ${DURATION_HINT}` });
+  return d;
+}
+
+function fixedTime(bag: Bag, text: string, path: string, label: string): void {
+  if (!text || text.includes('{')) return;
+  if (readTime(text, 0) === null) bag.errors.push({ path, message: `${label}: "${text.slice(0, 40)}" is not a time; use a time value, "now" or "in 2h"` });
+}
+
 function normBlocks(raw: unknown, bag: Bag, path: string, depth: number): Block[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
@@ -648,6 +665,75 @@ function normBlock(raw: unknown, bag: Bag, path: string, depth: number): Block |
         right: optStr(raw.right),
         then: normBlocks(raw.then, bag, `${path}.then`, depth + 1),
         else: normBlocks(raw.else, bag, `${path}.else`, depth + 1),
+      };
+    }
+    case 'time': {
+      const name = str(raw.name);
+      need(bag, VAR_NAME.test(name), `${path}.name`, 'Name the result: letters, digits or _ (starting with a letter)');
+      const op = TIME_OPS.includes(raw.op) ? raw.op : 'later';
+      const from = str(raw.from);
+      fixedTime(bag, from, `${path}.from`, 'From');
+      const out: Block = { type: 'time', name, from, op };
+      if (op === 'later' || op === 'earlier') {
+        const amount = str(raw.amount);
+        need(bag, amount.length > 0, `${path}.amount`, `Say how long, ${DURATION_HINT}`);
+        fixedDuration(bag, amount, `${path}.amount`, 'How long');
+        out.amount = amount;
+      }
+      if (op === 'between') {
+        const to = str(raw.to);
+        fixedTime(bag, to, `${path}.to`, 'Until');
+        out.to = to;
+      }
+      return out;
+    }
+    case 'planRun': {
+      const timerId = str(raw.timerId);
+      need(bag, BUTTON_ID.test(timerId), `${path}.timerId`, 'Pick the Planned time reached trigger it starts');
+      const when = raw.when === 'at' ? 'at' : 'after';
+      const value = str(raw.value);
+      maxLen(bag, value, LIMITS.timerValueMax, `${path}.value`, 'The value it carries');
+      if (when === 'at') {
+        const at = str(raw.at);
+        need(bag, at.length > 0, `${path}.at`, 'Give the time, such as a time value or a time field of a record');
+        fixedTime(bag, at, `${path}.at`, 'At');
+        return { type: 'planRun', timerId, when, at, ...(value ? { value } : {}) };
+      }
+      const after = str(raw.after);
+      need(bag, after.length > 0, `${path}.after`, `Say how long from now, ${DURATION_HINT}`);
+      const d = fixedDuration(bag, after, `${path}.after`, 'After');
+      if (d !== null && d > LIMITS.planDelayMaxSeconds) bag.errors.push({ path: `${path}.after`, message: `A run can be planned at most ${LIMITS.planDelayMaxSeconds / 86400} days ahead` });
+      if (d !== null && d < LIMITS.planDelayMinSeconds) bag.warnings.push({ path: `${path}.after`, message: `A planned run waits at least ${LIMITS.planDelayMinSeconds} seconds` });
+      return { type: 'planRun', timerId, when, after, ...(value ? { value } : {}) };
+    }
+    case 'cancelRun': {
+      const timerId = str(raw.timerId);
+      need(bag, BUTTON_ID.test(timerId), `${path}.timerId`, 'Pick the Planned time reached trigger whose runs it cancels');
+      const value = str(raw.value);
+      return { type: 'cancelRun', timerId, ...(value ? { value } : {}) };
+    }
+    case 'cooldown': {
+      const name = str(raw.name);
+      need(bag, VAR_NAME.test(name), `${path}.name`, 'Name the wait: letters, digits or _ (starting with a letter)');
+      const duration = str(raw.duration);
+      need(bag, duration.length > 0, `${path}.duration`, `Say how long to wait, ${DURATION_HINT}`);
+      const d = fixedDuration(bag, duration, `${path}.duration`, 'Wait');
+      if (d !== null && d > LIMITS.cooldownMaxSeconds) bag.errors.push({ path: `${path}.duration`, message: `A wait is at most ${LIMITS.cooldownMaxSeconds / 86400} days` });
+      const per = raw.per === 'server' ? 'server' : 'member';
+      const shorterRoles = str(raw.shorterRoles);
+      const shorterDuration = str(raw.shorterDuration);
+      if (per === 'member') {
+        if (shorterRoles && !shorterDuration) bag.warnings.push({ path: `${path}.shorterDuration`, message: 'Say how long members with those roles wait, or they wait as long as everyone' });
+        if (shorterDuration && !shorterRoles) bag.warnings.push({ path: `${path}.shorterRoles`, message: 'Pick the roles that wait less, or no one does' });
+        const s2 = fixedDuration(bag, shorterDuration, `${path}.shorterDuration`, 'Shorter wait');
+        if (s2 !== null && d !== null && s2 >= d) bag.warnings.push({ path: `${path}.shorterDuration`, message: 'The shorter wait is not shorter than the wait' });
+      }
+      const otherwise = normBlocks(raw.else, bag, `${path}.else`, depth + 1);
+      return {
+        type: 'cooldown', name, duration, per,
+        ...(per === 'member' && shorterRoles ? { shorterRoles } : {}),
+        ...(per === 'member' && shorterDuration ? { shorterDuration } : {}),
+        else: otherwise,
       };
     }
     case 'wait': {
@@ -906,6 +992,22 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
       need(bag, BUTTON_ID.test(buttonId), `${path}.buttonId`, 'Button id must be 1 to 32 lowercase letters, digits or dashes');
       return { id, type: 'panelButton', panelId, buttonId, actions, ...common };
     }
+    case 'timer':
+    case 'schedule': {
+      if (common.access) {
+        bag.warnings.push({ path: `${path}.access`, message: 'Who may use it does not apply to a run that time starts, so it was left off' });
+        delete common.access;
+      }
+      if (raw.type === 'timer') {
+        const timerId = str(raw.timerId);
+        need(bag, BUTTON_ID.test(timerId), `${path}.timerId`, 'Planned run name must be 1 to 32 lowercase letters, digits or dashes');
+        return { id, type: 'timer', timerId, actions, ...common };
+      }
+      const minutes = Number(raw.minutes);
+      const ok = Number.isInteger(minutes) && minutes >= LIMITS.scheduleMinutesMin && minutes <= LIMITS.scheduleMinutesMax;
+      need(bag, ok, `${path}.minutes`, `Every ${LIMITS.scheduleMinutesMin} to ${LIMITS.scheduleMinutesMax} minutes (a week)`);
+      return { id, type: 'schedule', minutes: ok ? minutes : Math.max(LIMITS.scheduleMinutesMin, Math.min(LIMITS.scheduleMinutesMax, Math.round(minutes) || 60)), actions, ...common };
+    }
     case 'form': {
       const formId = str(raw.formId);
       need(bag, BUTTON_ID.test(formId), `${path}.formId`, 'Form name must be 1 to 32 lowercase letters, digits or dashes');
@@ -943,6 +1045,7 @@ export function forEachBlock(blocks: Block[], fn: (b: Block) => void): void {
       forEachBlock(b.else ?? [], fn);
     }
     if (b.type === 'repeat') forEachBlock(b.then, fn);
+    if (b.type === 'cooldown') forEachBlock(b.else ?? [], fn);
   }
 }
 
@@ -1037,6 +1140,8 @@ export function validatePlugin(input: unknown): ValidationResult {
   need(bag, buttonTriggers.size === triggers.filter((t: Trigger) => t.type === 'button').length, 'triggers', 'Two button triggers share a button id');
   const menuTriggers = new Set(triggers.filter((t: Trigger) => t.type === 'menu').map((t: any) => t.menuId));
   need(bag, menuTriggers.size === triggers.filter((t: Trigger) => t.type === 'menu').length, 'triggers', 'Two menu triggers share a menu name');
+  const timerTriggers = triggers.filter((t: Trigger) => t.type === 'timer').map((t: any) => t.timerId as string);
+  need(bag, new Set(timerTriggers).size === timerTriggers.length, 'triggers', 'Two Planned time reached triggers share a name');
   const forms = new Set(triggers.filter((t: Trigger) => t.type === 'form').map((t: any) => t.formId));
   need(bag, forms.size === triggers.filter((t: Trigger) => t.type === 'form').length, 'triggers', 'Two forms share a name');
   const panelOf = (id: string) => panels.find((x: PanelDef) => x.id === id);
@@ -1146,6 +1251,15 @@ export function validatePlugin(input: unknown): ValidationResult {
       }
       if (b.type === 'reply' && t.type === 'memberJoin') {
         bag.warnings.push({ path: at, message: 'A member join has nothing to reply to; use Send message instead' });
+      }
+      if (b.type === 'reply' && TIME_TRIGGERS.includes(t.type)) {
+        bag.warnings.push({ path: at, message: 'A run that time starts has nothing to reply to; use Send message instead' });
+      }
+      if (t.type === 'schedule' && (b.type === 'sendDM' || (b.type === 'cooldown' && b.per === 'member'))) {
+        bag.errors.push({ path: at, message: b.type === 'sendDM' ? 'A run every few minutes has no member to send a direct message to' : 'A run every few minutes has no member, so its wait must be for the whole server' });
+      }
+      if ((b.type === 'planRun' || b.type === 'cancelRun') && b.timerId && !timerTriggers.includes(b.timerId)) {
+        bag.errors.push({ path: at, message: `No Planned time reached trigger is named "${b.timerId}"; add one or pick another` });
       }
       if (b.type === 'showForm') {
         if (b.formId && !forms.has(b.formId)) bag.errors.push({ path: at, message: `Form "${b.formId}" is not defined; add a "Form submitted" trigger for it` });

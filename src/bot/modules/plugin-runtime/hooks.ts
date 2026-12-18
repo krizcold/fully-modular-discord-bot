@@ -5,11 +5,12 @@ import { registerModalHandler } from '@internal/events/interactionCreate/modalSu
 import { ModuleContext } from '../../types/moduleTypes';
 import { BUTTON_PREFIX, FORM_PREFIX, MENU_PREFIX } from './engine/limits';
 import { installCommands } from './runtime/commands';
-import { runButton, runForm, runMenu } from './runtime/dispatch';
+import { runButton, runForm, runMenu, runPlanned, runRound } from './runtime/dispatch';
 import { setupPluginIpc, teardownPluginIpc } from './runtime/ipc';
 import { intentsForLogin } from './runtime/intents';
 import { invalidateCache } from './runtime/store';
 import { dropPanels, syncPanels } from './runtime/panels';
+import { startClock, stopClock } from './runtime/timers';
 
 /** Other processes of a sharded bot see plugin changes after the store cache; this picks up their panels. */
 const PANEL_SYNC_MS = 60_000;
@@ -36,6 +37,7 @@ export async function onLoad(context: ModuleContext): Promise<void> {
   }, null);
   registerModalHandler(context.client, FORM_PREFIX, (client: Client, interaction) => runForm(client, interaction));
   install('Load', context.client);
+  if (context.client.isReady()) startTime(context.client);
   if (panelTimer) clearInterval(panelTimer);
   panelTimer = setInterval(() => {
     try {
@@ -47,8 +49,16 @@ export async function onLoad(context: ModuleContext): Promise<void> {
   panelTimer.unref?.();
 }
 
+function startTime(client: Client): void {
+  startClock(client, {
+    planned: (guild, run) => runPlanned(client, guild, run),
+    round: (guild, plugin, trigger) => runRound(client, guild, plugin, trigger),
+  });
+}
+
 export async function onReady(context: ModuleContext): Promise<void> {
   install('Ready', context.client);
+  startTime(context.client);
 }
 
 export async function onUnload(context: ModuleContext): Promise<void> {
@@ -56,6 +66,7 @@ export async function onUnload(context: ModuleContext): Promise<void> {
   context.client.dropdownHandlers?.delete(MENU_PREFIX);
   context.client.modalHandlers?.delete(FORM_PREFIX);
   teardownPluginIpc();
+  stopClock();
   if (panelTimer) clearInterval(panelTimer);
   panelTimer = null;
   dropPanels(context.client);

@@ -49,6 +49,19 @@ export const LIMITS = {
   /** Characters in a text built with Add to a text. */
   builtTextMax: 4000,
   rolesPerBlockMax: 10,
+  /** Planned runs one plugin may have waiting in one server. */
+  plannedRunsMax: 200,
+  planDelayMinSeconds: 5,
+  planDelayMaxSeconds: 90 * 86400,
+  /** Characters a planned run carries as {timer.value}. */
+  timerValueMax: 100,
+  scheduleMinutesMin: 5,
+  scheduleMinutesMax: 7 * 1440,
+  /** Servers one Every N minutes trigger runs in on one round. */
+  scheduleServersMax: 100,
+  cooldownMaxSeconds: 30 * 86400,
+  /** Waits one plugin keeps in one server; the oldest go first. */
+  cooldownsMax: 5000,
   settingsMax: 25,
   settingLabelMax: 40,
   settingDescriptionMax: 100,

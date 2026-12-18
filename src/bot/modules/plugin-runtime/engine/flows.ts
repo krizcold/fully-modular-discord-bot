@@ -52,11 +52,11 @@ export function sourceKind(trigger: Trigger, source: InputSource): InputType | '
       const o = (trigger.options ?? []).find(x => x.name === source.option);
       return o ? OPTION_KIND[o.type] : null;
     }
-    case 'actor': return 'user';
-    case 'here': return 'channel';
+    case 'actor': return trigger.type === 'schedule' ? null : 'user';
+    case 'here': return trigger.type === 'schedule' ? null : 'channel';
     case 'form': return trigger.type === 'form' && trigger.fields.some(f => f.id === source.field) ? 'text' : null;
     case 'menu': return trigger.type === 'menu' ? 'text' : null;
-    case 'carried': return trigger.type === 'button' || trigger.type === 'panelButton' ? 'any' : null;
+    case 'carried': return trigger.type === 'button' || trigger.type === 'panelButton' || trigger.type === 'timer' ? 'any' : null;
     case 'value': return 'any';
     default: return null;
   }
@@ -82,7 +82,7 @@ export function describeSource(source: InputSource): string {
     case 'here': return 'the channel it happened in';
     case 'form': return `form answer "${source.field}"`;
     case 'menu': return 'the picked menu value';
-    case 'carried': return 'the value the button carries';
+    case 'carried': return 'the value the button or the planned run carries';
     case 'value': return `"${source.value ?? ''}"`;
     default: return 'an unknown source';
   }
@@ -140,7 +140,7 @@ async function readSource(source: InputSource, data: TemplateData, resolveVar?: 
     case 'here': return { value: data['channel.id'] ?? '', name };
     case 'form': return { value: data[`form.${source.field}`] ?? '' };
     case 'menu': return { value: data['menu.value'] ?? '' };
-    case 'carried': return { value: data['button.value'] ?? '' };
+    case 'carried': return { value: data['button.value'] ?? data['timer.value'] ?? '' };
     case 'value': return { value: await renderTemplate(source.value ?? '', data, resolveVar) };
     default: return { value: '' };
   }
@@ -196,7 +196,7 @@ export async function resolveInputs(trigger: Trigger, flow: FlowDef, data: Templ
   return out;
 }
 
-const TRIGGER_TOKEN = /\{(option|form|menu|message|button)\.([A-Za-z0-9_-]+)/g;
+const TRIGGER_TOKEN = /\{(option|form|menu|message|button|timer)\.([A-Za-z0-9_-]+)/g;
 
 /** Trigger-only placeholders ({option.x}, {form.x}, ...) a list of blocks uses. */
 export function triggerTokensUsed(blocks: Block[]): Array<{ kind: string; name: string }> {
@@ -213,6 +213,7 @@ export function triggerGives(trigger: Trigger, token: { kind: string; name: stri
     case 'menu': return trigger.type === 'menu';
     case 'message': return token.name === 'id' ? ['button', 'menu', 'message'].includes(trigger.type) : trigger.type === 'message';
     case 'button': return trigger.type === 'button' || trigger.type === 'panelButton';
+    case 'timer': return trigger.type === 'timer';
     default: return true;
   }
 }

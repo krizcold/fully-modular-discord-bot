@@ -271,6 +271,31 @@ Three blocks work with numbers and text built over a run:
 The "Dice roller" template uses all three: `/roll dice sides` rolls each die, lists the
 rolls and adds them up.
 
+Time has two triggers and four blocks:
+
+- **Planned time reached** runs at a time a **Plan a run** block set, in the server it was
+  planned in, with the same member and channel and one carried value (a record number, for
+  example). Planned runs are saved per server, so a restart does not lose them; each server
+  holds up to 200, from 5 seconds to 90 days ahead. **Cancel planned runs** removes all of
+  them or only those carrying a value, and keeps how many went as `{cancelled.count}`, so a
+  button can tell whether it came in time (a 15 second window, for example).
+- **Every N minutes** runs in every server the bot is in, from 5 minutes to a week apart.
+  The first run comes that long after the plugin is turned on.
+- **Work out a time** keeps a time later or earlier than another (`1h 30m`, `2 days`,
+  `1.5h`, a plain number counts as minutes), reads one as it is, or works out how long it is
+  between two. A time prints in each reader's own time zone, with `.relative`, `.date`,
+  `.clock` and `.unix` parts. Saved lists have a time field, and Find in a list can compare
+  it with "now" or "in 2h".
+- **Wait between uses** lets each member, or the whole server, use something once per
+  wait, with a shorter wait for chosen roles. While the wait lasts its While waiting blocks
+  run, or the member is told when they can use it again.
+
+One shared clock checks every 5 seconds, not a timer per plugin. Runs that time starts have
+no one to answer, so the checker flags Reply there and offers Send message, and it flags a
+DM or a per-member wait in a run every N minutes. The "Reminders and daily reward" template
+shows all of it: `/remind`, `/daily` with a shorter wait for a role setting, and `/fish`,
+where a button has 15 seconds to catch the fish.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -290,6 +315,8 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeFlows.test.ts` - 12 tests for flows: inputs, the checks across triggers, carried button values and runs from two triggers.
 - `test/unit/pluginRuntimeMessages.test.ts` - 8 tests for messages: rows, embeds, the modern layout, Discord's limits, DMs and every template.
 - `test/unit/pluginRuntimeMath.test.ts` - 12 tests for Calculate, Repeat, Add to a text and the Dice roller template.
+- `test/unit/pluginRuntimeTime.test.ts` - 22 tests for durations and times, Work out a time, time fields, planned runs, cancelling, waits, the checks and the Reminders template.
+- `test/unit/pluginRuntimeTimers.test.ts` - 8 tests for storing planned runs, the limit, rounds every N minutes, waits and the shared clock.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 

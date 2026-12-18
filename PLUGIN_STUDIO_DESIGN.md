@@ -173,8 +173,8 @@ members with role bonuses.
 | Arithmetic on values of the run, the highest of several, limits | 4 | built (step 5) |
 | Repeat a step N times, build text in a loop | 2 | built (step 5) |
 | One line per record in a message (lists, standings, bars) | 4 | built (step 5) |
-| Time: now, a stored time, a wait per member with shorter ones by role | 3 | step 6 |
-| At a time, every N minutes, surviving a restart | 3 | step 6 |
+| Time: now, a stored time, a wait per member with shorter ones by role | 3 | built (step 6) |
+| At a time, every N minutes, surviving a restart | 3 | built (step 6) |
 | Edit, reply to or delete a message sent before; remove its buttons | 4 | step 7 |
 | Buttons, menus and form choices made from a saved list | 3 | step 8 |
 | Forms with round buttons, tick boxes and role, member or channel menus, filled in | 4 | step 8 |
@@ -183,7 +183,7 @@ members with role bonuses.
 | One step that changes several records, safe against two presses at once | 3 | step 9 |
 | Reaction added or removed, message or channel deleted, member changed, bot started | 4 | step 9 |
 | Right-click commands on a message or a member | 1 | step 9 |
-| A short window that ends without a press (15 seconds) | 1 | step 6 |
+| A short window that ends without a press (15 seconds) | 1 | built (step 6) |
 | Mentions that notify only chosen members | 2 | step 9 |
 | A draft that keeps wrong values and names what is missing | 3 | step 8 |
 
@@ -253,7 +253,12 @@ bot's shared duration reader once it is on main, instead of a copy here.
 - Step 5, numbers and built text: built. Calculate (13 operations, decimals), Repeat (up to
   50 times, `{loop.number}`, nests) and Add to a text (one line per record or per time).
   The checker catches fixed values that are not numbers, a division by 0 and a repeat count
-  out of range. The Dice roller template shows them together. Next: step 6, time.
+  out of range. The Dice roller template shows them together.
+- Step 6, time: built. Planned time reached and Every N minutes triggers, Plan a run,
+  Cancel planned runs, Work out a time and Wait between uses, a time field for saved
+  lists, and one shared clock. Planned runs and waits are saved per server. The
+  Reminders and daily reward template shows them. Next: step 7, editing, replying to or
+  deleting earlier messages.
 
 ## The layers
 
@@ -262,7 +267,7 @@ bot's shared duration reader once it is on main, instead of a copy here.
 | 1. Quick | Commands, message and join triggers, replies, roles, saved values, conditions | Built |
 | 2. Interactive | Buttons, dropdown menus, forms (modals) | Buttons built, menus and forms built in this round |
 | 3. Records | Named lists of records (add, find, change, remove, count), a bounded "for each" | Built (text, number and user fields) |
-| 4. Time | "At a time" and "every N minutes" triggers that survive a restart | Designed |
+| 4. Time | "At a time" and "every N minutes" triggers that survive a restart | Built (Round 6 step 6) |
 | 5. Panels | Multi-page panels with list pages and pagination, shown in the admin panel and web UI | A first version is built; it is being rebuilt as triggers and blocks (Round 6 plan) |
 | 6. Settings | Per-server settings declared like `settingsSchema.json`, read as `{setting.x}` | Built (Round 6 step 4) |
 
@@ -299,8 +304,8 @@ Limits that come from Discord, which the validator explains in plain words:
 
 ## Layer 3: records (built)
 
-Built as described below, with text, number and user fields; channel, role and time
-fields wait for Layer 4, where a time field is first useful. In the editor the
+Built as described below, with text, number, user and time fields; channel and role
+fields are still to come. In the editor the
 collections are called saved lists.
 
 
@@ -315,7 +320,7 @@ collection, so the database backends, backups and the "data unavailable" handlin
 apply unchanged. Limits: a cap on records per collection (proposed 1,000 per server)
 and on record size, so one plugin cannot fill the database.
 
-## Layer 4: time
+## Layer 4: time (built)
 
 Two triggers: "At a time" (a time stored in a record or set by a block, such as a
 giveaway's end) and "Every N minutes" (at least 5). Pending runs are stored with

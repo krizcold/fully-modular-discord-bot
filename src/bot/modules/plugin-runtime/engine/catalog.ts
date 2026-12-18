@@ -31,7 +31,9 @@ export type FieldKind =
   /** One field of the picked list. */
   | 'recordfield'
   /** One of this plugin's panels, with its settings. */
-  | 'panel';
+  | 'panel'
+  /** One of this plugin's Planned time reached triggers. */
+  | 'timer';
 
 export interface FieldSpec {
   key: string;
@@ -54,6 +56,8 @@ export interface CatalogEntry {
   fields: FieldSpec[];
   defaults: Record<string, unknown>;
 }
+
+const DURATION_HELP = 'Like 30s, 10m, 1.5h, 2d or 2 hours and 5 minutes. A plain number counts as minutes.';
 
 const MESSAGE_FIELDS: FieldSpec[] = [
   {
@@ -133,6 +137,22 @@ export const TRIGGERS: CatalogEntry[] = [
       { key: 'fields', label: 'Fields', kind: 'formfields', help: `Up to ${LIMITS.formFieldsMax}. Each answer can be inserted in the blocks below.` },
     ],
     defaults: { formId: '', title: '', fields: [{ id: 'answer', label: 'Your answer', style: 'short', required: true }], actions: [] },
+  },
+  {
+    type: 'timer',
+    label: 'Planned time reached',
+    icon: 'alarm',
+    description: 'Runs at a time a "Plan a run" block set, such as when a giveaway ends, in the server it was planned in. Planned runs are saved, so a restart does not lose them.',
+    fields: [{ key: 'timerId', label: 'Planned run name', kind: 'text', placeholder: 'giveaway-end', help: 'Lowercase letters, numbers and dashes. Plan a run and Cancel planned runs blocks use this name.' }],
+    defaults: { timerId: '', actions: [] },
+  },
+  {
+    type: 'schedule',
+    label: 'Every N minutes',
+    icon: 'repeat',
+    description: `Runs in every server the bot is in, every so many minutes (${LIMITS.scheduleMinutesMin} at least). The first run comes that long after the plugin is turned on, and a restart keeps the count.`,
+    fields: [{ key: 'minutes', label: 'Every how many minutes', kind: 'number', help: `${LIMITS.scheduleMinutesMin} to ${LIMITS.scheduleMinutesMax} (a week). 60 is every hour, 1440 every day.` }],
+    defaults: { minutes: 60, actions: [] },
   },
   {
     type: 'panelOpened',
@@ -296,6 +316,66 @@ export const BLOCKS: CatalogEntry[] = [
     description: `Pauses up to ${LIMITS.waitSecondsMax} seconds (${LIMITS.waitTotalSecondsMax} per run).`,
     fields: [{ key: 'seconds', label: 'Seconds', kind: 'number' }],
     defaults: { seconds: 2 },
+  },
+  {
+    type: 'time', label: 'Work out a time', group: 'Time', icon: 'calendar',
+    description: 'Works out a time, such as an hour from now, or how long it is between two times, and keeps it for the blocks after it. Discord shows a time in each reader\'s own time zone.',
+    fields: [
+      { key: 'name', label: 'Keep it as', kind: 'text', placeholder: 'ends' },
+      {
+        key: 'op', label: 'Work out', kind: 'select',
+        choices: [
+          { value: 'later', label: 'a time later than' },
+          { value: 'earlier', label: 'a time earlier than' },
+          { value: 'read', label: 'a time, as it is' },
+          { value: 'between', label: 'how long from one time to another' },
+        ],
+      },
+      { key: 'from', label: 'From', kind: 'smarttext', placeholder: 'now', help: 'Empty means now. A time value, a time field of a record, "in 2h" or a date like 2026-12-25T18:00-03:00.' },
+      { key: 'amount', label: 'By how long', kind: 'smarttext', placeholder: '1h', help: DURATION_HELP, showWhen: { key: 'op', in: ['later', 'earlier'] } },
+      { key: 'to', label: 'Until', kind: 'smarttext', placeholder: 'now', help: 'Empty means now.', showWhen: { key: 'op', in: ['between'] } },
+    ],
+    defaults: { name: 'ends', op: 'later', from: '', amount: '1h' },
+  },
+  {
+    type: 'planRun', label: 'Plan a run', group: 'Time', icon: 'alarm',
+    description: `Starts a Planned time reached trigger later, in this server, with the same member and channel. It is saved, so a restart does not lose it; ${LIMITS.planDelayMinSeconds} seconds to ${LIMITS.planDelayMaxSeconds / 86400} days ahead.`,
+    fields: [
+      { key: 'timerId', label: 'Run', kind: 'timer' },
+      {
+        key: 'when', label: 'When', kind: 'select',
+        choices: [{ value: 'after', label: 'after a length of time' }, { value: 'at', label: 'at a time' }],
+      },
+      { key: 'after', label: 'After', kind: 'smarttext', placeholder: '15s', help: DURATION_HELP, showWhen: { key: 'when', in: ['after'] } },
+      { key: 'at', label: 'At', kind: 'smarttext', placeholder: '{record.ends}', help: 'A time value, such as one from Work out a time or a time field of a record.', showWhen: { key: 'when', in: ['at'] } },
+      { key: 'value', label: 'Carry this value', kind: 'smarttext', placeholder: '{record.id}', help: `Up to ${LIMITS.timerValueMax} characters, given to the run as its carried value. A record number lets the run find its record.` },
+    ],
+    defaults: { timerId: '', when: 'after', after: '10m', value: '' },
+  },
+  {
+    type: 'cancelRun', label: 'Cancel planned runs', group: 'Time', icon: 'alarmOff',
+    description: 'Removes planned runs of a Planned time reached trigger in this server: all of them, or those carrying a value. How many went is kept as the cancelled count, so a button can tell whether it came in time.',
+    fields: [
+      { key: 'timerId', label: 'Run', kind: 'timer' },
+      { key: 'value', label: 'Only those carrying', kind: 'smarttext', placeholder: '{button.value}', help: 'Empty cancels every planned run of it in this server.' },
+    ],
+    defaults: { timerId: '', value: '' },
+  },
+  {
+    type: 'cooldown', label: 'Wait between uses', group: 'Time', icon: 'hourglass',
+    description: 'Lets a member (or the whole server) use this once per wait. While the wait lasts, the blocks under While waiting run and the run stops there; with none, the member is told when they can use it again.',
+    fields: [
+      { key: 'name', label: 'Wait name', kind: 'text', placeholder: 'daily', help: 'Blocks with the same name share one wait.' },
+      { key: 'duration', label: 'Wait', kind: 'smarttext', placeholder: '1d', help: DURATION_HELP },
+      {
+        key: 'per', label: 'For', kind: 'select',
+        choices: [{ value: 'member', label: 'each member' }, { value: 'server', label: 'the whole server' }],
+      },
+      { key: 'shorterRoles', label: 'These roles wait less', kind: 'role', showWhen: { key: 'per', in: ['member'] } },
+      { key: 'shorterDuration', label: 'They wait', kind: 'smarttext', placeholder: '12h', showWhen: { key: 'per', in: ['member'] } },
+      { key: 'else', label: 'While waiting', kind: 'blocks' },
+    ],
+    defaults: { name: 'wait', duration: '1h', per: 'member', shorterRoles: '', shorterDuration: '', else: [] },
   },
   {
     type: 'showForm', label: 'Open a form', group: 'Messages', icon: 'form',
@@ -484,6 +564,16 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'found.count', label: 'Records found', group: 'Saved lists', meaning: 'How many records the last Find in a list matched', sample: '3' },
   { token: 'loop.number', label: 'Time number', group: 'Repeat', meaning: 'Inside Repeat: 1 the first time, 2 the next', sample: '1' },
   { token: 'loop.count', label: 'Times in all', group: 'Repeat', meaning: 'Inside Repeat: how many times it runs', sample: '3' },
+  { token: 'now', label: 'Now', group: 'Time', meaning: 'The date and time now, shown in each reader\'s time zone', sample: 'December 18, 2026 4:20 PM' },
+  { token: 'now.date', label: 'Today\'s date', group: 'Time', meaning: 'The date now, in each reader\'s time zone', sample: 'December 18, 2026' },
+  { token: 'now.clock', label: 'Clock time now', group: 'Time', meaning: 'The time of day now, in each reader\'s time zone', sample: '4:20 PM' },
+  { token: 'now.unix', label: 'Now (seconds)', group: 'Time', meaning: 'Now as Unix seconds, for comparing or calculating', sample: '1797600000' },
+  { token: 'plan.time', label: 'Planned for', group: 'Time', meaning: 'When the last Plan a run block planned its run', sample: 'December 18, 2026 4:30 PM' },
+  { token: 'plan.time.relative', label: 'Planned for (from now)', group: 'Time', meaning: 'The same time as "in 10 minutes", counting down', sample: 'in 10 minutes' },
+  { token: 'cancelled.count', label: 'Runs cancelled', group: 'Time', meaning: 'How many planned runs the last Cancel planned runs block removed; 0 when it came too late', sample: '1' },
+  { token: 'cooldown.left', label: 'Wait left', group: 'Time', meaning: 'Under While waiting: how long until they can use it again', sample: '4 minutes 10 seconds' },
+  { token: 'cooldown.ready', label: 'Ready again', group: 'Time', meaning: 'Under While waiting: when they can use it again, as "in 4 minutes"', sample: 'in 4 minutes' },
+  { token: 'timer.value', label: 'Carried value', group: 'Planned run', meaning: 'The value the Plan a run block gave this run', sample: '12', triggers: ['timer'] },
   { token: 'bot.name', label: 'Bot name', group: 'Bot', meaning: 'The bot\'s name on the server', sample: 'Cookie Bot' },
   { token: 'bot.avatar', label: 'Bot picture', group: 'Bot', meaning: 'A link to the bot\'s profile picture', sample: 'https://cdn.discordapp.com/embed/avatars/2.png' },
   { token: 'bot.ping', label: 'Bot ping (ms)', group: 'Bot', meaning: 'The bot\'s connection delay in milliseconds', sample: '48' },
@@ -687,6 +777,90 @@ export const TEMPLATES: TemplateSpec[] = [
           { name: 'sides', description: 'Sides on each die', type: 'integer', required: true },
         ],
       }],
+    },
+  },
+  {
+    key: 'reminders',
+    group: 'Start',
+    description: 'Reminders that survive a restart, a daily reward with a shorter wait for some roles, and a 15 second catch game.',
+    label: 'Reminders and daily reward (time)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'reminders', name: 'Reminders', description: 'Reminds members later and gives a daily reward.', enabled: true,
+      variables: [{ name: 'coins', scope: 'user', default: 0 }],
+      collections: [{ name: 'reminders', fields: [{ name: 'about', type: 'text' }, { name: 'due', type: 'time' }] }],
+      settings: [{ id: 'fast', type: 'roles', label: 'Roles with a shorter daily wait', description: 'Members with one of these roles can claim the daily reward every 12 hours.' }],
+      flows: [
+        {
+          id: 'remind', name: 'Set a reminder', inputs: [],
+          actions: [
+            { type: 'time', name: 'due', op: 'later', from: '', amount: '{option.in}' },
+            {
+              type: 'if', left: '{temp.due}', op: 'isEmpty',
+              then: [{ type: 'reply', ephemeral: true, content: '"{option.in}" is not a length of time. Try 10m, 2h or 1d.' }, { type: 'stop' }],
+            },
+            { type: 'addRecord', collection: 'reminders', values: { about: '{option.about}', due: '{temp.due}' } },
+            { type: 'planRun', timerId: 'remind', when: 'at', at: '{record.due}', value: '{record.id}' },
+            { type: 'reply', ephemeral: true, content: 'I will remind you {record.due.relative}: {record.about}' },
+          ],
+        },
+        {
+          id: 'remind-due', name: 'Send the reminder', inputs: [],
+          actions: [{
+            type: 'findRecords', collection: 'reminders', match: [{ field: 'id', op: 'equals', value: '{timer.value}' }], sort: 'newest', limit: 1,
+            then: [
+              { type: 'sendMessage', channelId: '{channel.id}', content: '{record.by}, a reminder: {record.about}' },
+              { type: 'removeRecord', collection: 'reminders', recordId: '{record.id}' },
+            ],
+          }],
+        },
+        {
+          id: 'daily', name: 'Daily reward', inputs: [],
+          actions: [
+            {
+              type: 'cooldown', name: 'daily', duration: '1d', per: 'member', shorterRoles: '{setting.fast}', shorterDuration: '12h',
+              else: [{ type: 'reply', ephemeral: true, content: 'You already claimed it. Come back {cooldown.ready}.' }],
+            },
+            { type: 'setVariable', name: 'coins', op: 'add', value: '{random:10-50}' },
+            { type: 'reply', content: '{user} claimed the daily reward and now has {var.coins} coins.' },
+          ],
+        },
+        {
+          id: 'catch', name: 'Catch game', inputs: [],
+          actions: [
+            { type: 'reply', content: 'A fish jumps! Press Catch within 15 seconds.', rows: [{ buttons: [{ label: 'Catch', style: 'success', buttonId: 'catch', value: '{user.id}' }] }] },
+            { type: 'planRun', timerId: 'escaped', when: 'after', after: '15s', value: '{user.id}' },
+          ],
+        },
+        {
+          id: 'caught', name: 'Caught it', inputs: [],
+          actions: [
+            { type: 'cancelRun', timerId: 'escaped', value: '{button.value}' },
+            {
+              type: 'if', left: '{cancelled.count}', op: 'equals', right: '0',
+              then: [{ type: 'reply', ephemeral: true, content: 'Too late, it got away.' }],
+              else: [{ type: 'reply', content: '{user} caught the fish!' }],
+            },
+          ],
+        },
+        {
+          id: 'escaped', name: 'It got away', inputs: [],
+          actions: [{ type: 'sendMessage', channelId: '{channel.id}', content: 'The fish got away from {user}.' }],
+        },
+      ],
+      triggers: [
+        {
+          id: 'remind-cmd', type: 'slashCommand', name: 'remind', description: 'Remind me later', testOnly: true, flow: 'remind',
+          options: [
+            { name: 'in', description: 'How long from now, like 10m, 2h or 1d', type: 'string', required: true },
+            { name: 'about', description: 'What to remind you about', type: 'string', required: true },
+          ],
+        },
+        { id: 'remind-time', type: 'timer', timerId: 'remind', flow: 'remind-due' },
+        { id: 'daily-cmd', type: 'slashCommand', name: 'daily', description: 'Claim your daily reward', testOnly: true, flow: 'daily', options: [] },
+        { id: 'fish-cmd', type: 'slashCommand', name: 'fish', description: 'Try to catch a fish', testOnly: true, flow: 'catch', options: [] },
+        { id: 'catch-btn', type: 'button', buttonId: 'catch', flow: 'caught' },
+        { id: 'escaped-time', type: 'timer', timerId: 'escaped', flow: 'escaped' },
+      ],
     },
   },
   {

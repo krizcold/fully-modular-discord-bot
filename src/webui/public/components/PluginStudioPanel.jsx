@@ -140,6 +140,8 @@ const PS_CSS = `
 .ps-branch.no .ps-blabel{background:#4a2b2b;color:#f0b0b0}
 .ps-branch.loop{max-width:560px}
 .ps-branch.loop .ps-blabel{background:#2b3a55;color:#a9c4f5}
+.ps-branch.wait{max-width:560px}
+.ps-branch.wait .ps-blabel{background:#4a3f22;color:#f0d79a}
 .ps-empty{font-size:.8rem;color:var(--ps-muted);border:1px dashed #4a4d55;border-radius:6px;padding:8px 12px;text-align:center;width:100%;max-width:440px}
 .ps-empty.over{border-color:var(--ps-accent);color:#fff}
 .ps-empty .ps-plus{display:inline-flex;position:static;vertical-align:middle;margin-left:4px}
@@ -380,6 +382,10 @@ const PS_ICON_PATHS = {
   calc: 'M3.5 2h9v12h-9zM5.5 4.5h5M5.5 8h1M9.5 8h1M5.5 11h1M9.5 11h1',
   repeat: 'M3 7V5.5A1.5 1.5 0 0 1 4.5 4H12M10 2l2 2-2 2M13 9v1.5a1.5 1.5 0 0 1-1.5 1.5H4M6 14l-2-2 2-2',
   textadd: 'M2.5 4h7M2.5 8h7M2.5 12h4M12 9v5M9.5 11.5h5',
+  calendar: 'M2.5 3.5h11v10h-11zM2.5 6.5h11M5.5 2v3M10.5 2v3M5 9h1.5M9 9h1.5M5 11.5h1.5',
+  alarm: 'M8 14a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM8 6.5V9l1.5 1.5M2.5 4 4.5 2M13.5 4l-2-2',
+  alarmOff: 'M8 14a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM6 7l4 4M10 7l-4 4M2.5 4 4.5 2M13.5 4l-2-2',
+  hourglass: 'M4 2h8M4 14h8M5 2c0 3 6 3 6 6s-6 3-6 6M11 2c0 3-6 3-6 6s6 3 6 6',
   list: 'M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01',
   image: 'M2.5 3h11v10h-11zM2.5 11l3.5-3.5 3 3 2-2 2.5 2.5M10.5 6h.01',
   line: 'M2 8h12M2 4.5h12M2 11.5h12',
@@ -555,6 +561,18 @@ const PS_INPUT_TYPES = [
 const PS_OPTION_TO_INPUT = { string: 'text', integer: 'number', number: 'number', boolean: 'boolean', user: 'user', channel: 'channel', role: 'role' };
 const PS_INPUT_TO_OPTION = { text: 'string', number: 'number', boolean: 'boolean', user: 'user', channel: 'channel', role: 'role' };
 
+const PS_TIME_SAMPLES = { '': 'December 18, 2026 9:00 PM', relative: 'in 2 hours', date: 'December 18, 2026', clock: '9:00 PM', unix: '1797616800' };
+
+/** The parts of a time value: how far off, the day, the clock time and the raw number. */
+function psTimeParts(token, label, group) {
+  return [
+    { token: `${token}.relative`, label: `${label} (how far off)`, group, meaning: 'Like "in 2 hours", counting down in Discord', sample: PS_TIME_SAMPLES.relative },
+    { token: `${token}.date`, label: `${label} (day)`, group, meaning: 'The day only', sample: PS_TIME_SAMPLES.date },
+    { token: `${token}.clock`, label: `${label} (clock)`, group, meaning: 'The time of day only', sample: PS_TIME_SAMPLES.clock },
+    { token: `${token}.unix`, label: `${label} (number)`, group, meaning: 'Seconds since 1970, for working out times', sample: PS_TIME_SAMPLES.unix },
+  ];
+}
+
 /** Where a trigger can take a flow input from, for the fill picker. */
 function psFillSources(trigger) {
   const list = [];
@@ -566,8 +584,12 @@ function psFillSources(trigger) {
   }
   if (trigger.type === 'button') list.push({ key: 'carried', source: { from: 'carried' }, label: 'The value the button carries', kind: 'any' });
   if (trigger.type === 'menu') list.push({ key: 'menu', source: { from: 'menu' }, label: 'The picked menu value', kind: 'text' });
-  list.push({ key: 'actor', source: { from: 'actor' }, label: trigger.type === 'memberJoin' ? 'The member who joined' : 'The person who started it', kind: 'user' });
-  if (trigger.type !== 'memberJoin') list.push({ key: 'here', source: { from: 'here' }, label: 'The channel it happened in', kind: 'channel' });
+  if (trigger.type === 'timer') list.push({ key: 'carried', source: { from: 'carried' }, label: 'The value the plan carries', kind: 'any' });
+  if (trigger.type !== 'schedule') {
+    const actor = trigger.type === 'memberJoin' ? 'The member who joined' : trigger.type === 'timer' ? 'The member who planned it' : 'The person who started it';
+    list.push({ key: 'actor', source: { from: 'actor' }, label: actor, kind: 'user' });
+  }
+  if (trigger.type !== 'memberJoin' && trigger.type !== 'schedule') list.push({ key: 'here', source: { from: 'here' }, label: trigger.type === 'timer' ? 'The channel it was planned in' : 'The channel it happened in', kind: 'channel' });
   list.push({ key: 'value', source: { from: 'value', value: '' }, label: 'A value I write', kind: 'any' });
   return list;
 }
@@ -754,8 +776,9 @@ function psTokens(catalog, plugin, trigger, blocks) {
     for (const f of c.fields || []) {
       if (!f.name || seenFields.has(f.name)) continue;
       seenFields.add(f.name);
-      const sample = f.type === 'number' ? '5' : f.type === 'user' ? '@maya' : 'Some text';
+      const sample = f.type === 'number' ? '5' : f.type === 'user' ? '@maya' : f.type === 'time' ? PS_TIME_SAMPLES[''] : 'Some text';
       list.push({ token: `record.${f.name}`, label: f.name, group: 'Saved lists', meaning: `The ${f.name} of the record found, added or changed just before`, sample, mention: f.type === 'user' });
+      if (f.type === 'time') list.push(...psTimeParts(`record.${f.name}`, f.name, 'Saved lists'));
     }
   }
   for (const v of plugin.variables || []) {
@@ -772,11 +795,21 @@ function psTokens(catalog, plugin, trigger, blocks) {
     if (['setTemp', 'randomChoice', 'countRecords', 'math', 'addText'].includes(b.type) && b.name && !temps.has(b.name)) {
       temps.set(b.name, b.type === 'randomChoice' ? ((b.choices || [])[0] || '') : b.type === 'countRecords' || b.type === 'math' ? '3' : (b.value || ''));
     }
+    if (b.type === 'time' && b.name && !temps.has(b.name)) temps.set(b.name, b.op === 'between' ? 'between' : 'time');
     if (b.type === 'if' || b.type === 'findRecords') { walk(b.then); walk(b.else); }
     if (b.type === 'repeat') walk(b.then);
+    if (b.type === 'cooldown') walk(b.else);
   });
   walk(blocks !== undefined ? blocks : trigger && trigger.actions);
-  for (const [name, sample] of temps) list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'Set earlier in this run', sample });
+  for (const [name, sample] of temps) {
+    if (sample === 'between') {
+      list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'How long, worked out earlier in this run', sample: '1 hour 30 minutes' });
+      list.push({ token: `temp.${name}.seconds`, label: `${name} (seconds)`, group: 'This run', meaning: 'The same length in seconds, below zero when the second time is first', sample: '5400' });
+    } else if (sample === 'time') {
+      list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'A time worked out earlier in this run', sample: PS_TIME_SAMPLES[''] });
+      list.push(...psTimeParts(`temp.${name}`, name, 'This run'));
+    } else list.push({ token: `temp.${name}`, label: name, group: 'This run', meaning: 'Set earlier in this run', sample });
+  }
   return list;
 }
 
@@ -1850,9 +1883,11 @@ function psOptionRefs(ctx, type) {
 }
 
 function PsChannelPicker({ value, onChange, ctx, allowAny }) {
-  const here = ctx.trigger && ctx.trigger.type === 'memberJoin' ? "The server's welcome channel" : 'The channel where it happened';
+  const kind = ctx.trigger && ctx.trigger.type;
+  const here = kind === 'memberJoin' ? "The server's welcome channel" : kind === 'timer' ? 'The channel it was planned in' : 'The channel where it happened';
   const options = [];
   if (allowAny) options.push({ value: '', label: 'Any channel' });
+  else if (kind === 'schedule') options.push({ value: '', label: 'Pick a channel' });
   else options.push({ value: '{channel.id}', label: here });
   options.push(...psOptionRefs(ctx, 'channel'));
   for (const c of (ctx.guild && ctx.guild.channels) || []) options.push({ value: c.id, label: `#${c.name}`, group: c.parent ? `Channels in ${c.parent}` : 'Channels' });
@@ -2108,10 +2143,25 @@ function PsFormPicker({ value, onChange, ctx }) {
   );
 }
 
+function PsTimerPicker({ value, onChange, ctx }) {
+  const timers = ctx.plugin.triggers.filter(t => t.type === 'timer' && t.timerId);
+  return (
+    <div>
+      <select className="ps-wide" value={value || ''} onChange={e => onChange(e.target.value)}>
+        <option value="">Pick a planned run</option>
+        {timers.map(t => <option key={t.id} value={t.timerId}>{t.timerId}</option>)}
+      </select>
+      <button type="button" className="ps-link" onClick={() => onChange(ctx.addTimerTrigger())}>Make a new planned run</button>
+      {value && !timers.some(t => t.timerId === value) && <div className="ps-help">This plugin has no Planned time reached trigger named <PsVal>{value}</PsVal>.</div>}
+    </div>
+  );
+}
+
 const PS_RECORD_TYPES = [
   { value: 'text', label: 'Text' },
   { value: 'number', label: 'Number' },
   { value: 'user', label: 'User' },
+  { value: 'time', label: 'Time' },
 ];
 
 const PS_MATCH_OPS = [
@@ -2438,6 +2488,9 @@ function PsField({ field, obj, onChange, ctx }) {
       break;
     case 'form':
       input = <PsFormPicker value={v ?? ''} onChange={set} ctx={ctx} />;
+      break;
+    case 'timer':
+      input = <PsTimerPicker value={v ?? ''} onChange={set} ctx={ctx} />;
       break;
     case 'variable':
       input = <PsVariablePicker value={v ?? ''} onChange={set} ctx={ctx} />;
@@ -3409,6 +3462,8 @@ function psTriggerTitle(trigger, catalog) {
   if (trigger.type === 'form') return `Form "${trigger.title || trigger.formId || '?'}"`;
   if (trigger.type === 'message') return `Message ${trigger.text ? `"${trigger.text}"` : ''}`.trim();
   if (trigger.type === 'panelOpened') return `Panel "${trigger.panelId || '?'}" opened`;
+  if (trigger.type === 'timer') return `Planned run "${trigger.timerId || '?'}"`;
+  if (trigger.type === 'schedule') return `Every ${trigger.minutes || '?'} minutes`;
   if (trigger.type === 'panelButton') return `Panel "${trigger.panelId || '?'}", button "${trigger.buttonId || '?'}"`;
   const entry = catalog.triggers.find(t => t.type === trigger.type);
   return entry ? entry.label : trigger.type;
@@ -3453,6 +3508,21 @@ function psBlockSummary(block, ctx) {
     }
     case 'addText': return <><PsVal>{block.name || 'name'}</PsVal> + <PsInlineValues text={block.value || ''} tokens={tokens} /></>;
     case 'repeat': return <><PsInlineValues text={block.times || '?'} tokens={tokens} /> times</>;
+    case 'time': {
+      const from = block.from ? <PsInlineValues text={block.from} tokens={tokens} /> : 'now';
+      const to = block.to ? <PsInlineValues text={block.to} tokens={tokens} /> : 'now';
+      if (block.op === 'between') return <><PsVal>{block.name || 'name'}</PsVal> = from {from} to {to}</>;
+      if (block.op === 'read') return <><PsVal>{block.name || 'name'}</PsVal> = {from}</>;
+      return <><PsVal>{block.name || 'name'}</PsVal> = {from} {block.op === 'earlier' ? '-' : '+'} <PsInlineValues text={block.amount || '?'} tokens={tokens} /></>;
+    }
+    case 'planRun': {
+      const when = block.when === 'at' ? <>at <PsInlineValues text={block.at || '?'} tokens={tokens} /></> : <>in <PsInlineValues text={block.after || '?'} tokens={tokens} /></>;
+      return block.timerId ? <><PsVal>{block.timerId}</PsVal> {when}</> : 'no planned run picked yet';
+    }
+    case 'cancelRun':
+      if (!block.timerId) return 'no planned run picked yet';
+      return block.value ? <><PsVal>{block.timerId}</PsVal> carrying <PsInlineValues text={block.value} tokens={tokens} /></> : <>every <PsVal>{block.timerId}</PsVal></>;
+    case 'cooldown': return <><PsInlineValues text={block.duration || '?'} tokens={tokens} /> {block.per === 'server' ? 'for the whole server' : 'per member'}</>;
     case 'addRecord': return block.collection ? <>Adds to <PsVal>{block.collection}</PsVal></> : 'no list picked yet';
     case 'findRecords': case 'countRecords': {
       if (!block.collection) return 'no list picked yet';
@@ -3607,6 +3677,17 @@ function PsNode({ block, path, ops, ctx }) {
           <button type="button" className="ps-iconbtn" title="Delete" onClick={e => { e.stopPropagation(); ops.remove(path); }}><PsIcon name="trash" size={13} /></button>
         </div>
       </div>
+      {block.type === 'cooldown' && (
+        <>
+          <div className="ps-slot" />
+          <div className="ps-branches">
+            <div className="ps-branch wait">
+              <span className="ps-blabel">While waiting</span>
+              <PsBlockList blocks={block.else} listPath={[...path, 'else']} ops={ops} ctx={ctx} />
+            </div>
+          </div>
+        </>
+      )}
       {block.type === 'repeat' && (
         <>
           <div className="ps-slot" />
@@ -3918,8 +3999,9 @@ function PsFillEditor({ trigger, index, flow, issues, onTrigger, ctx }) {
             fixes.push({ label: `Add a "${input.name}" option`, run: () => onTrigger({ ...trigger, options: [...(trigger.options || []), { name: input.name, description: label, type: PS_INPUT_TO_OPTION[input.type] || 'string', required: true }] }) });
           }
           if (trigger.type === 'button') fixes.push({ label: 'Use the value the button carries', run: () => setFill(input.name, { from: 'carried' }) });
-          if (input.type === 'user') fixes.push({ label: trigger.type === 'button' ? 'Use the person who pressed it' : 'Use the person who started it', run: () => setFill(input.name, { from: 'actor' }) });
-          if (input.type === 'channel' && trigger.type !== 'memberJoin') fixes.push({ label: 'Use the channel it happened in', run: () => setFill(input.name, { from: 'here' }) });
+          if (trigger.type === 'timer') fixes.push({ label: 'Use the value the plan carries', run: () => setFill(input.name, { from: 'carried' }) });
+          if (input.type === 'user' && trigger.type !== 'schedule') fixes.push({ label: trigger.type === 'button' ? 'Use the person who pressed it' : trigger.type === 'timer' ? 'Use the member who planned it' : 'Use the person who started it', run: () => setFill(input.name, { from: 'actor' }) });
+          if (input.type === 'channel' && trigger.type !== 'memberJoin' && trigger.type !== 'schedule') fixes.push({ label: trigger.type === 'timer' ? 'Use the channel it was planned in' : 'Use the channel it happened in', run: () => setFill(input.name, { from: 'here' }) });
           if (trigger.type === 'form' && (trigger.fields || []).length < 5) {
             fixes.push({ label: 'Add a form field for it', run: () => onTrigger({ ...trigger, fields: [...(trigger.fields || []), { id: input.name, label, style: 'short', required: true }] }) });
           }
@@ -4155,6 +4237,7 @@ function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onF
       )}
       {['showPage', 'showList', 'notify', 'closePanel'].includes(block.type) && !panelId && <div className="ps-help">This block only works in a flow started by a Panel opened or Panel button pressed trigger.</div>}
       {block.type === 'if' && <div className="ps-help">Put blocks in the Yes and No paths on the canvas.</div>}
+      {block.type === 'cooldown' && <div className="ps-help">Put blocks in the While waiting path on the canvas to answer in your own words. <PsVal>Wait left</PsVal> and <PsVal>Ready again</PsVal> are in the Time group of Insert. With nothing there, the member is told when they can use it again.</div>}
       {block.type === 'repeat' && <div className="ps-help">Put blocks in the Each time path on the canvas. Inside it, <PsVal>Time number</PsVal> and <PsVal>Times in all</PsVal> are in the Repeat group of Insert. Use Add to a text there to build one line per time.</div>}
       {block.type === 'findRecords' && <div className="ps-help">Put blocks in the For each record and None found paths on the canvas. Inside the first path, <PsVal>Record number</PsVal> and the list's fields are in the Saved lists group of Insert.</div>}
       {block.type === 'showForm' && (() => {
@@ -4309,9 +4392,20 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   const currentPage = pages.some(p => p.id === page) ? page : (pages[0] || {}).id || null;
   const shown = flows.map((f, k) => ({ f, k })).filter(x => !currentPage || psFlowPage(plugin, x.f) === currentPage);
 
+  const pendingAdd = useRef(null);
   function update(next) {
-    setPlugin(next);
+    const extra = pendingAdd.current;
+    pendingAdd.current = null;
+    setPlugin(extra ? extra(next) : next);
     setDirty(true);
+  }
+  function addWithNext(fn) {
+    pendingAdd.current = fn;
+    setTimeout(() => {
+      if (pendingAdd.current !== fn) return;
+      pendingAdd.current = null;
+      setPlugin(p => fn(p));
+    }, 0);
   }
 
   useEffect(() => {
@@ -4424,10 +4518,19 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
       const formId = psNextId('form', plugin.triggers.filter(t => t.type === 'form').map(t => t.formId));
       const entry = catalog.triggers.find(t => t.type === 'form');
       const id = psNextId(`${formId}-sent`, plugin.triggers.map(t => t.id));
-      setPlugin(p => newFlowWith(p, { id, type: 'form', ...psClone(entry.defaults), formId, title: 'New form' }));
+      addWithNext(p => newFlowWith(p, { id, type: 'form', ...psClone(entry.defaults), formId, title: 'New form' }));
       setDirty(true);
       showToast(`Added the "${formId}" form and a flow for when it is sent. Click its trigger on the canvas to add fields.`, 'success');
       return formId;
+    },
+    addTimerTrigger() {
+      const timerId = psNextId('later', plugin.triggers.filter(t => t.type === 'timer').map(t => t.timerId));
+      const entry = catalog.triggers.find(t => t.type === 'timer');
+      const id = psNextId(`${timerId}-time`, plugin.triggers.map(t => t.id));
+      addWithNext(p => newFlowWith(p, { id, type: 'timer', ...psClone(entry.defaults), timerId }));
+      setDirty(true);
+      showToast(`Added the "${timerId}" planned run and a flow for when its time comes. It is next to this one on the canvas.`, 'success');
+      return timerId;
     },
   };
 
@@ -4827,7 +4930,7 @@ function PsTemplateGallery({ templates, onPick, onImport }) {
   }
   const iconFor = t => {
     const trig = (t.plugin.triggers || [])[0];
-    return trig ? ({ slashCommand: 'slash', message: 'message', memberJoin: 'userPlus', button: 'button', menu: 'menu', form: 'form' }[trig.type] || 'bolt') : 'plus';
+    return trig ? ({ slashCommand: 'slash', message: 'message', memberJoin: 'userPlus', button: 'button', menu: 'menu', form: 'form', timer: 'alarm', schedule: 'repeat' }[trig.type] || 'bolt') : 'plus';
   };
   return groups.map(g => (
     <div key={g.name} style={{ marginBottom: 12 }}>

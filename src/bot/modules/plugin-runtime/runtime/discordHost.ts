@@ -38,6 +38,7 @@ import { OutButton, OutEmbed, OutForm, OutMenu, OutMessage, OutPart, OutRow, Pan
 import { settingsFor } from './settings';
 import { RunHost } from '../engine/executor';
 import { addRecord, changeRecord, changeVar, listRecords, readVar, removeRecord } from './store';
+import { cancelRuns, planRun, readWait, setWait } from './timers';
 
 export type Origin =
   | { kind: 'command'; interaction: ChatInputCommandInteraction }
@@ -47,7 +48,9 @@ export type Origin =
   | { kind: 'message'; message: Message }
   | { kind: 'memberJoin'; member: GuildMember }
   /** A panel press: runtime/panels.ts answers it with a PanelResponse, so the host replies to nothing. */
-  | { kind: 'panel' };
+  | { kind: 'panel' }
+  /** A planned run or an Every N minutes round: nothing to reply to. */
+  | { kind: 'time' };
 
 const BUTTON_STYLES: Record<string, ButtonStyle> = {
   primary: ButtonStyle.Primary,
@@ -346,6 +349,26 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
       },
       async remove(collection, id) {
         return removeRecord(pluginId, guild.id, collection, id);
+      },
+    },
+
+    now: () => Date.now(),
+
+    timers: {
+      async plan(request) {
+        planRun(guild.id, pluginId, request);
+      },
+      async cancel(timerId, value) {
+        return cancelRuns(guild.id, pluginId, timerId, value);
+      },
+    },
+
+    waits: {
+      async until(key) {
+        return readWait(pluginId, guild.id, key);
+      },
+      async set(key, until) {
+        setWait(pluginId, guild.id, key, until);
       },
     },
 

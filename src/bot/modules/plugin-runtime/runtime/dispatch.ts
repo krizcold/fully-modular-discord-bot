@@ -15,22 +15,23 @@ import {
 import { messageMatches, parseButtonCustomId, parseLocalCustomId, runTrigger } from '../engine/executor';
 import { FORM_PREFIX, LIMITS, MENU_PREFIX } from '../engine/limits';
 import { TemplateData } from '../engine/template';
-import { PluginDef, SlashCommandTrigger, Trigger } from '../engine/types';
+import { PluginDef, ScheduleTrigger, SlashCommandTrigger, Trigger } from '../engine/types';
 import { createDiscordHost, Origin } from './discordHost';
 import { openPanelFor } from './panels';
 import { getPlugin, listPlugins } from './store';
 import { recordRun } from './runLog';
+import { PlannedRun } from './timers';
 
 /** Message triggers one message may fire, across all plugins. */
 const MESSAGE_RUNS_MAX = 5;
 
-function baseData(guild: Guild, user: User, member: GuildMember | null, channel: { id: string; name?: string } | null): TemplateData {
+function baseData(guild: Guild, user: User | null, member: GuildMember | null, channel: { id: string; name?: string } | null): TemplateData {
   const data: TemplateData = {
-    'user': `<@${user.id}>`,
-    'user.id': user.id,
-    'user.name': member?.displayName ?? user.globalName ?? user.username,
-    'user.username': user.username,
-    'user.avatar': (member ?? user).displayAvatarURL({ extension: 'png', size: 256 }),
+    'user': user ? `<@${user.id}>` : '',
+    'user.id': user?.id ?? '',
+    'user.name': user ? member?.displayName ?? user.globalName ?? user.username : '',
+    'user.username': user?.username ?? '',
+    'user.avatar': user ? (member ?? user).displayAvatarURL({ extension: 'png', size: 256 }) : '',
     'server.id': guild.id,
     'server.name': guild.name,
     'server.memberCount': String(guild.memberCount),
@@ -99,7 +100,7 @@ async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guil
   }
   const result = await runTrigger({ plugin, trigger, data, userId }, host);
   try {
-    if (!result.ok && origin.kind !== 'message' && origin.kind !== 'memberJoin' && origin.kind !== 'panel' && !host.state.answered) {
+    if (!result.ok && 'interaction' in origin && !host.state.answered) {
       const interaction = origin.interaction;
       const content = 'This plugin ran into a problem. The bot owner can see why in Plugin Studio.';
       if (host.state.deferred) await interaction.editReply({ content }).catch(() => undefined);
@@ -235,4 +236,31 @@ export async function runMemberJoin(client: Client, member: GuildMember): Promis
       await execute(client, plugin, trigger, member.guild, member.id, data, { kind: 'memberJoin', member });
     }
   }
+}
+
+/** A planned run whose time has come. Its plugin or trigger may be gone or off by now; then it is dropped. */
+export async function runPlanned(client: Client, guild: Guild, run: PlannedRun): Promise<void> {
+  const plugin = getPlugin(run.pluginId);
+  const trigger = plugin?.triggers.find(t => t.type === 'timer' && t.timerId === run.timerId);
+  if (!plugin || !plugin.enabled || !trigger) {
+    console.log(`[PluginRuntime] Dropped planned run ${run.pluginId}/${run.timerId}: the plugin is off or has no such trigger`);
+    return;
+  }
+  const member = /^\d{17,20}$/.test(run.userId) ? await guild.members.fetch(run.userId).catch(() => null) : null;
+  const user = member?.user ?? (/^\d{17,20}$/.test(run.userId) ? await client.users.fetch(run.userId).catch(() => null) : null);
+  const channel = run.channelId ? guild.channels.cache.get(run.channelId) : undefined;
+  const data: TemplateData = {
+    ...baseData(guild, user, member, channel ? { id: channel.id, name: channel.name } : null),
+    'timer.value': run.value,
+  };
+  if (!user && run.userId) Object.assign(data, { 'user': `<@${run.userId}>`, 'user.id': run.userId });
+  await execute(client, plugin, trigger, guild, run.userId, data, { kind: 'time' });
+}
+
+/** One round of an Every N minutes trigger in one server. */
+export async function runRound(client: Client, guild: Guild, plugin: PluginDef, trigger: ScheduleTrigger): Promise<void> {
+  const current = getPlugin(plugin.id);
+  const live = current?.triggers.find(t => t.id === trigger.id);
+  if (!current || !current.enabled || !live || live.type !== 'schedule') return;
+  await execute(client, current, live, guild, '', baseData(guild, null, null, null), { kind: 'time' });
 }

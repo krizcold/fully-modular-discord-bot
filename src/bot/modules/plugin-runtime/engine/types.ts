@@ -186,7 +186,24 @@ export interface PanelButtonTrigger extends TriggerCommon {
   actions: Block[];
 }
 
-export type Trigger = SlashCommandTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger | MenuTrigger | FormTrigger | PanelOpenedTrigger | PanelButtonTrigger;
+/** Runs at a time a Plan a run block set, in the server it was planned in. */
+export interface TimerTrigger extends TriggerCommon {
+  id: string;
+  type: 'timer';
+  /** Matches the timerId of a Plan a run block. */
+  timerId: string;
+  actions: Block[];
+}
+
+/** Runs every N minutes in every server the bot is in. */
+export interface ScheduleTrigger extends TriggerCommon {
+  id: string;
+  type: 'schedule';
+  minutes: number;
+  actions: Block[];
+}
+
+export type Trigger = SlashCommandTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger | MenuTrigger | FormTrigger | PanelOpenedTrigger | PanelButtonTrigger | TimerTrigger | ScheduleTrigger;
 export type TriggerType = Trigger['type'];
 
 export type VariableScope = 'guild' | 'user' | 'global';
@@ -287,7 +304,8 @@ export interface MessageParts {
   menu?: MenuDef;
 }
 
-export type RecordFieldType = 'text' | 'number' | 'user';
+/** A time field holds Unix seconds. */
+export type RecordFieldType = 'text' | 'number' | 'user' | 'time';
 
 export interface RecordFieldDef {
   /** Inserted as {record.<name>}. */
@@ -331,6 +349,9 @@ export type MathOp =
 
 export type TextSeparator = 'line' | 'space' | 'comma' | 'none';
 
+/** later and earlier move a time by a length of time; read only reads it; between measures from one time to another. */
+export type TimeOp = 'later' | 'earlier' | 'read' | 'between';
+
 export type Block =
   | ({ type: 'reply'; ephemeral?: boolean } & MessageParts)
   | ({ type: 'sendMessage'; channelId: string } & MessageParts)
@@ -347,6 +368,14 @@ export type Block =
   /** Runs its blocks a number of times, with {loop.number} and {loop.count}. */
   | { type: 'repeat'; times: string; then: Block[] }
   | { type: 'if'; left: string; op: ConditionOp; right?: string; then: Block[]; else?: Block[] }
+  /** Works out a time, or the time between two times, and keeps it as {temp.<name>}. */
+  | { type: 'time'; name: string; from: string; op: TimeOp; amount?: string; to?: string }
+  /** Saves a run of a Planned time reached trigger for later; it survives a restart. */
+  | { type: 'planRun'; timerId: string; when: 'after' | 'at'; after?: string; at?: string; value?: string }
+  /** Removes planned runs of a trigger in this server, those carrying `value` when one is given. */
+  | { type: 'cancelRun'; timerId: string; value?: string }
+  /** A wait between uses: while it lasts, `else` runs and the run stops. */
+  | { type: 'cooldown'; name: string; duration: string; per: 'member' | 'server'; shorterRoles?: string; shorterDuration?: string; else?: Block[] }
   | { type: 'wait'; seconds: number }
   | { type: 'showForm'; formId: string }
   | { type: 'addRecord'; collection: string; values: Record<string, string> }
