@@ -78,6 +78,24 @@ const MESSAGE_FIELDS: FieldSpec[] = [
   },
 ];
 
+/** Who a message notifies, for the blocks that post to a channel. */
+const NOTIFY_FIELDS: FieldSpec[] = [
+  {
+    key: 'notify', label: 'Who gets notified', kind: 'select',
+    choices: [
+      { value: 'mentioned', label: 'Every member it mentions' },
+      { value: 'none', label: 'No one' },
+      { value: 'chosen', label: 'Only the ones listed' },
+    ],
+    help: 'Mentions still show as names; this only decides who gets a notification. Roles and @everyone notify no one unless listed.',
+  },
+  {
+    key: 'notifyWho', label: 'Notify only', kind: 'smarttext', placeholder: '{user} {record.member}',
+    help: `Members and roles, as mentions or ids, up to ${LIMITS.notifyMax} of each. A role is notified only if the bot may mention it.`,
+    showWhen: { key: 'notify', in: ['chosen'] },
+  },
+];
+
 export const TRIGGERS: CatalogEntry[] = [
   {
     type: 'slashCommand',
@@ -191,13 +209,13 @@ export const BLOCKS: CatalogEntry[] = [
   {
     type: 'reply', label: 'Reply', group: 'Messages', icon: 'reply',
     description: 'Answers the command, button or message that started this.',
-    fields: [...MESSAGE_FIELDS, { key: 'ephemeral', label: 'Only the user who used it can see the reply', kind: 'boolean', help: 'Works for commands and buttons.' }, KEEP_AS],
+    fields: [...MESSAGE_FIELDS, { key: 'ephemeral', label: 'Only the user who used it can see the reply', kind: 'boolean', help: 'Works for commands and buttons.' }, ...NOTIFY_FIELDS, KEEP_AS],
     defaults: { content: '', ephemeral: false },
   },
   {
     type: 'sendMessage', label: 'Send message', group: 'Messages', icon: 'send',
     description: 'Posts a message in a channel.',
-    fields: [{ key: 'channelId', label: 'Channel', kind: 'channel' }, ...MESSAGE_FIELDS, KEEP_AS],
+    fields: [{ key: 'channelId', label: 'Channel', kind: 'channel' }, ...MESSAGE_FIELDS, ...NOTIFY_FIELDS, KEEP_AS],
     defaults: { channelId: '{channel.id}', content: '' },
   },
   {
@@ -215,7 +233,7 @@ export const BLOCKS: CatalogEntry[] = [
   {
     type: 'replyToMessage', label: 'Reply to a message', group: 'Messages', icon: 'reply',
     description: 'Answers a message with a Discord reply, which shows the message it answers above it.',
-    fields: [TARGET, ...MESSAGE_FIELDS, { key: 'ping', label: 'Notify its author', kind: 'boolean' }, KEEP_AS],
+    fields: [TARGET, ...MESSAGE_FIELDS, { key: 'ping', label: 'Notify its author', kind: 'boolean' }, ...NOTIFY_FIELDS, KEEP_AS],
     defaults: { target: '', content: '', ping: false },
   },
   {

@@ -215,6 +215,18 @@ export function compare(l: string, op: string, r: string): boolean {
 
 export const userIdOf = (text: string): string => text.replace(/[<@!>]/g, '').trim();
 
+/** The members and roles a Notify only list names, as mentions or bare ids; bare ids are members. */
+export function notifyList(text: string): { users: string[]; roles: string[] } {
+  const users: string[] = [];
+  const roles: string[] = [];
+  for (const m of text.matchAll(/<@(&|!)?(\d{17,20})>|(?<![\d<@&!#:])(\d{17,20})(?![\d>])/g)) {
+    const list = m[1] === '&' ? roles : users;
+    const id = m[2] ?? m[3];
+    if (!list.includes(id) && list.length < LIMITS.notifyMax) list.push(id);
+  }
+  return { users, roles };
+}
+
 /** {record.*} values for one record. */
 export function recordData(c: CollectionDef, r: StoredRecord, number?: number): TemplateData {
   const data: TemplateData = { 'record.id': String(r.id), 'record.by': r.by ? `<@${r.by}>` : '' };
@@ -544,6 +556,13 @@ class Run {
   }
 
   private async message(b: MessageParts): Promise<OutMessage> {
+    const out = await this.messageBody(b);
+    if (b.notify === 'none') out.mentions = 'none';
+    else if (b.notify === 'chosen') out.mentions = notifyList(await this.render(b.notifyWho ?? ''));
+    return out;
+  }
+
+  private async messageBody(b: MessageParts): Promise<OutMessage> {
     this.seen = new Set();
     if (isModern(b)) {
       const parts = await this.renderParts(b.parts ?? [], false);

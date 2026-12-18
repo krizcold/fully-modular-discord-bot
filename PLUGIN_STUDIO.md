@@ -343,6 +343,11 @@ enter twice. Random choice, Calculate and `{random:1-6}` share one source of ran
 that tests can fix. The Giveaway template draws winners at random; the Poll and Event sign-up
 templates now use the safe checks. `rank` is no longer free as a field name.
 
+**Who gets notified.** Reply, Send message and Reply to a message have a **Who gets notified**
+choice: every member the message mentions (as before), no one, or **only the ones listed**,
+as mentions or ids that may be inserted, such as `{user} {record.member}`. Mentions still show
+as names either way. A role is notified only when it is listed, and @everyone never is.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -367,6 +372,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeEdits.test.ts` - 13 tests for message links, keeping messages, changing, answering, stripping and deleting them, the checks, the Poll template and the Discord payloads.
 - `test/unit/pluginRuntimeFormFields.test.ts` - 12 tests for every kind of form field, choices and buttons from saved lists, answer checks, sending a form back, drafts and the Event sign-up template.
 - `test/unit/pluginRuntimeRecordsSafe.test.ts` - 18 tests for random order, ties and places, the run's random numbers, adding only when nothing matches, limits on a change, changing every match, two runs at the same moment against the real store, the checks on these options and the Giveaway template.
+- `test/unit/pluginRuntimeMentions.test.ts` - 4 tests for reading the Notify only list, what each message may notify, what Discord is sent and the checks.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 

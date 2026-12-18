@@ -64,6 +64,13 @@ const SNOWFLAKE = /^\d{17,20}$/;
 /** Users may be pinged; roles, @everyone and @here never are, whatever a placeholder put in the text. */
 const ALLOWED_MENTIONS = { parse: ['users' as const] };
 
+/** Every member a message mentions, no one, or only the members and roles chosen; @everyone never. */
+export function allowedMentionsOf(msg: OutMessage): MessageCreateOptions['allowedMentions'] {
+  if (msg.mentions === 'none') return { parse: [] };
+  if (msg.mentions) return { parse: [], users: msg.mentions.users, roles: msg.mentions.roles };
+  return ALLOWED_MENTIONS;
+}
+
 /** In a DM only link buttons stay, since a press there would not reach the server the plugin runs in. */
 interface PayloadOptions { dm?: boolean }
 
@@ -157,7 +164,7 @@ function addPart(target: PartTarget, p: OutPart, opts: PayloadOptions, text: (s:
 
 export function toPayload(client: Client, guild: Guild | null, msg: OutMessage, opts: PayloadOptions = {}): MessageCreateOptions {
   const text = (s: string) => resolveEmojisInText(s, client, guild);
-  const payload: MessageCreateOptions = { allowedMentions: ALLOWED_MENTIONS };
+  const payload: MessageCreateOptions = { allowedMentions: allowedMentionsOf(msg) };
   if (msg.parts) {
     const top: any[] = [];
     const collector: PartTarget & { addContainerComponents(c: ContainerBuilder): void } = {
@@ -302,7 +309,7 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
       },
       async replyTo(ref, msg, ping) {
         const found = await fetchMessage(ref);
-        const sent = await found.reply({ ...toPayload(client, guild, msg), allowedMentions: { ...ALLOWED_MENTIONS, repliedUser: ping } });
+        const sent = await found.reply({ ...toPayload(client, guild, msg), allowedMentions: { ...allowedMentionsOf(msg), repliedUser: ping } });
         return refOf(sent);
       },
       async remove(ref) {
@@ -344,7 +351,7 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
         return sent && !msg.ephemeral ? refOf(sent) : true;
       }
       if (origin.kind === 'message') {
-        const sent = await origin.message.reply({ ...payload, allowedMentions: { ...ALLOWED_MENTIONS, repliedUser: true } });
+        const sent = await origin.message.reply({ ...payload, allowedMentions: { ...payload.allowedMentions, repliedUser: msg.mentions === undefined } });
         state.answered = true;
         return refOf(sent);
       }

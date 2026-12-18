@@ -36,6 +36,8 @@ export const LIMITS = {
   recordValueMax: 1000,
   /** Records one Find records block hands to its blocks. */
   findLimitMax: 25,
+  /** Discord takes up to 100 members and 100 roles to notify in one message. */
+  notifyMax: 100,
   recordMatchMax: 3,
   panelsMax: 3,
   panelPagesMax: 6,

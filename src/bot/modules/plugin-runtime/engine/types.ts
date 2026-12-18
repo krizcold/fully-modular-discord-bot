@@ -338,8 +338,14 @@ export type MessagePart =
 
 export type MessagePartType = MessagePart['type'];
 
+/** Who a message notifies: the members it mentions (the default), no one, or only those listed. */
+export type MessageNotify = 'mentioned' | 'none' | 'chosen';
+
 export interface MessageParts {
   layout?: MessageLayout;
+  notify?: MessageNotify;
+  /** With notify chosen: members and roles, as mentions or ids, that may be inserted. */
+  notifyWho?: string;
   content?: string;
   embeds?: EmbedDef[];
   rows?: RowDef[];
@@ -604,6 +610,8 @@ export interface OutMessage {
   ephemeral?: boolean;
   /** Set when a block keeps the message, so the host finds out where it went. */
   keep?: boolean;
+  /** Who it may notify; left out, every member it mentions and no role. */
+  mentions?: 'none' | { users: string[]; roles: string[] };
 }
 
 /** Where a message is: its channel and its own id. */

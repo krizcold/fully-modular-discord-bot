@@ -328,7 +328,22 @@ function checkButtonIds(m: MessageParts, bag: Bag, path: string): void {
   }
 }
 
+const NOTIFY = ['mentioned', 'none', 'chosen'];
+
+function normNotify(raw: Record<string, any>, bag: Bag, path: string): Pick<MessageParts, 'notify' | 'notifyWho'> {
+  if (!NOTIFY.includes(raw.notify) || raw.notify === 'mentioned') return {};
+  if (raw.notify === 'none') return { notify: 'none' };
+  const who = str(raw.notifyWho);
+  maxLen(bag, who, LIMITS.textMax, `${path}.notifyWho`, 'Who to notify');
+  if (!who) bag.warnings.push({ path: `${path}.notifyWho`, message: 'No one is listed to notify, so no one is; list members or roles, or pick No one' });
+  return { notify: 'chosen', notifyWho: who };
+}
+
 function normMessageParts(raw: Record<string, any>, bag: Bag, path: string): MessageParts {
+  return { ...normMessageBody(raw, bag, path), ...normNotify(raw, bag, path) };
+}
+
+function normMessageBody(raw: Record<string, any>, bag: Bag, path: string): MessageParts {
   if (raw.layout === 'modern') {
     const parts = normParts(raw.parts, bag, `${path}.parts`);
     need(bag, parts.length > 0, path, 'The message is empty; add some text or a picture');

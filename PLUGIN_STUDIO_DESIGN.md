@@ -184,7 +184,7 @@ members with role bonuses.
 | Reaction added or removed, message or channel deleted, member changed, bot started | 4 | step 9 |
 | Right-click commands on a message or a member | 1 | step 9 |
 | A short window that ends without a press (15 seconds) | 1 | built (step 6) |
-| Mentions that notify only chosen members | 2 | step 9 |
+| Mentions that notify only chosen members | 2 | built (step 9) |
 | A draft that keeps wrong values and names what is missing | 3 | built (step 8) |
 
 Time values will read what people type ("1.5h", "2 hours and 5 minutes") with the
@@ -269,7 +269,10 @@ bot's shared duration reader once it is on main, instead of a copy here.
 - Step 9, first part, random draws and safe changes: built. Find in a list in random order,
   ties and places when going by a number, Add to a list only when no record matches, limits
   on Change a record, and Change every match, each checked and saved in one go. The Giveaway
-  template shows them. Next: more triggers, right-click commands and chosen mentions.
+  template shows them.
+- Step 9, chosen mentions: built. Reply, Send message and Reply to a message can notify every
+  member they mention, no one, or only the members and roles listed. Next: right-click commands
+  and more triggers.
 
 ## The layers
 
