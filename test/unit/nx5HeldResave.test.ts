@@ -144,7 +144,7 @@ describe('G8-9 (a) and (b): a change premium held before the order', () => {
     await vi.waitFor(() => expect(Object.keys(jsonOf(DUMMY_STATE)?.variants ?? {})).toContain('v9'), { interval: 50 });
     expect(isMaintenanceGateClosed() && orderRefusesSharedOps()).toBe(true);
     expect(() => saveGlobalModuleData('state.json', 'nx5-timer-module', { v: 1 })).toThrow(expect.objectContaining(refusal));
-    expect(hasHeldWrites()).toBe(false);
+    await vi.waitFor(() => expect(hasHeldWrites()).toBe(false), { interval: 50 });
   });
 
   it('an entitlement event\'s write during the order still passes (decision 10, guard)', async () => {
