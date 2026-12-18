@@ -31,7 +31,8 @@ import { createDiscordHost, PERMISSIONS, toModal, toPayload } from './discordHos
 import { readAnswers } from './forms';
 import { getPlugin, listPlugins } from './store';
 import { recordRun } from './runLog';
-import { dropSettingsSchema, settingsPanelFor } from './settings';
+import { dropSettingsSchema, settingsFor, settingsPanelFor } from './settings';
+import { idsIn, settingData } from '../engine/settings';
 
 export { panelKey };
 
@@ -243,9 +244,19 @@ function isPanelTrigger(t: Trigger | undefined, panelId: string): t is Trigger {
   return !!t && (t.type === 'panelOpened' || t.type === 'panelButton') && t.panelId === panelId;
 }
 
-async function roleRefusal(panel: PanelDef, guild: Guild, context: PanelContext): Promise<PanelResponse | null> {
-  const roles = panel.access?.roles ?? [];
-  if (!roles.length || context.accessMethod === 'web_ui') return null;
+/** The roles that may open a panel in this server: its own and the ones its role setting holds there. */
+export function panelRoles(plugin: PluginDef, panel: PanelDef, guildId: string, read: (pluginId: string, guildId: string) => ReturnType<typeof settingsFor> = settingsFor): string[] {
+  const own = panel.access?.roles ?? [];
+  const rs = panel.access?.rolesSetting;
+  if (!rs || !plugin.settings?.some(d => d.id === rs)) return own;
+  const picked = idsIn(settingData(plugin, read(plugin.id, guildId))[`setting.${rs}`] ?? '');
+  return [...new Set([...own, ...picked])];
+}
+
+async function roleRefusal(plugin: PluginDef, panel: PanelDef, guild: Guild, context: PanelContext): Promise<PanelResponse | null> {
+  if (context.accessMethod === 'web_ui') return null;
+  const roles = panelRoles(plugin, panel, guild.id);
+  if (!roles.length) return null;
   const member = await guild.members.fetch(context.userId).catch(() => null);
   if (member && roles.some(r => member.roles.cache.has(r))) return null;
   return errorResponse('You need one of the roles this panel is for to open it.');
@@ -257,7 +268,7 @@ async function show(client: Client, pluginId: string, panelId: string, context: 
   if (!found) return errorResponse(UNAVAILABLE);
   const guild = guildOf(client, context);
   if (!guild) return errorResponse(NO_SERVER);
-  const refused = await roleRefusal(found.panel, guild, context);
+  const refused = await roleRefusal(found.plugin, found.panel, guild, context);
   if (refused) return refused;
   const { shown, result } = await runOnPanel(client, found.plugin, found.panel, guild, context, ask);
   if (!result.ok && !shown.page && !shown.list) return errorResponse(FAILED);

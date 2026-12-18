@@ -558,7 +558,11 @@ function normPanel(raw: unknown, bag: Bag, path: string): PanelDef {
     need(bag, Number.isInteger(order) && order >= 0 && order <= 999, `${path}.order`, 'The list position is a whole number from 0 to 999');
     if (Number.isInteger(order)) out.order = order;
   }
-  if (isObj(p.access)) out.access = normAccess(p.access, bag, `${path}.access`);
+  if (isObj(p.access)) {
+    out.access = normAccess(p.access, bag, `${path}.access`);
+    const rolesSetting = optStr(p.access.rolesSetting);
+    if (rolesSetting) out.access.rolesSetting = rolesSetting;
+  }
   if (p.requiresChannel === true) out.requiresChannel = true;
   if (p.persistent === true) out.persistent = true;
   if (!Array.isArray(p.pages)) return out;
@@ -1559,6 +1563,13 @@ export function validatePlugin(input: unknown): ValidationResult {
     const def = settingOf(rs);
     if (!def) bag.errors.push({ path: `triggers[${i}].access`, message: `Setting "${rs}" does not exist; pick a role setting or add one under Settings` });
     else if (!ROLE_SETTINGS.includes(def.type)) bag.errors.push({ path: `triggers[${i}].access`, message: `Setting "${def.label}" is not a role or a role list, so it cannot say who may use this` });
+  });
+  panels.forEach((panel: PanelDef, i: number) => {
+    const rs = panel.access?.rolesSetting;
+    if (!rs) return;
+    const def = settingOf(rs);
+    if (!def) bag.errors.push({ path: `panels[${i}].access`, message: `Setting "${rs}" does not exist; pick a role setting or add one under Settings` });
+    else if (!ROLE_SETTINGS.includes(def.type)) bag.errors.push({ path: `panels[${i}].access`, message: `Setting "${def.label}" is not a role or a role list, so it cannot say who may open this panel` });
   });
   const pageIds = pages.map(x => x.id);
   [...triggers.map((t: Trigger, i: number) => ({ page: t.page, at: `triggers[${i}].page` })), ...flows.map((f, k) => ({ page: f.page, at: `flows[${k}].page` }))]

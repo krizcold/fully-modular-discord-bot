@@ -2640,7 +2640,19 @@ function PsPanelSettings({ panel, ctx }) {
           {PS_PANEL_PERMISSIONS.map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
         </select>
       </div>
-      <div className="ps-f"><span className="ps-sub">Or one of these roles</span><PsIdList kind="role" value={access.roles} onChange={v => setAccess('roles', v)} ctx={ctx} empty="No roles: the permission decides." /></div>
+      <div className="ps-f">
+        <span className="ps-sub">And one of the roles each server picks</span>
+        <select className="ps-wide" value={access.rolesSetting || ''} onChange={e => {
+          if (e.target.value === '__new') { const id = ctx.addSetting && ctx.addSetting('roles', 'Allowed roles'); if (id) setAccess('rolesSetting', id); return; }
+          setAccess('rolesSetting', e.target.value || undefined);
+        }}>
+          <option value="">None</option>
+          {((ctx.plugin && ctx.plugin.settings) || []).filter(d => d.id && (d.type === 'role' || d.type === 'roles')).map(d => <option key={d.id} value={d.id}>{d.label || d.id}</option>)}
+          {ctx.addSetting && <option value="__new">Make an "Allowed roles" setting...</option>}
+        </select>
+        <div className="ps-help">Server admins fill it in the bot's settings panel. Left empty there, it limits no one.</div>
+      </div>
+      <div className="ps-f"><span className="ps-sub">And one of these roles, in every server</span><PsIdList kind="role" value={access.roles} onChange={v => setAccess('roles', v)} ctx={ctx} empty="No fixed roles: the permission decides." /></div>
       <div className="ps-f"><span className="ps-sub">Only these members</span><PsIdList kind="user" value={access.users} onChange={v => setAccess('users', v)} ctx={ctx} empty="Anyone who passes the checks above." /></div>
       <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!panel.requiresChannel} onChange={e => set('requiresChannel', e.target.checked || undefined)} />Ask which channel it is for, as Panel channel</label></div>
       <div className="ps-f"><label className="ps-switch"><input type="checkbox" checked={!!panel.persistent} onChange={e => set('persistent', e.target.checked || undefined)} />Post it as a message everyone can see, instead of a private one</label></div>

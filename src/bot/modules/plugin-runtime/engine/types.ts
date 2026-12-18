@@ -563,6 +563,8 @@ export interface PanelAccess {
   roles?: string[];
   /** Only these members may open it; empty means anyone who passes the other checks. */
   users?: string[];
+  /** A role or role list setting; the roles each server picks join the ones above. */
+  rolesSetting?: string;
 }
 
 export type PanelButtonAction = 'page' | 'back' | 'removeRecord';

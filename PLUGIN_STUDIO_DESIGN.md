@@ -178,7 +178,7 @@ members with role bonuses.
 | Edit, reply to or delete a message sent before; remove its buttons | 4 | built (step 7) |
 | Buttons, menus and form choices made from a saved list | 3 | built (step 8) |
 | Forms with round buttons, tick boxes and role, member or channel menus, filled in | 4 | built (step 8) |
-| Who may use it: a list of roles or a permission | 5 | built for triggers (step 4); panels by a role setting still open |
+| Who may use it: a list of roles or a permission | 5 | built (steps 4 and 9) |
 | Draw N different records at random; the top N with ties | 2 | built (step 9) |
 | One step that changes several records, safe against two presses at once | 3 | built (step 9) |
 | Reaction added or removed, message or channel deleted, member changed, bot started | 4 | built (step 9) |
@@ -276,8 +276,9 @@ bot's shared duration reader once it is on main, instead of a copy here.
   member and the message as values, published with the slash commands. The Quote book template
   shows one.
 - Step 9, server events: built. Reactions, deleted messages and channels, members leaving or
-  changing, and the bot starting. The Star board and Server log templates show them. Next:
-  panel access by a role setting.
+  changing, and the bot starting. The Star board and Server log templates show them.
+- Step 9, panel access by a role setting: built. A panel can name a role setting, and the
+  roles each server picks there may open it. Step 9 is done.
 
 ## The layers
 

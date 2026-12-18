@@ -380,6 +380,11 @@ None of them has anything to reply to, so Reply is flagged; Who may use it does 
 the ones no member starts. One event runs at most 5 triggers across plugins. The Star board
 and Server log templates show them.
 
+**Who may open a panel, per server.** A panel's **Who may open it** can also name a role or
+role list setting, as a trigger's can: the roles each server picks there join the panel's fixed
+roles. A member needs the permission and one of those roles; a server that picked none limits
+no one beyond the permission. The web UI, used by the bot owner, skips the role check.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -405,6 +410,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeFormFields.test.ts` - 12 tests for every kind of form field, choices and buttons from saved lists, answer checks, sending a form back, drafts and the Event sign-up template.
 - `test/unit/pluginRuntimeRecordsSafe.test.ts` - 18 tests for random order, ties and places, the run's random numbers, adding only when nothing matches, limits on a change, changing every match, two runs at the same moment against the real store, the checks on these options and the Giveaway template.
 - `test/unit/pluginRuntimeMentions.test.ts` - 4 tests for reading the Notify only list, what each message may notify, what Discord is sent and the checks.
+- `test/unit/pluginRuntimePanelRoles.test.ts` - 2 tests for a panel's role setting: what is saved and the roles each server ends up with.
 - `test/unit/pluginRuntimeEvents.test.ts` - 12 tests for the server event triggers: what is saved, what each gives, emoji and member change matching, and runs through dispatch.
 - `test/unit/pluginRuntimeContextMenus.test.ts` - 14 tests for right-click commands: names, limits, what they give, what Discord is sent, publish changes and a Quote book run.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
