@@ -12,6 +12,8 @@ export const LIMITS = {
   waitSecondsMax: 10,
   waitTotalSecondsMax: 30,
   optionsMax: 25,
+  /** Discord takes 5 right-click commands of each kind per scope. */
+  contextMenusMax: 5,
   buttonsMax: 5,
   menuChoicesMax: 25,
   menuTextMax: 100,

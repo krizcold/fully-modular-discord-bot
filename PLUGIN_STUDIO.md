@@ -48,6 +48,7 @@ in the UI.
 | Triggers | Blocks |
 | --- | --- |
 | Slash command (with string, integer, number, boolean, user, channel and role options) | Reply (text, embed, buttons; can be ephemeral) |
+| Right-click command on a message or a member (under Apps) | |
 | Message received (contains, equals, starts with, regex; optional channel) | Send message to a channel, send DM |
 | Member joined | Add role, remove role |
 | Button pressed (buttons made by the plugin's own messages) | Change saved variable (per user, per server or global), set temp value, random choice |
@@ -348,6 +349,16 @@ choice: every member the message mentions (as before), no one, or **only the one
 as mentions or ids that may be inserted, such as `{user} {record.member}`. Mentions still show
 as names either way. A role is notified only when it is listed, and @everyone never is.
 
+**Right-click commands.** A **Right-click command** trigger puts a command under Apps when
+someone right-clicks a message or a member. Its name may have capitals and spaces, up to 32
+characters. It gives `{target}`, `{target.name}`, `{target.id}` and `{target.avatar}` for the
+member right-clicked or who wrote the message, and on a message also `{message.content}`,
+`{message.id}` and `{message.link}`. A flow input can take **the member right-clicked** as its
+source. It can open a form or a panel like a slash command, goes to Discord with **Publish
+commands**, and keeps a name apart from every other command, because the command handler finds
+a command by name alone. Discord takes 5 of each kind per scope, counting other modules' ones;
+Publish leaves the rest off and says which. The Quote book template shows one.
+
 ## What changed, file by file
 
 New files (nothing else uses them, so they cannot clash with work on `main`):
@@ -373,6 +384,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeFormFields.test.ts` - 12 tests for every kind of form field, choices and buttons from saved lists, answer checks, sending a form back, drafts and the Event sign-up template.
 - `test/unit/pluginRuntimeRecordsSafe.test.ts` - 18 tests for random order, ties and places, the run's random numbers, adding only when nothing matches, limits on a change, changing every match, two runs at the same moment against the real store, the checks on these options and the Giveaway template.
 - `test/unit/pluginRuntimeMentions.test.ts` - 4 tests for reading the Notify only list, what each message may notify, what Discord is sent and the checks.
+- `test/unit/pluginRuntimeContextMenus.test.ts` - 14 tests for right-click commands: names, limits, what they give, what Discord is sent, publish changes and a Quote book run.
 - `test/unit/pluginRuntimeSettings.test.ts` - 9 tests for server settings: values, the checks, runs with and without values, who may use a trigger, a command's permission, and the settings panel saving and reading values.
 - `PLUGIN_STUDIO.md` - this note, and `PLUGIN_STUDIO_DESIGN.md`, the plan beyond it.
 

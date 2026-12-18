@@ -4,6 +4,7 @@ import {
   ButtonInteraction,
   ChatInputCommandInteraction,
   Client,
+  ContextMenuCommandInteraction,
   Guild,
   GuildMember,
   Message,
@@ -140,6 +141,43 @@ export async function runSlashCommand(client: Client, interaction: ChatInputComm
   const data = {
     ...baseData(interaction.guild, interaction.user, interaction.member, interaction.channel ? { id: interaction.channel.id, name: (interaction.channel as any).name } : null),
     ...optionData(interaction, trigger),
+  };
+  await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'command', interaction });
+}
+
+/** Who a right-click command was used on, and the message for one on a message. */
+export function targetData(interaction: ContextMenuCommandInteraction<'cached'>): TemplateData {
+  const data: TemplateData = {};
+  const user = interaction.isUserContextMenuCommand() ? interaction.targetUser : interaction.isMessageContextMenuCommand() ? interaction.targetMessage.author : null;
+  const member = interaction.isUserContextMenuCommand() ? interaction.targetMember : interaction.isMessageContextMenuCommand() ? interaction.targetMessage.member : null;
+  if (user) {
+    data['target'] = `<@${user.id}>`;
+    data['target.id'] = user.id;
+    data['target.name'] = member?.displayName ?? user.globalName ?? user.username;
+    data['target.avatar'] = (member ?? user).displayAvatarURL({ extension: 'png', size: 256 });
+  }
+  if (interaction.isMessageContextMenuCommand()) {
+    const message = interaction.targetMessage;
+    data['message.id'] = message.id;
+    data['message.content'] = message.content;
+  }
+  return data;
+}
+
+export async function runContextMenu(client: Client, interaction: ContextMenuCommandInteraction, pluginId: string, triggerId: string): Promise<void> {
+  const plugin = getPlugin(pluginId);
+  const trigger = plugin?.triggers.find(t => t.id === triggerId);
+  if (!plugin || !plugin.enabled || !trigger || trigger.type !== 'contextMenu') {
+    await interaction.reply({ content: 'This command is not active right now.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (!interaction.inCachedGuild()) {
+    await interaction.reply({ content: 'This command works in servers only.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const data = {
+    ...baseData(interaction.guild, interaction.user, interaction.member, channelOf(interaction)),
+    ...targetData(interaction),
   };
   await execute(client, plugin, trigger, interaction.guild, interaction.user.id, data, { kind: 'command', interaction });
 }

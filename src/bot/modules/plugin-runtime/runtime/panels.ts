@@ -7,6 +7,7 @@
 import {
   ButtonInteraction,
   ChatInputCommandInteraction,
+  ContextMenuCommandInteraction,
   Client,
   ContainerBuilder,
   Guild,
@@ -368,7 +369,7 @@ function build(client: Client, plugin: PluginDef, panel: PanelDef): PanelOptions
   };
 }
 
-type Answerable = ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
+type Answerable = ChatInputCommandInteraction | ContextMenuCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
 
 /** Answers a command, button or menu with one of a plugin's panels, through the panel system's own checks. */
 export async function openPanelFor(client: Client, pluginId: string, panelId: string, interaction: Answerable): Promise<boolean> {

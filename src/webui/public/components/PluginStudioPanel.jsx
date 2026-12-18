@@ -358,6 +358,7 @@ const PS_ICON_PATHS = {
   flow: 'M3 2.5h4v3H3zM9 10.5h4v3H9zM5 5.5v2.5h6v2.5',
   page: 'M4 2h6l3 3v9H4zM10 2v3h3',
   slash: 'M10.5 2.5 5.5 13.5',
+  pointer: 'M4 2.5v10l2.8-2.6 1.9 4.1 1.8-.8-1.9-4.1h3.9z',
   message: 'M2.5 3.5h11v7.5H7L4 13.5V11H2.5z',
   userPlus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M12.5 5v4M10.5 7h4',
   userMinus: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M1.5 13.5c.5-2.6 2.3-4 4.5-4s4 1.4 4.5 4M10.5 7h4',
@@ -593,6 +594,7 @@ function psFillSources(trigger) {
   if (trigger.type === 'button') list.push({ key: 'carried', source: { from: 'carried' }, label: 'The value the button carries', kind: 'any' });
   if (trigger.type === 'menu') list.push({ key: 'menu', source: { from: 'menu' }, label: 'The picked menu value', kind: 'text' });
   if (trigger.type === 'timer') list.push({ key: 'carried', source: { from: 'carried' }, label: 'The value the plan carries', kind: 'any' });
+  if (trigger.type === 'contextMenu') list.push({ key: 'target', source: { from: 'target' }, label: trigger.target === 'user' ? 'The member right-clicked' : 'Who wrote the message right-clicked', kind: 'user' });
   if (trigger.type !== 'schedule') {
     const actor = trigger.type === 'memberJoin' ? 'The member who joined' : trigger.type === 'timer' ? 'The member who planned it' : 'The person who started it';
     list.push({ key: 'actor', source: { from: 'actor' }, label: actor, kind: 'user' });
@@ -789,6 +791,7 @@ function psFormTokens(f) {
 function psTokens(catalog, plugin, trigger, blocks) {
   const list = (catalog.placeholders || [])
     .filter(p => !p.triggers || (trigger && p.triggers.includes(trigger.type)))
+    .filter(p => !(trigger && trigger.type === 'contextMenu' && trigger.target === 'user' && p.token.startsWith('message.')))
     .map(p => ({ ...p }));
   if (trigger && trigger.type === 'form') {
     for (const f of trigger.fields || []) {
@@ -2502,7 +2505,7 @@ const PS_PANEL_PERMISSIONS = [
   { value: 'none', label: 'No permission needed' },
 ];
 
-const PS_ACCESS_TRIGGERS = ['slashCommand', 'button', 'menu', 'form', 'message'];
+const PS_ACCESS_TRIGGERS = ['slashCommand', 'contextMenu', 'button', 'menu', 'form', 'message'];
 
 /** Who may start a trigger: a permission, roles, and the roles each server picks in a setting. */
 function PsAccess({ value, onChange, ctx }) {
@@ -3763,6 +3766,7 @@ let psDragging = null;
 
 function psTriggerTitle(trigger, catalog) {
   if (trigger.type === 'slashCommand') return `/${trigger.name || 'command'}`;
+  if (trigger.type === 'contextMenu') return `"${trigger.name || 'Unnamed'}" on ${trigger.target === 'user' ? 'members' : 'messages'}`;
   if (trigger.type === 'button') return `Button "${trigger.buttonId || '?'}"`;
   if (trigger.type === 'menu') return `Menu "${trigger.menuId || '?'}"`;
   if (trigger.type === 'form') return `Form "${trigger.title || trigger.formId || '?'}"`;
@@ -4346,6 +4350,7 @@ function PsFillEditor({ trigger, index, flow, issues, onTrigger, ctx }) {
           }
           if (trigger.type === 'button') fixes.push({ label: 'Use the value the button carries', run: () => setFill(input.name, { from: 'carried' }) });
           if (trigger.type === 'timer') fixes.push({ label: 'Use the value the plan carries', run: () => setFill(input.name, { from: 'carried' }) });
+          if (input.type === 'user' && trigger.type === 'contextMenu') fixes.push({ label: trigger.target === 'user' ? 'Use the member right-clicked' : 'Use who wrote the message', run: () => setFill(input.name, { from: 'target' }) });
           if (input.type === 'user' && trigger.type !== 'schedule') fixes.push({ label: trigger.type === 'button' ? 'Use the person who pressed it' : trigger.type === 'timer' ? 'Use the member who planned it' : 'Use the person who started it', run: () => setFill(input.name, { from: 'actor' }) });
           if (input.type === 'channel' && trigger.type !== 'memberJoin' && trigger.type !== 'schedule') fixes.push({ label: trigger.type === 'timer' ? 'Use the channel it was planned in' : 'Use the channel it happened in', run: () => setFill(input.name, { from: 'here' }) });
           if (trigger.type === 'form' && (trigger.fields || []).length < 5) {
@@ -4691,7 +4696,7 @@ function PsFlowColumn({ flow, k, plugin, catalog, sel, ops, ctx, issueKeys, sele
               <div className="ps-nt"><PsIcon name={entry.icon} />When: {entry.label}</div>
               <div className="ps-ns">
                 {psTriggerTitle(t, catalog)}{t.type === 'slashCommand' && t.description ? `: ${t.description}` : ''}
-                {t.type === 'slashCommand' && <span className={`ps-badge ${t.testOnly === false ? 'global' : 'test'}`} style={{ marginLeft: 6 }}>{t.testOnly === false ? 'All servers' : 'Test'}</span>}
+                {(t.type === 'slashCommand' || t.type === 'contextMenu') && <span className={`ps-badge ${t.testOnly === false ? 'global' : 'test'}`} style={{ marginLeft: 6 }}>{t.testOnly === false ? 'All servers' : 'Test'}</span>}
               </div>
               {bad && <span className="ps-tw"><PsIcon name="warning" size={13} /></span>}
             </div>
@@ -5279,7 +5284,7 @@ function PsTemplateGallery({ templates, onPick, onImport }) {
   }
   const iconFor = t => {
     const trig = (t.plugin.triggers || [])[0];
-    return trig ? ({ slashCommand: 'slash', message: 'message', memberJoin: 'userPlus', button: 'button', menu: 'menu', form: 'form', timer: 'alarm', schedule: 'repeat' }[trig.type] || 'bolt') : 'plus';
+    return trig ? ({ slashCommand: 'slash', contextMenu: 'pointer', message: 'message', memberJoin: 'userPlus', button: 'button', menu: 'menu', form: 'form', timer: 'alarm', schedule: 'repeat' }[trig.type] || 'bolt') : 'plus';
   };
   return groups.map(g => (
     <div key={g.name} style={{ marginBottom: 12 }}>
@@ -5381,7 +5386,7 @@ function PluginStudioPanel() {
       const res = await api.post('/plugins/publish');
       if (res.success) {
         const parts = [`${res.registered.length} command(s) on Discord`];
-        if (res.removed.length) parts.push(`removed ${res.removed.map(n => '/' + n).join(', ')}`);
+        if (res.removed.length) parts.push(`removed ${res.removed.join(', ')}`);
         showToast('Published: ' + parts.join(', '), 'success');
         (res.skipped || []).forEach(s => showToast(s, 'warning'));
       } else showToast(res.error || 'Publish failed', 'error');
@@ -5477,9 +5482,9 @@ function PluginStudioPanel() {
                 <div className="ps-sub">{p.description}</div>
                 <div style={{ marginTop: 4 }}>
                   {(p.commands || []).map(c => {
-                    const name = typeof c === 'string' ? c : c.name;
+                    const label = typeof c === 'string' ? `/${c}` : c.label || `/${c.name}`;
                     const testOnly = typeof c === 'string' ? true : c.testOnly !== false;
-                    return <span key={name} className={`ps-badge ${testOnly ? 'test' : 'global'}`} title={testOnly ? 'Only in the test server' : 'In every server'}>/{name} · {testOnly ? 'Test server' : 'All servers'}</span>;
+                    return <span key={label} className={`ps-badge ${testOnly ? 'test' : 'global'}`} title={testOnly ? 'Only in the test server' : 'In every server'}>{label} · {testOnly ? 'Test server' : 'All servers'}</span>;
                   })}
                   <span className="ps-sub" style={{ fontSize: '.8rem' }}>{p.triggers} trigger{p.triggers === 1 ? '' : 's'}</span>
                 </div>

@@ -29,11 +29,15 @@ interface PluginsDoc {
   plugins: Record<string, PluginDef>;
 }
 
+export type CommandKind = 'slash' | 'user' | 'message';
+
 export interface PublishedCommand {
   name: string;
   testOnly: boolean;
   pluginId: string;
   signature?: string;
+  /** Left out for a slash command. */
+  kind?: Exclude<CommandKind, 'slash'>;
 }
 
 interface PublishedDoc {

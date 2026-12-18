@@ -22,7 +22,7 @@ export interface FlowInputDef {
 
 /** Where a trigger takes one input of its flow from. `fallback` is used when this one is empty. */
 export interface InputSource {
-  from: 'option' | 'actor' | 'here' | 'form' | 'menu' | 'carried' | 'value';
+  from: 'option' | 'actor' | 'here' | 'form' | 'menu' | 'carried' | 'target' | 'value';
   /** For 'option'. */
   option?: string;
   /** For 'form'. */
@@ -104,6 +104,20 @@ export interface SlashCommandTrigger extends TriggerCommon {
   description: string;
   options?: CommandOptionDef[];
   /** Registered in the test server (GUILD_ID) only, instead of globally. */
+  testOnly?: boolean;
+  actions: Block[];
+}
+
+/** What a right-click command shows on: a message or a member. */
+export type ContextMenuTarget = 'message' | 'user';
+
+/** A command in the Apps menu when someone right-clicks a message or a member. */
+export interface ContextMenuTrigger extends TriggerCommon {
+  id: string;
+  type: 'contextMenu';
+  /** Shown in the menu; capitals and spaces allowed. */
+  name: string;
+  target: ContextMenuTarget;
   testOnly?: boolean;
   actions: Block[];
 }
@@ -228,7 +242,7 @@ export interface ScheduleTrigger extends TriggerCommon {
   actions: Block[];
 }
 
-export type Trigger = SlashCommandTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger | MenuTrigger | FormTrigger | PanelOpenedTrigger | PanelButtonTrigger | TimerTrigger | ScheduleTrigger;
+export type Trigger = SlashCommandTrigger | ContextMenuTrigger | MessageTrigger | MemberJoinTrigger | ButtonTrigger | MenuTrigger | FormTrigger | PanelOpenedTrigger | PanelButtonTrigger | TimerTrigger | ScheduleTrigger;
 export type TriggerType = Trigger['type'];
 
 export type VariableScope = 'guild' | 'user' | 'global';

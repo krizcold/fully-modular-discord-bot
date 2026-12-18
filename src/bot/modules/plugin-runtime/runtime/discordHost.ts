@@ -9,6 +9,7 @@ import {
   ButtonInteraction,
   ButtonStyle,
   ChatInputCommandInteraction,
+  ContextMenuCommandInteraction,
   Client,
   ContainerBuilder,
   EmbedBuilder,
@@ -40,7 +41,7 @@ import { clearDraft, readDraft, setDraft } from './drafts';
 import { toModal } from './forms';
 
 export type Origin =
-  | { kind: 'command'; interaction: ChatInputCommandInteraction }
+  | { kind: 'command'; interaction: ChatInputCommandInteraction | ContextMenuCommandInteraction }
   | { kind: 'button'; interaction: ButtonInteraction }
   | { kind: 'menu'; interaction: StringSelectMenuInteraction }
   | { kind: 'form'; interaction: ModalSubmitInteraction }

@@ -8,7 +8,7 @@ import { validatePlugin } from '../engine/validate';
 import { PluginDef } from '../engine/types';
 import { getPlugin, getPublished, listPlugins, putPlugin, removePlugin } from './store';
 import { clearRuns, getRuns } from './runLog';
-import { namesOwnedElsewhere, publishCommands, unpublishedChanges } from './commands';
+import { commandLabel, namesOwnedElsewhere, publishCommands, unpublishedChanges } from './commands';
 import { neededIntents, portalAllows, PRIVILEGED, PrivilegedIntent } from './intents';
 import { syncPanels } from './panels';
 
@@ -88,7 +88,11 @@ function summary(plugin: PluginDef) {
     description: plugin.description,
     enabled: plugin.enabled,
     triggers: plugin.triggers.length,
-    commands: plugin.triggers.filter(t => t.type === 'slashCommand').map(t => ({ name: (t as any).name, testOnly: (t as any).testOnly !== false })),
+    commands: plugin.triggers.flatMap(t => {
+      if (t.type === 'slashCommand') return [{ name: t.name, label: commandLabel(t.name), testOnly: t.testOnly !== false }];
+      if (t.type === 'contextMenu') return [{ name: t.name, label: commandLabel(t.name, t.target), testOnly: t.testOnly !== false, target: t.target }];
+      return [];
+    }),
     updatedAt: plugin.updatedAt,
   };
 }
@@ -99,15 +103,16 @@ function nameClashes(plugin: PluginDef): string[] {
   const others = new Map<string, string>();
   for (const p of listPlugins()) {
     if (p.id === plugin.id) continue;
-    for (const t of p.triggers) if (t.type === 'slashCommand') others.set(t.name, p.id);
+    for (const t of p.triggers) if (t.type === 'slashCommand' || t.type === 'contextMenu') others.set(t.name, p.id);
   }
   const clashes: string[] = [];
   for (const t of plugin.triggers) {
-    if (t.type !== 'slashCommand') continue;
+    if (t.type !== 'slashCommand' && t.type !== 'contextMenu') continue;
+    const label = t.type === 'slashCommand' ? commandLabel(t.name) : commandLabel(t.name, t.target);
     const owner = owners.get(t.name);
-    if (owner) clashes.push(`/${t.name} is already a command of the ${owner} module`);
+    if (owner) clashes.push(`${label} is already a command of the ${owner} module`);
     const other = others.get(t.name);
-    if (other) clashes.push(`/${t.name} is already used by the plugin ${other}`);
+    if (other) clashes.push(`${label} is already used by the plugin ${other}`);
   }
   return clashes;
 }

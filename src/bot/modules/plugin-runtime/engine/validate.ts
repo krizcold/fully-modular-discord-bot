@@ -15,6 +15,8 @@ import { choiceCap, CHOICE_KINDS, MENTION_KINDS } from './forms';
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const COMMAND_NAME = /^[a-z0-9_-]{1,32}$/;
+const CONTEXT_MENU_NAME = /^[-_'\p{L}\p{N} ]{1,32}$/u;
+const CONTEXT_TARGETS = ['message', 'user'];
 const BUTTON_ID = /^[a-z0-9-]{1,32}$/;
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
 const HEX_COLOR = /^#?[0-9a-fA-F]{6}$/;
@@ -41,9 +43,9 @@ const PANEL_PART_ID = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/;
 const PANEL_BUTTON_STYLES = ['primary', 'secondary', 'success', 'danger'];
 const PANEL_ACTIONS = ['page', 'back', 'removeRecord'];
 /** Trigger types whose interaction can still open a form. */
-const FORM_OPENERS = ['slashCommand', 'button', 'menu', 'panelButton'];
+const FORM_OPENERS = ['slashCommand', 'contextMenu', 'button', 'menu', 'panelButton'];
 /** Trigger types whose interaction can be answered with a panel. */
-const PANEL_OPENERS = ['slashCommand', 'button', 'menu'];
+const PANEL_OPENERS = ['slashCommand', 'contextMenu', 'button', 'menu'];
 const PANEL_TRIGGERS = ['panelOpened', 'panelButton'];
 const NOTIFY_KINDS = ['success', 'info', 'warning', 'error'];
 const LIST_VIEWS = ['detailed', 'compact', 'both'];
@@ -1147,6 +1149,12 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
       need(bag, !requiredAfter, `${path}.options`, 'Discord needs required options listed before optional ones');
       return { id, type: 'slashCommand', name, description, options, testOnly, actions, ...common };
     }
+    case 'contextMenu': {
+      const name = str(raw.name).trim().replace(/\s+/g, ' ');
+      need(bag, CONTEXT_MENU_NAME.test(name), `${path}.name`, "A right-click command's name is 1 to 32 letters, numbers, spaces, - _ or '");
+      const target = CONTEXT_TARGETS.includes(raw.target) ? raw.target : 'message';
+      return { id, type: 'contextMenu', name, target, testOnly: raw.testOnly !== false, actions, ...common };
+    }
     case 'message': {
       const mode = MATCH_MODES.includes(raw.mode) ? raw.mode : 'contains';
       const text = str(raw.text);
@@ -1332,8 +1340,12 @@ export function validatePlugin(input: unknown): ValidationResult {
 
   const triggerIds = triggers.map((t: Trigger) => t.id);
   need(bag, new Set(triggerIds).size === triggerIds.length, 'triggers', 'Two triggers share an id');
-  const commandNames = triggers.filter((t: Trigger) => t.type === 'slashCommand').map((t: any) => t.name);
+  const commandNames = triggers.filter((t: Trigger) => t.type === 'slashCommand' || t.type === 'contextMenu').map((t: any) => t.name);
   need(bag, new Set(commandNames).size === commandNames.length, 'triggers', 'Two commands share a name');
+  for (const target of CONTEXT_TARGETS) {
+    const count = triggers.filter((t: Trigger) => t.type === 'contextMenu' && t.target === target).length;
+    need(bag, count <= LIMITS.contextMenusMax, 'triggers', `Discord takes at most ${LIMITS.contextMenusMax} right-click commands on ${target === 'user' ? 'members' : 'messages'}`);
+  }
   const buttonTriggers = new Set(triggers.filter((t: Trigger) => t.type === 'button').map((t: any) => t.buttonId));
   need(bag, buttonTriggers.size === triggers.filter((t: Trigger) => t.type === 'button').length, 'triggers', 'Two button triggers share a button id');
   const menuTriggers = new Set(triggers.filter((t: Trigger) => t.type === 'menu').map((t: any) => t.menuId));
@@ -1393,7 +1405,7 @@ export function validatePlugin(input: unknown): ValidationResult {
       }
       for (const token of triggerTokensUsed(flow.actions)) {
         if (!triggerGives(t, token)) {
-          bag.warnings.push({ path: `triggers[${i}]`, message: `Flow "${flow.name || flow.id}" uses {${token.kind}.${token.name}}, which this trigger does not give; make it an input so every trigger can fill it` });
+          bag.warnings.push({ path: `triggers[${i}]`, message: `Flow "${flow.name || flow.id}" uses {${token.name ? `${token.kind}.${token.name}` : token.kind}}, which this trigger does not give; make it an input so every trigger can fill it` });
         }
       }
     }

@@ -10,7 +10,7 @@ import { renderTemplate, TemplateData, VarResolver } from './template';
 import { Block, FlowDef, FlowInputDef, InputSource, InputType, OptionType, PluginDef, Trigger } from './types';
 
 export const INPUT_TYPES: InputType[] = ['user', 'channel', 'role', 'text', 'number', 'boolean'];
-export const INPUT_SOURCES: InputSource['from'][] = ['option', 'actor', 'here', 'form', 'menu', 'carried', 'value'];
+export const INPUT_SOURCES: InputSource['from'][] = ['option', 'actor', 'here', 'form', 'menu', 'carried', 'target', 'value'];
 
 /** Characters a button can carry in its custom id. */
 export const CARRIED_VALUE = /^[A-Za-z0-9-]{1,25}$/;
@@ -57,6 +57,7 @@ export function sourceKind(trigger: Trigger, source: InputSource): InputType | '
     case 'form': return trigger.type === 'form' && trigger.fields.some(f => f.id === source.field) ? 'text' : null;
     case 'menu': return trigger.type === 'menu' ? 'text' : null;
     case 'carried': return trigger.type === 'button' || trigger.type === 'panelButton' || trigger.type === 'timer' ? 'any' : null;
+    case 'target': return trigger.type === 'contextMenu' ? 'user' : null;
     case 'value': return 'any';
     default: return null;
   }
@@ -83,6 +84,7 @@ export function describeSource(source: InputSource): string {
     case 'form': return `form answer "${source.field}"`;
     case 'menu': return 'the picked menu value';
     case 'carried': return 'the value the button or the planned run carries';
+    case 'target': return 'the member right-clicked, or who wrote the message';
     case 'value': return `"${source.value ?? ''}"`;
     default: return 'an unknown source';
   }
@@ -128,6 +130,7 @@ function nameKeyOf(source: InputSource): string | undefined {
   if (source.from === 'option') return `option.${source.option}.name`;
   if (source.from === 'actor') return 'user.name';
   if (source.from === 'here') return 'channel.name';
+  if (source.from === 'target') return 'target.name';
   return undefined;
 }
 
@@ -141,6 +144,7 @@ async function readSource(source: InputSource, data: TemplateData, resolveVar?: 
     case 'form': return { value: data[`form.${source.field}`] ?? '' };
     case 'menu': return { value: data['menu.value'] ?? '' };
     case 'carried': return { value: data['button.value'] ?? data['timer.value'] ?? '' };
+    case 'target': return { value: data['target.id'] ?? '', name };
     case 'value': return { value: await renderTemplate(source.value ?? '', data, resolveVar) };
     default: return { value: '' };
   }
@@ -196,12 +200,16 @@ export async function resolveInputs(trigger: Trigger, flow: FlowDef, data: Templ
   return out;
 }
 
-const TRIGGER_TOKEN = /\{(option|form|menu|message|button|timer)\.([A-Za-z0-9_-]+)/g;
+const TRIGGER_TOKEN = /\{(option|form|menu|message|button|timer|target)\.([A-Za-z0-9_-]+)|\{(target)\}/g;
 
 /** Trigger-only placeholders ({option.x}, {form.x}, ...) a list of blocks uses. */
 export function triggerTokensUsed(blocks: Block[]): Array<{ kind: string; name: string }> {
   const seen = new Map<string, { kind: string; name: string }>();
-  for (const m of JSON.stringify(blocks).matchAll(TRIGGER_TOKEN)) seen.set(`${m[1]}.${m[2]}`, { kind: m[1], name: m[2] });
+  for (const m of JSON.stringify(blocks).matchAll(TRIGGER_TOKEN)) {
+    const kind = m[1] ?? m[3];
+    const name = m[2] ?? '';
+    seen.set(name ? `${kind}.${name}` : kind, { kind, name });
+  }
   return [...seen.values()];
 }
 
@@ -211,7 +219,11 @@ export function triggerGives(trigger: Trigger, token: { kind: string; name: stri
     case 'option': return trigger.type === 'slashCommand' && (trigger.options ?? []).some(o => o.name === token.name);
     case 'form': return trigger.type === 'form' && trigger.fields.some(f => f.id === token.name);
     case 'menu': return trigger.type === 'menu';
-    case 'message': return token.name === 'id' || token.name === 'link' ? ['button', 'menu', 'message'].includes(trigger.type) : trigger.type === 'message';
+    case 'message': {
+      if (trigger.type === 'contextMenu') return trigger.target === 'message';
+      return token.name === 'id' || token.name === 'link' ? ['button', 'menu', 'message'].includes(trigger.type) : trigger.type === 'message';
+    }
+    case 'target': return trigger.type === 'contextMenu';
     case 'button': return trigger.type === 'button' || trigger.type === 'panelButton';
     case 'timer': return trigger.type === 'timer';
     default: return true;

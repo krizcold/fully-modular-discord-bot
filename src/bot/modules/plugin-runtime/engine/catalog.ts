@@ -111,6 +111,21 @@ export const TRIGGERS: CatalogEntry[] = [
     defaults: { name: '', description: '', options: [], testOnly: true, actions: [] },
   },
   {
+    type: 'contextMenu',
+    label: 'Right-click command',
+    icon: 'pointer',
+    description: 'Shows under Apps when someone right-clicks a message or a member. New or changed ones show up in Discord after Publish commands.',
+    fields: [
+      {
+        key: 'target', label: 'Shows when right-clicking', kind: 'select',
+        choices: [{ value: 'message', label: 'a message' }, { value: 'user', label: 'a member' }],
+      },
+      { key: 'name', label: 'Name in the menu', kind: 'text', placeholder: 'Save as quote', help: 'Up to 32 characters. Capitals and spaces are fine.' },
+      { key: 'testOnly', label: 'Where it works', kind: 'scope' },
+    ],
+    defaults: { target: 'message', name: '', testOnly: true, actions: [] },
+  },
+  {
     type: 'message',
     label: 'Message received',
     icon: 'message',
@@ -630,8 +645,12 @@ export const PLACEHOLDERS: PlaceholderSpec[] = [
   { token: 'channel', label: 'Channel (mention)', group: 'Channel', meaning: 'Mentions the channel it happened in (for a member join, the server\'s welcome channel)', sample: '#general' },
   { token: 'channel.name', label: 'Channel name', group: 'Channel', meaning: 'The channel name', sample: 'general' },
   { token: 'channel.id', label: 'Channel ID', group: 'Channel', meaning: 'The channel ID', sample: '345678901234567890' },
-  { token: 'message.link', label: 'This message (link)', group: 'Message', meaning: 'A link to the message the button or menu is on, or the message that matched', sample: 'https://discord.com/channels/1/2/3', triggers: ['button', 'menu', 'message'] },
-  { token: 'message.content', label: 'Message text', group: 'Message', meaning: 'The text of the message that matched', sample: 'good morning everyone', triggers: ['message'] },
+  { token: 'message.link', label: 'This message (link)', group: 'Message', meaning: 'A link to the message the button or menu is on, the message that matched, or the message right-clicked', sample: 'https://discord.com/channels/1/2/3', triggers: ['button', 'menu', 'message', 'contextMenu'] },
+  { token: 'message.content', label: 'Message text', group: 'Message', meaning: 'The text of the message that matched, or of the message right-clicked', sample: 'good morning everyone', triggers: ['message', 'contextMenu'] },
+  { token: 'target', label: 'Right-clicked member (mention)', group: 'Right-clicked', meaning: 'Mentions the member right-clicked, or who wrote the message right-clicked', sample: '@sam', triggers: ['contextMenu'] },
+  { token: 'target.name', label: 'Right-clicked member name', group: 'Right-clicked', meaning: 'Their name on the server', sample: 'Sam', triggers: ['contextMenu'] },
+  { token: 'target.id', label: 'Right-clicked member ID', group: 'Right-clicked', meaning: 'Their Discord ID', sample: '567890123456789012', triggers: ['contextMenu'] },
+  { token: 'target.avatar', label: 'Right-clicked member picture', group: 'Right-clicked', meaning: 'A link to their profile picture', sample: 'https://cdn.discordapp.com/embed/avatars/3.png', triggers: ['contextMenu'] },
   { token: 'menu.value', label: 'Picked value', group: 'Menu', meaning: 'The value of the choice that was picked (the first, when several were)', sample: 'red', triggers: ['menu'] },
   { token: 'menu.label', label: 'Picked label', group: 'Menu', meaning: 'The label of the choice that was picked', sample: 'Red', triggers: ['menu'] },
   { token: 'menu.values', label: 'All picked values', group: 'Menu', meaning: 'Every picked value, separated by commas', sample: 'red, blue', triggers: ['menu'] },
@@ -1230,6 +1249,42 @@ export const TEMPLATES: TemplateSpec[] = [
             },
             { type: 'reply', content: '**The winners are**\n{temp.winners}\nOut of {found.count} entries. Congratulations!' },
           ],
+        },
+      ],
+    },
+  },
+  {
+    key: 'quotes',
+    group: 'Start',
+    description: 'Right-click a message and pick Save as quote; /quote shows one at random. The same text is saved only once.',
+    label: 'Quote book (right-click)',
+    plugin: {
+      formatVersion: PLUGIN_FORMAT_VERSION, id: 'quotes', name: 'Quote book', description: 'Saves messages as quotes from the right-click menu.', enabled: true, variables: [],
+      collections: [{ name: 'quotes', fields: [{ name: 'text', type: 'text' }, { name: 'author', type: 'user' }] }],
+      triggers: [
+        {
+          id: 'save-quote', type: 'contextMenu', name: 'Save as quote', target: 'message', testOnly: true,
+          actions: [
+            {
+              type: 'if', left: '{message.content}', op: 'isEmpty', right: '',
+              then: [{ type: 'reply', ephemeral: true, content: 'That message has no text to save.' }, { type: 'stop' }],
+              else: [],
+            },
+            {
+              type: 'addRecord', collection: 'quotes', values: { text: '{message.content}', author: '{target.id}' },
+              unless: [{ field: 'text', op: 'equals', value: '{message.content}' }],
+              else: [{ type: 'reply', ephemeral: true, content: 'That quote is already saved as number {record.id}.' }, { type: 'stop' }],
+            },
+            { type: 'reply', ephemeral: true, content: 'Saved quote number {record.id} by {target.name}.' },
+          ],
+        },
+        {
+          id: 'quote-cmd', type: 'slashCommand', name: 'quote', description: 'Show a saved quote at random', testOnly: true, options: [],
+          actions: [{
+            type: 'findRecords', collection: 'quotes', match: [], sort: 'random', limit: 1,
+            then: [{ type: 'reply', notify: 'none', content: '> {record.text}\n{record.author}, quote number {record.id}' }],
+            else: [{ type: 'reply', ephemeral: true, content: 'No quotes yet. Right-click a message and pick Apps, then Save as quote.' }],
+          }],
         },
       ],
     },
