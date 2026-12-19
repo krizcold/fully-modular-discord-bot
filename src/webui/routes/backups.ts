@@ -1,5 +1,6 @@
-// The bot's own JSON backups (NB8 decision 13): the list and the state the Dashboard's section shows, a restore, and
-// the schedule's settings. Mounted at /api/backups behind requireAuth; the manager does not back up JSON bots.
+// The bot's own JSON backups (NB8 decision 13): the list and the state smdb backups list shows, a restore, and
+// the schedule's settings; a backup sent as an archive and an archive restored (M7 decisions 11 and 13). Mounted at
+// /api/backups on the bot's socket; the manager does not back up JSON bots.
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -12,6 +13,7 @@ import { migrationState } from '../../bot/internalSetup/utils/dataMigration';
 import { readSettings, readState, settingsUnreadableText, stateUnreadableText, writeSettings, type BackupSettings, type BackupState } from '../backups/state';
 import { backupWorkRunning } from '../backups/restoreState';
 import { diskNoteText, isJsonBot, postRestore, restoreView } from '../backups/restore';
+import { importArchive, startExport, writeArchive } from '../backups/archive';
 
 const limits = { countMax: 10_000 };
 
@@ -155,6 +157,41 @@ export function createBackupRoutes(botManager: BotManager): Router {
       res.status(answer.status).json(answer.body);
     } catch (error) {
       res.status(500).json({ success: false, error: `can't confirm whether the restore of ${name} started: ${errorText(error)}` });
+    }
+  });
+
+  router.get('/:name/archive', async (req: Request, res: Response) => {
+    const name = req.params.name;
+    const start = await startExport(name);
+    if (!start.ok) {
+      res.status(start.status).json(start.body);
+      return;
+    }
+    try {
+      res.status(200);
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', `attachment; filename="${name}.tar.gz"`);
+      const end = await writeArchive(start, res);
+      if (!end.ok) console.warn(`[Backup] Sending ${name} as an archive stopped: ${end.cause}`);
+    } catch (error) {
+      console.error(`[Backup] Sending ${name} as an archive stopped: ${errorText(error)}`);
+      if (res.headersSent) res.destroy();
+      else res.status(500).json({ success: false, error: `The backup ${name} could not be sent: ${errorText(error)}` });
+    } finally {
+      start.release();
+    }
+  });
+
+  router.post('/restore-file', async (req: Request, res: Response) => {
+    if (req.headers['content-type'] && !req.is(['application/gzip', 'application/x-gzip', 'application/octet-stream'])) {
+      res.status(415).json({ success: false, error: 'Send the archive as application/gzip.' });
+      return;
+    }
+    try {
+      const answer = await importArchive(botManager, req);
+      res.status(answer.status).json(answer.body);
+    } catch (error) {
+      res.status(500).json({ success: false, error: `can't confirm what became of the archive: ${errorText(error)}` });
     }
   });
 

@@ -115,8 +115,12 @@ describe('P1 claim 12 on Discord: the user gate on a shared panel', () => {
 
   it("a system panel's button, dropdown and modal by a user below the tier run their handler", async () => {
     vi.stubEnv('DEVS', BELOW);
+    const MAIN = '990000000000000001';
+    vi.stubEnv('MAIN_GUILD_ID', MAIN);
     const { manager } = world();
-    const ctx = { panelId: 'p1gate_sys', userId: BELOW, guildId: null, accessMethod: 'web_ui', client: {} } as any;
+    // S4: the member site opens no system panel, so the case is Discord's system panel in the main server.
+    const interaction = { guild: { id: MAIN }, member: { roles: [] }, memberPermissions: null };
+    const ctx = { panelId: 'p1gate_sys', userId: BELOW, guildId: MAIN, accessMethod: 'system_panel', interaction, client: {} } as any;
     const answers = [
       await manager.handleButtonInteraction(ctx, 'go'),
       await manager.handleDropdownInteraction(ctx, ['a'], 'd'),

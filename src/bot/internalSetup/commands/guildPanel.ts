@@ -33,7 +33,7 @@ const guildPanelCommand: CommandOptions = {
 
   callback: async (client: Client, interaction: CommandInteraction) => {
     const panelManager = getPanelManager(client);
-    const guildPanel = panelManager.generateAdminPanel(0, undefined, interaction.guildId, 'guild');
+    const guildPanel = panelManager.generateAdminPanel(0, undefined, interaction.guildId, 'guild', interaction.user.id);
     await interaction.reply(guildPanel);
   },
 };

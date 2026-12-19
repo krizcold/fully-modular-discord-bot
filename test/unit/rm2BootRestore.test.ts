@@ -27,7 +27,7 @@ import { clearLoadFailures, getHeldBack, getLoadFailures, recordLoadFailure } fr
 
 const rig = bootRig();
 const shared = () => rig.apply.state.lines.filter(l => l.startsWith('[Shared]'));
-const T24 = '[ModuleLoader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)';
+const T24 = '[ModuleLoader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)';
 const HELD_TAIL = 'It keeps the previous version on disk but does not load it: that version is held back after the bot stopped twice while it was starting it';
 const CLEAN: CompileResult = { success: true, duration: 0, diagnostics: [] };
 

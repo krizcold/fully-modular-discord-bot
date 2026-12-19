@@ -3,12 +3,11 @@
 import express, { Express, NextFunction, Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
-import { isAdminPagePath } from './middleware/pathGuard';
 
 // The package root's webui-built folder, the same from src/webui, dist/webui and /app/dist/webui.
 export const BUILT_DIR = path.resolve(__dirname, '..', '..', 'webui-built');
 
-/** The files scripts/buildFrontend.cjs writes. */
+/** The files scripts/buildFrontend.cjs writes. admin.js is built for S5's dev site; no listener serves it. */
 export const BUILT_FILES = ['assets/vendor.js', 'assets/guild.js', 'admin.js'];
 
 export const MISSING_BUILD_MESSAGE =
@@ -18,12 +17,18 @@ export function missingBuiltFiles(builtDir: string): string[] {
   return BUILT_FILES.filter(file => !fs.existsSync(path.join(builtDir, file)));
 }
 
-const NOT_A_PAGE = /^\/(?:auth|assets)(?:\/|$)/;
+/** The built scripts the member page loads. */
+export function missingMemberFiles(builtDir: string): string[] {
+  return missingBuiltFiles(builtDir).filter(file => file.startsWith('assets/'));
+}
 
-/** Before the page routes: a page request answers 503 with the build command while a built file is absent. */
+const MEMBER_PAGE = /^\/guild(?:\/|$)/i;
+const MEMBER_API = /^\/guild\/api(?:\/|$)/i;
+
+/** Before the member page shell: it answers 503 with the build command while a member script is absent. */
 export function requireFrontendBuild(builtDir: string): (req: Request, res: Response, next: NextFunction) => void {
   return (req, res, next) => {
-    if (req.method !== 'GET' || !isAdminPagePath(req.path) || NOT_A_PAGE.test(req.path) || missingBuiltFiles(builtDir).length === 0) {
+    if (req.method !== 'GET' || !MEMBER_PAGE.test(req.path) || MEMBER_API.test(req.path) || missingMemberFiles(builtDir).length === 0) {
       next();
       return;
     }
@@ -32,11 +37,11 @@ export function requireFrontendBuild(builtDir: string): (req: Request, res: Resp
 }
 
 export const MISSING_BUILD_LOG =
-  '[WebUI] The web panel\'s scripts are not built: page requests answer 503 until "npm run build:webui" has run (in Docker, rebuild the image).';
+  '[WebUI] The member page\'s scripts are not built: the member page answers 503 until "npm run build:webui" has run (in Docker, rebuild the image).';
 
-/** The built scripts as static files, then the missing-build answer for page requests. */
+/** The built scripts under /assets/ as static files, then the missing-build answer for the member page. */
 export function mountFrontendBuild(app: Express, builtDir: string): void {
-  app.use(express.static(builtDir, {
+  app.use('/assets', express.static(path.join(builtDir, 'assets'), {
     setHeaders: (res) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
     }

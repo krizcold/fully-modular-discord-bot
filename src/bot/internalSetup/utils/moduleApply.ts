@@ -171,7 +171,7 @@ export function publisherAnswer(operation: Operation, module: string, version: s
     case 'applied':
       return answer(null);
     case 'failed': {
-      const tail = 'The other machines try it when they apply it, and the App Store tab lists each machine where it fails.';
+      const tail = 'The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
       if (result.kept === 'failed-too') {
         return answer(`${module} ${version} was ${done}, but it failed to load on this machine (${result.error}), and the previous version did not load either (${result.previousError ?? "see the bot's log"}), so this machine runs without ${module} until a version loads. ${tail}`);
       }
@@ -181,7 +181,7 @@ export function publisherAnswer(operation: Operation, module: string, version: s
       const read = readStoreRecord();
       const from = read.ok ? read.record.modules[module]?.applying?.from : undefined;
       const keeps = from && from !== 'absent' ? 'the previous version' : `no copy of ${module}`;
-      return answer(`${module} ${version} was ${done} and loaded on this machine, and its start-up code is still running. The App Store tab lists this machine if that code fails within 10 minutes; this machine then keeps ${keeps}.`);
+      return answer(`${module} ${version} was ${done} and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then keeps ${keeps}.`);
     }
     default:
       break;
@@ -1157,7 +1157,7 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
   if (listedInstalled.has(module)) {
     if (!listedOnce.has(module)) {
       listedOnce.add(module);
-      console.error(`[Shared] ${module} is listed as installed, but the database holds none of its files; uninstall it from the App Store tab, then install it again`);
+      console.error(`[Shared] ${module} is listed as installed, but the database holds none of its files; uninstall it with smdb appstore uninstall, then install it again`);
     }
     return;
   }
@@ -1499,7 +1499,7 @@ function bootStepFailed(module: string, error: unknown): void {
 
 /** T24's boot form (87), as the boot loop logs it. */
 function logHeldAtBoot(module: string, version: string): void {
-  console.error(`[ModuleLoader] ${module} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)`);
+  console.error(`[ModuleLoader] ${module} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)`);
 }
 
 /**

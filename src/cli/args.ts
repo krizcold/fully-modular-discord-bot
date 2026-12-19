@@ -4,7 +4,17 @@
  * unless written as `--flag=value`.
  */
 
-const BOOLEAN_FLAGS = new Set(['json', 'wait', 'follow', 'help', 'emergency', 'force', 'webui', 'scan', 'replace']);
+const BOOLEAN_FLAGS = new Set(['json', 'wait', 'follow', 'help', 'emergency', 'force', 'webui', 'scan', 'replace', 'stdin', 'no-wait']);
+
+const VALUE_FLAGS = new Set([
+  'body', 'timeout', 'limit', 'file', 'guild', 'category', 'repo', 'user', 'channel', 'values', 'fields', 'options',
+  'repeat', 'interval', 'retired-at', 'filter', 'get', 'until', 'to',
+]);
+
+/** The flags no verb reads, in the order given. */
+export function unknownFlags(flags: Record<string, string | boolean>): string[] {
+  return Object.keys(flags).filter((name) => !BOOLEAN_FLAGS.has(name) && !VALUE_FLAGS.has(name));
+}
 
 export interface ParsedArgs {
   positionals: string[];

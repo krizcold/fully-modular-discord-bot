@@ -131,7 +131,7 @@ describe('backups, restores and prunes act on their own exact target (R1-J12, R8
     expect(ids).not.toContain('persistent-panels.json');
     const written = await save({ tiers: {} }, undefined, 'premium-tiers.json');
     expect(written.status).toBe(400);
-    expect(written.body.error).toMatch(/Premium/);
+    expect(written.body.error).toMatch(/is the premium store/);
     await flushAll();
     expect(readJson(dataPath('global', 'premium-tiers.json'))).toEqual({ tiers: { gold: {} } });
     expect((await call(base, 'GET', '/api/config/get?file=premium-tiers.json')).status).not.toBe(200);

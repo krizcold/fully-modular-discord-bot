@@ -114,13 +114,13 @@ describe('the signature', () => {
 describe('through the route', () => {
   it('a delivery signed 301 s ago answers 400 and premium-tiers.json is unchanged', async () => {
     const event = await completedEvent();
-    const { createServer } = await import('../../src/webui/server');
+    const { createNetworkApp } = await import('../../src/webui/server');
     const manager: any = {
       postAccessLog: () => undefined,
       getStatus: () => ({}),
       runSharedOp: (op: string, args: unknown) => w.sharedOp(op, args),
     };
-    const server = http.createServer(await createServer(manager));
+    const server = http.createServer(await createNetworkApp(manager, new (await import('../../src/bot/internalSetup/utils/dataMigration')).MigrationService(manager)));
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {

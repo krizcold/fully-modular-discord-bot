@@ -133,13 +133,13 @@ async function childAnswering(reply: (m: Sent) => unknown): Promise<{ child: any
 }
 
 /** The install job of the real queue; resolves with the job once it completed or failed. */
-function runJob(kind: 'install' | 'uninstall', credentials?: Record<string, string>): Promise<InstallJob> {
+function runJob(kind: 'install' | 'uninstall'): Promise<InstallJob> {
   const queue = new InstallQueue();
   queue.setBotManager(manager);
   return new Promise(resolve => {
     queue.on('completed', resolve);
     queue.on('failed', resolve);
-    if (kind === 'install') queue.enqueueInstall('m', REPO, credentials);
+    if (kind === 'install') queue.enqueueInstall('m', REPO);
     else queue.enqueueUninstall('m');
   });
 }
@@ -215,7 +215,7 @@ describe('the answers of module:apply (rows 145, 217, 222, 223; cell 438)', () =
     const job = await (async () => { clone(V1); return runJob('install'); })();
     expect(job).toMatchObject({
       status: 'completed', loaded: false, loadError: 'boom at load',
-      message: 'm 1.0.0 was installed, but it failed to load on this machine (boom at load), so this machine keeps the previous version. The other machines try it when they apply it, and the App Store tab lists each machine where it fails.',
+      message: 'm 1.0.0 was installed, but it failed to load on this machine (boom at load), so this machine keeps the previous version. The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.',
     });
   });
 
@@ -261,7 +261,7 @@ describe('rows 144, 224 and 225: module:apply unanswered', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await pending).toEqual({
       outcome: 'no-answer', loaded: false, error: null,
-      text: "m 1.0.0 was installed, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The App Store tab lists this machine if the module fails to load here.",
+      text: "m 1.0.0 was installed, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The list from smdb appstore installed names this machine if the module fails to load here.",
     });
     expect(applies).toHaveLength(1);
     expect(staged()).toEqual([path.basename(change.staged!)]);
@@ -331,25 +331,6 @@ describe("the web UI's landing check of a publish whose COMMIT answer was lost (
     expect(job.error).toMatch(/^m was not installed: /);
     expect(applies).toEqual([]);
     expect(staged()).toEqual([]);
-    expect(rig.state.rows.modules.has('m')).toBe(false);
-  });
-});
-
-describe('the job saves the credentials and awaits their op before the install (decision 28)', () => {
-  it('stored: the credentials row holds them, then the install', async () => {
-    await childAnswering(() => ({ outcome: 'applied', reason: null, error: null, loaded: true }));
-    const job = await (async () => { clone(V1); return runJob('install', { API_KEY: 'made-up' }); })();
-    expect(job).toMatchObject({ status: 'completed', loaded: true });
-    expect(JSON.parse(rig.state.rows.docs.get('global/appstore/credentials/m.json')!.body.toString('utf8'))).toEqual({ API_KEY: 'made-up' });
-  });
-
-  it("refused because another machine changed them: the job fails with 28's 409 text and nothing is installed", async () => {
-    // A bot child runs, so no store docs' pass brings this machine's mirror up to the row first.
-    await childAnswering(() => ({ outcome: 'applied', reason: null, error: null, loaded: true }));
-    rig.state.rows.put('global/appstore/credentials/m.json', '{"API_KEY":"other"}');
-    const job = await (async () => { clone(V1); return runJob('install', { API_KEY: 'made-up' }); })();
-    expect(job.status).toBe('failed');
-    expect(job.error).toMatch(/^credentials\/m\.json was changed on BRAVO at .+ while this change was being made; nothing was saved\. Reload the App Store tab to see the current values\.$/);
     expect(rig.state.rows.modules.has('m')).toBe(false);
   });
 });

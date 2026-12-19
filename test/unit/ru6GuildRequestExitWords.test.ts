@@ -165,10 +165,10 @@ describe('PANEL_TEXTS wording', () => {
   });
 
   it('panelOversize says the changes were saved unless told they are pending', () => {
-    expect(PANEL_TEXTS.panelOversize('BRAVO', { reason: 'too-large', bytes: 2048 })).toBe('On BRAVO: the panel action ran and its changes were saved; the panel it returned is 2 KiB, too large to show here. Open the panel from the web panel on BRAVO.');
+    expect(PANEL_TEXTS.panelOversize('BRAVO', { reason: 'too-large', bytes: 2048 })).toBe('On BRAVO: the panel action ran and its changes were saved; the panel it returned is 2 KiB, too large to show here. Open the panel with `smdb panels exec` on BRAVO, or in Discord.');
   });
 
   it('panelOversize without a reason says the panel cannot be passed between machines', () => {
-    expect(PANEL_TEXTS.panelOversize('BRAVO', {}, false)).toBe('On BRAVO: the panel action ran and its changes were saved; the panel it returned cannot be passed between machines to show here. Open the panel from the web panel on BRAVO.');
+    expect(PANEL_TEXTS.panelOversize('BRAVO', {}, false)).toBe('On BRAVO: the panel action ran and its changes were saved; the panel it returned cannot be passed between machines to show here. Open the panel with `smdb panels exec` on BRAVO, or in Discord.');
   });
 });

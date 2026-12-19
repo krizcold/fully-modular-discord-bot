@@ -178,8 +178,8 @@ describe('the start checks (decision 8, steps 1 to 3)', () => {
   });
 
   it.each([
-    ['a system panel sent as web-ui-owner', { body: JSON.stringify({ panelId: 'updateManager', buttonId: 'b', actor: OWNER }) }, 'This panel runs only from the web panel of its own machine; nothing was run.'],
-    ['a devOnly panel', { body: JSON.stringify({ panelId: 'devp', buttonId: 'b', actor: { via: 'owner', userId: '123456789012345678' } }) }, 'This panel runs only from the web panel of its own machine; nothing was run.'],
+    ['a system panel sent as web-ui-owner', { body: JSON.stringify({ panelId: 'updateManager', buttonId: 'b', actor: OWNER }) }, 'This panel runs only in Discord or from smdb on its own machine; nothing was run.'],
+    ['a devOnly panel', { body: JSON.stringify({ panelId: 'devp', buttonId: 'b', actor: { via: 'owner', userId: '123456789012345678' } }) }, 'This panel runs only in Discord or from smdb on its own machine; nothing was run.'],
     ['a devOnly command', { op: 'command:invoke', body: JSON.stringify({ command: 'webui', actor: { via: 'owner', userId: '123456789012345678' } }) }, '/webui is a developer command and runs only from the console of its own machine; nothing was run.'],
   ] as const)('%s answers not-allowed and runs nothing', async (_what, over, text) => {
     script = claimOnce([row(over as any)]);

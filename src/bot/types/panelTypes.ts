@@ -216,6 +216,7 @@ export interface PanelListItem {
   order: number;
   scope: 'system' | 'guild'; // Panel scope for filtering
   requiresChannel?: boolean; // If true, Web-UI needs to show channel selector
+  devOnly?: true;
 }
 
 // Persistent panel tracking data

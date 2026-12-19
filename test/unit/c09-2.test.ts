@@ -302,7 +302,7 @@ describe('review round rows (C09-2)', () => {
     const send = vi.fn(async () => ({}));
     const fetch = vi.fn(async (_id: string, opts?: any) => (opts?.allowUnknownGuild ? { isTextBased: () => true, send } : null));
     try {
-      await postAccessLog({ channels: { fetch }, guilds: { cache: new Map() } } as any, { uiKind: 'admin', when: Date.now() });
+      await postAccessLog({ channels: { fetch }, guilds: { cache: new Map() } } as any, { when: Date.now() });
       expect(send).toHaveBeenCalledTimes(1);
     } finally {
       h.config = {};

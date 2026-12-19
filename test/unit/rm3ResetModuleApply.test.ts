@@ -41,7 +41,7 @@ describe('_resetModuleApply', () => {
     await rig.publish('x', { 'index.js': 'exports.v = 1;\n' });
     rig.state.rows.modules.delete('x');
     rig.state.rows.moduleFiles.delete('x');
-    const line = '[Shared] x is listed as installed, but the database holds none of its files; uninstall it from the App Store tab, then install it again';
+    const line = '[Shared] x is listed as installed, but the database holds none of its files; uninstall it with smdb appstore uninstall, then install it again';
     const named = () => rig.state.lines.filter(l => l === line).length;
     await rig.pass();
     await rig.pass();

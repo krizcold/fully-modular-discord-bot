@@ -57,7 +57,7 @@ describe('NB35 (2): a marker that records a store id, and a database that holds 
     expect(await backend.provisionVerdict()).toEqual({
       state: 'shape',
       reason,
-      fix: `${KEPT}point DATA_BACKEND_URL, in the web UI env editor, at the database that holds store store-a, or restore that store's backup into this database, then restart the bot; or, to start a new, empty store in this database, set storeId to null in /data/.backend.json and restart the bot (the old store's data is not in this database)`,
+      fix: `${KEPT}point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at the database that holds store store-a, or restore that store's backup into this database, then restart the bot; or, to start a new, empty store in this database, set storeId to null in /data/.backend.json and restart the bot (the old store's data is not in this database)`,
     });
     expect(sent.filter(s => /^(CREATE|INSERT|ALTER|UPDATE|DELETE)/.test(s))).toEqual([]);
     expect(sent.filter(s => /^(COMMIT|ROLLBACK)$/.test(s))).toEqual(['ROLLBACK']);

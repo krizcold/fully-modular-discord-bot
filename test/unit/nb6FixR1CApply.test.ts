@@ -233,6 +233,6 @@ describe("lane C finding 3: /modules-and-reload with one update applied and one 
       return undefined;
     };
     const body = await post('/modules-and-reload');
-    expect(body.message).toMatch(/^Updated 1 module\(s\); reloaded the updated module\(s\)\. Can't confirm whether n was updated: the database did not answer the save \(.+\)\. The App Store tab shows the result once it does\.$/);
+    expect(body.message).toMatch(/^Updated 1 module\(s\); reloaded the updated module\(s\)\. Can't confirm whether n was updated: the database did not answer the save \(.+\)\. The list from smdb appstore installed shows the result once it does\.$/);
   });
 });

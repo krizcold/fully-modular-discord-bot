@@ -51,7 +51,7 @@ const NAME = 'hourly-2026-11-13T04-00-00-000Z';
 const STOPPED_LINE = `[Backup] Restore of ${NAME}: the bot stopped during the restore and was not started again; the restore starts it when it finishes; if the restore stops part way, the bot starts once a restart of the bot's container has finished the restore`;
 const RESTART_TEXT = {
   running: 'A backup restore is running, so the bot was not restarted; it was not stopped. Restart it once the restore has finished.',
-  stuck: 'The last backup restore stopped part way, so the bot was not restarted; it was not stopped. The Dashboard tab says what to do.',
+  stuck: "The last backup restore stopped part way, so the bot was not restarted; it was not stopped. The Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).",
   unknown: "can't confirm whether a backup restore is running (/data/_snapshots/restore.json: not valid JSON), so the bot was not restarted; it was not stopped.",
 };
 const BEGAN_TEXT = 'A backup restore began while the bot restarted: the bot was stopped, and the restore starts it again when it finishes.';
@@ -395,8 +395,8 @@ describe("the maintenance hook 'running' (decisions 44, 47 and 54)", () => {
   const TOKEN = 'nb8-token';
   const WRITE_TEXT = {
     running: 'A backup restore is running; nothing was saved. Save again once it has finished.',
-    stuck: 'The last backup restore stopped part way; nothing was saved. The Dashboard tab says what to do.',
-    unfinished: 'The last backup restore stopped part way; nothing was saved. The Dashboard tab says what to do.',
+    stuck: "The last backup restore stopped part way; nothing was saved. The Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).",
+    unfinished: "The last backup restore stopped part way; nothing was saved. The Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).",
     unknown: "can't confirm whether a backup restore is running (/data/_snapshots/restore.json: not valid JSON); nothing was saved. Save again once that file can be read.",
   };
   const bot = { enter: vi.fn(async (_text: string) => ({ saved: true })), leave: vi.fn(async () => ({ restarting: true })) };
@@ -451,8 +451,8 @@ describe("NB5's owner channel PUT (C16, decision 44's NB5 forms)", () => {
   const D = '500000000000000002';
   const PUT_TEXT = {
     running: 'A backup restore is running; change the setting once it has finished; nothing was changed',
-    stuck: 'The last backup restore stopped part way (the Dashboard tab says what to do); change the setting once it has finished; nothing was changed',
-    unfinished: 'The last backup restore stopped part way (the Dashboard tab says what to do); change the setting once it has finished; nothing was changed',
+    stuck: "The last backup restore stopped part way, and the Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager); change the setting once it has finished; nothing was changed",
+    unfinished: "The last backup restore stopped part way, and the Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager); change the setting once it has finished; nothing was changed",
     unknown: "can't confirm whether a backup restore is running (/data/_snapshots/restore.json: not valid JSON); change the setting once that file can be read; nothing was changed",
   };
   const PREFIX = `The test message was posted in channel ${C}, but the setting was not saved: `;

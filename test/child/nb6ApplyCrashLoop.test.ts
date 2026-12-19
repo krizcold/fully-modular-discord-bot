@@ -177,6 +177,6 @@ describe('331: a version in place whose initializer throws uncaught after its 60
     expect(out.modules[name].entry).toMatchObject({ sha: s, heldSha: s });
     expect(out.loaded).not.toContain(name);
     expect(output(third)).toContain(`[Shared] The bot stopped twice while it was starting ${name} 1.0.0 on this machine (the error at the second stop: the module stopped the bot); this machine does not load ${name} until it is updated, or uninstalled and installed again`);
-    expect(output(third)).toContain(`[ModuleLoader] ${name} 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)`);
+    expect(output(third)).toContain(`[ModuleLoader] ${name} 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)`);
   }, 900_000);
 });

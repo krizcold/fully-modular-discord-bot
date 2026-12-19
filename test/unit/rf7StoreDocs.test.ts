@@ -98,14 +98,14 @@ describe('a config file write the database has not answered within 40 s names it
     const error = await unanswered(componentConfigPath());
     expect(error).toBeInstanceOf(StoreWriteError);
     expect(error.status).toBe(202);
-    expect(error.message).toBe("Can't confirm that the command settings change was saved: the database has not answered yet (no answer within 40 s). Reload the App Store tab in a minute to see whether it was.");
+    expect(error.message).toBe("Can't confirm that the command settings change was saved: the database has not answered yet (no answer within 40 s). Check again in a minute to see whether it was.");
   });
 
   it('the App Store settings file answers 202 naming the App Store settings', async () => {
     const error = await unanswered(appStoreConfigPath());
     expect(error).toBeInstanceOf(StoreWriteError);
     expect(error.status).toBe(202);
-    expect(error.message).toBe("Can't confirm that the App Store settings change was saved: the database has not answered yet (no answer within 40 s). Reload the App Store tab in a minute to see whether it was.");
+    expect(error.message).toBe("Can't confirm that the App Store settings change was saved: the database has not answered yet (no answer within 40 s). Check again in a minute to see whether it was.");
   });
 });
 

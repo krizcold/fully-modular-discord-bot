@@ -3,7 +3,7 @@
 import { Router, Request, Response } from 'express';
 import passport from 'passport';
 import { DiscordUser } from './oauthConfig';
-import { getUserAdminGuilds, hasSystemAccess } from './permissionChecker';
+import { getUserAdminGuilds } from './permissionChecker';
 import { clearUserCache } from './guildPermissionRefresher';
 import { fireAccessLog } from '../utils/accessLog';
 import { sessionSaveOutcome } from './fileSessionStore';
@@ -29,7 +29,6 @@ router.get(
     // Successful guild OAuth login -> access-log event (carries the Discord user).
     const u = req.user as DiscordUser | undefined;
     fireAccessLog({
-      uiKind: 'guild',
       ip: req.ip || '',
       userAgent: String(req.headers['user-agent'] || ''),
       when: Date.now(),
@@ -94,7 +93,6 @@ router.get('/me', (req: Request, res: Response) => {
 
   const user = req.user as DiscordUser;
   const adminGuilds = getUserAdminGuilds(user);
-  const systemAccess = hasSystemAccess(user);
 
   res.json({
     success: true,
@@ -106,7 +104,6 @@ router.get('/me', (req: Request, res: Response) => {
       avatar: user.avatar
     },
     permissions: {
-      systemAccess,
       adminGuilds
     }
   });

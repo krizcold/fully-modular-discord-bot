@@ -295,7 +295,7 @@ describe('decision 14 with decision 23: the place', () => {
     const res = await notify({ text: 'one', key: `k-${code}` });
     expect(res).toEqual({ status: 502, body: {
       success: false,
-      error: `Discord refused the message in the chosen channel ${C} (${code} ${message}): ${cause}. Nothing was posted; give the bot access to that channel in Discord, or choose another place in the web panel.`,
+      error: `Discord refused the message in the chosen channel ${C} (${code} ${message}): ${cause}. Nothing was posted; give the bot access to that channel in Discord, or choose another place with \`smdb api PUT /api/setup/owner-channel\`.`,
     } });
     expect(rest.creates(DM)).toHaveLength(0);
     expect(fs.existsSync(ownerMessagesFile())).toBe(false);

@@ -40,7 +40,7 @@ import { planGuildChange, remoteNoAnswerText, sendGuildChange, type Plan } from 
 const CONFIG_NOT_FOUND = 'Config file not found. It may not exist in any scanned directories.';
 
 /**
- * One Config tab target, resolved once for get, update, backups and restore:
+ * One Config route target, resolved once for get, update, backups and restore:
  * key is the module-qualified row key (the backup stem); guild holds the
  * child's (module, filename) for a guild document, global the child's address
  * of a global file; path is where it lives on this disk.
@@ -65,7 +65,7 @@ type Resolved = { ok: true; target: ConfigTarget } | { ok: false; status: number
 function coreOwnedRefusal(fileId: string): Resolved | null {
   if (!isCoreOwnedGlobalFile(fileId)) return null;
   const error = fileId.startsWith('premium-tiers')
-    ? `${fileId} is the premium store; edit tiers and subscriptions in the Premium tab`
+    ? `${fileId} is the premium store; change tiers and subscriptions through the /api/appstore/premium routes`
     : `${fileId} is managed by the bot itself and cannot be edited here`;
   return { ok: false, status: 400, error };
 }

@@ -1,13 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { containerPath, diskError, noteReportedFolderSyncFailure, timeText, type DiskError } from '../../bot/internalSetup/utils/folderChain';
-import { listSnapshots, pruneVerdict, restoreLeftovers, snapshotsRoot, type SnapshotEntry } from '../../bot/internalSetup/utils/backups/snapshotList';
+import { importLeftovers, listSnapshots, pruneVerdict, restoreLeftovers, snapshotsRoot, type SnapshotEntry } from '../../bot/internalSetup/utils/backups/snapshotList';
 import { deleteFolderName, formatSnapshotName, parseSnapshotName } from '../../bot/internalSetup/utils/backups/snapshotNames';
 import { takeSnapshotLocal, type LocalTakeHost, type TakeKind } from '../../bot/internalSetup/utils/backups/snapshotTake';
 import { migrationState, type RunningMigration } from '../../bot/internalSetup/utils/dataMigration';
 import { clearAlerts, updateAlerts } from './alerts';
 import { runDailyTest } from './dailyTest';
 import { isJsonBot, recordReplacedData, restartSwitch } from './restore';
+import { exportingNames, importingFolder } from './archive';
 import { backupWorkRunning, restoreGate, setBackupWorkRunning } from './restoreState';
 import {
   readSettings, readState, settingsUnreadableText, stateUnreadableText, stateWriteFailedLine, writeState,
@@ -287,7 +288,8 @@ async function remove(folder: string): Promise<void> {
 
 /**
  * Decisions 7, 26 and 69: removes the backups past their keep (each renamed to `.delete-<name>` first), the `.delete-*`
- * leftovers, `*.tmp` files older than an hour and `.restore-<t>` folders no restore uses. The restore gate is read in
+ * leftovers, `*.tmp` files older than an hour, `.restore-<t>` folders no restore uses and `.import-<t>` folders no
+ * import uses. The backups an archive export reads are kept past their keep. The restore gate is read in
  * the turn each rename or removal starts; any answer but `clear` stops the prune.
  */
 export async function prune(now: number, list: readonly SnapshotEntry[], state: BackupState): Promise<void> {
@@ -297,6 +299,7 @@ export async function prune(now: number, list: readonly SnapshotEntry[], state: 
     lastPassed: state.test?.lastPassed ?? null,
     testing: state.test?.running?.name ?? null,
     restoring: gate.journal?.name ?? null,
+    exporting: exportingNames(),
   });
   if (verdict.ahead) {
     console.warn(`[Backup] Not deleting old backups: ${verdict.ahead.name} is dated ${verdict.ahead.minutes} minutes ahead of the clock`);
@@ -354,6 +357,15 @@ export async function prune(now: number, list: readonly SnapshotEntry[], state: 
     try {
       await remove(name);
       console.log(`[Backup] Removed ${name}, a restore's copy that no restore uses (made more than an hour ago)`);
+    } catch (error) {
+      console.warn(`[Backup] Could not remove ${name} (${errnoOf(error)}); it is tried again at the next prune`);
+    }
+  }
+  for (const name of importLeftovers(names, now, importingFolder())) {
+    if (!gateClear()) return;
+    try {
+      await remove(name);
+      console.log(`[Backup] Removed ${name}, an archive's import that did not finish (made more than an hour ago)`);
     } catch (error) {
       console.warn(`[Backup] Could not remove ${name} (${errnoOf(error)}); it is tried again at the next prune`);
     }

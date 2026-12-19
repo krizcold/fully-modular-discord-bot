@@ -26,10 +26,10 @@ const appRootHelper = path.resolve(__dirname, '..', 'helpers', 'appRoot.cjs');
 const { useAppRoot } = createRequire(__filename)(appRootHelper) as { useAppRoot: (root: string) => () => void };
 const rollbackJs = path.resolve(__dirname, '..', '..', 'rollback.js');
 
-const T12A = "This backup holds only App Store modules. This bot keeps its modules in its database, so nothing was restored; the App Store tab installs only the version each module's repository holds now.";
-const T12B = "Rollback restored /app/custom. The App Store modules in this backup were not restored: this bot keeps its modules in its database, and the App Store tab installs only the version each module's repository holds now. Please restart the bot.";
+const T12A = "This backup holds only App Store modules. This bot keeps its modules in its database, so nothing was restored; an install from the App Store takes only the version each module's repository holds now.";
+const T12B = "Rollback restored /app/custom. The App Store modules in this backup were not restored: this bot keeps its modules in its database, and an install from the App Store takes only the version each module's repository holds now. Please restart the bot.";
 const TODAY = 'Rollback successful. Please restart the bot.';
-const T12C = "[Rollback] The App Store modules in this backup were not restored: this bot keeps its modules in its database, or its data backend could not be read. The App Store tab installs only the version each module's repository holds now.";
+const T12C = "[Rollback] The App Store modules in this backup were not restored: this bot keeps its modules in its database, or its data backend could not be read. An install from the App Store takes only the version each module's repository holds now.";
 const NOTHING = '[Rollback] Nothing was restored: this backup holds only App Store modules, and this bot keeps its modules in its database, or its data backend could not be read.';
 
 /** A data root and an /app root as a machine has them before the rollback: live custom, live modules, built code. */

@@ -74,10 +74,10 @@ afterEach(() => {
 });
 
 describe('rs3 a StoreWriteError is answered once with its status and text', () => {
-  it('rs3 PUT /credentials/:name answers the 409 and its words, nothing after', async () => {
+  it('rs3 PATCH /credentials/:name answers the 409 and its words, nothing after', async () => {
     setBackendKind('file');
-    h.store = { saveCredentialsAwaited: async () => { throw new StoreWriteError(409, 'BRAVO saved another version first; nothing was saved', 'BRAVO'); } };
-    const sent = await run('put', '/credentials/:name', { name: 'mod' }, { credentials: { a: 'b' } });
+    h.store = { patchCredentialsAwaited: async () => { throw new StoreWriteError(409, 'BRAVO saved another version first; nothing was saved', 'BRAVO'); } };
+    const sent = await run('patch', '/credentials/:name', { name: 'mod' }, { credentials: { a: 'b' } });
     expect(sent).toEqual([{ status: 409, body: { success: false, error: 'BRAVO saved another version first; nothing was saved' } }]);
   });
 });

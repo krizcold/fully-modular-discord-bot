@@ -120,7 +120,7 @@ async function notifyOwner(text: string, key: string, deadline: number): Promise
         status: 502,
         body: {
           success: false,
-          error: `Discord refused the message in the chosen channel ${place.id} (${discordWords(post.failure)}): ${cause}. Nothing was posted; give the bot access to that channel in Discord, or choose another place in the web panel.`,
+          error: `Discord refused the message in the chosen channel ${place.id} (${discordWords(post.failure)}): ${cause}. Nothing was posted; give the bot access to that channel in Discord, or choose another place with \`smdb api PUT /api/setup/owner-channel\`.`,
         },
       };
     }

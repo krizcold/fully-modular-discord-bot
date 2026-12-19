@@ -10,10 +10,14 @@ import * as path from 'path';
 import { getModuleRegistry } from '../../bot/internalSetup/utils/moduleRegistry';
 import {
   getAppStoreManager,
+  AppStoreManager,
   AppStoreRepository,
   StoreModuleInfo,
   StoreWriteError,
+  validateBranchName,
 } from '../../bot/internalSetup/utils/appStoreManager';
+import { CREDENTIAL_KEYS_MAX, MODULE_NAME, credentialsShapeError, keyFilesOnDisk } from '../../bot/internalSetup/utils/keyFiles';
+import type { ApiCredentialField, ModuleManifest } from '../../bot/types/moduleTypes';
 import { getPremiumManager, DEFAULT_MESSAGES, EMPTY_USER_BLOCKED, emptyUserBlocked, PremiumMessages, tierKind, BUYER_IS_NOT_THE_USER } from '../../bot/internalSetup/utils/premiumManager';
 import { guildHolder, isDiscordId, parseHolder, userHolder, type HolderKey } from '../../bot/internalSetup/utils/premiumHolder';
 import {
@@ -32,7 +36,7 @@ import {
   resolveDataBackend, saveCredentials, BotCredentials,
 } from '../../utils/envLoader';
 import { dataPath } from '../../utils/dataRoot';
-import { getModulesDir, getModulesDevDir } from '../../bot/internalSetup/utils/pathHelpers';
+import { getModulesDir, getModulesDevDir, getSourceModulesDir } from '../../bot/internalSetup/utils/pathHelpers';
 import { BotManager, inStoreWrite } from '../botManager';
 import { ComponentToggleDebouncer } from '../utils/componentToggleDebouncer';
 import { getInstallQueue } from '../utils/installQueue';
@@ -201,7 +205,99 @@ function storeWriteAnswered(res: Response, error: unknown): boolean {
 /** A credential value the forms count as set. */
 const isSet = (v: string | undefined): boolean => !!(v && v.trim() && !v.startsWith('REPLACE'));
 
-/** The premium tab's status for a built-in provider's keys while the credentials doc cannot be read; null when it can. */
+const SCHEMA_FIELDS = ['type', 'required', 'description', 'placeholder', 'options', 'default', 'dependsOn'] as const;
+
+/** The keys a manifest declares, in its order; none when apiCredentials.schema is not an object. */
+function declaredKeys(manifest: ModuleManifest | undefined): Array<[string, ApiCredentialField]> {
+  const schema = manifest?.apiCredentials?.schema;
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return [];
+  return Object.entries(schema).filter(([, field]) => !!field && typeof field === 'object') as Array<[string, ApiCredentialField]>;
+}
+
+function installedManifest(name: string): ModuleManifest | undefined {
+  if (!MODULE_NAME.test(name)) return undefined;
+  try {
+    return JSON.parse(fs.readFileSync(path.join(getSourceModulesDir(), name, 'module.json'), 'utf-8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * M7 decision 5: every module whose manifest declares keys (installed, or in a listed repository) and every module
+ * with a stored credentials file; per key its schema fields and whether it is set. No value is ever returned.
+ */
+function credentialsListing(manager: AppStoreManager) {
+  const known = new Map<string, { manifest?: ModuleManifest; from: 'installed' | 'repository' | 'none'; installed: boolean }>();
+  for (const info of manager.getCachedModules()) {
+    if (!known.has(info.manifest.name)) known.set(info.manifest.name, { manifest: info.manifest, from: 'repository', installed: info.installed });
+  }
+  for (const entry of manager.getInstalledModules()) {
+    const manifest = installedManifest(entry.name);
+    const before = known.get(entry.name);
+    if (manifest) known.set(entry.name, { manifest, from: 'installed', installed: true });
+    else known.set(entry.name, before ? { ...before, installed: true } : { from: 'none', installed: true });
+  }
+  const stored = new Set(keyFilesOnDisk().filter(f => f.kind === 'credentials').map(f => f.module!));
+  const names = new Set([...[...known].filter(([, k]) => declaredKeys(k.manifest).length > 0).map(([name]) => name), ...stored]);
+  return [...names].sort().map(name => {
+    const k = known.get(name) ?? { from: 'none' as const, installed: false };
+    const read = manager.readCredentials(name);
+    const values = read.state === 'read' ? read.values : {};
+    const declared = declaredKeys(k.manifest);
+    const keys: Array<Record<string, unknown>> = declared.map(([key, field]) => {
+      const out: Record<string, unknown> = { key, set: read.state === 'unreadable' ? null : isSet(values[key]), inManifest: true };
+      for (const f of SCHEMA_FIELDS) if (field[f] !== undefined) out[f] = field[f];
+      return out;
+    });
+    const declaredNames = new Set(declared.map(([key]) => key));
+    for (const key of Object.keys(values).filter(key => !declaredNames.has(key)).sort()) keys.push({ key, set: isSet(values[key]), inManifest: false });
+    return {
+      module: name,
+      displayName: k.manifest?.displayName ?? null,
+      installed: k.installed,
+      manifest: k.from,
+      file: read.state === 'unreadable' ? { state: read.state, error: read.error } : { state: read.state },
+      keys,
+      missingRequired: read.state === 'unreadable' ? null : declared.filter(([key, field]) => field.required === true && !isSet(values[key])).map(([key]) => key),
+    };
+  });
+}
+
+const REPO_PUT_FIELDS = new Set(['name', 'branch', 'enabled', 'githubToken', 'url']);
+
+/** M7 decision 7: the repository fields a PUT may change, or the 400 text; url only when it is the stored address. */
+function repoUpdates(body: unknown, stored: AppStoreRepository): { updates: Partial<AppStoreRepository> } | { error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'The request must be a JSON object of the fields to change; nothing was changed.' };
+  const b = body as Record<string, unknown>;
+  const other = Object.keys(b).find(key => !REPO_PUT_FIELDS.has(key));
+  if (other !== undefined) return { error: `The field ${JSON.stringify(other.slice(0, 40))} cannot be changed here; nothing was changed. A repository's name, branch, token and on or off can be changed.` };
+  if (b.url !== undefined && b.url !== stored.url) return { error: 'The address of a repository cannot be changed; nothing was changed. Remove the repository and add the new address.' };
+  const updates: Partial<AppStoreRepository> = {};
+  if (b.name !== undefined) {
+    if (typeof b.name !== 'string' || b.name.trim().length === 0) return { error: 'The name must be text that is not empty; nothing was changed.' };
+    updates.name = b.name;
+  }
+  if (b.branch !== undefined) {
+    const branch = typeof b.branch === 'string' ? validateBranchName(b.branch) : { valid: false, error: 'Branch name must be text' };
+    if (!branch.valid) return { error: `${branch.error}; nothing was changed.` };
+    updates.branch = b.branch as string;
+  }
+  if (b.enabled !== undefined) {
+    if (typeof b.enabled !== 'boolean') return { error: '"enabled" must be true or false; nothing was changed.' };
+    updates.enabled = b.enabled;
+  }
+  if (b.githubToken !== undefined) {
+    if (b.githubToken !== null && (typeof b.githubToken !== 'string' || b.githubToken.length === 0)) {
+      return { error: 'The token must be text that is not empty, or null to clear it; nothing was changed.' };
+    }
+    updates.githubToken = b.githubToken as string | null;
+  }
+  if (Object.keys(updates).length === 0) return { error: 'The request names no field to change; nothing was changed.' };
+  return { updates };
+}
+
+/** The provider keys route's status for a built-in provider's keys while the credentials doc cannot be read; null when it can. */
 function docUnread(providerId: string): string | null {
   const unread = providerCredentialsUnread(providerId);
   return unread === null ? null : `can't confirm: ${unread}`;
@@ -253,6 +349,14 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     return false;
   };
 
+  /** Each installed module with whether this machine's bot has it loaded; loaded is null when the bot does not answer. */
+  const withLoaded = async <T extends { name: string }>(installed: T[]): Promise<Array<T & { loaded: boolean | null }>> => {
+    if (installed.length === 0) return [];
+    const loadedNames = await botManager.listLoadedModules();
+    const loadedSet = loadedNames ? new Set(loadedNames) : null;
+    return installed.map(m => ({ ...m, loaded: loadedSet ? loadedSet.has(m.name) : null }));
+  };
+
   // ============================================================================
   // BUNDLED DATA (single request for all AppStore data)
   // ============================================================================
@@ -300,12 +404,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
           ...(Object.keys(baselineUnavailable).length > 0 ? { baselineUnavailable } : {}),
         } as typeof tiers.free;
       }
-      const loadedNames = await botManager.listLoadedModules();
-      const loadedSet = loadedNames ? new Set(loadedNames) : null;
-      const installed = installedRaw.map(m => ({
-        ...m,
-        loaded: loadedSet ? loadedSet.has(m.name) : null
-      }));
+      const installed = await withLoaded(installedRaw);
       const failures = await moduleFailures();
 
       res.json({
@@ -451,23 +550,29 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
 
   /**
    * PUT /api/appstore/repos/:id
-   * Update a repository
-   * Body: { name?, url?, branch?, githubToken?, enabled? }
+   * Update a repository's name, branch, token (null clears it) or on/off
+   * Body: { name?, branch?, githubToken?, enabled?, url? (only the stored address) }
    */
   router.put('/repos/:id', async (req: Request, res: Response) => {
     try {
       if (!(await storeFirst(res))) return;
       const { id } = req.params;
-      const updates = req.body as Partial<AppStoreRepository>;
 
       const manager = getAppStoreManager();
 
-      if (!manager.getRepository(id)) {
+      const stored = manager.getRepository(id);
+      if (!stored) {
         return res.status(404).json({
           success: false,
           error: 'Repository not found'
         });
       }
+
+      const checked = repoUpdates(req.body, stored);
+      if ('error' in checked) {
+        return res.status(400).json({ success: false, error: checked.error });
+      }
+      const updates = checked.updates;
 
       const success = await inStoreWrite(() => manager.updateRepositoryAwaited(id, updates));
 
@@ -627,12 +732,19 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
   /**
    * POST /api/appstore/modules/:name/install
    * Enqueue a module for installation. Installs run strictly serially.
-   * Body: { repoId, credentials? }
+   * Body: { repoId }. Keys are set only through PATCH /credentials/:name (webui-rework S1 decision 12).
    */
   router.post('/modules/:name/install', (req: Request, res: Response) => {
     try {
       const { name } = req.params;
-      const { repoId, credentials } = req.body;
+      const { repoId } = req.body ?? {};
+
+      if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'credentials')) {
+        return res.status(400).json({
+          success: false,
+          error: `Set a module's keys with smdb appstore credentials-set ${name} first; nothing was installed.`
+        });
+      }
 
       if (!repoId) {
         return res.status(400).json({
@@ -641,7 +753,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
         });
       }
 
-      const job = installQueue.enqueueInstall(name, repoId, credentials);
+      const job = installQueue.enqueueInstall(name, repoId);
       res.status(202).json({
         success: true,
         jobId: job.id,
@@ -733,7 +845,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     try {
       if (!(await storeFirst(res))) return;
       const manager = getAppStoreManager();
-      const installed = manager.getInstalledModules();
+      const installed = await withLoaded(manager.getInstalledModules());
       const failures = await moduleFailures();
 
       res.json({
@@ -754,6 +866,21 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
   // ============================================================================
   // CREDENTIALS MANAGEMENT
   // ============================================================================
+
+  /**
+   * GET /api/appstore/credentials
+   * Every module that declares or stores keys, each key set or not set, and its file's state; never a value
+   */
+  router.get('/credentials', async (_req: Request, res: Response) => {
+    try {
+      if (!(await storeFirst(res))) return;
+      res.json({ success: true, modules: credentialsListing(getAppStoreManager()) });
+    } catch (error) {
+      if (error instanceof SharedOpAnswered) return;
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      res.status(500).json({ success: false, error: errorMessage });
+    }
+  });
 
   /**
    * GET /api/appstore/credentials/:name
@@ -796,38 +923,39 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
   });
 
   /**
-   * PUT /api/appstore/credentials/:name
-   * Save credentials for a module
-   * Body: { credentials: Record<string, string> }
+   * PATCH /api/appstore/credentials/:name
+   * JSON Merge Patch of a module's keys: a text value sets a key, null removes it
+   * Body: { credentials: Record<string, string | null> }
    */
-  router.put('/credentials/:name', async (req: Request, res: Response) => {
+  router.patch('/credentials/:name', async (req: Request, res: Response) => {
+    const { name } = req.params;
     try {
-      if (!(await storeFirst(res))) return;
-      const { name } = req.params;
-      const { credentials } = req.body;
-
-      if (!credentials || typeof credentials !== 'object') {
-        return res.status(400).json({
-          success: false,
-          error: 'Credentials object is required'
-        });
+      if (!MODULE_NAME.test(name)) {
+        return res.status(400).json({ success: false, error: 'A module name holds only letters, digits, _ and -; nothing was saved.' });
       }
+      const credentials = req.body?.credentials;
+      const refused = credentialsShapeError(credentials, true);
+      if (refused) return res.status(400).json({ success: false, error: `${refused} Nothing was saved.` });
+      if (Object.keys(credentials).length === 0) {
+        return res.status(400).json({ success: false, error: 'The request names no key to change; nothing was saved.' });
+      }
+      if (!(await storeFirst(res))) return;
 
       const manager = getAppStoreManager();
-      const success = await inStoreWrite(() => manager.saveCredentialsAwaited(name, credentials));
-
-      res.json({
-        success,
-        message: success ? 'Credentials saved' : 'Failed to save credentials'
-      });
+      const answer = await inStoreWrite(() => manager.patchCredentialsAwaited(name, credentials, merged => {
+        const count = Object.keys(merged).length;
+        return count > CREDENTIAL_KEYS_MAX ? `A module holds at most ${CREDENTIAL_KEYS_MAX} keys; with this change ${name} would hold ${count}. Nothing was saved.` : null;
+      }));
+      if (!answer.ok) return res.status(answer.status).json({ success: false, error: answer.error });
+      res.json({ success: true, module: name, keys: answer.keys, message: `The keys of ${name} were saved.` });
     } catch (error) {
+      if (error instanceof FolderSyncError) {
+        return res.status(500).json({ success: false, error: writeErrorText(`The keys of ${name}`, error) });
+      }
       if (storeWriteAnswered(res, error)) return;
       if (error instanceof SharedOpAnswered) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      res.status(500).json({
-        success: false,
-        error: errorMessage
-      });
+      res.status(500).json({ success: false, error: errorMessage });
     }
   });
 
@@ -837,8 +965,11 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
    */
   router.delete('/credentials/:name', async (req: Request, res: Response) => {
     try {
-      if (!(await storeFirst(res))) return;
       const { name } = req.params;
+      if (!MODULE_NAME.test(name)) {
+        return res.status(400).json({ success: false, error: 'A module name holds only letters, digits, _ and -; nothing was removed.' });
+      }
+      if (!(await storeFirst(res))) return;
       const manager = getAppStoreManager();
       const success = await inStoreWrite(() => manager.deleteCredentialsAwaited(name));
 
@@ -1795,7 +1926,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
 
   /**
    * GET /api/appstore/premium/subscriptions
-   * List all guilds with any subscription (Main Web-UI table).
+   * List all guilds with any subscription.
    */
   router.get('/premium/subscriptions', (_req: Request, res: Response) => {
     try {
@@ -2042,7 +2173,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
         return res.status(400).json({ success: false, error: `Provider '${providerId}' does not support variant lookup.` });
       }
       if (!provider.isConfigured()) {
-        return res.status(400).json({ success: false, error: `Provider '${providerId}' is not configured. Set its credentials in the Credentials tab first.` });
+        return res.status(400).json({ success: false, error: `Provider '${providerId}' is not configured. Set its keys first with smdb api PUT /api/appstore/premium/providers/${providerId}/credentials.` });
       }
       try {
         const variant = await provider.fetchVariant(variantId);
@@ -2083,7 +2214,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
         return res.status(400).json({ success: false, error: `Provider '${providerId}' does not support Product mode.` });
       }
       if (!provider.isConfigured()) {
-        return res.status(400).json({ success: false, error: `Provider '${providerId}' is not configured. Set its credentials in the Credentials tab first.` });
+        return res.status(400).json({ success: false, error: `Provider '${providerId}' is not configured. Set its keys first with smdb api PUT /api/appstore/premium/providers/${providerId}/credentials.` });
       }
       try {
         const variants = await provider.listVariants(productId);

@@ -155,3 +155,6 @@ authelia/secrets/
 
 # The web panel's built scripts (npm run build:webui)
 /webui-built/
+
+# The web process's smdb socket
+/run/

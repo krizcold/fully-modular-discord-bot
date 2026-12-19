@@ -513,7 +513,7 @@ export function envKeysText(text: string, changes: Record<string, string | null>
   if (wrong !== undefined) {
     const tail = wrong === 'DATA_BACKEND'
       ? `edit the DATA_BACKEND lines of ${envPath}, then run the migration again`
-      : `change ${wrong} in the premium tab, then run the migration again`;
+      : `change ${wrong} with smdb api PUT /api/appstore/premium/providers/${providerOfKey(wrong)}/credentials, then run the migration again`;
     throw new EnvKeysError(`The value of ${wrong} cannot be written to ${envPath} so that it reads back the same; ${tail}`, 'wrong', [wrong]);
   }
   const still = keys.filter(k => changes[k] === null && hasOwn(after, k));
@@ -621,6 +621,10 @@ export function providerDocKey(providerId: string, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(BUILTIN_PROVIDER_KEYS, providerId) && BUILTIN_PROVIDER_KEYS[providerId](key);
 }
 
+function providerOfKey(key: string): string {
+  return Object.keys(BUILTIN_PROVIDER_KEYS).find(id => BUILTIN_PROVIDER_KEYS[id](key)) ?? '<provider>';
+}
+
 /** The credentials doc under /data/global: `{ "<providerId>": { "<KEY>": "<value>" | null } }`. */
 export const PROVIDER_CREDENTIALS_FILE = 'payment-providers/credentials.json';
 
@@ -685,7 +689,7 @@ const unreadWords = (read: { unread: string; provider?: string }): string =>
 /**
  * Why the credentials doc cannot be read for this provider's keys ("<file> cannot be read (<cause>)", or "... cannot
  * be read for <provider> (<cause>)" for a cause in its own entry), or null when it can (or the provider reads none of
- * them from it): the premium tab says it can't confirm whether those keys are set.
+ * them from it): the provider keys route then says it can't confirm whether those keys are set.
  */
 export function providerCredentialsUnread(providerId: string): string | null {
   const read = providerEntry(providerId);
@@ -724,7 +728,7 @@ export function providerCredentials(providerId: string): BotCredentials {
 }
 
 /**
- * The built-in providers' keys this machine reads now (NB6F D6), as the credentials doc the premium tab's op writes:
+ * The built-in providers' keys this machine reads now (NB6F D6), as the credentials doc the provider keys route's op writes:
  * `{ <id>: { <KEY>: <value> } }`, ids in the order of BUILTIN_PROVIDER_KEYS and keys sorted; null when none is set.
  * Throws when /data/.env cannot be read.
  */
@@ -966,8 +970,7 @@ export function getCredentialStatus(credentials: BotCredentials): Record<string,
       set: !!(credentials.DATA_BACKEND_URL && credentials.DATA_BACKEND_URL.length > 10),
       value: credentials.DATA_BACKEND_URL && credentials.DATA_BACKEND_URL.length > 10 ? '[••••••••] (Set)' : '[Empty] (Not Set)'
     },
-    // Payment provider credentials are surfaced through the per-provider
-    // /api/appstore/premium/providers/:id/credentials endpoint instead of
-    // here; the Credentials tab no longer renders any provider fields.
+    // Payment provider credentials are read through the per-provider
+    // /api/appstore/premium/providers/:id/credentials endpoint.
   };
 }

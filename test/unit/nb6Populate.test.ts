@@ -69,7 +69,7 @@ afterEach(async () => {
 describe('the populate on a Postgres bot (row 107)', () => {
   it('a config.json written by a newer schema keeps its unknown keys and gains the keys it lacks', async () => {
     const full = await fullConfig();
-    const newer: Record<string, unknown> = { ...full, DEVS: ['42'], 'future.flag': true, 'future.limit': 7 };
+    const newer: Record<string, unknown> = { ...full, testMode: true, 'future.flag': true, 'future.limit': 7 };
     delete newer['metrics.enabled'];
     delete newer['giveaway.itemsPerPage'];
     await stored(newer);
@@ -80,7 +80,7 @@ describe('the populate on a Postgres bot (row 107)', () => {
     const after = storedValue();
     expect(after['future.flag']).toBe(true);
     expect(after['future.limit']).toBe(7);
-    expect(after.DEVS).toEqual(['42']);
+    expect(after.testMode).toBe(true);
     expect(after['metrics.enabled']).toBe(full['metrics.enabled']);
     expect(after['giveaway.itemsPerPage']).toBe(full['giveaway.itemsPerPage']);
     expect(Object.keys(after).sort()).toEqual([...Object.keys(full), 'future.flag', 'future.limit'].sort());

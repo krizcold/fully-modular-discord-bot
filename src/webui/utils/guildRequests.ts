@@ -57,7 +57,7 @@ const shardWords = (shardId: number, shardCount: number) => `shard ${shardId} of
 
 export const NB7_TEXTS = {
   noCount: (saved: string) => `No machine has taken this bot's shards on this database yet; nothing was ${saved}. Start the bot, then try again.`,
-  noRow: (shardId: number, shardCount: number, saved: string) => `No machine runs this server's shard (${shardWords(shardId, shardCount)}) right now; nothing was ${saved}. Try again once a machine has taken it; the Usage tab's Claims table on a machine whose bot runs shows who holds each shard.`,
+  noRow: (shardId: number, shardCount: number, saved: string) => `No machine runs this server's shard (${shardWords(shardId, shardCount)}) right now; nothing was ${saved}. Try again once a machine has taken it; \`smdb fleet state\` on a machine whose bot runs shows who holds each shard.`,
   deferred: (shardId: number, shardCount: number, name: string, saved: string) => `This server's shard (${shardWords(shardId, shardCount)}) waits for ${name} to restart; nothing was ${saved}. Try again once ${name} runs it.`,
   kept: (shardId: number, shardCount: number, name: string, saved: string) => `This server's shard (${shardWords(shardId, shardCount)}) is kept for ${name} while its bot restarts; nothing was ${saved}. Try again once ${name} runs it.`,
   reserved: (shardId: number, shardCount: number, name: string, saved: string) => `${name} is restarting to take this server's shard (${shardWords(shardId, shardCount)}); nothing was ${saved}. Try again in a moment.`,
@@ -1050,7 +1050,7 @@ export const PANEL_TEXTS = {
     const shown = oversize.reason === 'too-large' ? `the panel it returned is ${kib(oversize.bytes ?? 0)} KiB, too large to show here`
       : oversize.reason === 'not-kept' ? `${name} took the request again after a database failover and did not run it twice, so the panel the first run returned is not kept to show here`
         : 'the panel it returned cannot be passed between machines to show here';
-    return `On ${name}: ${ran}; ${shown}. Open the panel from the web panel on ${name}.`;
+    return `On ${name}: ${ran}; ${shown}. Open the panel with \`smdb panels exec\` on ${name}, or in Discord.`;
   },
   localPanelOversize: (pending = false) => `The panel action ran${pending ? ', and its changes are not confirmed as saved yet' : ' and its changes were saved'}, but the panel it returned cannot be shown here. Do not run it again; check the result in Discord.`,
   capturedOmitted: (name: string | null, omitted: { count?: number; bytes?: number; reason?: string }) => {
@@ -1064,7 +1064,7 @@ export const PANEL_TEXTS = {
     return `On ${name}: ${what} ${omitted.reason === 'too-large' ? 'are more than the 256 KiB one machine sends to another' : 'cannot be passed between machines'} and are left out.`;
   },
   listTooLarge: (op: PanelRequestOp, name: string | null, bytes: number) => (name
-    ? `On ${name}: ${opPhrase(op)} is ${kib(bytes)} KiB, more than the 256 KiB one machine sends to another; open this panel from the web panel on ${name}.`
+    ? `On ${name}: ${opPhrase(op)} is ${kib(bytes)} KiB, more than the 256 KiB one machine sends to another; open this panel with \`smdb panels exec\` on ${name}, or in Discord.`
     : `${capital(opPhrase(op))} of this server is too large to show here; nothing was changed.`),
 };
 

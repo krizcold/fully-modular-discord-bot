@@ -162,7 +162,7 @@ async function post(route: string, params: Record<string, string> = {}): Promise
 
 const reloads = (child: any) => sentTo(child).filter(m => m.type === 'module:reload' || m.type === 'module:reload-all');
 const APPLIED = { outcome: 'applied', reason: null, error: null, loaded: true };
-const T9 = 'm 2.0.0 was updated, but it failed to load on this machine (boom at load), so this machine keeps the previous version. The other machines try it when they apply it, and the App Store tab lists each machine where it fails.';
+const T9 = 'm 2.0.0 was updated, but it failed to load on this machine (boom at load), so this machine keeps the previous version. The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
 const T7_STOPPED = "m was updated to 2.0.0. This machine's bot is not running, so it applies the module when it next starts normally.";
 const T7_MAINTENANCE = "m was updated to 2.0.0. This machine's bot is in maintenance, so it applies the module when maintenance ends.";
 const T18_BUSY = 'm 2.0.0 was updated. This machine applies it at its next pass (another App Store change was still running on this machine).';
@@ -214,7 +214,7 @@ describe('row 146: POST /module-and-reload/:name on a Postgres bot', () => {
     const { child } = await childAnswering(() => ({ outcome: 'loaded', reason: null, error: null, loaded: true }));
     const body = await post('/module-and-reload/:name', { name: 'm' });
     expect(body.success).toBe(false);
-    expect(body.message).toMatch(/^m 2\.0\.0 was updated and loaded on this machine, and its start-up code is still running\. The App Store tab lists this machine if that code fails within 10 minutes; this machine then keeps /);
+    expect(body.message).toMatch(/^m 2\.0\.0 was updated and loaded on this machine, and its start-up code is still running\. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then keeps /);
     expect(body.apply).toMatchObject({ outcome: 'loaded', loaded: true });
     expect(reloads(child)).toEqual([]);
   });
@@ -251,7 +251,7 @@ describe('row 146: POST /modules/:name on a Postgres bot', () => {
     loseNextCommit();
     const body = await post('/modules/:name', { name: 'm' });
     expect(body.success).toBe(false);
-    expect(body.error).toMatch(/^Can't confirm whether m was updated: the database did not answer the save \(.+\)\. The App Store tab shows the result once it does\.$/);
+    expect(body.error).toMatch(/^Can't confirm whether m was updated: the database did not answer the save \(.+\)\. The list from smdb appstore installed shows the result once it does\.$/);
   });
 });
 
@@ -297,7 +297,7 @@ describe('row 146: the bulk routes on a Postgres bot', () => {
     loseNextCommit();
     const body = await post('/modules');
     expect(body.success).toBe(false);
-    expect(body.message).toMatch(/^Updated 0 module\(s\)\. Can't confirm whether m was updated: the database did not answer the save \(.+\)\. The App Store tab shows the result once it does\.$/);
+    expect(body.message).toMatch(/^Updated 0 module\(s\)\. Can't confirm whether m was updated: the database did not answer the save \(.+\)\. The list from smdb appstore installed shows the result once it does\.$/);
     expect(body.message).not.toContain('failed:');
     expect(body.failed).toEqual([expect.objectContaining({ moduleName: 'm', unconfirmed: true })]);
   });

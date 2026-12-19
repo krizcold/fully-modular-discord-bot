@@ -19,7 +19,7 @@ const rig = applyRig();
 beforeEach(() => rig.setup());
 afterEach(() => rig.teardown());
 
-const TAIL = 'The other machines try it when they apply it, and the App Store tab lists each machine where it fails.';
+const TAIL = 'The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
 const res = (r: Partial<ApplyResult>): ApplyResult => ({ outcome: 'deferred', reason: null, error: null, loaded: false, ...r });
 
 function setEntry(module: string, fields: { retryAt?: number | null; from?: string }): void {
@@ -99,11 +99,11 @@ describe('rl1 publisherAnswer', () => {
     setEntry('m', { from: 'absent' });
     expect(publisherAnswer('install', 'm', '1.2.0', res({ outcome: 'loaded', loaded: true }))).toEqual({
       outcome: 'loaded', reason: null, error: null, loaded: true, starting: true,
-      text: 'm 1.2.0 was installed and loaded on this machine, and its start-up code is still running. The App Store tab lists this machine if that code fails within 10 minutes; this machine then keeps no copy of m.',
+      text: 'm 1.2.0 was installed and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then keeps no copy of m.',
     });
     setEntry('m', { from: 'abc123' });
     expect(publisherAnswer('update', 'm', '1.2.0', res({ outcome: 'loaded', loaded: true })).text).toBe(
-      'm 1.2.0 was updated and loaded on this machine, and its start-up code is still running. The App Store tab lists this machine if that code fails within 10 minutes; this machine then keeps the previous version.',
+      'm 1.2.0 was updated and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then keeps the previous version.',
     );
   });
 

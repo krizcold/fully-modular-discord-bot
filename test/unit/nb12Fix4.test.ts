@@ -136,7 +136,7 @@ describe('NB12-OPS-R4-1: a refused global config write says why', () => {
   });
 
   it("the boot's config sync logs a refused write and does not log it as synchronized", () => {
-    put(ROOT_CONFIG_PATH, { DEVS: [OVER.pad] });
+    put(ROOT_CONFIG_PATH, { 'outageNotice.dataLoading': OVER.pad });
     const stored = fs.readFileSync(ROOT_CONFIG_PATH, 'utf8');
     const errors = vi.mocked(console.error);
     const logs = vi.mocked(console.log);

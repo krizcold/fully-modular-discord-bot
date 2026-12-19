@@ -159,9 +159,9 @@ describe('the identity check beside the provisioning wait', () => {
 
 // NB16 sheet section 8 item 3: a shape verdict refuses with the reason and fix line the backend composed.
 const KEPT = 'Gates stay closed and nothing in the database was changed; ';
-const SHAPE_FIX = `${KEPT}point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the web UI env editor, or correct the differences above in the database and restart the bot`;
+const SHAPE_FIX = `${KEPT}point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the env editor of the bot manager (or /data/.env on a bot without a manager), or correct the differences above in the database and restart the bot`;
 const RESTORE = "; a table or partition reported missing may have held data that is not in this database: restore a backup (the manager's Database window) rather than creating it empty";
-const LOGIN_TAIL = ', or point DATA_BACKEND_URL, in the web UI env editor, at a login that holds these privileges, then restart the bot';
+const LOGIN_TAIL = ', or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a login that holds these privileges, then restart the bot';
 const shapeVerdicts: Array<[string, string, string]> = [
   ['a provisioned store with a difference',
     `the database's smdb_data differs from this bot's schema (version ${SCHEMA_VERSION}): smdb_data.x (table) is not part of this bot's schema`,
@@ -174,7 +174,7 @@ const shapeVerdicts: Array<[string, string, string]> = [
     `${SHAPE_FIX}; and, as the owner of smdb_data's tables and sequences or a superuser, run GRANT INSERT ON smdb_data.guild_data TO smdb_bot`],
   ['no version row',
     "the database's smdb_data holds objects but no schema_version, so this bot can't confirm what made them or that they are complete: smdb_data.guild_data_graveyard (table); compared with this bot's schema: smdb_data.guild_data_graveyard column reason allows NULL, where this bot's schema has NOT NULL",
-    `${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the web UI env editor, or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`],
+    `${KEPT}point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the env editor of the bot manager (or /data/.env on a bot without a manager), or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot`],
   ["a version that can't be read",
     "the database's smdb_data holds objects and its schema_version can't be read (smdb_data.meta has no text column value), so this bot can't confirm what made them or that they are complete: smdb_data.meta (table); compared with this bot's schema: smdb_data.meta column value is jsonb, where this bot's schema has text",
     `${KEPT}smdb_data.meta is this bot's version table: correct it to the shape the difference lines give (key text, value text NOT NULL, its primary key meta_pkey, row level security off) and restart the bot; do not rename smdb_data aside while its tables hold this bot's data, since every row would then stay in the renamed schema and the next boot would make a new, empty store beside it, or refuse the database on a machine whose /data/.backend.json records a store id`],
@@ -198,7 +198,7 @@ const shapeVerdicts: Array<[string, string, string]> = [
     `${KEPT}as smdb_bot or a superuser, run ALTER DEFAULT PRIVILEGES FOR ROLE smdb_bot GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO smdb_bot; ALTER DEFAULT PRIVILEGES FOR ROLE smdb_bot GRANT USAGE, UPDATE ON SEQUENCES TO smdb_bot (SELECT * FROM pg_default_acl lists what is set), remove any event trigger that revokes privileges on new tables, and restart the bot`],
   ['the encoding',
     "the database's server_encoding is LATIN1, and this bot needs a UTF8 database; smdb_data was not read",
-    `${KEPT}point DATA_BACKEND_URL, in the web UI env editor, at a database whose encoding is UTF8 (CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' makes one on any server), then restart the bot`],
+    `${KEPT}point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a database whose encoding is UTF8 (CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' makes one on any server), then restart the bot`],
 ];
 
 describe('a database whose smdb_data, privileges or encoding the backend refused (NB16)', () => {

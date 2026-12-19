@@ -507,7 +507,7 @@ describe('the tick', () => {
     }
     const words = 'the backup folder (/data/_snapshots) could not be read (EACCES).';
     expect(owner.posts.length).toBe(1);
-    expect(owner.posts[0].text).toBe(`No backup of this bot's data has succeeded since the web panel began backing it up at ${timeText(NOW)}. No backup could be started at ${timeText(NOW + 3 * HOUR + 60_000)}: ${words} The Dashboard tab of the bot's web panel lists the backups.`);
+    expect(owner.posts[0].text).toBe(`No backup of this bot's data has succeeded since the web panel began backing it up at ${timeText(NOW)}. No backup could be started at ${timeText(NOW + 3 * HOUR + 60_000)}: ${words} The Backups section of the bot manager's Bot settings lists the backups (\`smdb backups list\` on a bot without a manager).`);
     expect(onDisk().lastAttempt).toBeNull();
     expect(lines().filter(l => l.includes(words)).length).toBe(1);
     spy.mockRestore();
@@ -699,7 +699,7 @@ describe('test 11 at the tick: a restore that does not finish raises the snapsho
       await runTick(m);
     }
     expect(owner.posts.length).toBe(1);
-    expect(owner.posts[0].text).toBe(`No backup of this bot's data has succeeded since the web panel began backing it up at ${timeText(NOW)}. No backup could be started at ${timeText(NOW + 3 * HOUR + 60_000)}: ${words} The Dashboard tab of the bot's web panel lists the backups.`);
+    expect(owner.posts[0].text).toBe(`No backup of this bot's data has succeeded since the web panel began backing it up at ${timeText(NOW)}. No backup could be started at ${timeText(NOW + 3 * HOUR + 60_000)}: ${words} The Backups section of the bot manager's Bot settings lists the backups (\`smdb backups list\` on a bot without a manager).`);
     expect((await listSnapshots()).length).toBe(0);
   });
 

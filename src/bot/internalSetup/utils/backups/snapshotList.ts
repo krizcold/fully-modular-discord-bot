@@ -80,6 +80,8 @@ export interface PruneProtect {
   testing?: string | null;
   /** The snapshot `restore.json` names. */
   restoring?: string | null;
+  /** The snapshots an archive export reads. */
+  exporting?: readonly string[];
   /** state.json cannot be read, so the newest passed snapshot is unknown. */
   stateUnreadable?: boolean;
 }
@@ -109,7 +111,7 @@ export function pruneVerdict(list: readonly SnapshotEntry[], now: number, protec
     if (s.state !== 'complete' || s.time === null || keepMs(s.kind as SnapshotKind) === null) continue;
     if (!newest || (newest.time as number) < s.time) newest = s;
   }
-  const kept = new Set([newest?.name, protect.lastPassed, protect.testing, protect.restoring].filter((n): n is string => !!n));
+  const kept = new Set([newest?.name, protect.lastPassed, protect.testing, protect.restoring, ...(protect.exporting ?? [])].filter((n): n is string => !!n));
   const remove: string[] = [];
   for (const s of list) {
     if (s.state !== 'complete' || s.kind === null || s.time === null || kept.has(s.name)) continue;
@@ -125,10 +127,19 @@ export function pruneVerdict(list: readonly SnapshotEntry[], now: number, protec
  * ahead of the clock, is kept.
  */
 export function restoreLeftovers(names: readonly string[], now: number, keep: string | null = null): string[] {
+  return workLeftovers('restore', names, now, keep);
+}
+
+/** The `.import-<t>` folders the prune removes, by the same rule: dated more than an hour before `now`, except `keep` (the import running). */
+export function importLeftovers(names: readonly string[], now: number, keep: string | null = null): string[] {
+  return workLeftovers('import', names, now, keep);
+}
+
+function workLeftovers(kind: 'restore' | 'import', names: readonly string[], now: number, keep: string | null): string[] {
   return names.filter(name => {
     if (name === keep) return false;
     const work = parseWorkName(name);
-    if (!work || work.work !== 'restore') return false;
+    if (!work || work.work !== kind) return false;
     return work.time <= now && now - work.time > RESTORE_LEFTOVER_MS;
   });
 }

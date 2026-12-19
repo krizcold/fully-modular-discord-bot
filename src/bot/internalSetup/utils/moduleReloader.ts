@@ -57,7 +57,7 @@ export function reloadRefusedText(module: string, state: StartState): string {
 /** T24's running forms (decision 92): a reload of a version held back in place. */
 export function heldBackText(module: string, version: string): { log: string; answer: string } {
   return {
-    log: `[Reloader] ${module} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)`,
+    log: `[Reloader] ${module} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)`,
     answer: `${module} ${version} was not loaded: this machine holds it back after the bot stopped twice while it was starting it. Update ${module}, or uninstall and install it again, to load it on this machine.`,
   };
 }

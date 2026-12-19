@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 
 const devs = vi.hoisted(() => ({ list: [] as string[] }));
 
@@ -29,7 +30,9 @@ function makeAdapter() {
     callback: async () => { opened.push('guild-open'); return { content: 'guild' }; },
   };
   const panels = new Map<string, any>([[systemPanel.id, systemPanel], [guildPanel.id, guildPanel]]);
-  const client: any = { guilds: { cache: new Map() }, buttonHandlers: new Map() };
+  const adminMember = { permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]), roles: { cache: new Map() } };
+  const guild = { id: GUILD, members: { fetch: async (id: string) => { if (id === ADMIN || id === DEV) return adminMember; throw Object.assign(new Error('Unknown Member'), { code: 10007 }); } } };
+  const client: any = { guilds: { cache: new Map([[GUILD, guild]]) }, buttonHandlers: new Map() };
   return { adapter: new PanelWebUIAdapter(client, panels, {} as any), opened };
 }
 
@@ -54,11 +57,11 @@ describe('system-scope panels on the member web page', () => {
     expect(opened).toEqual([]);
   });
 
-  it('a DEVS user opens the system panel and runs its button', async () => {
+  it('S4: a DEVS user is refused the system panel on the member site too (it moved to the owner page)', async () => {
     const { adapter, opened } = makeAdapter();
-    expect((await adapter.executePanelForWebUI('settings_global_demo', DEV, null)).success).toBe(true);
-    expect((await adapter.handleWebUIButton('settings_global_demo', 'panel_settings_global_demo_btn_x', DEV, null)).success).toBe(true);
-    expect(opened).toEqual(['open', 'button']);
+    expect((await adapter.executePanelForWebUI('settings_global_demo', DEV, null)).success).toBe(false);
+    expect((await adapter.handleWebUIButton('settings_global_demo', 'panel_settings_global_demo_btn_x', DEV, GUILD)).success).toBe(false);
+    expect(opened).toEqual([]);
   });
 
   it('a guild-scope panel still opens for a user outside DEVS', async () => {

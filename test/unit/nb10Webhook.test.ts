@@ -50,8 +50,8 @@ const sign = (body: string) => crypto.createHmac('sha256', hook.secret).update(B
 
 /** The web UI's own server, whose webhook route is the one under test. */
 async function mountServer(manager: BotManager) {
-  const { createServer } = await import('../../src/webui/server');
-  const server = http.createServer(await createServer(manager));
+  const { createNetworkApp } = await import('../../src/webui/server');
+  const server = http.createServer(await createNetworkApp(manager, new (await import('../../src/bot/internalSetup/utils/dataMigration')).MigrationService(manager)));
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>(resolve => server.close(() => resolve())) };
 }

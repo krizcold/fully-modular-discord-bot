@@ -2,32 +2,13 @@
 
 import { Router, Request, Response } from 'express';
 import { BotManager } from '../botManager';
-import { requireOAuth, requireGuildAccess, saveRefreshedUser } from '../auth/oauthMiddleware';
+import { answerGuildListError, requireOAuth, saveRefreshedUser } from '../auth/oauthMiddleware';
 import { DiscordUser } from '../auth/oauthConfig';
 import { refreshUserGuilds } from '../auth/guildPermissionRefresher';
-import { hasGuildAccess as permHasGuildAccess } from '../auth/permissionChecker';
+import { hasGuildAccess as permHasGuildAccess, memberRoleIn } from '../auth/permissionChecker';
 import { sendPanelOp } from './panelRequestRoute';
 import { resolveDataBackend } from '../../utils/envLoader';
 import { memberServerList, realMemberDeps } from '../utils/memberGuilds';
-
-// Dev-user check cache: avoids IPC to bot on every request.
-// Keyed by user id; 5-minute TTL keeps permission changes relatively fresh.
-const DEV_CHECK_TTL = 5 * 60 * 1000;
-const devCheckCache = new Map<string, { isDev: boolean; ts: number }>();
-
-async function cachedIsUserDev(botManager: BotManager, userId: string): Promise<boolean> {
-  const cached = devCheckCache.get(userId);
-  const now = Date.now();
-  if (cached && now - cached.ts < DEV_CHECK_TTL) return cached.isDev;
-  const result = await botManager.isUserDev(userId);
-  if (result?.success) {
-    const isDev = !!result.isDev;
-    devCheckCache.set(userId, { isDev, ts: now });
-    return isDev;
-  }
-  // On IPC failure, fall back to last known value (fail-closed if none)
-  return cached?.isDev ?? false;
-}
 
 async function refreshAndSaveUser(req: Request, user: DiscordUser): Promise<DiscordUser> {
   const refreshedUser = await refreshUserGuilds(user);
@@ -60,47 +41,40 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
 
   /**
    * GET /guild/api/panels/list
-   * Get list of available guild panels for a specific guild
-   * Requires OAuth authentication
-   * If guildId is null, returns system panels (requires dev access)
+   * The server's panels for its admins and its owner: no system panel and no dev-only one
    */
   router.get('/list', requireOAuth, async (req: Request, res: Response) => {
     try {
-      const guildId = req.query.guildId as string | null;
+      const guildId = req.query.guildId as string;
       const user = req.user as DiscordUser;
 
-      // Check if user is accessing system panels (guildId is null or 'null' string)
-      const isSystemPanels = guildId === null || guildId === 'null';
+      if (!guildId || !validateGuildId(guildId)) {
+        res.status(400).json({
+          success: false,
+          error: 'Valid guild ID is required'
+        });
+        return;
+      }
 
-      if (isSystemPanels) {
-        // System panels require dev access
-        if (!await cachedIsUserDev(botManager, user.id)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: System panels require developer access'
-          });
-          return;
-        }
-      } else {
-        // Guild panels require valid guild ID
-        if (!guildId || !validateGuildId(guildId)) {
-          res.status(400).json({
-            success: false,
-            error: 'Valid guild ID is required'
-          });
-          return;
-        }
+      const refreshedUser = await refreshAndSaveUser(req, user);
+      if (!permHasGuildAccess(refreshedUser, guildId)) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied: You do not have administrator access to this guild'
+        });
+        return;
       }
 
       await sendPanelOp(botManager, res, {
-        op: 'panel:list', guildId: isSystemPanels ? null : guildId, payload: {}, audience: 'member', userId: user.id,
+        op: 'panel:list', guildId, payload: {}, audience: 'member', userId: user.id,
         success: reply => ({
-          panels: (reply.panels || []).filter((p: any) => (isSystemPanels ? p.scope === 'system' : p.scope === 'guild' || !p.scope)),
-          guildId: isSystemPanels ? null : guildId,
+          panels: (reply.panels || []).filter((p: any) => (p.scope === 'guild' || !p.scope) && !p.devOnly),
+          guildId,
         }),
         failureText: 'Failed to get panel list',
       });
     } catch (error) {
+      if (answerGuildListError(req, res, error)) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,
@@ -111,8 +85,7 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
 
   /**
    * POST /guild/api/panels/execute
-   * Execute a guild panel or system panel (requires dev for system)
-   * Requires OAuth authentication and guild access (or dev access for system panels)
+   * Execute a server's panel for its admins and its owner
    */
   router.post('/execute', requireOAuth, async (req: Request, res: Response) => {
     try {
@@ -127,47 +100,30 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
         return;
       }
 
-      // Check if this is a system panel request
-      const isSystemPanel = guildId === null || guildId === 'null';
+      if (!guildId || !validateGuildId(guildId)) {
+        res.status(400).json({
+          success: false,
+          error: 'Invalid guild ID format'
+        });
+        return;
+      }
 
-      if (isSystemPanel) {
-        // System panels require dev access
-        if (!await cachedIsUserDev(botManager, user.id)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: System panels require developer access'
-          });
-          return;
-        }
-      } else {
-        // Guild panels require valid guild ID and guild access
-        if (!guildId || !validateGuildId(guildId)) {
-          res.status(400).json({
-            success: false,
-            error: 'Invalid guild ID format'
-          });
-          return;
-        }
-
-        // Refresh user permissions from Discord API (with 5-min cache) and
-        // persist the fresh user into the session.
-        const refreshedUser = await refreshAndSaveUser(req, user);
-
-        if (!permHasGuildAccess(refreshedUser, guildId)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: You do not have administrator access to this guild'
-          });
-          return;
-        }
+      const refreshedUser = await refreshAndSaveUser(req, user);
+      if (!permHasGuildAccess(refreshedUser, guildId)) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied: You do not have administrator access to this guild'
+        });
+        return;
       }
 
       await sendPanelOp(botManager, res, {
-        op: 'panel:execute', guildId: isSystemPanel ? null : guildId, audience: 'member', userId: user.id,
+        op: 'panel:execute', guildId, audience: 'member', userId: user.id,
         payload: { panelId, userId: user.id, channelId: channelId || null },
         success: reply => ({ panel: reply.data ?? null }), failureText: 'Failed to execute panel',
       });
     } catch (error) {
+      if (answerGuildListError(req, res, error)) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,
@@ -178,7 +134,7 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
 
   /**
    * POST /guild/api/panels/button
-   * Handle button interaction in a guild panel or system panel
+   * Handle button interaction in a server's panel
    */
   router.post('/button', requireOAuth, async (req: Request, res: Response) => {
     try {
@@ -201,47 +157,30 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
         return;
       }
 
-      // Check if this is a system panel request
-      const isSystemPanel = guildId === null || guildId === 'null';
+      if (!guildId || !validateGuildId(guildId)) {
+        res.status(400).json({
+          success: false,
+          error: 'Invalid guild ID format'
+        });
+        return;
+      }
 
-      if (isSystemPanel) {
-        // System panels require dev access
-        if (!await cachedIsUserDev(botManager, user.id)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: System panels require developer access'
-          });
-          return;
-        }
-      } else {
-        // Guild panels require valid guild ID and guild access
-        if (!guildId || !validateGuildId(guildId)) {
-          res.status(400).json({
-            success: false,
-            error: 'Invalid guild ID format'
-          });
-          return;
-        }
-
-        // Refresh user permissions from Discord API (with 5-min cache) and
-        // persist the fresh user into the session.
-        const refreshedUser = await refreshAndSaveUser(req, user);
-
-        if (!permHasGuildAccess(refreshedUser, guildId)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: You do not have administrator access to this guild'
-          });
-          return;
-        }
+      const refreshedUser = await refreshAndSaveUser(req, user);
+      if (!permHasGuildAccess(refreshedUser, guildId)) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied: You do not have administrator access to this guild'
+        });
+        return;
       }
 
       await sendPanelOp(botManager, res, {
-        op: 'panel:button', guildId: isSystemPanel ? null : guildId, audience: 'member', userId: user.id,
+        op: 'panel:button', guildId, audience: 'member', userId: user.id,
         payload: { panelId, buttonId, userId: user.id, channelId: channelId || null },
         success: reply => ({ panel: reply.data ?? null }), failureText: 'Failed to handle button',
       });
     } catch (error) {
+      if (answerGuildListError(req, res, error)) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,
@@ -252,7 +191,7 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
 
   /**
    * POST /guild/api/panels/dropdown
-   * Handle dropdown interaction in a guild panel or system panel
+   * Handle dropdown interaction in a server's panel
    */
   router.post('/dropdown', requireOAuth, async (req: Request, res: Response) => {
     try {
@@ -283,47 +222,30 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
         return;
       }
 
-      // Check if this is a system panel request
-      const isSystemPanel = guildId === null || guildId === 'null';
+      if (!guildId || !validateGuildId(guildId)) {
+        res.status(400).json({
+          success: false,
+          error: 'Invalid guild ID format'
+        });
+        return;
+      }
 
-      if (isSystemPanel) {
-        // System panels require dev access
-        if (!await cachedIsUserDev(botManager, user.id)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: System panels require developer access'
-          });
-          return;
-        }
-      } else {
-        // Guild panels require valid guild ID and guild access
-        if (!guildId || !validateGuildId(guildId)) {
-          res.status(400).json({
-            success: false,
-            error: 'Invalid guild ID format'
-          });
-          return;
-        }
-
-        // Refresh user permissions from Discord API (with 5-min cache) and
-        // persist the fresh user into the session.
-        const refreshedUser = await refreshAndSaveUser(req, user);
-
-        if (!permHasGuildAccess(refreshedUser, guildId)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: You do not have administrator access to this guild'
-          });
-          return;
-        }
+      const refreshedUser = await refreshAndSaveUser(req, user);
+      if (!permHasGuildAccess(refreshedUser, guildId)) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied: You do not have administrator access to this guild'
+        });
+        return;
       }
 
       await sendPanelOp(botManager, res, {
-        op: 'panel:dropdown', guildId: isSystemPanel ? null : guildId, audience: 'member', userId: user.id,
+        op: 'panel:dropdown', guildId, audience: 'member', userId: user.id,
         payload: { panelId, values, userId: user.id, dropdownId, channelId: channelId || null },
         success: reply => ({ panel: reply.data ?? null }), failureText: 'Failed to handle dropdown',
       });
     } catch (error) {
+      if (answerGuildListError(req, res, error)) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,
@@ -334,7 +256,7 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
 
   /**
    * POST /guild/api/panels/modal
-   * Handle modal submission in a guild panel or system panel
+   * Handle modal submission in a server's panel
    */
   router.post('/modal', requireOAuth, async (req: Request, res: Response) => {
     try {
@@ -365,47 +287,30 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
         return;
       }
 
-      // Check if this is a system panel request
-      const isSystemPanel = guildId === null || guildId === 'null';
+      if (!guildId || !validateGuildId(guildId)) {
+        res.status(400).json({
+          success: false,
+          error: 'Invalid guild ID format'
+        });
+        return;
+      }
 
-      if (isSystemPanel) {
-        // System panels require dev access
-        if (!await cachedIsUserDev(botManager, user.id)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: System panels require developer access'
-          });
-          return;
-        }
-      } else {
-        // Guild panels require valid guild ID and guild access
-        if (!guildId || !validateGuildId(guildId)) {
-          res.status(400).json({
-            success: false,
-            error: 'Invalid guild ID format'
-          });
-          return;
-        }
-
-        // Refresh user permissions from Discord API (with 5-min cache) and
-        // persist the fresh user into the session.
-        const refreshedUser = await refreshAndSaveUser(req, user);
-
-        if (!permHasGuildAccess(refreshedUser, guildId)) {
-          res.status(403).json({
-            success: false,
-            error: 'Access denied: You do not have administrator access to this guild'
-          });
-          return;
-        }
+      const refreshedUser = await refreshAndSaveUser(req, user);
+      if (!permHasGuildAccess(refreshedUser, guildId)) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied: You do not have administrator access to this guild'
+        });
+        return;
       }
 
       await sendPanelOp(botManager, res, {
-        op: 'panel:modal', guildId: isSystemPanel ? null : guildId, audience: 'member', userId: user.id,
+        op: 'panel:modal', guildId, audience: 'member', userId: user.id,
         payload: { panelId, modalId, fields, userId: user.id, channelId: channelId || null },
         success: reply => ({ panel: reply.data ?? null }), failureText: 'Failed to handle modal',
       });
     } catch (error) {
+      if (answerGuildListError(req, res, error)) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,
@@ -447,6 +352,7 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
         success: reply => ({ channels: reply.channels }), failureText: 'Failed to get channels',
       });
     } catch (error) {
+      if (answerGuildListError(req, res, error)) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,
@@ -488,6 +394,7 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
         success: reply => ({ roles: reply.roles }), failureText: 'Failed to get roles',
       });
     } catch (error) {
+      if (answerGuildListError(req, res, error)) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,
@@ -497,9 +404,8 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
   });
 
   /**
-   * GET /guild/api/guilds
-   * Get list of guilds the authenticated user can access
-   * Refreshes user permissions from Discord API before returning list
+   * GET /guild/api/panels/guilds
+   * Every server the member shares with the bot, with their role there (owner, admin or member)
    */
   router.get('/guilds', requireOAuth, async (req: Request, res: Response) => {
     try {
@@ -518,15 +424,16 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
       const refreshedUser = await refreshAndSaveUser(req, user);
       const userGuilds = refreshedUser.guilds || [];
       let botGuildIds: Set<string>;
+      let owners = new Map<string, string>();
       let notice: string | null = null;
 
       if (postgres) {
         // NB15 decision 14: this machine's servers and every other machine's, asked of the bot that runs them.
-        const adminIds = userGuilds.filter(g => permHasGuildAccess(refreshedUser, g.id)).map(g => g.id);
-        const listed = await memberServerList(user.id, adminIds, realMemberDeps(async () => (
+        const listed = await memberServerList(user.id, userGuilds.map(g => g.id), realMemberDeps(async () => (
           botManager.writerRoute('guild', { postgresGuild: true }).route === 'child' ? botManager.getBotGuilds() : null
         )));
         botGuildIds = listed.ids;
+        owners = listed.owners ?? owners;
         notice = listed.notice;
       } else {
         // Get bot's guild list
@@ -539,38 +446,24 @@ export function createGuildPanelRoutes(botManager: BotManager): Router {
           });
           return;
         }
-        botGuildIds = new Set((botGuildsResult.guilds || []).map((g: any) => g.id));
+        botGuildIds = new Set();
+        for (const g of botGuildsResult.guilds || []) {
+          botGuildIds.add(g.id);
+          if (typeof g.ownerId === 'string') owners.set(g.id, g.ownerId);
+        }
       }
 
-      // Intersect user-admin guilds with bot-present guilds.
-      const accessibleGuilds = userGuilds
-        .filter(g => botGuildIds.has(g.id) && permHasGuildAccess(refreshedUser, g.id));
-
-      const guildsResponse = accessibleGuilds.map(g => ({
-        id: g.id,
-        name: g.name,
-        icon: g.icon
-      }));
-
-      // Check if user is a developer (from DEVS config); cached
-      const isDev = await cachedIsUserDev(botManager, user.id);
-
-      // Add System Panels pseudo-guild for developers
-      if (isDev) {
-        guildsResponse.unshift({
-          id: 'system',  // Special ID for system panels
-          name: 'System Panels',
-          icon: null
-        });
-      }
+      const guildsResponse = userGuilds
+        .filter(g => botGuildIds.has(g.id))
+        .map(g => ({ id: g.id, name: g.name, icon: g.icon, role: memberRoleIn(refreshedUser, g.id, owners.get(g.id)) }));
 
       res.json({
         success: true,
         guilds: guildsResponse,
-        isDev: isDev,  // Include dev status in response
         ...(notice ? { notice } : {})
       });
     } catch (error) {
+      if (answerGuildListError(req, res, error)) return;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,

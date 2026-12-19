@@ -127,6 +127,7 @@ const dataBrowserGuildPanel: PanelOptions = {
   adminPanelOrder: 102,
   adminPanelIcon: '📊',
 
+  devOnly: true,
   requiredPermissions: [PermissionFlagsBits.Administrator],
   requiredIntents: [GatewayIntentBits.Guilds],
 

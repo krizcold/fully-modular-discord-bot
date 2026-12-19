@@ -6,7 +6,7 @@ import path from 'path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { check, render } from '../oracle/check.mjs';
 import { actionListing, buildActions, judgeActions } from '../oracle/actions.mjs';
-import { ACTION_DOC, actionNonce, actionsSql, main, parseLog } from '../oracle/oracle.mjs';
+import { ACTION_DOC, actionNonce, actionsSql, checkBase, main, parseLog } from '../oracle/oracle.mjs';
 import { WAIT_MS } from '../helpers/time.mjs';
 
 const GUILD = '123456789012345678';
@@ -20,7 +20,7 @@ type Store = Map<string, string>;
 type Seen = { path: string; body: any };
 
 // A web UI whose holder runs the oracle's action module: each run of an action saves one `<nonce>.<tag>.json`.
-async function standIn(store: Store, seen: Seen[], effectOf: (nonce: string) => Effect) {
+async function standIn(store: Store, seen: Seen[], effectOf: (nonce: string) => Effect, socketPath?: string) {
   let tag = 0;
   const save = (nonce: string) => store.set(`${nonce}.t${++tag}.json`, JSON.stringify({ nonce }, null, 2));
   const server = http.createServer(async (req, res) => {
@@ -34,6 +34,7 @@ async function standIn(store: Store, seen: Seen[], effectOf: (nonce: string) => 
     const url = new URL(req.url ?? '/', 'http://stand-in');
     seen.push({ path: url.pathname, body });
     let nonce = '';
+    if (req.method === 'GET' && url.pathname === '/api/fleet/state') return send(200, { success: true, initialized: true, nodeId: 'n-socket', shardCount: 1, leases: [], shardTable: [], guildMap: {} });
     if (req.method === 'POST' && url.pathname === '/api/panels/button') nonce = String(body.buttonId).split(':').pop() ?? '';
     else if (req.method === 'POST' && url.pathname === '/api/commands/invoke') nonce = String(body.options?.nonce ?? '');
     else return send(404, { success: false, error: 'no route' });
@@ -61,9 +62,10 @@ async function standIn(store: Store, seen: Seen[], effectOf: (nonce: string) => 
         return send(400, { success: false, code: 'not-held', ran: false, error: 'B no longer runs this server; nothing was run.' });
     }
   });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  if (socketPath) await new Promise<void>(resolve => server.listen(socketPath, resolve));
+  else await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    url: socketPath ? `unix:${socketPath}` : `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }),
   };
 }
@@ -221,6 +223,49 @@ describe('the act rules on hand-built logs', () => {
       expect(() => check(['--log', act, '--db', `db=${listing}`, '--no-fleet'])).toThrow(/--db judges write runs/);
       expect(() => check(['--log', write, '--actions', `db=${listing}`, '--no-fleet'])).toThrow(/--actions judges act logs/);
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the oracle on a local socket (a unix: target, run inside the bot\'s container)', () => {
+  it('sends an act lane and the fleet read through the socket, reads a closed socket as unreadable, refuses a relative path', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smdb-oracle-socket-'));
+    const sock = process.platform === 'win32' ? `\\\\.\\pipe\\smdb-oracle-${process.pid}-${Date.now()}` : path.join(dir, 'smdb.sock');
+    const store: Store = new Map();
+    const seen: Seen[] = [];
+    const s = await standIn(store, seen, () => 'ok', sock);
+    const log = path.join(dir, 'act.jsonl');
+    const facts = path.join(dir, 'fleet.json');
+    try {
+      expect(s.url).toBe(`unix:${sock}`);
+      await main(['act', '--run', 'sk', '--guild', GUILD, '--lane', `a=${s.url}`, '--panel', PANEL, '--button', BUTTON,
+        '--command', COMMAND, '--limiter', 'off', '--rate', '40', '--duration', '1', '--seed', '7', '--log', log]);
+      const events = parseLog(fs.readFileSync(log, 'utf8'));
+      const sends = events.filter(e => e.t === 'act-send');
+      const answers = events.filter(e => e.t === 'act-ans');
+      expect(sends.length).toBeGreaterThan(4);
+      expect(answers.length).toBe(sends.length);
+      expect(answers.every(e => e.cls === 'ACKED' && e.status === 200)).toBe(true);
+      expect(seen.filter(x => x.path === '/api/panels/button' || x.path === '/api/commands/invoke').length).toBe(sends.length);
+      expect(store.size).toBe(sends.length);
+      await main(['fleet', '--target', s.url, '--name', 'n1', '--out', facts, '--limiter', 'off']);
+      expect(JSON.parse(fs.readFileSync(facts, 'utf8')).state).toMatchObject({ initialized: true, nodeId: 'n-socket', shardCount: 1 });
+    } finally {
+      await s.close();
+    }
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const code = process.exitCode;
+    try {
+      await main(['fleet', '--target', `unix:${sock}`, '--name', 'n1', '--out', path.join(dir, 'gone.json'), '--limiter', 'off', '--timeout', '3000']);
+      expect(process.exitCode).toBe(64);
+      expect(said.mock.calls.flat().join(' ')).toMatch(/oracle fleet: fleet state unreadable: socket request failed \(E[A-Z]+\)/);
+      expect(fs.existsSync(path.join(dir, 'gone.json'))).toBe(false);
+      expect(() => checkBase('unix:run/smdb.sock')).toThrow(/no absolute socket path/);
+      expect(checkBase('unix:/app/run/smdb.sock/')).toBe('unix:/app/run/smdb.sock:');
+    } finally {
+      said.mockRestore();
+      process.exitCode = code;
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

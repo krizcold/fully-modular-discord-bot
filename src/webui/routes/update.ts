@@ -21,8 +21,8 @@ import {
 
 const COPY_OPTIONS = { recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true } as const;
 
-const MODULES_ONLY_TEXT = "This backup holds only App Store modules. This bot keeps its modules in its database, so nothing was restored; the App Store tab installs only the version each module's repository holds now.";
-const MODULES_KEPT_TEXT = "Rollback restored /app/custom. The App Store modules in this backup were not restored: this bot keeps its modules in its database, and the App Store tab installs only the version each module's repository holds now. Please restart the bot.";
+const MODULES_ONLY_TEXT = "This backup holds only App Store modules. This bot keeps its modules in its database, so nothing was restored; an install from the App Store takes only the version each module's repository holds now.";
+const MODULES_KEPT_TEXT = "Rollback restored /app/custom. The App Store modules in this backup were not restored: this bot keeps its modules in its database, and an install from the App Store takes only the version each module's repository holds now. Please restart the bot.";
 
 type BackupLookup = { status: 400 | 404; error: string } | { dir: string };
 

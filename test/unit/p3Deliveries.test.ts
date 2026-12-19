@@ -51,8 +51,8 @@ beforeEach(async () => {
       return answer;
     },
   };
-  const { createServer } = await import('../../src/webui/server');
-  server = http.createServer(await createServer(manager));
+  const { createNetworkApp } = await import('../../src/webui/server');
+  server = http.createServer(await createNetworkApp(manager, new (await import('../../src/bot/internalSetup/utils/dataMigration')).MigrationService(manager)));
   await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

@@ -402,14 +402,16 @@ cat <<EOF
 
 ${c_grn}${c_bold}Done.${c_off}
 
-  Bot Web-UI  : https://$PUBLIC_HOST
+  Bot address : https://$PUBLIC_HOST
   Login       : $login_line
 $mfa_line
 
   The member page stays public, with its own Discord login:
     https://$PUBLIC_HOST/guild
 
-  Next: open the Web-UI and enter the Discord credentials in the Credentials tab.
+  Next: write DISCORD_TOKEN, CLIENT_ID, GUILD_ID and DEVS into ./data/.env (owned by uid 1000), then run
+    docker compose -f docker-compose.remote.yml restart bot
+  (README, "Running the bot without the bot manager").
 
   Reminders:
     - If TLS fails: open inbound 80 + 443 in your provider's external firewall panel (separate from this host).

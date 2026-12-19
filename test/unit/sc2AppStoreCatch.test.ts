@@ -107,41 +107,43 @@ describe('sc2 GET /credentials/:name when the read throws', () => {
   });
 });
 
-describe('sc2 PUT /credentials/:name', () => {
-  for (const credentials of ['sc2-made-up-key', 42, true]) {
-    it(`sc2 a credentials value that is not an object (${typeof credentials}) is refused 400 and nothing is saved`, async () => {
+describe('sc2 PATCH /credentials/:name', () => {
+  for (const credentials of ['sc2-made-up-key', 42, true, ['A']]) {
+    it(`sc2 a credentials value that is not an object (${JSON.stringify(credentials)}) is refused 400 and nothing is saved`, async () => {
       let saves = 0;
-      h.store = { saveCredentialsAwaited: async () => { saves++; return true; } };
-      const sent = await run(makeBot(), 'put', '/credentials/:name', { name: 'sc2mod' }, { credentials });
-      expect(sent).toEqual([{ status: 400, body: { success: false, error: 'Credentials object is required' } }]);
+      h.store = { patchCredentialsAwaited: async () => { saves++; return { ok: true, keys: [] }; } };
+      const sent = await run(makeBot(), 'patch', '/credentials/:name', { name: 'sc2mod' }, { credentials });
+      expect(sent).toEqual([{ status: 400, body: { success: false, error: 'The keys must be a JSON object of key names and text values. Nothing was saved.' } }]);
       expect(saves).toBe(0);
     });
   }
 
-  it('sc2 a save that reports failure is answered success false with Failed to save credentials', async () => {
-    h.store = { saveCredentialsAwaited: async () => false };
-    expect(await run(makeBot(), 'put', '/credentials/:name', { name: 'sc2mod' }, { credentials: { API_KEY: 'made-up' } })).toEqual([
-      { status: 200, body: { success: false, message: 'Failed to save credentials' } },
+  it('sc2 a patch that names no key is refused 400 and nothing is saved', async () => {
+    let saves = 0;
+    h.store = { patchCredentialsAwaited: async () => { saves++; return { ok: true, keys: [] }; } };
+    expect(await run(makeBot(), 'patch', '/credentials/:name', { name: 'sc2mod' }, { credentials: {} })).toEqual([
+      { status: 400, body: { success: false, error: 'The request names no key to change; nothing was saved.' } },
     ]);
+    expect(saves).toBe(0);
   });
 
   it('sc2 a save that throws an Error is answered 500 with success false and its message', async () => {
-    h.store = { saveCredentialsAwaited: async () => { throw new Error('sc2 the disk did not take the write'); } };
-    expect(await run(makeBot(), 'put', '/credentials/:name', { name: 'sc2mod' }, { credentials: { API_KEY: 'made-up' } })).toEqual([
+    h.store = { patchCredentialsAwaited: async () => { throw new Error('sc2 the disk did not take the write'); } };
+    expect(await run(makeBot(), 'patch', '/credentials/:name', { name: 'sc2mod' }, { credentials: { API_KEY: 'made-up' } })).toEqual([
       { status: 500, body: { success: false, error: 'sc2 the disk did not take the write' } },
     ]);
   });
 
   it('sc2 a save that throws a value that is not an Error is answered Unknown error', async () => {
-    h.store = { saveCredentialsAwaited: async () => { throw 42; } };
-    expect(await run(makeBot(), 'put', '/credentials/:name', { name: 'sc2mod' }, { credentials: { API_KEY: 'made-up' } })).toEqual([
+    h.store = { patchCredentialsAwaited: async () => { throw 42; } };
+    expect(await run(makeBot(), 'patch', '/credentials/:name', { name: 'sc2mod' }, { credentials: { API_KEY: 'made-up' } })).toEqual([
       { status: 500, body: { success: false, error: 'Unknown error' } },
     ]);
   });
 
   it('sc2 a save that throws an already answered shared-op failure sends nothing more', async () => {
-    h.store = { saveCredentialsAwaited: async () => { throw answered(); } };
-    expect(await run(makeBot(), 'put', '/credentials/:name', { name: 'sc2mod' }, { credentials: { API_KEY: 'made-up' } })).toEqual([]);
+    h.store = { patchCredentialsAwaited: async () => { throw answered(); } };
+    expect(await run(makeBot(), 'patch', '/credentials/:name', { name: 'sc2mod' }, { credentials: { API_KEY: 'made-up' } })).toEqual([]);
   });
 });
 

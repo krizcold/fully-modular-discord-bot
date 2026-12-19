@@ -194,7 +194,7 @@ describe('a held previous version', () => {
     const s = await heldS({ ...S_FILES, 'module.json': '{"name":"m","version":1}' });
     const u = await rig.publish('m', FAILING, '2.0.0');
     await rig.apply('m', u);
-    expect(rig.state.lines).toContain(`[Reloader] m ${s} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)`);
+    expect(rig.state.lines).toContain(`[Reloader] m ${s} was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)`);
   });
 });
 

@@ -107,7 +107,7 @@ describe('NB16-RUN-1: a server older than PostgreSQL 13', () => {
     const refusal = serverVersionRefusal('12.17');
     expect(await backend.provisionVerdict()).toEqual({ state: 'shape', reason: refusal.reason, fix: refusal.fix });
     expect(refusal.reason).toBe("the database server is PostgreSQL 12.17, and this bot needs PostgreSQL 13 or later; smdb_data was not read");
-    expect(refusal.fix).toBe('Gates stay closed and nothing in the database was changed; upgrade the server to PostgreSQL 13 or later, or point DATA_BACKEND_URL, in the web UI env editor, at a database on such a server, then restart the bot');
+    expect(refusal.fix).toBe('Gates stay closed and nothing in the database was changed; upgrade the server to PostgreSQL 13 or later, or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a database on such a server, then restart the bot');
     expect(sent.map(s => s.split('(')[0].trim())).toEqual([
       'BEGIN', 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED', 'SELECT pg_try_advisory_xact_lock', 'SHOW server_version_num', 'ROLLBACK',
     ]);

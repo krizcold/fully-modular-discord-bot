@@ -102,42 +102,45 @@ describe('the admin page', () => {
   });
 });
 
-describe('the bot mounts the path guard before every route', () => {
-  const server = read('src/webui/server.ts');
+describe('the bot mounts the path guard before every route of its network app', () => {
+  const source = read('src/webui/server.ts');
+  const network = source.slice(source.indexOf('export async function createNetworkApp('), source.indexOf('export function createSocketApp('));
+  const socket = source.slice(source.indexOf('export function createSocketApp('));
   const at = (needle: string) => {
-    const i = server.indexOf(needle);
+    const i = network.indexOf(needle);
     expect(i, needle).toBeGreaterThanOrEqual(0);
     return i;
   };
 
   it('imports it and mounts it once, after the security headers and before the webhook, the parsers and every route', () => {
-    expect(server.match(/app\.use\(pathGuard\)/g)).toHaveLength(1);
+    expect(network.length).toBeGreaterThan(0);
+    expect(source.match(/app\.use\(pathGuard\)/g)).toHaveLength(1);
     const guard = at('app.use(pathGuard)');
     expect(guard).toBeGreaterThan(at("res.setHeader('Permissions-Policy'"));
     for (const later of ["'/webhook/:providerId'", 'app.use(express.json(', 'mountRateLimits(app);', "app.use('/auth'",
-      "app.use('/guild/api/panels'", "app.use('/api/managed'", 'app.use(express.static(', "app.get('/', requireAuth",
-      "app.get('/guild', guildHtmlHandler)", "app.get('*', requireAuth"]) {
+      "app.use('/guild/api/panels'", "app.use('/api/managed'", "app.use('/assets', express.static(", "app.get('/', (",
+      "app.get('/guild', guildHtmlHandler)", "app.use(['/auth', '/assets'], pathMiss)"]) {
       expect(guard, later).toBeLessThan(at(later));
     }
-    expect(server).toMatch(/^import \{ adminPageFallback, pathGuard, pathMiss \} from '\.\/middleware\/pathGuard';$/m);
+    expect(source).toMatch(/^import \{ pathGuard, pathMiss \} from '\.\/middleware\/pathGuard';$/m);
   });
 
-  it('answers 404 for a path no route under /auth or /assets matched, after express.static and before the admin catch-all', () => {
-    expect(server.match(/app\.use\(\['\/auth', '\/assets'\], pathMiss\)/g)).toHaveLength(1);
+  it('answers 404 for a path no route under /auth or /assets matched, after express.static, as its last route', () => {
+    expect(source.match(/app\.use\(\['\/auth', '\/assets'\], pathMiss\)/g)).toHaveLength(1);
     const miss = at("app.use(['/auth', '/assets'], pathMiss)");
-    expect(miss).toBeGreaterThan(at('app.use(express.static('));
+    expect(miss).toBeGreaterThan(at("app.use('/assets', express.static("));
     expect(miss).toBeGreaterThan(at("app.use('/auth', requireGuildWebUIEnabled, oauthRoutes)"));
-    expect(miss).toBeLessThan(at("app.get('*', requireAuth"));
+    const after = network.slice(miss);
+    expect(after.match(/app\.(?:use|get|post|put|delete|patch|all)\(/g)).toEqual(['app.use(']);
+    expect(after).toMatch(/\n {2}answerErrors\(app\);/);
   });
 
-  it('ends its routes with the admin catch-all, adminPageFallback, and names the admin page elsewhere only at / (delta round 3)', () => {
-    expect(server.match(/app\.get\('\*', requireAuth, adminPageFallback\(publicDir\)\);/g)).toHaveLength(1);
-    const after = server.slice(at("app.get('*', requireAuth, adminPageFallback(publicDir));"));
-    expect(after.match(/app\.(?:use|get|post|put|delete|patch|all)\(/g)).toEqual(['app.get(', 'app.use(']);
-    expect(after).toMatch(/\n {2}app\.use\(\(err: Error, req: Request, res: Response, next: any\) => \{/);
-    expect(server.match(/index\.html/g)).toHaveLength(1);
-    expect(server.indexOf('index.html')).toBeGreaterThan(at("app.get('/', requireAuth"));
-    expect(server.indexOf('index.html')).toBeLessThan(at("app.get('/guild', guildHtmlHandler)"));
+  it('serves no admin page: no index.html, no catch-all, no adminPageFallback; the socket app has no path guard', () => {
+    expect(source).not.toMatch(/index\.html/);
+    expect(source).not.toMatch(/adminPageFallback/);
+    expect(network).not.toMatch(/app\.get\('\*'/);
+    expect(read('src/webui/middleware/pathGuard.ts')).not.toMatch(/adminPageFallback/);
+    expect(socket).not.toMatch(/pathGuard|pathMiss/);
   });
 });
 

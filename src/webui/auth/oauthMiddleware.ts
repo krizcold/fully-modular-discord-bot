@@ -2,8 +2,8 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { DiscordGuild, DiscordUser, isGuildWebUIEnabled, isOAuthConfigured } from './oauthConfig';
-import { hasSystemAccess, hasGuildAccess } from './permissionChecker';
-import { refreshUserGuilds } from './guildPermissionRefresher';
+import { hasGuildAccess } from './permissionChecker';
+import { refreshUserGuilds, type GuildListUnreadable } from './guildPermissionRefresher';
 
 // Canonical signature over the access-relevant guild fields, sorted by id so
 // ordering differences from Discord's API don't look like a change. Used to
@@ -42,7 +42,7 @@ export function requireGuildWebUIEnabled(req: Request, res: Response, next: Next
     res.status(503).json({
       success: false,
       code: 'guild-webui-disabled',
-      error: 'Guild Web-UI is currently disabled. Configure credentials in the Main Web-UI to enable it.'
+      error: "The member page is off: ENABLE_GUILD_WEBUI is not true. Set it to true, and the Discord sign-in settings in the bot manager's Bot settings, or in /data/.env on a bot without a manager."
     });
     return;
   }
@@ -84,29 +84,42 @@ export function requireOAuth(req: Request, res: Response, next: NextFunction): v
 }
 
 /**
- * Middleware: Require system access (DEV_USER_IDS)
- * Returns 403 if user doesn't have system access
+ * Whether the session's user is the server's owner or has Administrator there, by their Discord guild list refreshed
+ * with its cache and saved back to the session in place. Rejects with GuildListUnreadable when Discord gives no list.
  */
-export function requireSystemAccess(req: Request, res: Response, next: NextFunction): void {
-  if (!req.isAuthenticated()) {
-    res.status(401).json({
-      success: false,
-      error: 'Authentication required'
-    });
-    return;
-  }
-
+export async function checkGuildAdmin(req: Request, guildId: string): Promise<boolean> {
   const user = req.user as DiscordUser;
+  const refreshedUser = await refreshUserGuilds(user);
+  await saveRefreshedUser(req, user, refreshedUser).catch(error => {
+    console.error('[GuildAccess] Could not save the refreshed server list to the session:', error instanceof Error ? error.message : error);
+  });
+  return hasGuildAccess(refreshedUser, guildId);
+}
 
-  if (!hasSystemAccess(user)) {
-    res.status(403).json({
-      success: false,
-      error: 'System access required - this feature is owner-only'
-    });
-    return;
+export const GUILD_LIST_TEXTS = {
+  signedOut: 'Discord no longer accepts your sign-in here, so nothing was done. Sign in with Discord again.',
+  cantConfirm: (reason: string) => `Can't confirm your role in your Discord servers: the bot could not read your server list from Discord (${reason}). Nothing was done; try again in a moment.`,
+};
+
+/** Answers a request whose Discord server list could not be read, ending the session on a refused sign-in; false for any other error. */
+export function answerGuildListError(req: Request, res: Response, error: unknown): boolean {
+  if (!(error instanceof Error) || error.name !== 'GuildListUnreadable') return false;
+  const unreadable = error as GuildListUnreadable;
+  res.setHeader('Cache-Control', 'no-store');
+  if (!unreadable.signedOut) {
+    res.status(503).json({ success: false, error: GUILD_LIST_TEXTS.cantConfirm(unreadable.message) });
+    return true;
   }
-
-  next();
+  const answer = () => { res.status(401).json({ success: false, error: GUILD_LIST_TEXTS.signedOut, redirectTo: '/auth/discord' }); };
+  if (typeof req.logout === 'function') {
+    req.logout(logoutError => {
+      if (logoutError) console.error('[GuildAccess] Could not end the session Discord refused:', logoutError.message);
+      answer();
+    });
+  } else {
+    answer();
+  }
+  return true;
 }
 
 /**
@@ -124,8 +137,6 @@ export function requireGuildAccess(req: Request, res: Response, next: NextFuncti
     return;
   }
 
-  const user = req.user as DiscordUser;
-
   // Extract guild ID from request (try multiple sources)
   const guildId = req.params.guildId || req.query.guildId || req.body.guildId;
 
@@ -137,37 +148,18 @@ export function requireGuildAccess(req: Request, res: Response, next: NextFuncti
     return;
   }
 
-  // Refresh user guilds from Discord API (with caching) and persist the
-  // refreshed user back into the session. We deliberately DO NOT use
-  // req.login(): passport >= 0.6 regenerates the session ID on every
-  // req.login() call (fixation protection), which races with parallel
-  // requests (e.g. the guild-click triggers getPanelList + getSubscription
-  // simultaneously) and leaves the client with a session cookie the server
-  // doesn't recognise, looking like a spurious logout.
-  refreshUserGuilds(user)
-    .then(refreshedUser => saveRefreshedUser(req, user, refreshedUser).then(() => refreshedUser))
-    .then(refreshedUser => {
-      if (!hasGuildAccess(refreshedUser, guildId as string)) {
-        res.status(403).json({
-          success: false,
-          error: 'Access denied - you must be an administrator of this guild'
-        });
-        return;
-      }
-      next();
-    })
-    .catch(error => {
-      console.error('[requireGuildAccess] Error refreshing or re-saving user guilds:', error);
-      // Fall back to the pre-refresh session user
-      if (!hasGuildAccess(user, guildId as string)) {
-        res.status(403).json({
-          success: false,
-          error: 'Access denied - you must be an administrator of this guild'
-        });
-        return;
-      }
-      next();
-    });
+  checkGuildAdmin(req, String(guildId)).then(admin => {
+    if (!admin) {
+      res.status(403).json({
+        success: false,
+        error: 'Access denied - you must be an administrator of this guild'
+      });
+      return;
+    }
+    next();
+  }, error => {
+    if (!answerGuildListError(req, res, error)) next(error);
+  });
 }
 
 /**

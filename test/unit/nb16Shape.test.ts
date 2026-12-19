@@ -395,7 +395,7 @@ describe('decision 5 texts', () => {
     const result = compareShapes(found, reference(), 'unversioned');
     const absent = unversionedRefusal(list, result);
     const unreadable = unversionedRefusal(list, result, 'smdb_data.meta has no text column value');
-    expect(absent.fix).toBe('Gates stay closed and nothing in the database was changed; point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the web UI env editor, or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot');
+    expect(absent.fix).toBe('Gates stay closed and nothing in the database was changed; point DATA_BACKEND_URL at a database without the schema smdb_data, or at one this bot provisioned, in the env editor of the bot manager (or /data/.env on a bot without a manager), or rename smdb_data aside in the database (ALTER SCHEMA smdb_data RENAME TO ...) and restart the bot');
     expect(unreadable.fix).toBe("Gates stay closed and nothing in the database was changed; smdb_data.meta is this bot's version table: correct it to the shape the difference lines give (key text, value text NOT NULL, its primary key meta_pkey, row level security off) and restart the bot; do not rename smdb_data aside while its tables hold this bot's data, since every row would then stay in the renamed schema and the next boot would make a new, empty store beside it, or refuse the database on a machine whose /data/.backend.json records a store id");
     expect(unreadable.fix).not.toContain('RENAME');
     expect(unreadable.header).toBe("schema-mismatch: smdb_data holds 3 object(s) and its schema_version can't be read (smdb_data.meta has no text column value), so this bot can't confirm what made them or that they are complete; refusing to serve");
@@ -448,7 +448,7 @@ describe('the reason and the log caps', () => {
 });
 
 describe('the fix line of a provisioned store', () => {
-  const base = "Gates stay closed and nothing in the database was changed; point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the web UI env editor, or correct the differences above in the database and restart the bot";
+  const base = "Gates stay closed and nothing in the database was changed; point DATA_BACKEND_URL at a database whose smdb_data matches this bot's schema in the env editor of the bot manager (or /data/.env on a bot without a manager), or correct the differences above in the database and restart the bot";
   const restore = "; a table or partition reported missing may have held data that is not in this database: restore a backup (the manager's Database window) rather than creating it empty";
 
   it('ends with the restore clause when a table or partition is missing', () => {
@@ -484,7 +484,7 @@ describe('the fix line of a provisioned store', () => {
 });
 
 describe('the privilege texts', () => {
-  const tail = ', or point DATA_BACKEND_URL, in the web UI env editor, at a login that holds these privileges, then restart the bot';
+  const tail = ', or point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a login that holds these privileges, then restart the bot';
 
   it('the right-shape header, reason and fix', () => {
     const list = allFound();
@@ -581,7 +581,7 @@ describe('the encoding texts', () => {
     expect(refusalLogLines(refusal)).toEqual([
       `[PostgresBackend] schema-mismatch: the database's server_encoding is ${encoding}, and this bot needs a UTF8 database; smdb_data was not read; refusing to serve`,
     ]);
-    expect(refusal.fix).toBe("Gates stay closed and nothing in the database was changed; point DATA_BACKEND_URL, in the web UI env editor, at a database whose encoding is UTF8 (CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' makes one on any server), then restart the bot");
+    expect(refusal.fix).toBe("Gates stay closed and nothing in the database was changed; point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at a database whose encoding is UTF8 (CREATE DATABASE <name> TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' makes one on any server), then restart the bot");
     for (const t of [refusal.header, refusal.reason, refusal.fix]) expect(t).not.toContain('RENAME');
   });
 });

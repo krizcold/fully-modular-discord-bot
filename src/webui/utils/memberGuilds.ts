@@ -1,4 +1,4 @@
-// A member's server list on a Postgres bot (NB15 decision 14): the member's admin servers that this machine's bot or
+// A member's server list on a Postgres bot (NB15 decision 14): the member's servers that this machine's bot or
 // another machine's bot is in. The local child answers for its own servers; for the rest, one 'guild:membership'
 // request per holder process of another machine and 100 ids asks the bot that runs them. The answer is kept per member
 // for 30 s (5 s with a notice), and a web UI runs at most 2 of these fan-outs at once.
@@ -63,12 +63,14 @@ export function memberNoticeOf(outcome: Outcome): string {
 export interface MemberList {
   /** The servers found, by id. */
   ids: Set<string>;
+  /** Each found server's owner as the bot that runs it reports it; present only when a bot reported one. */
+  owners?: Map<string, string>;
   notice: string | null;
 }
 
 export interface MemberListDeps {
   /** The local child's 'bot:guilds' answer while it is at its guild report; null otherwise. */
-  localGuilds(): Promise<{ success?: boolean; guilds?: Array<{ id: string }>; incomplete?: boolean } | null>;
+  localGuilds(): Promise<{ success?: boolean; guilds?: Array<{ id: string; ownerId?: unknown }>; incomplete?: boolean } | null>;
   holderMap(boundMs: number): Promise<{ rows: any[]; url?: string }>;
   currentUrl(): string | null;
   nodeId(): string | null;
@@ -97,15 +99,15 @@ export function realMemberDeps(localGuilds: MemberListDeps['localGuilds']): Memb
 }
 
 /** The member's list: a kept answer, the fan-out in flight, or a new one. */
-export function memberServerList(memberId: string, adminIds: string[], deps: MemberListDeps): Promise<MemberList> {
+export function memberServerList(memberId: string, memberIds: string[], deps: MemberListDeps): Promise<MemberList> {
   const now = performance.now();
   const last = kept.get(memberId);
   if (last && now - last.at < (last.list.notice ? KEEP_NOTICE_MS : KEEP_MS)) return Promise.resolve(last.list);
   const inFlight = running.get(memberId);
   if (inFlight) return inFlight;
-  if (fanouts >= MAX_FANOUTS) return localOnly(adminIds, deps, last?.list.notice ?? MEMBER_NOTICES.busy);
+  if (fanouts >= MAX_FANOUTS) return localOnly(memberIds, deps, last?.list.notice ?? MEMBER_NOTICES.busy);
   fanouts += 1;
-  const run = fanOut(memberId, adminIds, deps).then(list => {
+  const run = fanOut(memberId, memberIds, deps).then(list => {
     const entry = { at: performance.now(), list };
     kept.set(memberId, entry);
     const end = setTimeout(() => { if (kept.get(memberId) === entry) kept.delete(memberId); }, list.notice ? KEEP_NOTICE_MS : KEEP_MS);
@@ -119,30 +121,48 @@ export function memberServerList(memberId: string, adminIds: string[], deps: Mem
   return run;
 }
 
-async function localOnly(adminIds: string[], deps: MemberListDeps, notice: string): Promise<MemberList> {
-  const local = await deps.localGuilds().catch(() => null);
-  const ids = new Set<string>();
-  const admin = new Set(adminIds);
-  for (const g of local?.success ? local.guilds ?? [] : []) if (admin.has(g.id)) ids.add(g.id);
-  return { ids, notice };
+function noteOwner(owners: Map<string, string>, g: { id: string; ownerId?: unknown }): void {
+  if (typeof g.ownerId === 'string' && g.ownerId) owners.set(String(g.id), g.ownerId);
 }
 
-async function fanOut(memberId: string, adminIds: string[], deps: MemberListDeps): Promise<MemberList> {
+function listOf(ids: Set<string>, owners: Map<string, string>, notice: string | null): MemberList {
+  return owners.size > 0 ? { ids, owners, notice } : { ids, notice };
+}
+
+async function localOnly(memberIds: string[], deps: MemberListDeps, notice: string): Promise<MemberList> {
+  const local = await deps.localGuilds().catch(() => null);
   const ids = new Set<string>();
+  const owners = new Map<string, string>();
+  const asked = new Set(memberIds);
+  for (const g of local?.success ? local.guilds ?? [] : []) {
+    if (!asked.has(g.id)) continue;
+    ids.add(g.id);
+    noteOwner(owners, g);
+  }
+  return listOf(ids, owners, notice);
+}
+
+async function fanOut(memberId: string, memberIds: string[], deps: MemberListDeps): Promise<MemberList> {
+  const ids = new Set<string>();
+  const owners = new Map<string, string>();
   const notices = new Set<string>();
-  const admin = new Set(adminIds);
+  const asked = new Set(memberIds);
   const local = await deps.localGuilds().catch(() => null);
   const localUp = !!local?.success;
   if (localUp) {
-    for (const g of local!.guilds ?? []) if (admin.has(g.id)) ids.add(g.id);
+    for (const g of local!.guilds ?? []) {
+      if (!asked.has(g.id)) continue;
+      ids.add(g.id);
+      noteOwner(owners, g);
+    }
     if (local!.incomplete) notices.add(MEMBER_NOTICES.connecting);
   }
-  const rest = adminIds.filter(id => !ids.has(id));
-  if (rest.length > 0) await askHolders(memberId, rest, localUp, ids, notices, deps);
-  return { ids, notice: Object.values(MEMBER_NOTICES).find(n => notices.has(n)) ?? null };
+  const rest = memberIds.filter(id => !ids.has(id));
+  if (rest.length > 0) await askHolders(memberId, rest, localUp, ids, owners, notices, deps);
+  return listOf(ids, owners, Object.values(MEMBER_NOTICES).find(n => notices.has(n)) ?? null);
 }
 
-async function askHolders(memberId: string, rest: string[], localUp: boolean, ids: Set<string>, notices: Set<string>, deps: MemberListDeps): Promise<void> {
+async function askHolders(memberId: string, rest: string[], localUp: boolean, ids: Set<string>, owners: Map<string, string>, notices: Set<string>, deps: MemberListDeps): Promise<void> {
   let map: { rows: any[]; url?: string };
   try {
     map = await deps.holderMap(MAP_BOUND_MS);
@@ -198,7 +218,11 @@ async function askHolders(memberId: string, rest: string[], localUp: boolean, id
           return;
         }
         const reply = outcome.reply;
-        for (const g of reply.guilds ?? []) if (chunk.includes(String(g.id))) ids.add(String(g.id));
+        for (const g of reply.guilds ?? []) {
+          if (!chunk.includes(String(g.id))) continue;
+          ids.add(String(g.id));
+          noteOwner(owners, g);
+        }
         if (reply.incomplete) notices.add(MEMBER_NOTICES.connecting);
       }, () => { notices.add(MEMBER_NOTICES.unknown); }));
     }

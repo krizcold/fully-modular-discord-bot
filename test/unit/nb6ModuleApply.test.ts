@@ -146,7 +146,7 @@ describe('the pass', () => {
     await rig.pass();
     expect(rig.entry('m')?.sha).toBe(s);
     expect(rig.live('m')).toEqual(S_FILES);
-    expect(shared()).toEqual(['[Shared] m is listed as installed, but the database holds none of its files; uninstall it from the App Store tab, then install it again']);
+    expect(shared()).toEqual(['[Shared] m is listed as installed, but the database holds none of its files; uninstall it with smdb appstore uninstall, then install it again']);
   });
 
   it('row 150: a folder changed outside the bot with no row goes to _superseded, with T11\'s no-row tail', async () => {
@@ -293,7 +293,7 @@ describe('a held version', () => {
     expect(fakeLoader.compileCalls).toBe(compiles + 2);
     expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, failedSha: u, built: { sha: s, buildId: null } });
     expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, error: 'index.js threw: boom' })]);
-    expect(rig.state.lines).toContain('[Reloader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)');
+    expect(rig.state.lines).toContain('[Reloader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)');
     expect(shared()).toEqual([
       '[Shared] m 2.0.0 from BRAVO failed to load on this machine (index.js threw: boom); this machine does not try 2.0.0 again until m is updated, or uninstalled and installed again. It keeps the previous version on disk but does not load it: that version is held back after the bot stopped twice while it was starting it',
     ]);

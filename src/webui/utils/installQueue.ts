@@ -19,7 +19,6 @@ export interface InstallJob {
   kind: JobKind;
   moduleName: string;
   repoId?: string;
-  credentials?: Record<string, string>;
   status: InstallJobStatus;
   enqueuedAt: number;
   startedAt?: number;
@@ -75,11 +74,7 @@ export class InstallQueue extends EventEmitter {
     this.botManager = botManager;
   }
 
-  enqueueInstall(
-    moduleName: string,
-    repoId: string,
-    credentials?: Record<string, string>
-  ): InstallJob {
+  enqueueInstall(moduleName: string, repoId: string): InstallJob {
     const latestPending = this.getLatestPending(moduleName);
     if (latestPending && latestPending.kind === 'install') {
       const err: any = new Error(
@@ -94,12 +89,11 @@ export class InstallQueue extends EventEmitter {
       kind: 'install',
       moduleName,
       repoId,
-      credentials,
       status: 'queued',
       enqueuedAt: Date.now()
     };
     this.jobs.push(job);
-    this.emit('enqueued', this.redact(job));
+    this.emit('enqueued', this.copyOf(job));
     this.pump();
     return job;
   }
@@ -122,7 +116,7 @@ export class InstallQueue extends EventEmitter {
       enqueuedAt: Date.now()
     };
     this.jobs.push(job);
-    this.emit('enqueued', this.redact(job));
+    this.emit('enqueued', this.copyOf(job));
     this.pump();
     return job;
   }
@@ -140,13 +134,13 @@ export class InstallQueue extends EventEmitter {
     if (latest.status === 'running') return { ok: false, reason: 'already-running' };
     latest.status = 'cancelled';
     latest.finishedAt = Date.now();
-    this.emit('cancelled', this.redact(latest));
+    this.emit('cancelled', this.copyOf(latest));
     this.prune();
-    return { ok: true, job: this.redact(latest) };
+    return { ok: true, job: this.copyOf(latest) };
   }
 
   getSnapshot(): InstallJob[] {
-    return this.jobs.map(j => this.redact(j));
+    return this.jobs.map(j => this.copyOf(j));
   }
 
   private getLatestPending(moduleName: string): InstallJob | undefined {
@@ -158,9 +152,8 @@ export class InstallQueue extends EventEmitter {
     return undefined;
   }
 
-  private redact(job: InstallJob): InstallJob {
-    const { credentials, ...rest } = job;
-    return { ...rest };
+  private copyOf(job: InstallJob): InstallJob {
+    return { ...job };
   }
 
   private async pump(): Promise<void> {
@@ -171,7 +164,7 @@ export class InstallQueue extends EventEmitter {
     this.running = true;
     next.status = 'running';
     next.startedAt = Date.now();
-    this.emit('started', this.redact(next));
+    this.emit('started', this.copyOf(next));
 
     const manager = getAppStoreManager();
 
@@ -185,7 +178,7 @@ export class InstallQueue extends EventEmitter {
       next.status = 'failed';
       next.error = error instanceof Error ? error.message : String(error);
       next.finishedAt = Date.now();
-      this.emit('failed', this.redact(next));
+      this.emit('failed', this.copyOf(next));
     } finally {
       this.running = false;
       this.prune();
@@ -200,17 +193,12 @@ export class InstallQueue extends EventEmitter {
       job.loaded = true;
       job.skipped = true;
       job.finishedAt = Date.now();
-      this.emit('completed', this.redact(job));
+      this.emit('completed', this.copyOf(job));
       return;
     }
 
     if (!job.repoId) {
       throw new Error('Repository ID missing for install job');
-    }
-
-    if (job.credentials && typeof job.credentials === 'object') {
-      const credentials = job.credentials;
-      await inStoreWrite(() => manager.saveCredentialsAwaited(job.moduleName, credentials));
     }
 
     // A FolderSyncError leaves the module installed, so it is loaded as on success and the job then fails with T9.
@@ -245,7 +233,7 @@ export class InstallQueue extends EventEmitter {
     if (unconfirmed) throw unconfirmed;
     job.status = 'completed';
     job.finishedAt = Date.now();
-    this.emit('completed', this.redact(job));
+    this.emit('completed', this.copyOf(job));
   }
 
   private async runUninstall(job: InstallJob, manager: ReturnType<typeof getAppStoreManager>): Promise<void> {
@@ -255,7 +243,7 @@ export class InstallQueue extends EventEmitter {
       job.unloaded = true;
       job.skipped = true;
       job.finishedAt = Date.now();
-      this.emit('completed', this.redact(job));
+      this.emit('completed', this.copyOf(job));
       return;
     }
 
@@ -291,7 +279,7 @@ export class InstallQueue extends EventEmitter {
     if (unconfirmed) throw unconfirmed;
     job.status = 'completed';
     job.finishedAt = Date.now();
-    this.emit('completed', this.redact(job));
+    this.emit('completed', this.copyOf(job));
   }
 
   /** Decision 31: with no bot child the job first brings the App Store docs up to the rows; a failure fails the job. */
@@ -319,7 +307,7 @@ export class InstallQueue extends EventEmitter {
     }
     if (answer.text) job.message = answer.text;
     job.finishedAt = Date.now();
-    this.emit('completed', this.redact(job));
+    this.emit('completed', this.copyOf(job));
   }
 
   private prune(): void {

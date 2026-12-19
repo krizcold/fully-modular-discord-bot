@@ -57,9 +57,9 @@ afterEach(async () => {
 /** The web UI's route over this world's ops (the route rig of p3Signature.test.ts). */
 async function route(): Promise<(body: string, signature: string) => Promise<{ status: number; body: any }>> {
   if (!server) {
-    const { createServer } = await import('../../src/webui/server');
+    const { createNetworkApp } = await import('../../src/webui/server');
     const manager: any = { postAccessLog: () => undefined, getStatus: () => ({}), runSharedOp: (op: string, args: unknown) => w.sharedOp(op, args) };
-    server = http.createServer(await createServer(manager));
+    server = http.createServer(await createNetworkApp(manager, new (await import('../../src/bot/internalSetup/utils/dataMigration')).MigrationService(manager)));
     await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }

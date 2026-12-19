@@ -1,19 +1,21 @@
 // Panel Web-UI Adapter - Handles panel execution for Web-UI interface
 
-import { Client, ModalBuilder, ButtonInteraction, Guild, GuildMember, User } from 'discord.js';
+import { Client, ModalBuilder, ModalSubmitFields, ButtonInteraction, Guild, GuildMember, User } from 'discord.js';
+import { buildWebModalFields, modalPartTypes, webModalId, WebModalMismatch } from './webModalFields';
 import { PanelOptions, PanelContext } from '../../../types/panelTypes';
 import { serializePanelResponse, SerializedPanelResponse, extractUserIdsFromResponse, resolveUsers, serializeModal } from '../panelSerializer';
 import { getAdminPanelList } from './adminPanelUI';
 import { PanelManagerConfig, PanelListItem } from '../../../types/panelTypes';
 import { loadCredentials } from '../../../../utils/envLoader';
 import { parseButtonCustomId } from './panelCustomIds';
-import { checkPanelPermissions, isFromRequest } from './panelPermissions';
+import { checkPanelPermissions, isFromRequest, webMemberRefusal } from './panelPermissions';
 import { noteLiveChange } from '../../fleet/panelLive';
 import type { RegisteredButtonInfo } from '../../../types/commandTypes';
 import { withModule } from '../dataBackends/writeLedger';
 
 /** Core's own panel button keys: panel.handleButton has already handled their custom ids. */
 const CORE_PANEL_KEYS = new Set(['panel', 'persistent_warning']);
+const MAX_OPEN_MODALS = 1000;
 
 /**
  * Broadcast panel update to all WebSocket clients via IPC
@@ -73,7 +75,7 @@ function createWebUIContext(
   panelId: string,
   userId: string,
   guildId?: string | null,
-  modalFields?: Record<string, string>,
+  modalFields?: ModalSubmitFields,
   navigationStack?: string[],
   modalCapture?: ModalCapture,
   channelId?: string | null
@@ -103,59 +105,7 @@ function createWebUIContext(
         has: () => true // Has all permissions
       }
     } : null,
-    // For modal submissions - allows reading form field values and uploaded files
-    fields: modalFields ? {
-      getTextInputValue: (customId: string) => {
-        return modalFields[customId] || '';
-      },
-      // Support for entity select menus (role, user, channel selects) from Web-UI
-      // Returns a field object with values array for compatibility with Discord.js
-      getField: (customId: string) => {
-        const value = modalFields[customId];
-        if (!value) return null;
-        // A multi pick arrives as its whole array; a single pick is wrapped
-        return {
-          customId,
-          type: 6, // RoleSelect type (or other entity select)
-          values: Array.isArray(value) ? value : [value],
-          value // Also include value directly for text inputs
-        };
-      },
-      // Support for getting string select values (dropdowns)
-      getStringSelectValues: (customId: string) => {
-        const value = modalFields[customId];
-        return value ? [value] : [];
-      },
-      // Support for file uploads from Web-UI
-      // Files are passed as _file_{customId} (content) and _filename_{customId} (name)
-      getUploadedFiles: (customId: string) => {
-        const fileContent = modalFields[`_file_${customId}`];
-        const fileName = modalFields[`_filename_${customId}`];
-
-        if (!fileContent) {
-          return null; // No file uploaded
-        }
-
-        // Create a mock attachment-like object that matches what Discord provides
-        // The URL is a data URL containing the file content
-        const mockAttachment = {
-          name: fileName || 'upload.json',
-          url: `data:application/json;base64,${Buffer.from(fileContent).toString('base64')}`,
-          // Also provide the raw content for easier access
-          content: fileContent
-        };
-
-        // Return a Map-like object with first() method
-        const filesMap = new Map([[customId, mockAttachment]]);
-        return {
-          size: 1,
-          first: () => mockAttachment,
-          get: (key: string) => filesMap.get(key),
-          has: (key: string) => filesMap.has(key),
-          [Symbol.iterator]: () => filesMap[Symbol.iterator]()
-        };
-      }
-    } : undefined,
+    fields: modalFields,
 
     // For showing modals - captures the modal for Web-UI rendering
     showModal: async (modal: ModalBuilder) => {
@@ -206,10 +156,12 @@ async function executeWebUIPanel(
   panel: PanelOptions,
   context: PanelContext,
   callback: (context: PanelContext) => Promise<any>,
-  broadcast: boolean = false
+  broadcast: boolean = false,
+  onModal?: (modal: ModalBuilder) => void
 ): Promise<WebUIResponse<SerializedPanelResponse>> {
   try {
     const response = await callback(context);
+    if (response?.modal instanceof ModalBuilder) onModal?.(response.modal);
 
     // Check if panel should be closed (return to panel list in Web-UI)
     if (response && response.closePanel) {
@@ -253,11 +205,29 @@ export class PanelWebUIAdapter {
   private client: Client;
   private panels: Map<string, PanelOptions>;
   private config: PanelManagerConfig;
+  /** The last pop-up this process opened per panel, server and user: its modal id and the type of each part. */
+  private openModals = new Map<string, { modalId: string; types: Map<string, number> }>();
 
   constructor(client: Client, panels: Map<string, PanelOptions>, config: PanelManagerConfig) {
     this.client = client;
     this.panels = panels;
     this.config = config;
+  }
+
+  private static modalKey(panelId: string, guildId: string | null | undefined, userId: string): string {
+    return JSON.stringify([panelId, guildId ?? null, userId]);
+  }
+
+  private rememberModal(panelId: string, guildId: string | null | undefined, userId: string, modal: ModalBuilder): void {
+    const key = PanelWebUIAdapter.modalKey(panelId, guildId, userId);
+    this.openModals.delete(key);
+    this.openModals.set(key, { modalId: webModalId(modal.toJSON().custom_id), types: modalPartTypes(modal) });
+    if (this.openModals.size > MAX_OPEN_MODALS) this.openModals.delete(this.openModals.keys().next().value!);
+  }
+
+  private openModalTypes(panelId: string, guildId: string | null | undefined, userId: string, modalId: string): Map<string, number> | null {
+    const open = this.openModals.get(PanelWebUIAdapter.modalKey(panelId, guildId, userId));
+    return open && open.modalId === modalId ? open.types : null;
   }
 
   /**
@@ -297,6 +267,8 @@ export class PanelWebUIAdapter {
     const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, undefined, channelId);
 
     // Check permissions using the proper permission checker
+    const refusal = await webMemberRefusal(panel, context);
+    if (refusal) return { success: false, error: refusal };
     if (!checkPanelPermissions(panel, context)) {
       return {
         success: false,
@@ -304,7 +276,7 @@ export class PanelWebUIAdapter {
       };
     }
 
-    return await executeWebUIPanel(panel, context, (ctx) => panel.callback(ctx));
+    return await executeWebUIPanel(panel, context, (ctx) => panel.callback(ctx), false, m => this.rememberModal(panelId, guildId, userId, m));
   }
 
   /**
@@ -347,6 +319,8 @@ export class PanelWebUIAdapter {
     const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, modalCapture, channelId);
 
     // Check permissions
+    const refusal = await webMemberRefusal(panel, context);
+    if (refusal) return { success: false, error: refusal };
     if (!checkPanelPermissions(panel, context)) {
       return {
         success: false,
@@ -379,6 +353,7 @@ export class PanelWebUIAdapter {
 
       // Check if a modal was captured (button handler called showModal)
       if (modalCapture.modal) {
+        this.rememberModal(panelId, guildId, userId, modalCapture.modal);
         const serializedModal = serializeModal(modalCapture.modal);
         return {
           success: true,
@@ -422,6 +397,7 @@ export class PanelWebUIAdapter {
       }
 
       // No modal captured, serialize the regular panel response
+      if (response.modal instanceof ModalBuilder) this.rememberModal(panelId, guildId, userId, response.modal);
       const userIds = extractUserIdsFromResponse(response);
       const resolvedUsersMap = userIds.length > 0
         ? await resolveUsers(this.client, userIds)
@@ -476,6 +452,8 @@ export class PanelWebUIAdapter {
     const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, undefined, channelId);
 
     // Check permissions
+    const refusal = await webMemberRefusal(panel, context);
+    if (refusal) return { success: false, error: refusal };
     if (!checkPanelPermissions(panel, context)) {
       return {
         success: false,
@@ -496,7 +474,7 @@ export class PanelWebUIAdapter {
 
     // Pass both values and parsed dropdownId to the panel handler
     // Broadcast=true: dropdown changes should be visible to other users viewing this panel
-    return await executeWebUIPanel(panel, context, (ctx) => panel.handleDropdown!(ctx, values, parsedDropdownId), true);
+    return await executeWebUIPanel(panel, context, (ctx) => panel.handleDropdown!(ctx, values, parsedDropdownId), true, m => this.rememberModal(panelId, guildId, userId, m));
   }
 
   /**
@@ -505,7 +483,7 @@ export class PanelWebUIAdapter {
   public async handleWebUIModal(
     panelId: string,
     modalId: string,
-    fields: Record<string, string>,
+    fields: Record<string, unknown>,
     userId: string,
     guildId?: string | null,
     navigationStack?: string[],
@@ -528,9 +506,11 @@ export class PanelWebUIAdapter {
     }
 
     // Create context with mock interaction that has fields, navigation stack, and channelId
-    const context = createWebUIContext(this.client, panelId, userId, guildId, fields, navigationStack, undefined, channelId);
+    const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, undefined, channelId);
 
     // Check permissions
+    const refusal = await webMemberRefusal(panel, context);
+    if (refusal) return { success: false, error: refusal };
     if (!checkPanelPermissions(panel, context)) {
       return {
         success: false,
@@ -538,8 +518,16 @@ export class PanelWebUIAdapter {
       };
     }
 
+    try {
+      (context.interaction as { fields?: ModalSubmitFields }).fields = await buildWebModalFields(
+        fields, this.client, context.interaction?.guild, this.openModalTypes(panelId, guildId, userId, modalId));
+    } catch (error) {
+      if (!(error instanceof WebModalMismatch)) throw error;
+      return { success: false, error: `${error.message} Nothing was changed. Open the pop-up again and submit it.` };
+    }
+
     // Broadcast=true: modal submissions may change panel state visible to other users
-    return await executeWebUIPanel(panel, context, (ctx) => panel.handleModal!(ctx, modalId), true);
+    return await executeWebUIPanel(panel, context, (ctx) => panel.handleModal!(ctx, modalId), true, m => this.rememberModal(panelId, guildId, userId, m));
   }
 
   /**
@@ -603,6 +591,7 @@ export class PanelWebUIAdapter {
 
       // Check if a modal was captured
       if (modalCapture.modal) {
+        this.rememberModal(panelId, guildId, userId, modalCapture.modal);
         const serializedModal = serializeModal(modalCapture.modal);
         return {
           success: true,

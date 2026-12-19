@@ -2,11 +2,11 @@
 #
 #   ./smdb.ps1 <container|bot-id> status       # exec into that bot container
 #   $env:SMDB_CONTAINER="name"; ./smdb.ps1 status
-#   $env:SMDB_LOCAL="1"; ./smdb.ps1 status     # host-native (dev build in .\dist), localhost:8080
+#   $env:SMDB_LOCAL="1"; ./smdb.ps1 status     # host-native: the bot run from .\dist on this machine, at its pipe
 #
 # The first argument may be a container name or a bot-id label (resolved to the
-# bot's app container, the one that ships the console). Runs only against
-# loopback inside the target host; nothing remote.
+# bot's app container, the one that ships the console). smdb reaches the bot
+# through the bot's local socket inside that container; it has no network address.
 param([Parameter(ValueFromRemainingArguments = $true)] $Args)
 
 if ($env:SMDB_LOCAL -eq "1") {

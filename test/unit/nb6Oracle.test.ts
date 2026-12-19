@@ -38,7 +38,7 @@ describe('the refusal list', () => {
     // sharedOps.ts unreachableText, webui/botManager.ts reconcileAfterTake, appStoreManager.ts's 409.
     expect(refused("Can't reach the database to read the current premium settings (timeout); nothing was saved. Try again in a moment.").definite).toBe(true);
     expect(refused("Can't reach the database to read the shared files (timeout); nothing was saved. Try again in a moment.").definite).toBe(true);
-    expect(refused('repos.json was changed on BRAVO at 2026-11-08T03:00:00.000Z while this change was being made; nothing was saved. Reload the App Store tab to see the current values.').definite).toBe(true);
+    expect(refused('repos.json was changed on BRAVO at 2026-11-08T03:00:00.000Z while this change was being made; nothing was saved. Read it again to see the current values.').definite).toBe(true);
   });
 });
 

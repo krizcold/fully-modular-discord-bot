@@ -235,7 +235,7 @@ export function createGuildSubscriptionRoutes(botManager: BotManager): Router {
   /**
    * GET /guild/api/subscriptions/:guildId
    * Returns: { success, subscriptions, effective, tiers, providers, registeredProviders }
-   * Guild admins (Manage Server) only.
+   * The server's admins (Administrator) and its owner only.
    */
   router.get('/:guildId', requireOAuth, requireGuildAccess, (req: Request, res: Response) => {
     try {

@@ -140,7 +140,7 @@ describe('a save whose answer was lost and could not be checked', () => {
     for (let i = 0; i < 10 && reply === undefined; i++) await dm.flushAll();
     await pending;
     expect(reply).toMatchObject({ ok: false, code: 'unconfirmed', status: 202 });
-    expect((reply as { error: string }).error).toMatch(/^Can't confirm that the credentials of stripe change was saved: the database has not answered yet \(.+\)\. Reload the App Store tab in a minute to see whether it was\.$/);
+    expect((reply as { error: string }).error).toMatch(/^Can't confirm that the credentials of stripe change was saved: the database has not answered yet \(.+\)\. Check again in a minute to see whether it was\.$/);
     expect(rows.docs.has(DOC_KEY)).toBe(false);
   });
 });

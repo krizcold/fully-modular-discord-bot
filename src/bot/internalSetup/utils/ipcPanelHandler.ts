@@ -389,7 +389,6 @@ async function handleIPCMessage(type: string, data: any, panelManager: any, from
         };
       }
       try {
-        // Get DEVS with correct priority (config.json > env > schema)
         const devs = getConfigProperty<(string | number)[]>('DEVS') || [];
 
         // Normalize both the userId and devs array to strings for comparison
@@ -423,7 +422,8 @@ async function handleIPCMessage(type: string, data: any, panelManager: any, from
           id: guild.id,
           name: guild.name,
           icon: guild.icon,
-          memberCount: guild.memberCount
+          memberCount: guild.memberCount,
+          ownerId: guild.ownerId
         }));
 
         const answer: Record<string, unknown> = { success: true, guilds };

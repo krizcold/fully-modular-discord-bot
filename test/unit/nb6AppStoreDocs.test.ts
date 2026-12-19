@@ -159,7 +159,7 @@ describe('row 90: refused \'changed-elsewhere\'', () => {
     const error = await m.addRepositoryAwaited('Extra', 'https://github.com/example/extra', 'main').catch(e => e);
     expect(error).toBeInstanceOf(StoreWriteError);
     expect(error.status).toBe(409);
-    expect(error.message).toBe(`repos.json was changed on BRAVO at ${AT} while this change was being made; nothing was saved. Reload the App Store tab to see the current values.`);
+    expect(error.message).toBe(`repos.json was changed on BRAVO at ${AT} while this change was being made; nothing was saved. Read it again to see the current values.`);
     expect(fs.readFileSync(REPOS, 'utf8')).toBe(before);
     expect(storeEntry(REPOS_KEY)).toEqual(entryBefore);
     expect(m.getRepositories().map(r => r.id)).toEqual(['official-modules']);
@@ -178,7 +178,7 @@ describe('rows 91 and 172: no settle within 40 s', () => {
     vi.useRealTimers();
     expect(error).toBeInstanceOf(StoreWriteError);
     expect(error.status).toBe(202);
-    expect(error.message).toBe("Can't confirm that the repository list change was saved: the database has not answered yet (no answer within 40 s). Reload the App Store tab in a minute to see whether it was.");
+    expect(error.message).toBe("Can't confirm that the repository list change was saved: the database has not answered yet (no answer within 40 s). Check again in a minute to see whether it was.");
     const [op] = rowQueue.ops(REPOS_KEY) as RowOp[];
     expect(op.state).toBe('wire');
 

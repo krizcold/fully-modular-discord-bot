@@ -18,7 +18,10 @@ vi.mock('dotenv/config', () => ({}));
 vi.mock('../../src/webui/utils/logCapture', () => ({ initLogCapture: () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/utils/envLoader', async orig => ({ ...(await orig<any>()), ensureDurableSessionSecret: () => undefined }));
-vi.mock('../../src/webui/server', () => ({ createServer: async () => (_req: any, res: any) => { res.statusCode = 404; res.end(); } }));
+vi.mock('../../src/webui/server', () => {
+  const answer404 = (_req: any, res: any) => { res.statusCode = 404; res.end(); };
+  return { createNetworkApp: async () => answer404, createSocketApp: () => answer404 };
+});
 vi.mock('../../src/webui/auth/sessionManager', async orig => ({ ...(await orig<any>()), stopSessionStore: () => { ctl.order.push('stopSessionStore'); } }));
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => ({
   ...(await orig<any>()),
@@ -45,6 +48,7 @@ import { writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { dataPath } from '../../src/utils/dataRoot';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { gate } from './nb10PremiumRig';
+import { testSocketPath } from '../helpers/testSocket';
 
 const target = dataPath('global', 'nb10signal', 'x.json');
 const second = dataPath('global', 'nb10signal', 'y.json');
@@ -62,6 +66,7 @@ function heldRename(until: Promise<unknown>): void {
 
 beforeAll(() => {
   process.env.WEBUI_PORT = '0';
+  process.env.SMDB_SOCKET = testSocketPath('nb10signal');
 });
 
 beforeEach(() => {
@@ -99,6 +104,7 @@ afterEach(() => {
 afterAll(() => {
   if (port === undefined) delete process.env.WEBUI_PORT;
   else process.env.WEBUI_PORT = port;
+  delete process.env.SMDB_SOCKET;
   setSharedWriteGate(null);
   vi.restoreAllMocks();
   fs.rmSync(writerLockPath(), { force: true });

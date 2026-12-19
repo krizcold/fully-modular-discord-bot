@@ -1,6 +1,6 @@
-// Fleet API - this process's shard state for the Usage tab's fleet section.
-// Bot offline or mid-boot responds success:true with initialized:false - the
-// section degrades, never errors (no 500s here).
+// Fleet API - this process's shard state, read by smdb fleet state.
+// Bot offline or mid-boot responds success:true with initialized:false and
+// never errors (no 500s here).
 
 import { Router, Request, Response } from 'express';
 import { BotManager } from '../botManager';

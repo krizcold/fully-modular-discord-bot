@@ -277,7 +277,7 @@ describe("row 60 and cell 459: the COMMIT's answer lost", () => {
     loseNextCommit(false);
     const error = await m.installModule('m', REPO).catch(e => e);
     expect(error).toMatchObject({ status: 202 });
-    expect(error.message).toMatch(/^Can't confirm whether m was installed: the database did not answer the save \(.*Connection terminated unexpectedly.*\)\. The App Store tab shows the result once it does\.$/);
+    expect(error.message).toMatch(/^Can't confirm whether m was installed: the database did not answer the save \(.*Connection terminated unexpectedly.*\)\. The list from smdb appstore installed shows the result once it does\.$/);
     expect(staged()).toEqual([]);
     expect(rig.live('m')).toBeNull();
     expect(rig.entry('m')).toBeUndefined();
@@ -346,7 +346,7 @@ describe('rows 147 to 149: uninstall', () => {
     loseNextCommit(false);
     const error = await m.uninstallModule('m').catch(e => e);
     expect(error).toMatchObject({ status: 202 });
-    expect(error.message).toMatch(/^Can't confirm whether m was uninstalled: the database did not answer the save \(.*\)\. The App Store tab shows the result once it does\.$/);
+    expect(error.message).toMatch(/^Can't confirm whether m was uninstalled: the database did not answer the save \(.*\)\. The list from smdb appstore installed shows the result once it does\.$/);
     expect(rig.live('m')).toEqual(V1);
     expect(rig.entry('m')).toMatchObject({ sha: s });
     expect(fs.readFileSync(INSTALLED_FILE).equals(before)).toBe(true);
@@ -361,7 +361,7 @@ describe("the publisher's answers after the apply (decision 61)", () => {
     expect((answer as { applied: unknown }).applied).toMatchObject({
       outcome: 'failed',
       loaded: false,
-      text: 'm 1.0.0 was installed, but it failed to load on this machine (index.js threw: boom), so this machine keeps no copy of it. The other machines try it when they apply it, and the App Store tab lists each machine where it fails.',
+      text: 'm 1.0.0 was installed, but it failed to load on this machine (index.js threw: boom), so this machine keeps no copy of it. The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.',
     });
     expect(rig.live('m')).toBeNull();
   });

@@ -82,7 +82,7 @@ async function main() {
     console.log('│           SAFE MODE ACTIVE              │');
     console.log('├─────────────────────────────────────────┤');
     console.log('│  Bot auto-start disabled                │');
-    console.log('│  Web-UI running for recovery            │');
+    console.log('│  Start the bot by hand: smdb start      │');
     console.log('└─────────────────────────────────────────┘');
     console.log('');
   }
@@ -93,14 +93,13 @@ async function main() {
   // NB8 decision 49: an open or unreadable restore journal is recovered before the populate and before any route.
   const recovery: Promise<RecoveryEnd> | null = beginRecovery(botManager);
 
-  // The Config tab can show a full config.json before the bot starts; the bot populates it at its own start too.
+  // The Config routes can show a full config.json before the bot starts; the bot populates it at its own start too.
   console.log('[Main] Synchronizing config.json with schema...');
   populateConfig(botManager);
 
-  // ALWAYS start Web-UI first
+  // ALWAYS start Web-UI first; startWebUI logs which of its two listeners opened.
   try {
     await startWebUI(botManager);
-    console.log('[Main] Web-UI started successfully');
   } catch (error) {
     console.error('[Main] Failed to start Web-UI:', error);
     exitProcess(1);
@@ -122,7 +121,7 @@ async function main() {
     if (recovered) console.log(safeModeLine());
     clearOp();
     console.log('[Main] [Warning] Safe mode active - Bot will NOT auto-start');
-    console.log('[Main] [Warning] Use Web-UI to manually start bot or trigger rollback');
+    console.log('[Main] [Warning] Start the bot by hand with smdb start, or roll back with smdb update backups and smdb api POST /api/update/rollback/<timestamp>');
   } else {
     // Try to start bot if credentials are configured
     console.log('[Main] Attempting to start bot...');
@@ -153,7 +152,7 @@ async function main() {
     } else {
       if (result.reason === 'credentials_missing') {
         console.log('[Main] [Info] Bot not started - Credentials not configured');
-        console.log('[Main] [Info] Please configure credentials via Web-UI');
+        console.log(`[Main] [Info] ${result.error}: set them in the env editor of the bot manager (or /data/.env on a bot without a manager), then run smdb start`);
       } else {
         console.error(`[Main] [Error] Bot failed to start: ${result.error}`);
       }

@@ -134,7 +134,7 @@ describe("test 10's row 340: f with the restored version held", () => {
     expect(rig.loaded()).toEqual([]);
     expect(getHeldBack()).toEqual(['m']);
     const lines = rig.apply.state.lines;
-    expect(lines).toContain('[ModuleLoader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see the App Store tab)');
+    expect(lines).toContain('[ModuleLoader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)');
     expect(lines.some(l => /^\[Shared\] m 2\.0\.0 from .+ failed to load on this machine \(index\.js threw: boom\); this machine does not try 2\.0\.0 again until m is updated, or uninstalled and installed again\. It keeps the previous version on disk but does not load it: that version is held back after the bot stopped twice while it was starting it$/.test(l))).toBe(true);
   });
 });

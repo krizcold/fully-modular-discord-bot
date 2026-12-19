@@ -71,6 +71,17 @@ const guildCache = new Map<string, GuildCacheEntry>();
  */
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
+/** How old the last list read from Discord may be when Discord cannot be read; the session's own list is never used. */
+export const LAST_LIST_MAX_AGE_MS = 10 * 60 * 1000;
+
+/** Discord did not give the account's server list: it no longer accepts the sign-in (signedOut), or it did not answer. */
+export class GuildListUnreadable extends Error {
+  constructor(readonly signedOut: boolean, reason: string) {
+    super(reason);
+    this.name = 'GuildListUnreadable';
+  }
+}
+
 /**
  * Rate limit tracking
  * Prevents a single user from spamming refresh requests
@@ -187,20 +198,20 @@ export async function refreshUserGuilds(user: DiscordUser, forceRefresh: boolean
       guilds: freshGuilds
     };
   } catch (error) {
-    console.error(`[GuildPermissionRefresher] Failed to refresh guilds for user ${userId}:`, error);
-
-    // On error, return cached data if available, otherwise return original user
-    if (cached) {
-      console.log(`[GuildPermissionRefresher] Falling back to cached guilds for user ${userId}`);
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`[GuildPermissionRefresher] Failed to refresh guilds for user ${userId}: ${reason}`);
+    if (reason === 'DISCORD_TOKEN_INVALID') {
+      clearUserCache(userId);
+      throw new GuildListUnreadable(true, 'Discord no longer accepts this sign-in');
+    }
+    if (cached && now - cached.timestamp <= LAST_LIST_MAX_AGE_MS) {
+      console.log(`[GuildPermissionRefresher] Using the list read ${Math.round((now - cached.timestamp) / 1000)}s ago for user ${userId}`);
       return {
         ...user,
         guilds: cached.guilds
       };
     }
-
-    // No cache available, return original user data
-    console.warn(`[GuildPermissionRefresher] No cache available for user ${userId}, using session data`);
-    return user;
+    throw new GuildListUnreadable(false, reason);
   }
 }
 

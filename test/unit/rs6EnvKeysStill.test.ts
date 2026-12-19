@@ -46,6 +46,6 @@ describe('envKeysText refuses a removed key that a hidden line still sets', () =
 describe('envKeysText refuses a value that cannot read back while another key stays', () => {
   it('says the value cannot be written, not that another key changes', () => {
     expect(thrown(() => envKeysText(`S='o'${LS}Q=2\n`, { S: `x'${LS}Q='2` }))).toBe(
-      `The value of S cannot be written to ${ENV} so that it reads back the same; change S in the premium tab, then run the migration again`);
+      `The value of S cannot be written to ${ENV} so that it reads back the same; change S with smdb api PUT /api/appstore/premium/providers/<provider>/credentials, then run the migration again`);
   });
 });

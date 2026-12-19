@@ -41,8 +41,8 @@ const REPOS = path.join(STORE, 'repos.json');
 const REPOS_KEY = 'global/appstore/repos.json';
 const AT = '2026-11-07T10:00:00.000Z';
 const LOCK = /pg_advisory_xact_lock/;
-const CHANGED_ELSEWHERE = `repos.json was changed on BRAVO at ${AT} while this change was being made; nothing was saved. Reload the App Store tab to see the current values.`;
-const NO_ANSWER = "Can't confirm that the repository list change was saved: the database has not answered yet (no answer within 40 s). Reload the App Store tab in a minute to see whether it was.";
+const CHANGED_ELSEWHERE = `repos.json was changed on BRAVO at ${AT} while this change was being made; nothing was saved. Read it again to see the current values.`;
+const NO_ANSWER = "Can't confirm that the repository list change was saved: the database has not answered yet (no answer within 40 s). Check again in a minute to see whether it was.";
 
 let rows: ReturnType<typeof sharedRows>;
 let rig: ReturnType<typeof scriptedBackend>;

@@ -141,7 +141,7 @@ export function diskRefusalText(d: DiskError): string {
 }
 
 const RUNNING_NOTE = (name: string) => `A restore of ${name} is already running.`;
-const POSTGRES_TEXT = 'This bot keeps its data in Postgres; restore its database in the Bot Manager.';
+export const POSTGRES_TEXT ='This bot keeps its data in Postgres; restore its database in the Bot Manager.';
 const MIGRATION_TEXT = 'A data migration is running or unfinished; restore once it has finished.';
 const migrationUnknownText = (cause: string) => `can't confirm whether a data migration is running or unfinished (${cause}); restore once that can be read.`;
 const RUNNING_BOT_TEXT = 'Stop the bot, or put it in maintenance, before a restore: a running bot would keep writing the data the restore replaces.';
@@ -185,7 +185,7 @@ export function stuckText(j: RestoreJournal): string {
 export function placedPostText(j: RestoreJournal): string {
   const note = j.note as { cause?: string; path?: string; errno?: string } | undefined;
   if (!note) return 'The last restore is still recording the data it replaced; try again in a minute.';
-  if (note.cause === 'read') return `The last restore cannot record the data it replaced: ${cp(note.path ?? '')} cannot be read (${note.errno}). No other restore can start until it can; the Dashboard tab says what to do.`;
+  if (note.cause === 'read') return `The last restore cannot record the data it replaced: ${cp(note.path ?? '')} cannot be read (${note.errno}). No other restore can start until it can; the Backups section of the bot manager's Bot settings says what to do (\`smdb backups list\` on a bot without a manager).`;
   return `The last restore is still recording the data it replaced (${note.errno}); it is tried again every minute, and a restore can start once it is recorded.`;
 }
 
@@ -237,7 +237,7 @@ export function latchLine(l: RestoreLatch): string {
       return restartSwitch(`The restore of ${l.name} did not start: its record (${journalWords()}) could not be written (${l.errno}). Nothing was changed. No restore can start until the bot's container is restarted; check the disk first.`);
     }
     if (onDisk === 'staging' || onDisk === 'staged') {
-      return restartSwitch(`The restore of ${l.name} stopped before any data was moved: its record (${journalWords()}) could not be written (${l.errno}). The data is unchanged. Until the bot's container is restarted, no change made in the web panel is saved and a stopped bot cannot be started. Check the disk, then restart the bot's container: the web panel then ends this restore as failed, with the data unchanged, before it starts the bot; start the restore again after that.`);
+      return restartSwitch(`The restore of ${l.name} stopped before any data was moved: its record (${journalWords()}) could not be written (${l.errno}). The data is unchanged. Until the bot's container is restarted, no change to the data is saved and a stopped bot cannot be started. Check the disk, then restart the bot's container: the web panel then ends this restore as failed, with the data unchanged, before it starts the bot; start the restore again after that.`);
     }
     return restartSwitch(`The restore of ${l.name} stopped part way: its record (${journalWords()}) could not be written (${l.errno}), so can't confirm the disk took the restore's last step. ${until} Check the disk, then restart the bot's container: the web panel takes the restore up again from its record when it starts, before it starts the bot; when the record says swapping, it finishes the restore, or ends it failed with the data unchanged if no data had been moved yet.`);
   }
@@ -968,12 +968,12 @@ export function safeModeLine(): string {
   const stage = read.state === 'read' ? read.journal.stage : null;
   const what = stage === 'placed' ? 'the data is in place'
     : stage === 'failed' ? 'the restore ended failed with the data unchanged'
-      : stage !== null && isOpenStage(stage) ? 'the restore stopped part way, and the Dashboard tab says what to do'
+      : stage !== null && isOpenStage(stage) ? "the restore stopped part way, and the Backups section of the bot manager's Bot settings says what to do, or smdb backups list on a bot without a manager"
         : 'no restore was left to finish';
   return `[Main] [Warning] Safe mode: the backup restore's recovery ended (${what}); the bot was not started and waits for a manual start`;
 }
 
-export const MAIN_SKIP_LINE = '[Main] Bot not started: the backup restore could not finish; the Dashboard tab says what to do';
+export const MAIN_SKIP_LINE = "[Main] Bot not started: the backup restore could not finish; the Backups section of the bot manager's Bot settings says what to do (smdb backups list on a bot without a manager)";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Step 8 at the tick (decisions 34, 50, 68, 71)

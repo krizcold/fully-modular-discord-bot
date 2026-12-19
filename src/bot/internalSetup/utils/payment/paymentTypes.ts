@@ -420,9 +420,8 @@ export type ProviderEvent =
 // ============================================================================
 
 /**
- * One credential field a provider needs (env var). The Web-UI's per-provider
- * credentials modal renders a form from this list, so admins configure
- * each provider in isolation instead of editing a global Credentials tab.
+ * One credential field a provider needs (env var). The per-provider credentials
+ * route (/api/appstore/premium/providers/:id/credentials) sets only these keys.
  */
 export interface CredentialFieldDef {
   /** Env var key (e.g. STRIPE_SECRET_KEY). */

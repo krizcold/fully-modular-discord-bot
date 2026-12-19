@@ -88,13 +88,13 @@ describe('config reads once the exit drain has closed', () => {
     fs.rmSync(configFile, { force: true });
     // A read makes no write, so the ledger it runs in records no refusal either.
     const ledger = openLedger('interaction');
-    process.env.DEVS = '333';
+    process.env.testMode = 'true';
     try {
-      expect(runInLedger(ledger, 'modA', () => getConfigProperty('DEVS'))).toEqual(['333']);
+      expect(runInLedger(ledger, 'modA', () => getConfigProperty('testMode'))).toBe(true);
     } finally {
-      delete process.env.DEVS;
+      delete process.env.testMode;
     }
-    expect(runInLedger(ledger, 'modA', () => getConfigProperty('DEVS'))).toEqual([]);
+    expect(runInLedger(ledger, 'modA', () => getConfigProperty('testMode'))).toBe(false);
     expect(ledger.refusals()).toEqual([]);
     expect(ledger.tickets()).toEqual([]);
     await new Promise(resolve => setTimeout(resolve, 50));

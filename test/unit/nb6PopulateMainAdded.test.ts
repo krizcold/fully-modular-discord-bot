@@ -66,11 +66,11 @@ async function runMain(kind: 'file' | 'postgres', body: string): Promise<void> {
 
 describe('the boot populate log in src/index.ts', () => {
   it('a populate that adds keys logs saved (a guard)', async () => {
-    await runMain('file', JSON.stringify({ DEVS: ['1'] }));
+    await runMain('file', JSON.stringify({ testMode: true }));
 
     expect(logs.filter(l => l.startsWith('[Main] config.json populate'))).toEqual([SAVED]);
     const written = JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'));
-    expect(written.DEVS).toEqual(['1']);
+    expect(written.testMode).toBe(true);
     expect(Object.keys(written).length).toBeGreaterThan(1);
   }, 30_000);
 });

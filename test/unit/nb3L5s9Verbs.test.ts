@@ -86,7 +86,7 @@ describe('smdb verbs that need input refuse without it and send nothing', () => 
       await run(v);
       expect(exitCode).toBe(2);
       expect(calls).toEqual([]);
-      expect(err).toContain('--body <json> is required');
+      expect(err).toContain('--body <json> or --stdin is required');
     });
   }
 

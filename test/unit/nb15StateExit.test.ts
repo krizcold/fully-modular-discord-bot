@@ -204,7 +204,7 @@ const CELLS: Array<[Phase, Column, Setup, Want]> = [
   ['H1', 'database away', async w => { const s = await claimOnWire(w); w.away(); w.model.cut(true); await w.advance(2000); w.back(); await follow(w, s); return s; }, { code: 'not-taken', text: /could not start it; nothing was run/, runs: 0 }],
   ['H1', 'maintenance', async w => { const s = await claimOnWire(w); w.maintenance = true; w.model.deliver(); await follow(w, s); return s; }, { ...HOLDER_MAINTENANCE, runs: 0 }],
 
-  ['H2', 'continue', async w => { const s = await w.send('panel:button', 'owner', 'sys'); await follow(w, s); return s; }, { code: 'not-allowed', text: /runs only from the web panel of its own machine; nothing was run/, runs: 0 }],
+  ['H2', 'continue', async w => { const s = await w.send('panel:button', 'owner', 'sys'); await follow(w, s); return s; }, { code: 'not-allowed', text: /runs only in Discord or from smdb on its own machine; nothing was run/, runs: 0 }],
   ['H2', 'holder stop', async w => { const s = await claimOnWire(w); w.stopping = true; w.model.deliver(); await follow(w, s); return s; }, { code: 'not-taken', text: NOTHING, runs: 0 }],
   ['H2', 'takeover', async w => { const s = await button(w); w.leaseLost = true; await follow(w, s); return s; }, { code: 'not-taken', text: /stopped serving this server before it ran the panel action; nothing was run/, runs: 0 }],
   ['H2', 'switch', async w => { const s = await claimOnWire(w); w.latched = true; w.model.deliver(); await follow(w, s); return s; }, { code: 'no-answer', text: exactly("BRAVO did not answer in time; can't confirm whether the panel action ran. Check the server before you run it again."), fields: { noAnswer: 'timeout' }, runs: 0 }],

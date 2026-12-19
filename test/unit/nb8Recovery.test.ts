@@ -276,7 +276,7 @@ describe('the stage rules', () => {
     fs.mkdirSync(dataPath(inWay, 'hand'), { recursive: true });
     const first = await mainRecovery();
     expect(first.started).toBe(false);
-    expect(first.refused).toBe('The last backup restore stopped part way, so the bot does not start; the Dashboard tab says what to do.');
+    expect(first.refused).toBe("The last backup restore stopped part way, so the bot does not start; the Backups section of the bot manager's Bot settings says what to do (`smdb backups list` on a bot without a manager).");
     expect(journal()).toMatchObject({ stage: 'stuck', stuckAt: 'placing', cause: 'in-the-way' });
     newProcess();
     fs.rmSync(dataPath(inWay), { recursive: true, force: true });

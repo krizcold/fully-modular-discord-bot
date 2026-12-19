@@ -382,25 +382,30 @@ describe('the missing-build answer', () => {
     expect(path.normalize(BUILT_DIR)).toBe(path.join(REPO, 'webui-built'));
   });
 
-  it.each(['/', '/guild', '/guild/1/subscription', '/credentials', '/credentials/'])('answers GET %s with 503 and the plain text', p => {
+  // S1 decision 15: only the member page shell answers 503; no listener serves the owner page.
+  it.each(['/guild', '/guild/', '/guild/1/subscription'])('answers GET %s with 503 and the plain text', p => {
     expect(run(empty, 'GET', p)).toEqual({ status: 503, type: 'text/plain', body: MESSAGE, next: 0 });
   });
 
   it.each([
+    ['GET', '/'], ['GET', '/credentials'], ['GET', '/credentials/'], ['GET', '/guild/api/panels/guilds'], ['GET', '/guildx'],
     ['GET', '/assets/x'], ['GET', '/assets'], ['GET', '/auth/x'], ['GET', '/auth'], ['GET', '/admin.js'], ['GET', '/a%20b'],
     ['POST', '/'], ['PUT', '/credentials'], ['DELETE', '/guild'],
   ])('lets %s %s pass', (method, p) => {
     expect(run(empty, method, p)).toEqual({ next: 1 });
   });
 
-  it('answers 503 while any one file is absent, and passes once all three are there', () => {
+  it('answers 503 while any one member script is absent, and passes once both are there, admin.js absent or not', () => {
     const dir = fs.mkdtempSync(path.join(empty, 'partial-'));
     fs.mkdirSync(path.join(dir, 'assets'));
-    for (const f of BUILT_FILES) {
-      expect(run(dir, 'GET', '/').status, f).toBe(503);
+    const member = BUILT_FILES.filter(f => f.startsWith('assets/'));
+    expect(member.sort()).toEqual(['assets/guild.js', 'assets/vendor.js']);
+    for (const f of member) {
+      expect(run(dir, 'GET', '/guild').status, f).toBe(503);
       fs.writeFileSync(path.join(dir, f), 'x');
     }
-    expect(run(dir, 'GET', '/')).toEqual({ next: 1 });
+    expect(fs.existsSync(path.join(dir, 'admin.js'))).toBe(false);
+    expect(run(dir, 'GET', '/guild')).toEqual({ next: 1 });
   });
 
   it.each(['/', '/guild', '/guild/1/subscription', '/credentials', '/assets/x', '/auth/x'])('with the three files present GET %s passes', p => {
@@ -419,18 +424,19 @@ describe('the built files on a bare app', () => {
 
   const mount = (dir: string) => (app: express.Express) => {
     mountFrontendBuild(app, dir);
-    app.get('/', (_req, res) => { res.status(200).type('text/plain').send('the page route'); });
+    app.get('/guild', (_req, res) => { res.status(200).type('text/plain').send('the page route'); });
   };
 
-  it('with the three files present serves /admin.js and lets the page request through', async () => {
-    const script = await served(mount(outDir), '/admin.js');
+  it('with the three files present serves the member scripts, not /admin.js, and lets the page request through', async () => {
+    const script = await served(mount(outDir), '/assets/guild.js');
     expect(script.status).toBe(200);
-    expect(script.text).toBe(built('admin.js'));
-    expect(await served(mount(outDir), '/')).toMatchObject({ status: 200, text: 'the page route' });
+    expect(script.text).toBe(built('assets/guild.js'));
+    expect((await served(mount(outDir), '/admin.js')).status).toBe(404);
+    expect(await served(mount(outDir), '/guild')).toMatchObject({ status: 200, text: 'the page route' });
   });
 
   it('with an empty folder answers the page request 503 and leaves a missing script to the next handler', async () => {
-    const page = await served(mount(empty), '/');
+    const page = await served(mount(empty), '/guild');
     expect(page.status).toBe(503);
     expect(page.type).toMatch(/^text\/plain/);
     expect(page.text).toBe(MISSING_BUILD_MESSAGE);

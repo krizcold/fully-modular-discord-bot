@@ -107,7 +107,7 @@ const STORE = dataPath('global', 'appstore');
 const V1 = { 'module.json': '{"name":"m","version":"1.0.0"}', 'index.js': 'exports.v = 1;\n' };
 const V2 = { 'module.json': '{"name":"m","version":"2.0.0"}', 'index.js': 'exports.v = 2;\n' };
 const FAILING = { ...V2, 'fail.txt': 'index.js threw: boom' };
-const TAIL = 'The other machines try it when they apply it, and the App Store tab lists each machine where it fails.';
+const TAIL = 'The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
 
 beforeEach(async () => {
   await rig.setup();
@@ -218,7 +218,7 @@ describe('rows 146 and 221: the module auto-updater on a Postgres bot', () => {
       reloaderFakes.loadModuleUnmarked = load;
     }
     expect(h.reloads).toEqual([]);
-    expect(updaterLines()[1]).toBe('[ModuleAutoUpdater] m 2.0.0 was updated and loaded on this machine, and its start-up code is still running. The App Store tab lists this machine if that code fails within 10 minutes; this machine then keeps the previous version.');
+    expect(updaterLines()[1]).toBe('[ModuleAutoUpdater] m 2.0.0 was updated and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then keeps the previous version.');
   });
 
   it("T18: an open boot start of the version in place defers the apply; the pass applies the row after it", async () => {

@@ -35,6 +35,23 @@ export function table(rows: Array<Record<string, unknown>>, columns: string[]): 
   for (const r of rows) process.stdout.write(line(columns.map((c) => String(r[c] ?? ''))) + '\n');
 }
 
+/** A 2xx answer whose body says success true; every other answer is not done. */
+export function answerDone(res: Pick<CliResponse, 'status' | 'body'>): boolean {
+  const body = res.body as { success?: unknown } | null;
+  return res.status >= 200 && res.status < 300 && Boolean(body) && typeof body === 'object' && body!.success === true;
+}
+
+/**
+ * The output of the verbs a manager runs (webui-rework M7 decision 4): one line `{"status":<HTTP status or null>,
+ * "body":<the answer>}` on stdout, status null when no whole answer came. Exits 0 only when the answer is done.
+ */
+export function envelope(res: Pick<CliResponse, 'status' | 'body'> | null, opts: { why?: string; code?: number } = {}): never {
+  process.stdout.write(JSON.stringify({ status: res ? res.status : null, body: res ? res.body : null }) + '\n');
+  if (opts.why) process.stderr.write(`smdb: ${opts.why}\n`);
+  if (res && answerDone(res) && opts.code === undefined) process.exit(EXIT_OK);
+  process.exit(opts.code ?? EXIT_ERR);
+}
+
 /**
  * Terminal emit for a normal JSON API response: print, then exit non-zero if the
  * call failed. In human mode an optional table renderer formats a known list.
