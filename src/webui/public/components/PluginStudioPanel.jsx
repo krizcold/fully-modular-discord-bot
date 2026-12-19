@@ -69,7 +69,10 @@ const PS_CSS = `
 .ps-switch input{accent-color:#3ba55d;width:16px;height:16px}
 .ps-dirty{font-size:.8rem;color:#f0b232}
 .ps-work{display:grid;grid-template-columns:210px minmax(0,1fr) 400px;gap:10px;align-items:start}
-@media(max-width:1250px){.ps-work{grid-template-columns:190px minmax(0,1fr)}.ps-insp{grid-column:1/-1;position:static!important}}
+.ps-work.nopal{grid-template-columns:minmax(0,1fr) 400px}
+.ps-work.noside{grid-template-columns:210px minmax(0,1fr)}
+.ps-work.nopal.noside{grid-template-columns:minmax(0,1fr)}
+@media(max-width:1250px){.ps-work,.ps-work.noside{grid-template-columns:190px minmax(0,1fr)}.ps-work.nopal,.ps-work.nopal.noside{grid-template-columns:minmax(0,1fr)}.ps-insp{grid-column:1/-1;position:static!important}}
 @media(max-width:760px){.ps-work{grid-template-columns:minmax(0,1fr)}.ps-pal{position:static!important;max-height:none!important}}
 .ps-pane{background:#2a2a2a;border:1px solid #333;border-radius:8px;padding:10px}
 .ps-pal{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
@@ -86,7 +89,15 @@ const PS_CSS = `
 .ps-ttab.add{border-style:dashed;color:var(--ps-muted)}
 .ps-ttab.add .ps-ico{color:var(--ps-muted)}
 .ps-ttab .ps-tw{color:#f0b232}
-.ps-canvas{background-color:var(--ps-bg);background-image:radial-gradient(#33363c 1px,transparent 1px);background-size:18px 18px;border:1px solid #333;border-radius:8px;padding:18px 14px;min-height:440px;overflow-x:auto}
+.ps-canvas{background-color:var(--ps-bg);background-image:radial-gradient(#33363c 1px,transparent 1px);background-size:18px 18px;border:1px solid #333;border-radius:8px;padding:18px 14px;height:calc(100vh - 200px);min-height:480px;overflow:auto;cursor:grab}
+.ps-canvas.panning{cursor:grabbing;user-select:none}
+.ps-canvas .ps-node,.ps-canvas button,.ps-canvas .ps-empty{cursor:pointer}
+.ps-root.ps-full{position:fixed;inset:0;z-index:110;background:#1e1f22;padding:10px 12px;overflow:auto}
+.ps-root.ps-full .ps-canvas{height:calc(100vh - 130px)}
+.ps-ctools{display:flex;gap:4px;align-items:center;margin-left:auto}
+.ps-ctools .ps-zoom{font-size:.78rem;color:var(--ps-muted);min-width:42px;text-align:center}
+.ps-ctools .ps-iconbtn{width:28px;height:28px}
+.ps-ctools .ps-iconbtn.on{border-color:var(--ps-accent);color:#fff}
 .ps-stack{display:flex;flex-direction:column;align-items:center;min-width:240px;width:100%}
 .ps-node{position:relative;width:100%;max-width:440px;background:var(--ps-card);border:1px solid var(--ps-line);border-left:4px solid var(--c);border-radius:8px;padding:8px 64px 8px 10px;cursor:pointer;color:#dbdee1;text-align:left;font:inherit}
 .ps-node:hover{border-color:var(--c)}
@@ -103,14 +114,17 @@ const PS_CSS = `
 .ps-iconbtn:hover{color:#fff;border-color:#777}
 .ps-trignode{background:#1d3b36}
 .ps-pages{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
-.ps-flows{display:flex;gap:14px;align-items:flex-start;min-width:min-content}
-.ps-flow{flex:0 0 330px;width:330px;background:rgba(30,31,34,.72);border:1px solid #3a3c42;border-radius:10px;padding:10px 10px 6px}
+.ps-flows{display:flex;gap:28px;align-items:flex-start;width:max-content}
+.ps-flow{flex:0 0 auto;min-width:344px;background:rgba(30,31,34,.72);border:1px solid #3a3c42;border-radius:10px;padding:10px 12px 6px;display:flex;flex-direction:column;align-items:center}
 .ps-flow.sel{border-color:#5865F2}
-.ps-flow .ps-node{max-width:none}
+.ps-flow .ps-node{width:320px;max-width:none;flex:none}
+.ps-flow .ps-branch>.ps-node{width:280px}
+.ps-flow>.ps-fhead,.ps-flow>.ps-inputs{align-self:stretch}
 .ps-fhead{display:flex;align-items:center;gap:6px;width:100%;background:none;border:0;color:#fff;font:inherit;font-weight:600;cursor:pointer;padding:2px 2px 8px;text-align:left}
 .ps-fhead .ps-ico{color:#8ea1e1}
 .ps-fhead .ps-tw{color:#f0b232;margin-left:auto}
-.ps-starts{display:flex;flex-direction:column;gap:6px;width:100%}
+.ps-starts{display:flex;flex-direction:column;gap:6px;align-items:center}
+.ps-starts .ps-addtrig{width:320px}
 .ps-starts .ps-trignode{padding-right:10px}
 .ps-starts .ps-tw{position:absolute;right:8px;top:8px;color:#f0b232}
 .ps-addtrig{border:1px dashed var(--ps-line);background:none;color:var(--ps-muted);border-radius:8px;padding:5px 8px;font:inherit;font-size:.82rem;cursor:pointer;text-align:left;display:flex;gap:6px;align-items:center}
@@ -133,14 +147,23 @@ const PS_CSS = `
 .ps-slot:hover .ps-plus,.ps-slot.end .ps-plus,.ps-slot.over .ps-plus{display:flex}
 .ps-slot.over{background:var(--ps-accent)}
 .ps-slot.over .ps-plus{border-color:var(--ps-accent);color:#fff}
-.ps-branches{display:flex;gap:14px;width:100%;justify-content:center;align-items:flex-start}
-.ps-branch{flex:1;min-width:220px;max-width:440px;display:flex;flex-direction:column;align-items:center;border:1px dashed #4a4d55;border-radius:8px;padding:8px 6px 2px}
+.ps-branches{display:flex;gap:16px;width:100%;justify-content:center;align-items:stretch;padding-top:16px;margin-bottom:16px}
+.ps-branch{flex:1 0 auto;min-width:300px;display:flex;flex-direction:column;align-items:center;border:1px dashed #4a4d55;border-radius:8px;padding:8px 8px 0;position:relative;background:rgba(17,18,20,.35)}
+.ps-branch::before{content:'';position:absolute;left:50%;top:-17px;width:2px;height:16px;margin-left:-1px;background:var(--ps-line)}
+.ps-branch::after{content:'';position:absolute;top:-17px;height:2px;left:-9px;right:-9px;background:var(--ps-line)}
+.ps-branch:first-child::after{left:50%}
+.ps-branch:last-child::after{right:50%}
+.ps-branch:only-child::after{display:none}
+.ps-bj{flex:1 0 8px;width:2px;background:var(--ps-line)}
+.ps-bj::before{content:'';position:absolute;left:50%;bottom:-17px;width:2px;height:16px;margin-left:-1px;background:var(--ps-line)}
+.ps-bj::after{content:'';position:absolute;bottom:-17px;height:2px;left:-9px;right:-9px;background:var(--ps-line)}
+.ps-branch:first-child .ps-bj::after{left:50%}
+.ps-branch:last-child .ps-bj::after{right:50%}
+.ps-branch:only-child .ps-bj::after{display:none}
 .ps-blabel{font-size:.75rem;font-weight:700;padding:1px 10px;border-radius:10px}
 .ps-branch.yes .ps-blabel{background:#244a33;color:#9fe0b4}
 .ps-branch.no .ps-blabel{background:#4a2b2b;color:#f0b0b0}
-.ps-branch.loop{max-width:560px}
 .ps-branch.loop .ps-blabel{background:#2b3a55;color:#a9c4f5}
-.ps-branch.wait{max-width:560px}
 .ps-branch.wait .ps-blabel{background:#4a3f22;color:#f0d79a}
 .ps-empty{font-size:.8rem;color:var(--ps-muted);border:1px dashed #4a4d55;border-radius:6px;padding:8px 12px;text-align:center;width:100%;max-width:440px}
 .ps-empty.over{border-color:var(--ps-accent);color:#fff}
@@ -260,7 +283,7 @@ const PS_CSS = `
 .ps-devtabs{display:flex;gap:4px;margin-bottom:12px;border-bottom:1px solid #333}
 .ps-devtabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:#999;padding:8px 14px;cursor:pointer;font:inherit;font-size:.92rem}
 .ps-devtabs button.on{color:#fff;border-bottom-color:#5865F2}
-.ps-modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px}
+.ps-modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:130;display:flex;align-items:center;justify-content:center;padding:16px}
 .ps-modal>div{background:#2b2d31;border:1px solid var(--ps-line);border-radius:10px;padding:16px;width:min(680px,100%);max-height:90vh;overflow:auto}
 .ps-modal h3{margin:0 0 10px;color:#fff}
 .ps-color{display:flex;gap:6px;align-items:center}
@@ -1404,8 +1427,8 @@ function PsInsertMenu({ tokens, onPick, label = 'Insert value' }) {
         {groups.map(g => (
           <div key={g.name}>
             <div className="ps-mg">{g.name}</div>
-            {g.items.map(t => (
-              <button type="button" key={t.token} className="ps-mi" role="menuitem" onMouseDown={e => e.preventDefault()} onClick={() => { setOpen(false); onPick(t.token); }}>
+            {g.items.map((t, i) => (
+              <button type="button" key={`${t.token}:${i}`} className="ps-mi" role="menuitem" onMouseDown={e => e.preventDefault()} onClick={() => { setOpen(false); onPick(t.token); }}>
                 <span>{t.label}<small>{t.meaning}{t.sample ? ` (e.g. ${t.sample})` : ''}</small></span>
               </button>
             ))}
@@ -4040,6 +4063,7 @@ function PsNode({ block, path, ops, ctx }) {
             <div className="ps-branch wait">
               <span className="ps-blabel">While waiting</span>
               <PsBlockList blocks={block.else} listPath={[...path, 'else']} ops={ops} ctx={ctx} />
+              <span className="ps-bj" />
             </div>
           </div>
         </>
@@ -4051,6 +4075,7 @@ function PsNode({ block, path, ops, ctx }) {
             <div className="ps-branch loop">
               <span className="ps-blabel">Each time</span>
               <PsBlockList blocks={block.then} listPath={[...path, 'then']} ops={ops} ctx={ctx} />
+              <span className="ps-bj" />
             </div>
           </div>
         </>
@@ -4062,6 +4087,7 @@ function PsNode({ block, path, ops, ctx }) {
             <div className="ps-branch no">
               <span className="ps-blabel">{psElseBranch(block)}</span>
               <PsBlockList blocks={block.else} listPath={[...path, 'else']} ops={ops} ctx={ctx} />
+              <span className="ps-bj" />
             </div>
           </div>
         </>
@@ -4073,10 +4099,12 @@ function PsNode({ block, path, ops, ctx }) {
             <div className="ps-branch yes">
               <span className="ps-blabel">{block.type === 'if' ? 'Yes' : 'For each record'}</span>
               <PsBlockList blocks={block.then} listPath={[...path, 'then']} ops={ops} ctx={ctx} />
+              <span className="ps-bj" />
             </div>
             <div className="ps-branch no">
               <span className="ps-blabel">{block.type === 'if' ? 'No' : 'None found'}</span>
               <PsBlockList blocks={block.else} listPath={[...path, 'else']} ops={ops} ctx={ctx} />
+              <span className="ps-bj" />
             </div>
           </div>
         </>
@@ -4694,6 +4722,71 @@ function PsRuns({ pluginId }) {
 
 // ---- Editor
 
+const PS_VIEW_KEY = 'pluginStudioCanvas';
+const PS_ZOOMS = [0.5, 0.6, 0.75, 0.9, 1, 1.1, 1.25];
+
+/** How the Build canvas is shown: zoom, side panels, full screen. Kept in the browser between visits. */
+function psUseCanvasView() {
+  const [view, setView] = useState(() => {
+    try { return { zoom: 1, palette: true, side: true, full: false, ...JSON.parse(localStorage.getItem(PS_VIEW_KEY) || '{}') }; } catch (e) { return { zoom: 1, palette: true, side: true, full: false }; }
+  });
+  const set = patch => setView(v => {
+    const next = { ...v, ...patch };
+    try { localStorage.setItem(PS_VIEW_KEY, JSON.stringify({ ...next, full: false })); } catch (e) { /* private mode */ }
+    return next;
+  });
+  return [view, set];
+}
+
+/** Drag on an empty part of the canvas to move around it; a drag of a few pixels does not count as a click. */
+function psUseCanvasPan(ref) {
+  const pan = useRef(null);
+  const moved = useRef(false);
+  const onMouseDown = e => {
+    if (e.button !== 0 || e.target.closest('.ps-node,button,input,select,textarea,.ps-empty,a,[contenteditable]')) return;
+    const el = ref.current;
+    if (!el) return;
+    pan.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+    moved.current = false;
+    const move = ev => {
+      const p = pan.current;
+      if (!p) return;
+      const dx = ev.clientX - p.x;
+      const dy = ev.clientY - p.y;
+      if (!moved.current && Math.abs(dx) + Math.abs(dy) < 5) return;
+      moved.current = true;
+      el.classList.add('panning');
+      el.scrollLeft = p.left - dx;
+      el.scrollTop = p.top - dy;
+    };
+    const up = () => {
+      pan.current = null;
+      el.classList.remove('panning');
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+  return { onMouseDown, wasDrag: () => { const m = moved.current; moved.current = false; return m; } };
+}
+
+function PsCanvasTools({ view, setView, onFit }) {
+  const at = PS_ZOOMS.indexOf(view.zoom);
+  const step = d => setView({ zoom: PS_ZOOMS[Math.max(0, Math.min(PS_ZOOMS.length - 1, (at < 0 ? 4 : at) + d))] });
+  return (
+    <div className="ps-ctools" role="toolbar" aria-label="Canvas view">
+      <button type="button" className={`ps-iconbtn${view.palette ? ' on' : ''}`} title={view.palette ? 'Hide the block list' : 'Show the block list'} aria-pressed={view.palette} onClick={() => setView({ palette: !view.palette })}><PsIcon name="list" size={14} /></button>
+      <button type="button" className={`ps-iconbtn${view.side ? ' on' : ''}`} title={view.side ? 'Hide the side panel' : 'Show the side panel'} aria-pressed={view.side} onClick={() => setView({ side: !view.side })}><PsIcon name="box" size={14} /></button>
+      <button type="button" className="ps-iconbtn" title="Zoom out" aria-label="Zoom out" disabled={at === 0} onClick={() => step(-1)}><PsIcon name="down" size={14} /></button>
+      <span className="ps-zoom" aria-live="polite">{Math.round(view.zoom * 100)}%</span>
+      <button type="button" className="ps-iconbtn" title="Zoom in" aria-label="Zoom in" disabled={at === PS_ZOOMS.length - 1} onClick={() => step(1)}><PsIcon name="up" size={14} /></button>
+      <button type="button" className="ps-iconbtn" title="Fit every flow on this page" aria-label="Fit to the screen" onClick={onFit}><PsIcon name="search" size={14} /></button>
+      <button type="button" className={`ps-iconbtn${view.full ? ' on' : ''}`} title={view.full ? 'Leave full screen (Esc)' : 'Full screen'} aria-pressed={view.full} onClick={() => setView({ full: !view.full })}><PsIcon name="expand" size={14} /></button>
+    </div>
+  );
+}
+
 function PsFlowColumn({ flow, k, plugin, catalog, sel, ops, ctx, issueKeys, selected, onSelect, onAddTrigger }) {
   const starts = psFlowTriggers(plugin, flow);
   const flowBad = [...issueKeys].some(x => x.startsWith(`f${k}:`));
@@ -4758,6 +4851,10 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   const [showDetails, setShowDetails] = useState(isNew || initial.triggers.length === 0);
   const [idTouched, setIdTouched] = useState(!!initial.id);
   const [adding, setAdding] = useState(null);
+  const [canvasView, setCanvasView] = psUseCanvasView();
+  const canvasRef = useRef(null);
+  const flowsRef = useRef(null);
+  const canvasPan = psUseCanvasPan(canvasRef);
   const checkTimer = useRef(null);
   const addBtn = useRef(null);
   const addMenu = useRef(null);
@@ -4797,7 +4894,29 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   function select(next) {
     setShowDetails(false);
     setSel(next);
+    if (!canvasView.side && (next.kind === 'block' || next.kind === 'trigger')) setCanvasView({ side: true });
   }
+
+  function fitCanvas() {
+    const box = canvasRef.current;
+    const inner = flowsRef.current;
+    if (!box || !inner) return;
+    const rect = inner.getBoundingClientRect();
+    const width = rect.width / (canvasView.zoom || 1);
+    const height = rect.height / (canvasView.zoom || 1);
+    const want = Math.min((box.clientWidth - 32) / Math.max(width, 1), (box.clientHeight - 40) / Math.max(height, 1));
+    const zoom = [...PS_ZOOMS].reverse().find(z => z <= want) || PS_ZOOMS[0];
+    setCanvasView({ zoom: Math.min(zoom, 1) });
+    box.scrollLeft = 0;
+    box.scrollTop = 0;
+  }
+
+  useEffect(() => {
+    if (!canvasView.full) return undefined;
+    const onKey = e => { if (e.key === 'Escape' && !document.querySelector('.ps-modal,.ps-designer,.ps-menu')) setCanvasView({ full: false }); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canvasView.full]);
 
   function setTrigger(i, next) {
     update({ ...plugin, triggers: plugin.triggers.map((t, j) => (j === i ? next : t)) });
@@ -5152,7 +5271,7 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   });
 
   return (
-    <div className="ps-root">
+    <div className={`ps-root${canvasView.full && view === 'build' ? ' ps-full' : ''}`}>
       <div className="ps-bar">
         <button className="btn btn-secondary btn-sm" onClick={close} title="Back to all plugins"><PsIcon name="back" size={14} /></button>
         <input className="ps-name" type="text" value={plugin.name} placeholder="Name your plugin" onChange={e => update({ ...plugin, name: e.target.value })} aria-label="Plugin name" />
@@ -5185,8 +5304,8 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
 
 
       {view === 'build' && (
-        <div className="ps-work">
-          <PsPalette catalog={catalog} plugin={plugin} onAdd={addFromPalette} />
+        <div className={`ps-work${canvasView.palette ? '' : ' nopal'}${canvasView.side || showDetails ? '' : ' noside'}`}>
+          {canvasView.palette && <PsPalette catalog={catalog} plugin={plugin} onAdd={addFromPalette} />}
           <div style={{ minWidth: 0 }}>
             <div className="ps-pages" role="tablist" aria-label="Pages">
               {pages.map((p, i) => (
@@ -5198,9 +5317,22 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
                 </button>
               ))}
               <button type="button" className="ps-ttab add" onClick={addPage} title="Pages only sort your flows; they change nothing in Discord"><PsIcon name="plus" size={14} />{pages.length ? 'Add a page' : 'Sort flows into pages'}</button>
+              <PsCanvasTools view={{ ...canvasView, side: canvasView.side || showDetails }} setView={patch => { if (patch.side === false) setShowDetails(false); setCanvasView(patch); }} onFit={fitCanvas} />
             </div>
-            <div className="ps-canvas" onClick={() => { if (flow) select({ kind: 'flow', flow: sel.flow }); }}>
-              <div className="ps-flows">
+            <div
+              className="ps-canvas"
+              ref={canvasRef}
+              onMouseDown={canvasPan.onMouseDown}
+              onWheel={e => {
+                if (!e.ctrlKey && !e.metaKey) return;
+                e.preventDefault();
+                const at = PS_ZOOMS.indexOf(canvasView.zoom);
+                const next = PS_ZOOMS[Math.max(0, Math.min(PS_ZOOMS.length - 1, (at < 0 ? 4 : at) + (e.deltaY > 0 ? -1 : 1)))];
+                if (next !== canvasView.zoom) setCanvasView({ zoom: next });
+              }}
+              onClick={() => { if (canvasPan.wasDrag()) return; if (flow) select({ kind: 'flow', flow: sel.flow }); }}
+            >
+              <div className="ps-flows" ref={flowsRef} data-zoom={canvasView.zoom} style={canvasView.zoom !== 1 ? { zoom: canvasView.zoom } : undefined}>
                 {shown.map(({ f, k }) => (
                   <PsFlowColumn
                     key={f.id}
@@ -5233,8 +5365,7 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
               </PsPopover>
             </div>
           </div>
-          <PsInspector
-            key={showDetails ? 'details' : `${sel.trigger}:${(sel.path || []).join('.')}`}
+          {(canvasView.side || showDetails) && <PsInspector
             sel={sel}
             plugin={plugin}
             ctx={ctx}
@@ -5252,7 +5383,7 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
             onRemoveTrigger={removeTrigger}
             onRemoveFlow={removeFlow}
             onRemovePage={removePage}
-          />
+          />}
         </div>
       )}
     </div>

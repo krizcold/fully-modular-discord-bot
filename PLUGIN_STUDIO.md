@@ -144,7 +144,13 @@ button sharing one flow, with the button passing on the member it is about.
   Yes and No paths side by side. Blocks are dragged from the palette, between places or
   between flows, added with the + between blocks, duplicated or deleted from the block.
   Another trigger starts this adds a trigger to a flow; New flow starts a new one. Pages
-  sit above the canvas.
+  sit above the canvas. A flow is as wide as its paths need, so a check inside a For each
+  record inside another check stays apart from the next flow, and lines show where each
+  path splits off and joins back.
+- **Canvas view.** The buttons beside the pages hide the block list or the side panel,
+  zoom from 50% to 125% (or Ctrl and the mouse wheel), fit the page's flows on screen, and
+  open full screen (Esc leaves it). Dragging an empty spot moves the canvas. Picking a block
+  or a trigger brings the side panel back. The browser remembers these between visits.
 - **Inspector.** Clicking a block, a trigger, a flow's name or a page opens its settings on
   the right. A flow's settings hold its name, page and inputs. A trigger's settings hold
   "What it passes in": where each input comes from, whether it is filled, and buttons that
