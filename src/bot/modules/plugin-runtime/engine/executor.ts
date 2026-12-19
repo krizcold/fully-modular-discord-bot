@@ -395,11 +395,17 @@ class Run {
   /** True while a panel page renders, so its buttons start Panel button triggers. */
   private inPage = false;
 
+  private async renderEmoji(raw: string | undefined): Promise<{ emoji?: string }> {
+    const emoji = raw ? (await this.render(raw)).trim().slice(0, LIMITS.emojiMax) : '';
+    return emoji ? { emoji } : {};
+  }
+
   private async renderButton(b: ButtonDef): Promise<OutButton | undefined> {
     const label = (await this.render(b.label)).slice(0, 80) || 'Button';
+    const emoji = await this.renderEmoji(b.emoji);
     if (b.style === 'link') {
       const url = await this.renderUrl(b.url);
-      return url ? { label, style: 'link', url } : undefined;
+      return url ? { label, style: 'link', url, ...emoji } : undefined;
     }
     if (!b.buttonId) return undefined;
     let carried: string | undefined;
@@ -409,7 +415,7 @@ class Run {
       else if (v) this.log.push(`Button "${b.buttonId}" cannot carry "${v.slice(0, 40)}": up to 25 letters, digits or dashes`);
     }
     const customId = this.inPage && this.host.panel ? this.host.panel.buttonId(b.buttonId, carried) : buttonCustomId(this.input.plugin.id, b.buttonId, carried);
-    return { label, style: b.style, customId };
+    return { label, style: b.style, customId, ...emoji };
   }
 
   /** The records a list source names, filtered, sorted and cut to `cap`. */
@@ -447,7 +453,7 @@ class Run {
       const value = (await this.render(c.value || c.label)).slice(0, LIMITS.menuTextMax);
       if (!label || !value || choices.some(x => x.value === value)) return undefined;
       const description = c.description ? (await this.render(c.description)).slice(0, LIMITS.menuTextMax) : undefined;
-      return { label, value, description: description || undefined };
+      return { label, value, description: description || undefined, ...(await this.renderEmoji(c.emoji)) };
     };
     for (const c of (fixed ?? []).slice(0, cap)) {
       const out = await one(c);

@@ -139,6 +139,11 @@ function normButtons(raw: unknown, bag: Bag, path: string): ButtonDef[] | undefi
       style: BUTTON_STYLES.includes(b?.style) ? b.style : 'primary',
     };
     need(bag, button.label.length > 0 && button.label.length <= 80, `${p}.label`, 'Button label must be 1 to 80 characters');
+    const emoji = optStr(b?.emoji)?.trim();
+    if (emoji) {
+      maxLen(bag, emoji, LIMITS.emojiMax, `${p}.emoji`, 'An emoji');
+      button.emoji = emoji;
+    }
     if (button.style === 'link') {
       button.url = str(b?.url);
       need(bag, /^https:\/\//.test(button.url), `${p}.url`, 'A link button needs a URL starting with https://');
@@ -197,7 +202,9 @@ function normChoices(raw: unknown, bag: Bag, path: string, cap: number, what: st
     maxLen(bag, label, LIMITS.menuTextMax, `${p}.label`, 'Choice label');
     maxLen(bag, value, LIMITS.menuTextMax, `${p}.value`, 'Choice value');
     maxLen(bag, description, LIMITS.menuTextMax, `${p}.description`, 'Choice description');
-    return { label, value, description };
+    const emoji = optStr(c?.emoji)?.trim();
+    if (emoji) maxLen(bag, emoji, LIMITS.emojiMax, `${p}.emoji`, 'An emoji');
+    return emoji ? { label, value, description, emoji } : { label, value, description };
   });
   const values = choices.map((c: { value: string }) => c.value);
   need(bag, new Set(values).size === values.length, path, 'Two choices share a value');
@@ -223,7 +230,9 @@ function normMenu(raw: unknown, bag: Bag, path: string): MenuDef | undefined {
     maxLen(bag, label, LIMITS.menuTextMax, `${p}.label`, 'Choice label');
     maxLen(bag, value, LIMITS.menuTextMax, `${p}.value`, 'Choice value');
     maxLen(bag, description, LIMITS.menuTextMax, `${p}.description`, 'Choice description');
-    return { label, value, description };
+    const emoji = optStr(c?.emoji)?.trim();
+    if (emoji) maxLen(bag, emoji, LIMITS.emojiMax, `${p}.emoji`, 'An emoji');
+    return emoji ? { label, value, description, emoji } : { label, value, description };
   });
   const values = choices.map((c: { value: string }) => c.value);
   need(bag, new Set(values).size === values.length, `${path}.choices`, 'Two menu choices share a value');

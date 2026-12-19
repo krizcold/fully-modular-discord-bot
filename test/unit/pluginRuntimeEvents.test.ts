@@ -20,6 +20,7 @@ vi.mock('../../src/bot/modules/plugin-runtime/runtime/runLog', () => ({ recordRu
 vi.mock('../../src/bot/modules/plugin-runtime/runtime/panels', () => ({ openPanelFor: async () => false }));
 vi.mock('../../src/bot/modules/plugin-runtime/runtime/discordHost', () => ({
   toModal: () => ({}),
+  emojiReader: () => (raw: string) => (raw === ':star:' ? '\u2b50' : undefined),
   createDiscordHost: () => ({
     state: { answered: false, deferred: false },
     finish: async () => {},
@@ -190,7 +191,10 @@ describe('runs', () => {
     await runReaction(client, reaction, user() as any, 'removed');
     await runReaction(client, { ...reaction, emoji: { id: null, name: '\ud83d\udc4d' } }, user() as any, 'added');
     await runReaction(client, reaction, user(true) as any, 'added');
-    expect(state.sent).toHaveLength(1);
+    state.plugins[0].triggers[0].emoji = ':star:';
+    await runReaction(client, { ...reaction, message: { ...reaction.message, id: '700000000000000008' } }, user() as any, 'added');
+    expect(state.sent).toHaveLength(2);
+    expect(state.sent[1].msg.content).toContain('700000000000000008');
     expect(state.sent[0].channelId).toBe(BOARD);
     expect(state.sent[0].msg.content).toBe(`\u2b50 a fine line\nhttps://discord.com/channels/${GUILD}/${CHANNEL}/700000000000000007`);
     expect(state.sent[0].msg.mentions).toBe('none');

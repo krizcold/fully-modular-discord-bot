@@ -12,6 +12,8 @@ export const LIMITS = {
   waitSecondsMax: 10,
   waitTotalSecondsMax: 30,
   optionsMax: 25,
+  /** Characters an emoji field may hold, <:name:id> included. */
+  emojiMax: 64,
   /** Discord takes 5 right-click commands of each kind per scope. */
   contextMenusMax: 5,
   buttonsMax: 5,

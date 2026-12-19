@@ -35,7 +35,9 @@ export type FieldKind =
   /** One of this plugin's panels, with its settings. */
   | 'panel'
   /** One of this plugin's Planned time reached triggers. */
-  | 'timer';
+  | 'timer'
+  /** One emoji: a standard one, :name:, or a server emoji. */
+  | 'emoji';
 
 export interface FieldSpec {
   key: string;
@@ -184,7 +186,7 @@ export const TRIGGERS: CatalogEntry[] = [
     description: 'Runs when someone adds or takes away a reaction on a message in the server, sent by anyone.',
     fields: [
       { key: 'change', label: 'When a reaction is', kind: 'select', choices: [{ value: 'added', label: 'added' }, { value: 'removed', label: 'taken away' }] },
-      { key: 'emoji', label: 'Emoji', kind: 'text', placeholder: '⭐', help: 'Leave empty for any emoji. For a server emoji, type its name.' },
+      { key: 'emoji', label: 'Emoji', kind: 'emoji', help: 'Leave empty for any emoji. For a server emoji, type its name.' },
       { key: 'channelId', label: 'Only in this channel', kind: 'channel', help: 'Leave on "Any channel" to listen everywhere.' },
       { key: 'ignoreBots', label: 'Ignore reactions from bots', kind: 'boolean' },
     ],

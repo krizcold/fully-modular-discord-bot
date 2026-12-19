@@ -5,39 +5,22 @@
  * markup, <t:N:f>, which every reader sees in their own time zone, and which reads
  * back as the same time when a value holding it is used again.
  */
+import { parseDuration } from '@internal/utils/duration';
 import { TemplateData } from './template';
 
-const UNIT_SECONDS: Record<string, number> = {
-  s: 1, sec: 1, secs: 1, second: 1, seconds: 1,
-  m: 60, min: 60, mins: 60, minute: 60, minutes: 60,
-  h: 3600, hr: 3600, hrs: 3600, hour: 3600, hours: 3600,
-  d: 86400, day: 86400, days: 86400,
-  w: 604800, wk: 604800, week: 604800, weeks: 604800,
-};
-
-const PIECE = /(\d+(?:[.,]\d+)?)\s*([a-z]+)/g;
 const MARKUP = /^<t:(-?\d{1,12})(?::[tTdDfFR])?>$/;
 const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 
 /**
- * Seconds in a length of time such as "90s", "1.5h", "1h 30m" or "2 hours and 5 minutes".
- * A plain number counts as minutes. Null when the text is not a length of time.
+ * Seconds in a length of time such as "90s", "1.5h", "1h 30m" or "2 hours and 5 minutes", read by the
+ * bot's shared reader, so plugins understand the same texts every module does. A plain number counts
+ * as minutes. Null when the text is not a length of time.
  */
 export function readDuration(text: string): number | null {
-  const t = (text ?? '').trim().toLowerCase();
+  const t = (text ?? '').trim();
   if (t === '') return null;
-  if (/^\d+(?:[.,]\d+)?$/.test(t)) return Math.round(Number(t.replace(',', '.')) * 60);
-  let total = 0;
-  let found = false;
-  const rest = t.replace(PIECE, (whole, amount: string, unit: string) => {
-    const size = UNIT_SECONDS[unit];
-    if (size === undefined) return whole;
-    total += Number(amount.replace(',', '.')) * size;
-    found = true;
-    return ' ';
-  });
-  if (!found || rest.replace(/\band\b|,/g, ' ').trim() !== '') return null;
-  return Number.isFinite(total) ? Math.round(total) : null;
+  const ms = parseDuration(t, { bareUnit: 'minute' });
+  return ms === null ? null : Math.round(ms / 1000);
 }
 
 const NAMES: Array<[number, string]> = [[86400, 'day'], [3600, 'hour'], [60, 'minute'], [1, 'second']];

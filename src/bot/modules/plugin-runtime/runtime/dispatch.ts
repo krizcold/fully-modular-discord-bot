@@ -24,7 +24,7 @@ import { buildForm, messageMatches, parseButtonCustomId, parseLocalCustomId, Run
 import { DRAFT_PREFIX, FORM_PREFIX, MENU_PREFIX } from '../engine/limits';
 import { TemplateData } from '../engine/template';
 import { MemberUpdateTrigger, PluginDef, ReactionTrigger, ScheduleTrigger, SlashCommandTrigger, Trigger } from '../engine/types';
-import { createDiscordHost, Origin, toModal } from './discordHost';
+import { createDiscordHost, emojiReader, Origin, toModal } from './discordHost';
 import { readAnswers } from './forms';
 import { openPanelFor } from './panels';
 import { getPlugin, listPlugins } from './store';
@@ -331,7 +331,8 @@ export async function runReaction(client: Client, reaction: MessageReaction | Pa
   const guild = reaction.message.guildId ? client.guilds.cache.get(reaction.message.guildId) : undefined;
   if (!guild || user.id === client.user?.id) return;
   const channelId = reaction.message.channelId;
-  const runs = triggersOf('reaction', t => t.change === change && (!t.channelId || t.channelId === channelId) && emojiMatches(t.emoji, reaction.emoji));
+  const read = emojiReader(client, guild);
+  const runs = triggersOf('reaction', t => t.change === change && (!t.channelId || t.channelId === channelId) && emojiMatches(t.emoji && (read(t.emoji) ?? t.emoji), reaction.emoji));
   if (runs.length === 0) return;
   const who = user.partial ? await user.fetch().catch(() => null) : user;
   if (!who) return;

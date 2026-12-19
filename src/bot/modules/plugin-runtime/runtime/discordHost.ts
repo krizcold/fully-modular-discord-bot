@@ -31,7 +31,7 @@ import {
   TextDisplayBuilder,
   ThumbnailBuilder,
 } from 'discord.js';
-import { resolveEmojisInText } from '@internal/utils/emojiHandler';
+import { parseEmoji, resolveEmojisInText } from '@internal/utils/emojiHandler';
 import { MessageRef, OutButton, OutEmbed, OutMenu, OutMessage, OutPart, OutRow, PanelPermission, VariableDef } from '../engine/types';
 import { settingsFor } from './settings';
 import { RunHost } from '../engine/executor';
@@ -75,29 +75,50 @@ export function allowedMentionsOf(msg: OutMessage): MessageCreateOptions['allowe
 }
 
 /** In a DM only link buttons stay, since a press there would not reach the server the plugin runs in. */
-interface PayloadOptions { dm?: boolean }
+interface PayloadOptions { dm?: boolean; emoji?: (raw: string) => string | undefined }
 
-function buttonOf(b: OutButton): ButtonBuilder {
+/** A server emoji, or one standard emoji: the shared reader takes any short text as a standard emoji, and Discord refuses a message whose button has a word for one. */
+const SHOWABLE_EMOJI = /^(?:<a?:\w{2,32}:\d{17,20}>|[0-9#*]\uFE0F?\u20E3|(?:\p{Extended_Pictographic}|\p{Regional_Indicator})[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\uFE0F\u200D]*)$/u;
+
+/** Reads an emoji with the bot's shared emoji reader; undefined when it is not one Discord can show. */
+export function emojiReader(client: Client, guild: Guild | null): (raw: string) => string | undefined {
+  return raw => {
+    try {
+      const found = parseEmoji(raw, client, guild);
+      return found.success && found.displayEmoji && SHOWABLE_EMOJI.test(found.displayEmoji) ? found.displayEmoji : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+function buttonOf(b: OutButton, opts: PayloadOptions = {}): ButtonBuilder {
   const button = new ButtonBuilder().setLabel(b.label).setStyle(BUTTON_STYLES[b.style] ?? ButtonStyle.Primary);
+  const emoji = b.emoji && opts.emoji ? opts.emoji(b.emoji) : undefined;
+  if (emoji) button.setEmoji(emoji);
   if (b.style === 'link' && b.url) button.setURL(b.url);
   else if (b.customId) button.setCustomId(b.customId);
   return button;
 }
 
-function menuOf(m: OutMenu): StringSelectMenuBuilder {
+function menuOf(m: OutMenu, opts: PayloadOptions = {}): StringSelectMenuBuilder {
+  const emojiOf = (raw?: string) => {
+    const emoji = raw && opts.emoji ? opts.emoji(raw) : undefined;
+    return emoji ? { emoji } : {};
+  };
   const menu = new StringSelectMenuBuilder()
     .setCustomId(m.customId)
     .setMinValues(1)
     .setMaxValues(m.maxPick)
-    .addOptions(m.choices.map(c => ({ label: c.label, value: c.value, ...(c.description ? { description: c.description } : {}) })));
+    .addOptions(m.choices.map(c => ({ label: c.label, value: c.value, ...(c.description ? { description: c.description } : {}), ...emojiOf(c.emoji) })));
   if (m.placeholder) menu.setPlaceholder(m.placeholder);
   return menu;
 }
 
 function rowOf(row: OutRow, opts: PayloadOptions): ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder> | null {
-  if (row.menu) return opts.dm ? null : new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menuOf(row.menu));
+  if (row.menu) return opts.dm ? null : new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menuOf(row.menu, opts));
   const buttons = (row.buttons ?? []).filter(b => !opts.dm || b.style === 'link');
-  return buttons.length ? new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.map(buttonOf)) : null;
+  return buttons.length ? new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.map(b => buttonOf(b, opts))) : null;
 }
 
 function embedOf(e: OutEmbed, text: (s: string) => string): EmbedBuilder {
@@ -145,7 +166,7 @@ function addPart(target: PartTarget, p: OutPart, opts: PayloadOptions, text: (s:
         break;
       }
       const section = new SectionBuilder().addTextDisplayComponents(new TextDisplayBuilder().setContent(text(p.content)));
-      if (keepButton && p.button) section.setButtonAccessory(buttonOf(p.button));
+      if (keepButton && p.button) section.setButtonAccessory(buttonOf(p.button, opts));
       else if (p.thumbnailUrl) section.setThumbnailAccessory(new ThumbnailBuilder().setURL(p.thumbnailUrl));
       target.addSectionComponents(section);
       break;
@@ -165,8 +186,9 @@ function addPart(target: PartTarget, p: OutPart, opts: PayloadOptions, text: (s:
   }
 }
 
-export function toPayload(client: Client, guild: Guild | null, msg: OutMessage, opts: PayloadOptions = {}): MessageCreateOptions {
+export function toPayload(client: Client, guild: Guild | null, msg: OutMessage, given: PayloadOptions = {}): MessageCreateOptions {
   const text = (s: string) => resolveEmojisInText(s, client, guild);
+  const opts: PayloadOptions = { emoji: emojiReader(client, guild), ...given };
   const payload: MessageCreateOptions = { allowedMentions: allowedMentionsOf(msg) };
   if (msg.parts) {
     const top: any[] = [];

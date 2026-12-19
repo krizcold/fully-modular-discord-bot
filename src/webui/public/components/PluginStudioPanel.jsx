@@ -89,10 +89,12 @@ const PS_CSS = `
 .ps-ttab.add{border-style:dashed;color:var(--ps-muted)}
 .ps-ttab.add .ps-ico{color:var(--ps-muted)}
 .ps-ttab .ps-tw{color:#f0b232}
-.ps-canvas{background-color:var(--ps-bg);background-image:radial-gradient(#33363c 1px,transparent 1px);background-size:18px 18px;border:1px solid #333;border-radius:8px;padding:18px 14px;height:calc(100vh - 200px);min-height:480px;overflow:auto;cursor:grab}
+.ps-canvas{background-color:var(--ps-bg);background-image:radial-gradient(#33363c 1px,transparent 1px);background-size:18px 18px;border:1px solid #333;border-radius:8px;padding:18px 14px;height:calc(100vh - 110px);min-height:560px;overflow:auto;cursor:grab}
 .ps-canvas.panning{cursor:grabbing;user-select:none}
 .ps-canvas .ps-node,.ps-canvas button,.ps-canvas .ps-empty{cursor:pointer}
-.ps-root.ps-full{position:fixed;inset:0;z-index:110;background:#1e1f22;padding:10px 12px;overflow:auto}
+.ps-editor{width:calc(100vw - 48px);max-width:none;margin-left:calc(50% - 50vw + 24px);box-sizing:border-box}
+@media(max-width:1240px){.ps-editor{width:auto;margin-left:0}}
+.ps-root.ps-full{width:auto;margin-left:0;position:fixed;inset:0;z-index:110;background:#1e1f22;padding:10px 12px;overflow:auto}
 .ps-root.ps-full .ps-canvas{height:calc(100vh - 130px)}
 .ps-ctools{display:flex;gap:4px;align-items:center;margin-left:auto}
 .ps-ctools .ps-zoom{font-size:.78rem;color:var(--ps-muted);min-width:42px;text-align:center}
@@ -294,8 +296,25 @@ const PS_CSS = `
 .ps-dhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--ps-line);background:#2b2d31}
 .ps-dhead>strong{color:#fff;font-size:1rem}
 .ps-dbody{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:0}
-.ps-dstage{overflow:auto;padding:24px;background:#313338}
-.ps-dstage .ps-msg{max-width:720px}
+.ps-dstage{overflow:auto;padding:36px 24px 28px;background-color:#18191c;background-image:radial-gradient(#2a2c31 1px,transparent 1px);background-size:18px 18px;display:flex;flex-direction:column;align-items:center}
+.ps-dstage>*{width:100%;max-width:780px;flex:none}
+.ps-dstage .ps-msg{border:1px solid #3f4147;box-shadow:0 8px 24px rgba(0,0,0,.45);padding:14px 16px}
+.ps-dstage .ps-mbody{color:#dbdee1}
+.ps-mxtools{position:absolute;top:-34px;right:-4px;display:flex;gap:2px;background:#111214;border:1px solid #5865F2;border-radius:6px;padding:2px;z-index:6;box-shadow:0 4px 12px rgba(0,0,0,.5)}
+.ps-mxtools .ps-iconbtn{width:26px;height:26px}
+.ps-mxtools .ps-mxname{font-size:.72rem;color:#c9cdfb;padding:0 6px;align-self:center;white-space:nowrap}
+.ps-msg.panel{border-left:4px solid #9b59b6}
+.ps-emoji{display:inline-flex;gap:4px;align-items:center}
+.ps-emoji input{width:110px}
+.ps-emojigrid{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;padding:4px}
+.ps-emojigrid button{background:transparent;border:0;border-radius:4px;font-size:1.15rem;line-height:1;padding:5px;cursor:pointer}
+.ps-emojigrid button:hover{background:#35373c}
+.ps-memoji{margin-right:4px}
+.ps-memoji img,img.ps-cemoji{width:1.2em;height:1.2em;vertical-align:-.25em;object-fit:contain}
+.ps-time{background:rgba(255,255,255,.07);border-radius:3px;padding:0 3px}
+.ps-panelhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.78rem;color:#d7b8e8;margin:-2px 0 8px;padding-bottom:6px;border-bottom:1px dashed rgba(155,89,182,.45)}
+.ps-panelhead strong{color:#fff;font-weight:600}
+.ps-panelhead .ps-help{margin:0}
 .ps-dside{overflow:auto;padding:14px 16px;border-left:1px solid var(--ps-line);background:#2b2d31}
 .ps-dissues{margin-top:16px;display:grid;gap:4px}
 .ps-meters{display:flex;gap:6px;flex-wrap:wrap}
@@ -1003,7 +1022,51 @@ function psEscText(t) {
   return out;
 }
 
-function psInlineHtml(s, renderToken) {
+/** Common emojis: the quick picks of the emoji field, and the :name: the preview can draw. */
+const PS_EMOJIS = [
+  ['tada', '\ud83c\udf89'], ['star', '\u2b50'], ['white_check_mark', '\u2705'], ['x', '\u274c'], ['heart', '\u2764\ufe0f'], ['fire', '\ud83d\udd25'], ['thumbsup', '\ud83d\udc4d'], ['thumbsdown', '\ud83d\udc4e'],
+  ['wave', '\ud83d\udc4b'], ['eyes', '\ud83d\udc40'], ['bell', '\ud83d\udd14'], ['warning', '\u26a0\ufe0f'], ['gift', '\ud83c\udf81'], ['trophy', '\ud83c\udfc6'], ['crown', '\ud83d\udc51'], ['sparkles', '\u2728'],
+  ['ticket', '\ud83c\udfab'], ['calendar', '\ud83d\udcc5'], ['clock', '\ud83d\udd52'], ['hourglass', '\u231b'], ['lock', '\ud83d\udd12'], ['key', '\ud83d\udd11'], ['gear', '\u2699\ufe0f'], ['pushpin', '\ud83d\udccc'],
+  ['memo', '\ud83d\udcdd'], ['mag', '\ud83d\udd0d'], ['bulb', '\ud83d\udca1'], ['speech_balloon', '\ud83d\udcac'], ['game_die', '\ud83c\udfb2'], ['cookie', '\ud83c\udf6a'], ['rocket', '\ud83d\ude80'], ['moneybag', '\ud83d\udcb0'],
+  ['red_circle', '\ud83d\udd34'], ['green_circle', '\ud83d\udfe2'], ['blue_circle', '\ud83d\udd35'], ['yellow_circle', '\ud83d\udfe1'], ['arrow_left', '\u2b05\ufe0f'], ['arrow_right', '\u27a1\ufe0f'], ['one', '1\ufe0f\u20e3'], ['two', '2\ufe0f\u20e3'],
+];
+const PS_EMOJI_BY_NAME = Object.fromEntries(PS_EMOJIS);
+
+/** An emoji as the preview draws it: a server emoji's picture, a known :name:, or the text as typed. */
+function psEmojiHtml(raw) {
+  const t = String(raw || '').trim();
+  const custom = /^<(a?):(\w+):(\d{17,20})>$/.exec(t);
+  if (custom) return `<img class="ps-cemoji" alt=":${psEsc(custom[2])}:" src="https://cdn.discordapp.com/emojis/${custom[3]}.${custom[1] ? 'gif' : 'png'}" />`;
+  const named = /^:?([a-z0-9_+-]+):?$/i.exec(t);
+  if (named && PS_EMOJI_BY_NAME[named[1].toLowerCase()]) return PS_EMOJI_BY_NAME[named[1].toLowerCase()];
+  return psEsc(t);
+}
+
+const PS_TIME_STYLES = {
+  t: { hour: 'numeric', minute: '2-digit' },
+  T: { hour: 'numeric', minute: '2-digit', second: '2-digit' },
+  d: { year: 'numeric', month: '2-digit', day: '2-digit' },
+  D: { year: 'numeric', month: 'long', day: 'numeric' },
+  f: { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' },
+  F: { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' },
+};
+
+/** Discord's time markup, <t:N:f>, as a reader would see it. */
+function psTimeText(seconds, style) {
+  const at = new Date(seconds * 1000);
+  if (isNaN(at.getTime())) return '';
+  if (style === 'R') {
+    const diff = Math.round(seconds - Date.now() / 1000);
+    const steps = [[60, 'second'], [3600, 'minute'], [86400, 'hour'], [2592000, 'day'], [31536000, 'month'], [Infinity, 'year']];
+    const sizes = { second: 1, minute: 60, hour: 3600, day: 86400, month: 2592000, year: 31536000 };
+    const [, unit] = steps.find(([limit]) => Math.abs(diff) < limit);
+    const n = Math.round(diff / sizes[unit]);
+    try { return new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(n, unit); } catch (e) { return `${n} ${unit}s`; }
+  }
+  try { return at.toLocaleString(undefined, PS_TIME_STYLES[style] || PS_TIME_STYLES.f); } catch (e) { return at.toISOString(); }
+}
+
+function psInlineHtml(s, renderToken, preview) {
   let out = '';
   let i = 0;
   outer:
@@ -1021,6 +1084,28 @@ function psInlineHtml(s, renderToken) {
         continue;
       }
     }
+    if (preview && s[i] === '<') {
+      const time = /^<t:(-?\d{1,12})(?::([tTdDfFR]))?>/.exec(s.slice(i));
+      if (time) {
+        out += `<span class="ps-time" title="Shown in each reader's own time zone">${psEsc(psTimeText(Number(time[1]), time[2] || 'f'))}</span>`;
+        i += time[0].length;
+        continue;
+      }
+      const custom = /^<a?:\w+:\d{17,20}>/.exec(s.slice(i));
+      if (custom) {
+        out += psEmojiHtml(custom[0]);
+        i += custom[0].length;
+        continue;
+      }
+    }
+    if (preview && s[i] === ':') {
+      const named = /^:([a-z0-9_+-]+):/i.exec(s.slice(i));
+      if (named && PS_EMOJI_BY_NAME[named[1].toLowerCase()]) {
+        out += PS_EMOJI_BY_NAME[named[1].toLowerCase()];
+        i += named[0].length;
+        continue;
+      }
+    }
     if (s[i] === '{') {
       const m = /^\{([a-zA-Z0-9_.:-]+)\}/.exec(s.slice(i));
       if (m) {
@@ -1033,7 +1118,7 @@ function psInlineHtml(s, renderToken) {
       if (!s.startsWith(mk, i)) continue;
       const j = psFindClose(s, i + mk.length, mk);
       if (j > i + mk.length) {
-        const inner = psInlineHtml(s.slice(i + mk.length, j), renderToken);
+        const inner = psInlineHtml(s.slice(i + mk.length, j), renderToken, preview);
         out += tag === 'spoiler' ? `<span class="ps-spoiler">${inner}</span>` : `<${tag}>${inner}</${tag}>`;
         i = j + mk.length;
         continue outer;
@@ -1045,9 +1130,10 @@ function psInlineHtml(s, renderToken) {
   return out;
 }
 
-function psMdToHtml(md, renderToken, multiline) {
+/** preview: draw time markup and emojis as a reader sees them; the editor keeps them as typed. */
+function psMdToHtml(md, renderToken, multiline, preview) {
   const text = String(md || '');
-  if (!multiline) return psInlineHtml(text.replace(/\n/g, ' '), renderToken);
+  if (!multiline) return psInlineHtml(text.replace(/\n/g, ' '), renderToken, preview);
   if (text === '') return '';
   const lines = text.split('\n');
   let html = '';
@@ -1057,22 +1143,22 @@ function psMdToHtml(md, renderToken, multiline) {
       const quoted = [];
       while (k < lines.length && (/^> /.test(lines[k]) || lines[k] === '>')) quoted.push(lines[k++].replace(/^> ?/, ''));
       k--;
-      html += `<blockquote>${quoted.map(q => `<div>${psInlineHtml(q, renderToken) || '<br>'}</div>`).join('')}</blockquote>`;
+      html += `<blockquote>${quoted.map(q => `<div>${psInlineHtml(q, renderToken, preview) || '<br>'}</div>`).join('')}</blockquote>`;
       continue;
     }
     if (/^- /.test(line)) {
       const items = [];
       while (k < lines.length && /^- /.test(lines[k])) items.push(lines[k++].slice(2));
       k--;
-      html += `<ul>${items.map(it => `<li>${psInlineHtml(it, renderToken) || '<br>'}</li>`).join('')}</ul>`;
+      html += `<ul>${items.map(it => `<li>${psInlineHtml(it, renderToken, preview) || '<br>'}</li>`).join('')}</ul>`;
       continue;
     }
     const h = /^(#{1,3}) (.*)$/.exec(line);
     if (h) {
-      html += `<h${h[1].length}>${psInlineHtml(h[2], renderToken) || '<br>'}</h${h[1].length}>`;
+      html += `<h${h[1].length}>${psInlineHtml(h[2], renderToken, preview) || '<br>'}</h${h[1].length}>`;
       continue;
     }
-    html += `<div>${psInlineHtml(line, renderToken) || '<br>'}</div>`;
+    html += `<div>${psInlineHtml(line, renderToken, preview) || '<br>'}</div>`;
   }
   return html;
 }
@@ -2125,6 +2211,27 @@ function PsOptions({ value, onChange }) {
   );
 }
 
+/** One emoji: typed as a standard emoji, :name: or a server emoji's name, or picked from common ones. */
+function PsEmojiInput({ value, onChange, label = 'Emoji' }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null);
+  const menu = useRef(null);
+  psUseOutsideClose(open, setOpen, btn, menu);
+  return (
+    <span className="ps-emoji">
+      <input type="text" aria-label={label} placeholder="Emoji" value={value || ''} onChange={e => onChange(e.target.value || undefined)} title="A standard emoji, :name:, or a server emoji's name" />
+      <button type="button" ref={btn} className="ps-iconbtn" title="Pick an emoji" aria-label="Pick an emoji" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><span aria-hidden="true">{value ? <span dangerouslySetInnerHTML={{ __html: psEmojiHtml(value) }} /> : '\ud83d\ude42'}</span></button>
+      <PsPopover anchor={btn} open={open} menuRef={menu} width={280}>
+        <div className="ps-mg">Common emojis. Type :name: for any other, or a server emoji's name.</div>
+        <div className="ps-emojigrid">
+          {PS_EMOJIS.map(([name, ch]) => <button key={name} type="button" title={`:${name}:`} aria-label={name.replace(/_/g, ' ')} onClick={() => { onChange(ch); setOpen(false); }}>{ch}</button>)}
+        </div>
+        {value && <button type="button" className="ps-mi" onClick={() => { onChange(undefined); setOpen(false); }}>No emoji</button>}
+      </PsPopover>
+    </span>
+  );
+}
+
 function PsMenuEditor({ value, onChange, ctx }) {
   const max = (ctx.catalog.limits && ctx.catalog.limits.menuChoicesMax) || 25;
   if (!value) {
@@ -2154,6 +2261,7 @@ function PsMenuEditor({ value, onChange, ctx }) {
       <span className="ps-flabel">Choices</span>
       {choices.map((c, i) => (
         <div className="ps-row" key={i}>
+          <PsEmojiInput value={c.emoji} onChange={emoji => setChoice(i, { ...c, emoji })} label={`Emoji of choice ${i + 1}`} />
           <input type="text" style={{ flex: 2 }} placeholder="Label people see" value={c.label || ''} onChange={e => setChoice(i, { ...c, label: e.target.value })} />
           <input type="text" style={{ flex: 1 }} placeholder="Value" title="What {menu.value} gives. Leave empty to use the label." value={c.value || ''} onChange={e => setChoice(i, { ...c, value: e.target.value })} />
           <input type="text" style={{ flex: 2 }} placeholder="Description (optional)" value={c.description || ''} onChange={e => setChoice(i, { ...c, description: e.target.value })} />
@@ -2782,6 +2890,9 @@ function PsField({ field, obj, onChange, ctx }) {
     case 'scope':
       input = <PsScope value={v} onChange={set} />;
       break;
+    case 'emoji':
+      input = <PsEmojiInput value={v} onChange={set} label={field.label} />;
+      break;
     case 'collection':
       input = <PsCollectionPicker value={v ?? ''} onChange={set} ctx={ctx} />;
       break;
@@ -2822,7 +2933,7 @@ function psPreviewChoices(f, tokens) {
 }
 
 function PsFormPreview({ form, tokens }) {
-  const inline = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), false);
+  const inline = s => psMdToHtml(s || '', t => psSampleHtml(t, tokens), false, true);
   return (
     <div className="ps-mform" aria-label="Preview of the form in Discord">
       <div className="ps-mft" dangerouslySetInnerHTML={{ __html: inline(form.title || 'Form') }} />
@@ -3155,9 +3266,14 @@ function PsPartAdd({ onAdd, inBox, label = 'Add' }) {
 
 // ---- The preview, which is also where the message is edited
 
+/** In the designer: the move, copy and remove buttons drawn beside the part that is picked. */
+let psMsgToolsContext = null;
+const psToolsContext = () => psMsgToolsContext || (psMsgToolsContext = React.createContext(null));
+
 function PsMx({ path, sel, onSelect, className = '', children, label, style }) {
   const selected = !!sel && psSamePath(path, sel);
   const inside = !!sel && !selected && psStartsWith(sel, path);
+  const tools = React.useContext(psToolsContext());
   return (
     <div
       className={`ps-mx ${className}${selected ? ' sel' : ''}${inside ? ' within' : ''}`}
@@ -3167,8 +3283,35 @@ function PsMx({ path, sel, onSelect, className = '', children, label, style }) {
       onClick={e => { if (!onSelect) return; e.stopPropagation(); if (!selected) onSelect(path); }}
     >
       {children}
+      {selected && tools && tools(path)}
     </div>
   );
+}
+
+/** Move up, move down, copy and remove for one picked part; null when it has none. */
+function psMsgToolButtons(msg, sel, onMsg) {
+  const v = psMsgGet(msg, sel);
+  if (v === undefined) return null;
+  const last = sel[sel.length - 1];
+  const parent = sel[sel.length - 2];
+  const slot = psMsgSlot(sel);
+  const list = slot ? psMsgGet(msg, slot.list) || [] : [];
+  const removable = sel[0] !== 'content';
+  if (!slot && !removable) return null;
+  const remove = () => {
+    if (last === 'button' && parent !== 'buttons') {
+      onMsg(psMsgRemove(msg, sel), sel.slice(0, -1));
+      return;
+    }
+    onMsg(psMsgRemove(msg, sel), sel.length > 2 ? sel.slice(0, -2) : null);
+  };
+  const stop = fn => e => { e.stopPropagation(); fn(); };
+  return [
+    slot && <button key="up" type="button" className="ps-iconbtn" title="Move up" aria-label="Move up" disabled={slot.index === 0} onClick={stop(() => { const [m, p] = psMsgMove(msg, sel, -1); onMsg(m, p); })}><PsIcon name="up" size={13} /></button>,
+    slot && <button key="down" type="button" className="ps-iconbtn" title="Move down" aria-label="Move down" disabled={slot.index >= list.length - 1} onClick={stop(() => { const [m, p] = psMsgMove(msg, sel, 1); onMsg(m, p); })}><PsIcon name="down" size={13} /></button>,
+    slot && <button key="copy" type="button" className="ps-iconbtn" title="Copy it" aria-label="Copy it" onClick={stop(() => onMsg(psMsgInsert(msg, slot.list, slot.index + 1, psClone(v)), [...slot.list, slot.index + 1]))}><PsIcon name="copy" size={13} /></button>,
+    removable && <button key="remove" type="button" className="ps-iconbtn" title="Remove it" aria-label="Remove it" onClick={stop(remove)}><PsIcon name="trash" size={13} /></button>,
+  ].filter(Boolean);
 }
 
 function PsMsgText({ value, onChange, tokens, editing, multiline = true, placeholder, className = 'ps-mtext' }) {
@@ -3176,7 +3319,7 @@ function PsMsgText({ value, onChange, tokens, editing, multiline = true, placeho
     return <div className="ps-inplace" onClick={e => e.stopPropagation()}><PsRichText value={value || ''} onChange={onChange} tokens={tokens} multiline={multiline} placeholder={placeholder} /></div>;
   }
   if (!value) return <div className={className} style={{ color: '#6d717a' }}>{placeholder}</div>;
-  return <div className={className} dangerouslySetInnerHTML={{ __html: psMdToHtml(value, t => psSampleHtml(t, tokens), multiline) }} />;
+  return <div className={className} dangerouslySetInnerHTML={{ __html: psMdToHtml(value, t => psSampleHtml(t, tokens), multiline, true) }} />;
 }
 
 function psSampleUrl(url, tokens) {
@@ -3193,7 +3336,7 @@ function PsMsgImg({ url, tokens, className, alt }) {
 function PsMsgButton({ b, path, sel, onSelect }) {
   return (
     <PsMx path={path} sel={sel} onSelect={onSelect} className={`ps-mbtn ${b.style || 'primary'}`} label={`Button ${b.label || ''}`}>
-      {b.label || 'Button'}{b.style === 'link' ? ' ↗' : ''}
+      {b.emoji && <span className="ps-memoji" dangerouslySetInnerHTML={{ __html: psEmojiHtml(b.emoji) }} />}{b.label || 'Button'}{b.style === 'link' ? ' ↗' : ''}
     </PsMx>
   );
 }
@@ -3213,7 +3356,7 @@ function PsMsgRow({ row, path, sel, onSelect, tokens }) {
     return (
       <PsMx path={path} sel={sel} onSelect={onSelect} className="ps-mrow" label="Dropdown menu row">
         <PsMx path={[...path, 'menu']} sel={sel} onSelect={onSelect} className="ps-mselect" label="Dropdown menu">
-          <span dangerouslySetInnerHTML={{ __html: psMdToHtml(row.menu.placeholder || 'Make a selection', t => psSampleHtml(t, tokens), false) }} />
+          <span dangerouslySetInnerHTML={{ __html: psMdToHtml(row.menu.placeholder || 'Make a selection', t => psSampleHtml(t, tokens), false, true) }} />
         </PsMx>
       </PsMx>
     );
@@ -3264,7 +3407,7 @@ function PsMsgEmbed({ e, path, sel, onSelect, tokens, edit, onChange }) {
       {(e.footer || e.timestamp) && (
         <div className="ps-ef">
           {e.footerIconUrl && <PsMsgImg url={e.footerIconUrl} tokens={tokens} className="ps-eficon" />}
-          {e.footer && <span dangerouslySetInnerHTML={{ __html: psMdToHtml(e.footer, t => psSampleHtml(t, tokens), false) }} />}
+          {e.footer && <span dangerouslySetInnerHTML={{ __html: psMdToHtml(e.footer, t => psSampleHtml(t, tokens), false, true) }} />}
           {e.footer && e.timestamp && <span> • </span>}
           {e.timestamp && <span>Today at 12:00</span>}
         </div>
@@ -3407,10 +3550,17 @@ function PsMsgView({ block, msg, tokens, sel, onSelect, edit, onMsg, ctx }) {
       </>
     );
   }
+  const isPanel = !!(ctx && ctx.panelPage);
   return (
-    <div className="ps-msg" aria-label="Preview of the message in Discord" onClick={() => onSelect && edit && onSelect(null)}>
+    <div className={`ps-msg${isPanel ? ' panel' : ''}`} aria-label={isPanel ? 'Preview of the panel page' : 'Preview of the message in Discord'} onClick={() => onSelect && edit && onSelect(null)}>
       <div className="ps-avatar" />
       <div className="ps-mbody">
+        {isPanel && (
+          <div className="ps-panelhead">
+            <PsIcon name="page" size={13} /><strong>Panel page{ctx.panelName ? `: ${ctx.panelName}` : ''}</strong>
+            <span className="ps-help">{ctx.panelPersistent ? 'Kept as a message the panel updates' : 'Opened from the panel list, seen only by who opens it'}</span>
+          </div>
+        )}
         <div>
           <span className="ps-mname">{sampleOf('bot.name') || 'Your bot'}</span><span className="ps-app">APP</span>
           <span className="ps-mtime">Today at {now.getHours()}:{String(now.getMinutes()).padStart(2, '0')}</span>
@@ -3483,6 +3633,7 @@ function PsButtonEditor({ b, onChange, ctx }) {
   return (
     <>
       <div className="ps-row">
+        <PsEmojiInput value={b.emoji} onChange={emoji => onChange({ ...b, emoji })} label="Button emoji" />
         <input type="text" style={{ flex: 1 }} aria-label="Button text" placeholder="Button text" value={b.label || ''} onChange={e => onChange({ ...b, label: e.target.value })} />
         <select aria-label="Button color" value={b.style || 'primary'} onChange={e => onChange({ ...b, style: e.target.value })}>
           {PS_BUTTON_STYLES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
@@ -3663,26 +3814,11 @@ function PsMsgProps({ msg, sel, onMsg, onSelect, ctx }) {
   else if (v.type === 'row') body = <PsRowProps row={v} onChange={next => (next ? set({ type: 'row', ...next }) : onMsg(psMsgRemove(msg, sel), null))} ctx={ctx} onSelect={onSelect} path={sel} />;
   else if (v.type) body = <PsPartProps part={v} onChange={set} ctx={ctx} />;
 
-  const slot = psMsgSlot(sel);
-  const list = slot ? psMsgGet(msg, slot.list) || [] : [];
-  const removable = sel[0] !== 'content';
-  const remove = () => {
-    if (last === 'button' && parent !== 'buttons') {
-      onMsg(psMsgRemove(msg, sel), sel.slice(0, -1));
-      return;
-    }
-    onMsg(psMsgRemove(msg, sel), sel.length > 2 ? sel.slice(0, -2) : null);
-  };
   return (
     <>
       <div className="ps-mprophead">
         <strong>{psMsgSelLabel(msg, sel)}</strong>
-        <span className="ps-mtools">
-          {slot && <button type="button" className="ps-iconbtn" title="Move up" aria-label="Move up" disabled={slot.index === 0} onClick={() => { const [m, p] = psMsgMove(msg, sel, -1); onMsg(m, p); }}><PsIcon name="up" size={13} /></button>}
-          {slot && <button type="button" className="ps-iconbtn" title="Move down" aria-label="Move down" disabled={slot.index >= list.length - 1} onClick={() => { const [m, p] = psMsgMove(msg, sel, 1); onMsg(m, p); }}><PsIcon name="down" size={13} /></button>}
-          {slot && <button type="button" className="ps-iconbtn" title="Copy it" aria-label="Copy it" onClick={() => onMsg(psMsgInsert(msg, slot.list, slot.index + 1, psClone(v)), [...slot.list, slot.index + 1])}><PsIcon name="copy" size={13} /></button>}
-          {removable && <button type="button" className="ps-iconbtn" title="Remove it" aria-label="Remove it" onClick={remove}><PsIcon name="trash" size={13} /></button>}
-        </span>
+        <span className="ps-mtools">{psMsgToolButtons(msg, sel, onMsg)}</span>
       </div>
       {body}
       {sel.length > 2 && <button type="button" className="ps-link" style={{ marginTop: 10 }} onClick={() => onSelect(parent === 'buttons' || parent === 'fields' || parent === 'parts' ? sel.slice(0, -2) : sel.slice(0, -1))}>Back to what holds it</button>}
@@ -3727,10 +3863,11 @@ function PsMessageDesigner({ block, onBlock, ctx, issuePrefix, onClose, initialS
     onMsg(layout === 'modern' ? psToModern(msg) : psToClassic(msg), null);
   };
   const isDM = block.type === 'sendDM';
+  const ToolsProvider = psToolsContext().Provider;
   return ReactDOM.createPortal(
     <div className="ps-root ps-designer" role="dialog" aria-modal="true" aria-label="Message designer">
       <div className="ps-dhead">
-        <strong>Message designer</strong>
+        <strong>{ctx.panelPage ? 'Panel page designer' : 'Message designer'}</strong>
         <div className="ps-seg" role="radiogroup" aria-label="Layout">
           <button type="button" role="radio" aria-checked={msg.layout === 'classic'} className={msg.layout === 'classic' ? 'on' : ''} onClick={() => switchTo('classic')}>Classic</button>
           <button type="button" role="radio" aria-checked={msg.layout === 'modern'} className={msg.layout === 'modern' ? 'on' : ''} onClick={() => switchTo('modern')}>Modern</button>
@@ -3745,7 +3882,9 @@ function PsMessageDesigner({ block, onBlock, ctx, issuePrefix, onClose, initialS
       </div>
       <div className="ps-dbody">
         <div className="ps-dstage" onClick={() => setSel(null)}>
-          <PsMsgView block={block} msg={msg} tokens={ctx.tokens} sel={sel} onSelect={setSel} edit onMsg={onMsg} ctx={ctx} />
+          <ToolsProvider value={path => <div className="ps-mxtools" role="toolbar" aria-label="Move or remove it" onClick={e => e.stopPropagation()}><span className="ps-mxname">{psMsgSelLabel(msg, path)}</span>{psMsgToolButtons(msg, path, onMsg)}</div>}>
+            <PsMsgView block={block} msg={msg} tokens={ctx.tokens} sel={sel} onSelect={setSel} edit onMsg={onMsg} ctx={ctx} />
+          </ToolsProvider>
           {isDM && <div className="ps-help">In a DM only link buttons are sent; buttons that start a trigger and menus are left off.</div>}
           <div className="ps-help">Values show example text. Switching between Classic and Modern carries the text, pictures and buttons across.</div>
         </div>
@@ -4623,7 +4762,7 @@ function PsInspector({ sel, plugin, ctx, issues, onTrigger, onBlock, onFlow, onF
   if (block.type === 'showPage') {
     const here = psListAt(flow.actions || [], sel.path.slice(0, -1)) || [];
     const listBlock = here.slice(sel.path[sel.path.length - 1] + 1).find(b => b.type === 'showList');
-    bctx = { ...bctx, panelPage: true, panelId, panelPersistent: !!(panelDef && panelDef.persistent), panelList: listBlock || null, addButtonTrigger: id => ctx.addPanelButtonTrigger(panelId, id) };
+    bctx = { ...bctx, panelPage: true, panelId, panelName: (panelDef && panelDef.name) || panelId, panelPersistent: !!(panelDef && panelDef.persistent), panelList: listBlock || null, addButtonTrigger: id => ctx.addPanelButtonTrigger(panelId, id) };
   }
   return (
     <div className="ps-pane ps-insp">
@@ -5271,7 +5410,7 @@ function PsEditor({ initial, isNew, catalog, guild, onSaved, onDeleted, onClose 
   });
 
   return (
-    <div className={`ps-root${canvasView.full && view === 'build' ? ' ps-full' : ''}`}>
+    <div className={`ps-root ps-editor${canvasView.full && view === 'build' ? ' ps-full' : ''}`}>
       <div className="ps-bar">
         <button className="btn btn-secondary btn-sm" onClick={close} title="Back to all plugins"><PsIcon name="back" size={14} /></button>
         <input className="ps-name" type="text" value={plugin.name} placeholder="Name your plugin" onChange={e => update({ ...plugin, name: e.target.value })} aria-label="Plugin name" />

@@ -151,6 +151,8 @@ button sharing one flow, with the button passing on the member it is about.
   zoom from 50% to 125% (or Ctrl and the mouse wheel), fit the page's flows on screen, and
   open full screen (Esc leaves it). Dragging an empty spot moves the canvas. Picking a block
   or a trigger brings the side panel back. The browser remembers these between visits.
+  The editor spans the whole width of the window, past the dashboard's usual column, and the
+  canvas runs nearly to the bottom of the window.
 - **Inspector.** Clicking a block, a trigger, a flow's name or a page opens its settings on
   the right. A flow's settings hold its name, page and inputs. A trigger's settings hold
   "What it passes in": where each input comes from, whether it is filled, and buttons that
@@ -171,7 +173,11 @@ button sharing one flow, with the button passing on the member it is about.
   clicking any part of it opens the designer at that part, full screen. There you write the
   text, titles and fields in the preview itself, add embeds, rows, buttons, boxes and
   pictures with Add buttons, set the rest (colors, picture links, what a button carries) on
-  the right, move, copy or remove the selected part, and see the limits fill up. Classic and
+  the right, and see the limits fill up. The picked part gets Move up, Move down, Copy and
+  Remove buttons right above it, and the same ones stay on the right. A panel page shows with
+  a purple edge and a Panel page heading, so it is not taken for a normal message. The
+  preview draws Discord's time markup (`<t:N:f>`) as a reader sees it, and common `:name:`
+  emojis and server emojis as pictures; the editor keeps both as typed. Classic and
   Modern switch with one click and carry the text, pictures and buttons across. Problems in
   the message are listed in the designer and select the part they are about.
 - **Preview.** Message blocks show a Discord-style preview with sample values and the
@@ -386,6 +392,16 @@ None of them has anything to reply to, so Reply is flagged; Who may use it does 
 the ones no member starts. One event runs at most 5 triggers across plugins. The Star board
 and Server log templates show them.
 
+**The bot's own tools.** Plugins use the bot's shared readers where the bot has one:
+lengths of time (a wait, a cooldown, a form's duration check) are read by the bot's duration
+reader, so "1h 30m", "1.5h" and "2 hours and 5 minutes" mean the same as in every module and a
+bare number is minutes; text goes through the bot's emoji handler, so `:name:` becomes the
+emoji. Buttons and dropdown choices take an **emoji** too, picked from common ones or typed as
+a standard emoji, `:name:` or a server emoji's name; one the bot cannot read is left off the
+button rather than making Discord refuse the message. A reaction trigger reads its emoji the
+same way. Panel lists page with the panel system's list view (5, 15 or 6 records a page by
+view), which keeps the page in range when records go away.
+
 **Who may open a panel, per server.** A panel's **Who may open it** can also name a role or
 role list setting, as a trigger's can: the roles each server picks there join the panel's fixed
 roles. A member needs the permission and one of those roles; a server that picked none limits
@@ -416,6 +432,7 @@ New files (nothing else uses them, so they cannot clash with work on `main`):
 - `test/unit/pluginRuntimeFormFields.test.ts` - 12 tests for every kind of form field, choices and buttons from saved lists, answer checks, sending a form back, drafts and the Event sign-up template.
 - `test/unit/pluginRuntimeRecordsSafe.test.ts` - 18 tests for random order, ties and places, the run's random numbers, adding only when nothing matches, limits on a change, changing every match, two runs at the same moment against the real store, the checks on these options and the Giveaway template.
 - `test/unit/pluginRuntimeMentions.test.ts` - 4 tests for reading the Notify only list, what each message may notify, what Discord is sent and the checks.
+- `test/unit/pluginRuntimeEmoji.test.ts` - 6 tests for emoji on buttons and menu choices and lengths of time read by the shared reader.
 - `test/unit/pluginRuntimePanelRoles.test.ts` - 2 tests for a panel's role setting: what is saved and the roles each server ends up with.
 - `test/unit/pluginRuntimeEvents.test.ts` - 12 tests for the server event triggers: what is saved, what each gives, emoji and member change matching, and runs through dispatch.
 - `test/unit/pluginRuntimeContextMenus.test.ts` - 14 tests for right-click commands: names, limits, what they give, what Discord is sent, publish changes and a Quote book run.

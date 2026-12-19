@@ -342,12 +342,16 @@ export interface ButtonDef {
   value?: string;
   /** For the link style only. */
   url?: string;
+  /** Beside the label: a standard emoji, :name:, or a server emoji by name or as <:name:id>. */
+  emoji?: string;
 }
 
 export interface MenuChoiceDef {
   label: string;
   value: string;
   description?: string;
+  /** Beside the label in a dropdown menu; read like a button's. */
+  emoji?: string;
 }
 
 /** Choices read from a saved list each time the message or form is drawn, one per record. */
@@ -644,7 +648,7 @@ export interface PluginDef {
   updatedAt?: string;
 }
 
-export interface OutButton { label: string; style: ButtonStyleName; customId?: string; url?: string }
+export interface OutButton { label: string; style: ButtonStyleName; customId?: string; url?: string; emoji?: string }
 export interface OutMenu { customId: string; placeholder?: string; choices: MenuChoiceDef[]; maxPick: number }
 export interface OutRow { buttons?: OutButton[]; menu?: OutMenu }
 
