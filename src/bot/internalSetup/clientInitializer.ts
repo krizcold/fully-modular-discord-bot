@@ -45,6 +45,8 @@ import { LoadedModule } from '../types/moduleTypes';
 import { ensureConfigPopulated } from './utils/configManager';
 import { decideBoot, installMaintenanceGate, markDiscordStarted, runMaintenanceBoot, setupMaintenanceIPCAtBoot, watchDataBackend } from './utils/maintenance';
 import { isMaintenanceGateClosed } from './utils/maintenanceGate';
+import { installModulePresence } from './utils/presence';
+import { startTemporaryEmojiPass } from './utils/temporaryEmojis';
 import { attachEntitlementBridge } from './utils/entitlementBridge';
 import { PostgresBackend } from './utils/dataBackends/postgresBackend';
 import { noteShardReconnect, stopMainWatch } from './utils/dataBackends/mainDatabase';
@@ -729,6 +731,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
       partials: [Partials.Message, Partials.Reaction, Partials.User],
     }, installReplyGate);
   installMaintenanceGate(client);
+  installModulePresence(client);
   client.on('shardReady', () => noteShardReconnect());
   client.on('shardResume', () => noteShardReconnect());
 
@@ -844,6 +847,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
       return;
     }
 
+    void startTemporaryEmojiPass(client);
     // Run all module initializers (after client is ready), one module at a time
     await runInitializers(client);
 

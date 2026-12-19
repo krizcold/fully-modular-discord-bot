@@ -39,6 +39,7 @@ import { getSubscriptionNotifier } from './subscriptionNotifier';
 import { getMetricsCollector } from './metrics/metricsCollector';
 import { readShardRecord, type ShardRecord } from '../fleet/shardRecord';
 import { onIpcMessage } from '../../../utils/ipcRouter';
+import { watchShards as watchGatewayShards, writePresence } from './gatewayPresence';
 
 /** The web UI waits 20 seconds for the answer to maintenance:enter; both bounds together stay inside it. */
 export const ENTER_BOUNDS = { handlerWaitMs: 5_000, saveBoundMs: 13_000 };
@@ -184,32 +185,15 @@ function reportMode(next: MaintenanceMode, held?: Held, boot = false): void {
 function applyPresence(): void {
   const client = clientRef;
   if (!client) return;
-  client.options.presence = MAINTENANCE_PRESENCE;
   try {
-    // A new identify (a shard spawned later, a new gateway manager) carries it from these options.
-    const packet = (client as unknown as { presence: { _parse(data: PresenceData): object } }).presence._parse(MAINTENANCE_PRESENCE);
-    (client.options as { ws?: { presence?: object } }).ws!.presence = packet;
-    const live = (client.ws as unknown as { _ws?: { options: { initialPresence: object | null } } })._ws;
-    if (live) live.options.initialPresence = packet;
-    client.user?.setPresence(MAINTENANCE_PRESENCE);
+    writePresence(client, MAINTENANCE_PRESENCE);
   } catch (error) {
     console.warn('[Maintenance] Could not set the Discord status:', error instanceof Error ? error.message : error);
   }
 }
 
-/** A shard that identified or resumed again lost the status Discord held for its old session: it is sent again. */
-function resendPresence(client: Client, shardId: number): void {
-  if (!isMaintenanceGateClosed()) return;
-  try {
-    (client as unknown as { presence: { set(data: PresenceData): unknown } }).presence.set({ ...MAINTENANCE_PRESENCE, shardId });
-  } catch (error) {
-    console.warn(`[Maintenance] Could not set the Discord status on shard ${shardId}:`, error instanceof Error ? error.message : error);
-  }
-}
-
 function watchShards(client: Client): void {
-  client.on('shardReady', shardId => resendPresence(client, shardId));
-  client.on('shardResume', shardId => resendPresence(client, shardId));
+  watchGatewayShards(client, () => (isMaintenanceGateClosed() ? MAINTENANCE_PRESENCE : null), 'Maintenance');
 }
 
 const isMaintenanceRefusal = (error: unknown): boolean =>

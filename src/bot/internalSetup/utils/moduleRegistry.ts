@@ -6,6 +6,7 @@ import { getModuleDataPath, toImportPath } from './pathHelpers';
 import { getPanelManager } from './panelManager';
 import { clearSchemaCache } from './settings/settingsDiscovery';
 import { setManifestReader } from './dataBackends/dataContract';
+import { clearModulePresence } from './presence';
 
 /**
  * ModuleRegistry - Central registry for all loaded modules
@@ -69,6 +70,7 @@ export class ModuleRegistry {
         console.error(`[ModuleRegistry] onUnload hook failed for ${moduleName}:`, error);
       }
     }
+    clearModulePresence(moduleName);
 
     // 2. Remove event listeners
     const eventManager = getModuleEventManager();

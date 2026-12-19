@@ -159,12 +159,13 @@ function onceHandlerFromSource(deps: Record<string, unknown>) {
 }
 
 describe("the framework's clientReady once-handler", () => {
-  async function onceRig(how: 'lapse' | 'loss') {
+  async function onceRig(how: 'lapse' | 'loss', initializers?: () => Promise<void>) {
     const d = await deadline(how);
     let barrier: (value: string) => void = () => undefined;
     let recovered: () => void = () => undefined;
     const lines: string[] = [];
     const calls = { runInitializers: 0, recoverPanels: 0, startModuleAutoUpdater: 0 };
+    const emojiPass = { starts: 0, initializersAtStart: -1 };
     const client = Object.assign(new EventEmitter(), { user: { tag: 'bot#0001' } });
     const install = onceHandlerFromSource({
       client,
@@ -172,15 +173,28 @@ describe("the framework's clientReady once-handler", () => {
       stoppedServing,
       isMaintenanceGateClosed,
       awaitDataStartupBarrier: () => new Promise<string>(resolve => { barrier = resolve; }),
-      runInitializers: () => { calls.runInitializers += 1; },
+      runInitializers: () => { calls.runInitializers += 1; return initializers?.(); },
+      startTemporaryEmojiPass: () => { emojiPass.starts += 1; emojiPass.initializersAtStart = calls.runInitializers; return Promise.resolve(); },
       getModuleRegistry: () => ({ getStats: () => ({ total: 0, byCategory: {} }) }),
       getPanelManager: () => ({ recoverPanels: () => { calls.recoverPanels += 1; return new Promise<void>(resolve => { recovered = resolve; }); } }),
       startModuleAutoUpdater: () => { calls.startModuleAutoUpdater += 1; },
       console: { log: (...a: unknown[]) => lines.push(a.map(String).join(' ')), error: (...a: unknown[]) => lines.push(a.map(String).join(' ')) },
     });
     install();
-    return { ...d, client, calls, lines, barrier: (v: string) => barrier(v), recovered: () => recovered() };
+    return { ...d, client, calls, emojiPass, lines, barrier: (v: string) => barrier(v), recovered: () => recovered() };
   }
+
+  it('NB86: the temporary emoji pass starts before the initializers run, so an initializer that never ends does not hold it back', async () => {
+    const r = await onceRig('lapse', () => new Promise<void>(() => undefined));
+    r.client.emit('clientReady');
+    await tick(0);
+    r.barrier('ready');
+    await tick(0);
+    expect(r.calls.runInitializers).toBe(1);
+    expect(r.emojiPass).toEqual({ starts: 1, initializersAtStart: 0 });
+    expect(r.calls.recoverPanels).toBe(0);
+    await r.end();
+  });
 
   const NOT_STARTED = '[Shards] Module initializers, panel recovery and the module auto-updater do not start: this process stopped serving its shards';
   const STOPPED_AFTER = '[Shards] Panel recovery and the module auto-updater stopped: this process stopped serving its shards';
