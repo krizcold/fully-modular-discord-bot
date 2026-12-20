@@ -8,6 +8,7 @@ import { registerButtonHandler } from '../../events/interactionCreate/buttonHand
 import { getPanelManager } from '../panelManager';
 import { PanelContext } from '../../../types/panelTypes';
 import { storeNavigationContext, getNavigationContext } from './panelButtonHandler';
+import { parseBackId, parseOpenId } from './adminPanelReturn';
 import {
   categoryRequiresWarning,
   createCategoryWarning,
@@ -59,21 +60,9 @@ export function registerAdminPanelHandlers(client: Client, scope: 'guild' | 'sys
     await interaction.update(response);
   }, { timeoutMs: null });
 
-  // Open specific panel: admin_panel_{scope}_open_{panelId} or admin_panel_{scope}_open_{panelId}_fromcat_{category}
-  registerButtonHandler(client, `admin_panel_${scope}_open`, async (client, interaction) => {
-    const customId = interaction.customId;
-    const afterPrefix = customId.replace(`admin_panel_${scope}_open_`, '');
-
-    // Check if opened from a category: panelId_fromcat_categoryName
-    let panelId: string;
-    let sourceCategory: string | undefined;
-    const fromCatMatch = afterPrefix.match(/^(.+)_fromcat_(.+)$/);
-    if (fromCatMatch) {
-      panelId = fromCatMatch[1];
-      sourceCategory = decodeURIComponent(fromCatMatch[2]);
-    } else {
-      panelId = afterPrefix;
-    }
+  // Open specific panel: admin_panel_{scope}_go_{page}[~{category}]_{panelId}, or admin_panel_{scope}_open_{panelId} with no return target
+  const openPanel = async (client: Client, interaction: ButtonInteraction) => {
+    const { panelId, target } = parseOpenId(scope, interaction.customId);
 
     const context: PanelContext = {
       client,
@@ -83,29 +72,26 @@ export function registerAdminPanelHandlers(client: Client, scope: 'guild' | 'sys
       guildId: interaction.guildId || undefined,
       accessMethod: `${scope}_panel`,
       navigationStack: [],
+      returnTo: target,
     };
 
     const panelManager = getPanelManager(client);
     const response = await panelManager.handlePanelInteraction(context);
     await interaction.update(response);
 
-    storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, sourceCategory);
-  }, { timeoutMs: null });
+    storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, target);
+  };
+  registerButtonHandler(client, `admin_panel_${scope}_open`, openPanel, { timeoutMs: null });
+  registerButtonHandler(client, `admin_panel_${scope}_go`, openPanel, { timeoutMs: null });
 
-  // Back button from panels: admin_panel_{scope}_back - goes to category if source known, otherwise main menu
+  // Back button from panels: admin_panel_{scope}_back[_{page}[_{category}]]; the plain id falls back to the stored context
   registerButtonHandler(client, `admin_panel_${scope}_back`, async (client, interaction) => {
-    const navContext = getNavigationContext(interaction.message.id);
+    const target = parseBackId(interaction.customId)?.target
+      ?? getNavigationContext(interaction.message.id)?.returnTo
+      ?? { page: 0 };
     const panelManager = getPanelManager(client);
-
-    // If we have a source category, go back to that category
-    if (navContext?.sourceCategory) {
-      const response = panelManager.generateAdminPanel(0, navContext.sourceCategory, interaction.guildId, scope, interaction.user.id);
-      await interaction.update(response);
-    } else {
-      // Otherwise go to main menu
-      const response = panelManager.generateAdminPanel(0, undefined, interaction.guildId, scope, interaction.user.id);
-      await interaction.update(response);
-    }
+    const response = panelManager.generateAdminPanel(target.page, target.category, interaction.guildId, scope, interaction.user.id);
+    await interaction.update(response);
   }, { timeoutMs: null });
 
   // Menu button from category view: admin_panel_{scope}_menu - always goes to main menu

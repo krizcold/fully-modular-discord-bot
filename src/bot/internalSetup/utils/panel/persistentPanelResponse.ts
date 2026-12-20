@@ -127,7 +127,8 @@ export async function createPersistentPanel(
         lastUpdated: Date.now(),
         state: 'active',
         sessionData: response,
-        accessMethod: context.accessMethod
+        accessMethod: context.accessMethod,
+        ...(context.returnTo ? { returnTo: context.returnTo } : {})
       };
 
       const result = await storePersistentPanel(
@@ -205,7 +206,8 @@ export async function updatePersistentPanel(
       userId: instance.userId,
       guildId: instance.guildId || null,
       accessMethod,
-      navigationStack: []
+      navigationStack: [],
+      returnTo: instance.returnTo,
     };
 
     const injectedResponse = injectReturnButtonIfNeeded(response, injectionContext);
@@ -475,12 +477,9 @@ export async function updatePanelDynamic(
   sessionId?: string,
   originMessageId?: string
 ): Promise<boolean> {
-  // Inject return button if needed
-  const injectedResponse = injectReturnButtonIfNeeded(response, context);
-
   if (context.accessMethod === 'web_ui') {
     // Web-UI: Just broadcast, no Discord message to update
-    broadcastPanelUpdate(panelId, injectedResponse, context.guildId || undefined, sessionId);
+    broadcastPanelUpdate(panelId, injectReturnButtonIfNeeded(response, context), context.guildId || undefined, sessionId);
     return true;
   }
 

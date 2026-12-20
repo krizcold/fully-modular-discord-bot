@@ -11,6 +11,7 @@ import { createTitledContainer, createText, V2Colors } from './v2';
 import { parseButtonCustomId } from './panelCustomIds';
 import { tellLateForm, withAutoDefer } from './panelAutoDefer';
 import { refusedOnSharedPanel } from './panelUserGate';
+import { PanelReturnTarget, findReturnTargetInMessage, parsePersistentWarningId } from './adminPanelReturn';
 
 /**
  * Navigation context storage
@@ -20,7 +21,7 @@ import { refusedOnSharedPanel } from './panelUserGate';
 interface NavigationContext {
   navigationStack: string[];
   accessMethod: 'system_panel' | 'guild_panel' | 'direct_command' | 'web_ui';
-  sourceCategory?: string;  // Category the panel was opened from (for return navigation)
+  returnTo?: PanelReturnTarget;
   panelState?: any;  // Arbitrary panel state data (view mode, page, etc.)
   timestamp: number;
 }
@@ -45,13 +46,13 @@ export function storeNavigationContext(
   messageId: string,
   navigationStack: string[],
   accessMethod: string,
-  sourceCategory?: string,
+  returnTo?: PanelReturnTarget,
   panelState?: any
 ): void {
   navigationContextMap.set(messageId, {
     navigationStack: [...navigationStack],
     accessMethod: accessMethod as any,
-    sourceCategory,
+    returnTo,
     panelState,
     timestamp: Date.now()
   });
@@ -93,10 +94,10 @@ function scanComponentsForAdminButtons(components: any[]): 'system_panel' | 'gui
     if (comp.type === 2) {
       const customId = comp.customId || comp.custom_id;
       if (customId) {
-        if (customId === 'admin_panel_system_back' || customId.startsWith('admin_panel_system_')) {
+        if (customId.startsWith('admin_panel_system_')) {
           return 'system_panel';
         }
-        if (customId === 'admin_panel_guild_back' || customId.startsWith('admin_panel_guild_')) {
+        if (customId.startsWith('admin_panel_guild_')) {
           return 'guild_panel';
         }
       }
@@ -254,6 +255,7 @@ async function handleButtonFromButtonHandler(
     guildId: interaction.guildId || null,
     accessMethod,
     navigationStack: navContext ? [...navContext.navigationStack, panelId] : [panelId],
+    returnTo: navContext?.returnTo ?? findReturnTargetInMessage(interaction.message),
     data: navContext?.panelState ? { state: navContext.panelState } : undefined
   };
 
@@ -312,10 +314,10 @@ async function handleButtonFromButtonHandler(
 
     if (response) {
       if (isPersistent) {
-        storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, navContext?.sourceCategory, context.data?.state);
+        storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo, context.data?.state);
       } else {
         await interaction.editReply(response);
-        storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, navContext?.sourceCategory, context.data?.state);
+        storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo, context.data?.state);
       }
 
       // Send notification as followUp if present and not silent
@@ -376,8 +378,8 @@ async function handlePersistentWarningButtonFromHandler(
     return;
   }
 
-  const parts = customId.split('_');
-  if (parts.length < 3) {
+  const parsed = parsePersistentWarningId(customId);
+  if (!parsed) {
     const c = createTitledContainer('❌ Invalid button format', undefined, V2Colors.danger);
     c.addTextDisplayComponents(createText('The interaction id is malformed.'));
     await interaction.update({
@@ -389,24 +391,7 @@ async function handlePersistentWarningButtonFromHandler(
     return;
   }
 
-  const validAccessMethods = ['system_panel', 'guild_panel', 'direct_command', 'web_ui'];
-  const lastPart = parts[parts.length - 1];
-  const secondLastPart = parts.length > 3 ? parts[parts.length - 2] : null;
-  const combinedLast = secondLastPart ? `${secondLastPart}_${lastPart}` : lastPart;
-
-  let panelId: string;
-  let accessMethod: 'system_panel' | 'guild_panel' | 'direct_command' | 'web_ui' = 'direct_command';
-
-  if (validAccessMethods.includes(combinedLast)) {
-    accessMethod = combinedLast as typeof accessMethod;
-    panelId = parts.slice(2, -2).join('_');
-  } else if (validAccessMethods.includes(lastPart)) {
-    accessMethod = lastPart as typeof accessMethod;
-    panelId = parts.slice(2, -1).join('_');
-  } else {
-    panelId = parts.slice(2).join('_');
-  }
-
+  const { panelId, accessMethod, target } = parsed;
   const panel = panels.get(panelId);
   if (!panel) {
     const c = createTitledContainer('❌ Panel not found', undefined, V2Colors.danger);
@@ -420,5 +405,5 @@ async function handlePersistentWarningButtonFromHandler(
     return;
   }
 
-  await handlePersistentWarningButton(interaction, panelId, accessMethod);
+  await handlePersistentWarningButton(interaction, panelId, accessMethod, target);
 }

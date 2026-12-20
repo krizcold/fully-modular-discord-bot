@@ -9,6 +9,7 @@ import { isActiveInstance } from './persistentPanelStorage';
 import { parseDropdownCustomId } from './panelCustomIds';
 import { tellLateForm, withAutoDefer } from './panelAutoDefer';
 import { refusedOnSharedPanel } from './panelUserGate';
+import { findReturnTargetInMessage } from './adminPanelReturn';
 
 /**
  * Register the panel dropdown handler with the Discord bot
@@ -118,6 +119,7 @@ async function handleDropdownFromDropdownHandler(
     guildId: interaction.guildId || null,
     accessMethod,
     navigationStack: navContext?.navigationStack || [],
+    returnTo: navContext?.returnTo ?? findReturnTargetInMessage(interaction.message),
     data: navContext?.panelState ? { state: navContext.panelState } : undefined
   };
 
@@ -152,7 +154,7 @@ async function handleDropdownFromDropdownHandler(
         await interaction.update(response);
       }
 
-      storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, undefined, context.data?.state);
+      storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo, context.data?.state);
 
       console.log(`[PanelDropdownHandler] Dropdown handled successfully: ${customId}`);
     } else {

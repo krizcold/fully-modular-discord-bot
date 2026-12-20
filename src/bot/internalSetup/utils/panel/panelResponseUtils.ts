@@ -19,6 +19,7 @@ import {
   V2Colors,
   createText,
 } from './v2';
+import { buildBackId, isBackId } from './adminPanelReturn';
 
 /**
  * Create a return button for panel navigation
@@ -37,11 +38,11 @@ export function createReturnButton(context: PanelContext): ButtonBuilder | null 
 
   switch (context.accessMethod) {
     case 'system_panel':
-      buttonId = 'admin_panel_system_back';
+      buttonId = buildBackId('system', context.returnTo);
       label = 'Return to System Panel Menu';
       break;
     case 'guild_panel':
-      buttonId = 'admin_panel_guild_back';
+      buttonId = buildBackId('guild', context.returnTo);
       label = 'Return to Guild Panel Menu';
       break;
     case 'web_ui':
@@ -147,9 +148,7 @@ export function injectReturnButtonIfNeeded(response: PanelResponse, context: Pan
       const components = (row as any).components || [];
       return components.some((comp: any) => {
         const customId = comp.data?.custom_id;
-        return customId === 'admin_panel_system_back' ||
-               customId === 'admin_panel_guild_back' ||
-               customId === 'web_ui_refresh';
+        return isBackId(customId) || customId === 'web_ui_refresh';
       });
     }
     return false;
@@ -230,9 +229,7 @@ function injectReturnButtonV2(response: PanelResponse, context: PanelContext): P
     if (comp.type === 1) { // ActionRow
       return comp.components?.some((innerComp: any) => {
         const customId = innerComp.custom_id;
-        return customId === 'admin_panel_system_back' ||
-               customId === 'admin_panel_guild_back' ||
-               customId === 'web_ui_refresh';
+        return isBackId(customId) || customId === 'web_ui_refresh';
       });
     }
     return false;

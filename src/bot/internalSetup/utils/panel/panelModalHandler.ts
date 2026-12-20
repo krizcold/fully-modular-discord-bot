@@ -8,6 +8,7 @@ import { getNavigationContext, storeNavigationContext, detectAccessMethodFromMes
 import { parseModalCustomId } from './panelCustomIds';
 import { withAutoDefer } from './panelAutoDefer';
 import { refusedOnSharedPanel } from './panelUserGate';
+import { findReturnTargetInMessage } from './adminPanelReturn';
 
 /**
  * Register the panel modal handler with the Discord bot
@@ -78,7 +79,8 @@ async function handleModalFromModalHandler(
     userId: interaction.user.id,
     guildId: interaction.guildId || null,
     accessMethod,
-    navigationStack: navContext?.navigationStack || []
+    navigationStack: navContext?.navigationStack || [],
+    returnTo: navContext?.returnTo ?? findReturnTargetInMessage(interaction.message)
   };
 
   if (await refusedOnSharedPanel(panels.get(panelId), context, interaction)) return;
@@ -97,7 +99,7 @@ async function handleModalFromModalHandler(
           await interaction.deferUpdate();
         }
         await interaction.editReply(response);
-        storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod);
+        storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo);
       } else {
         // Modal came from slash command - use regular reply
         if (interaction.replied || interaction.deferred) {

@@ -17,9 +17,10 @@ import { PanelContext, PanelOptions, PanelResponse, PanelInteraction } from '@bo
 import { getPanelManager } from '../panelManager';
 import { storePersistentPanel } from './persistentPanelStorage';
 import { PanelNotRecordedError } from './persistentPanelResponse';
-import { storeNavigationContext } from './panelButtonHandler';
+import { storeNavigationContext, getNavigationContext } from './panelButtonHandler';
 import { answerWrites } from '../dataBackends/replyGate';
 import { injectReturnButtonIfNeeded } from './panelResponseUtils';
+import { buildPersistentWarningId, PanelReturnTarget } from './adminPanelReturn';
 import { retireReplacedPanel } from './persistentPanelResponse';
 import {
   createTitledContainer,
@@ -49,7 +50,7 @@ export function createPersistentPanelWarning(
   container.addSeparatorComponents(createSeparator());
   container.addActionRowComponents(createButtonRow(
     new ButtonBuilder()
-      .setCustomId(`persistent_warning_${panel.id}_${context.accessMethod}`)
+      .setCustomId(buildPersistentWarningId(panel.id, context.accessMethod, context.returnTo))
       .setLabel('Open Persistent Panel')
       .setStyle(ButtonStyle.Primary)
       .setEmoji('📋'),
@@ -68,7 +69,8 @@ export function createPersistentPanelWarning(
 export async function handlePersistentWarningButton(
   interaction: ButtonInteraction,
   panelId: string,
-  accessMethod: 'system_panel' | 'guild_panel' | 'direct_command' | 'web_ui' = 'direct_command'
+  accessMethod: 'system_panel' | 'guild_panel' | 'direct_command' | 'web_ui' = 'direct_command',
+  returnTo?: PanelReturnTarget
 ): Promise<void> {
   const panel = getPanelManager().getPanel(panelId);
   if (!panel) {
@@ -90,7 +92,8 @@ export async function handlePersistentWarningButton(
     userId: interaction.user.id,
     guildId: interaction.guildId,
     accessMethod,
-    navigationStack: []
+    navigationStack: [],
+    returnTo: returnTo ?? getNavigationContext(interaction.message.id)?.returnTo,
   };
 
   try {
@@ -132,7 +135,8 @@ export async function handlePersistentWarningButton(
           createdAt: Date.now(),
           lastUpdated: Date.now(),
           state: 'active',
-          accessMethod
+          accessMethod,
+          ...(context.returnTo ? { returnTo: context.returnTo } : {})
         },
         interaction.guildId || undefined,
         undefined,
@@ -148,7 +152,7 @@ export async function handlePersistentWarningButton(
         await retireReplacedPanel(interaction.client, panel, stored.replacedInstance);
       }
 
-      storeNavigationContext(message.id, [], accessMethod);
+      storeNavigationContext(message.id, [], accessMethod, context.returnTo);
 
       // Call the panel's onPersistentCreated callback if defined (for dynamic update registration)
       if (panel.onPersistentCreated && interaction.guildId) {

@@ -16,6 +16,7 @@ import { createV2Response, V2Colors } from './v2/v2Builders';
 import { PAGINATION_DEFAULTS } from './paginationUtils';
 import { categoryRequiresWarning } from './categoryWarning';
 import { isDevUser } from './panelPermissions';
+import { buildOpenId } from './adminPanelReturn';
 
 // Constants
 const MAX_ITEMS_PREVIEW = 3; // Show up to 3 items per category (+ "..." if more)
@@ -161,10 +162,17 @@ export function generateAdminPanel(
 
     if (itemCount === 1) {
       // Single panel - direct access button with generic icon
-      const singlePanel = categoryItems[0];
+      const openId = buildOpenId(scopePrefix, categoryItems[0].id, { page: currentPage });
+      if (!openId) {
+        container.addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`**📁 ${categoryName}** (${itemCount})`),
+          new TextDisplayBuilder().setContent(displayText)
+        );
+        continue;
+      }
       section.setButtonAccessory(
         new ButtonBuilder()
-          .setCustomId(`admin_panel_${scopePrefix}_open_${singlePanel.id}`)
+          .setCustomId(openId)
           .setLabel('Open')
           .setEmoji('🔍')
           .setStyle(ButtonStyle.Primary)
@@ -271,15 +279,19 @@ function generateCategoryView(
   // Add each panel as a section with direct access button
   // Include category in button ID so return navigation knows where to go back
   const scopePrefix = scope || 'guild';
-  const encodedCategory = encodeURIComponent(category);
   for (const item of pageItems) {
+    const openId = buildOpenId(scopePrefix, item.id, { category, page: currentPage });
+    if (!openId) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${item.icon} ${item.name}**`));
+      continue;
+    }
     const section = new SectionBuilder()
       .addTextDisplayComponents(
         new TextDisplayBuilder().setContent(`**${item.icon} ${item.name}**`)
       )
       .setButtonAccessory(
         new ButtonBuilder()
-          .setCustomId(`admin_panel_${scopePrefix}_open_${item.id}_fromcat_${encodedCategory}`)
+          .setCustomId(openId)
           .setLabel('Open')
           .setStyle(ButtonStyle.Primary)
       );

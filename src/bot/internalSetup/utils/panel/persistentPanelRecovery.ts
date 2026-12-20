@@ -100,7 +100,7 @@ async function recoverUpdatePanel(
 
   const messageId: string = instance.messageId;
   const accessMethod = instance.accessMethod || 'direct_command';
-  storeNavigationContext(messageId, [], accessMethod);
+  storeNavigationContext(messageId, [], accessMethod, instance.returnTo);
 
   const context: PanelContext = {
     client,
@@ -109,7 +109,8 @@ async function recoverUpdatePanel(
     userId: instance.userId || '',
     guildId: guildId || '',
     accessMethod,
-    navigationStack: []
+    navigationStack: [],
+    returnTo: instance.returnTo,
   };
 
   console.log('[PersistentPanelRecovery] Recovered UPDATE panel, triggering auto-check...');
@@ -210,7 +211,7 @@ async function recoverPanelInstance(
   // by prepending a small V2 container rather than reaching into existing
   // component state (which is read-only from a fetched Message).
   const accessMethod = instance.accessMethod || 'direct_command';
-  storeNavigationContext(message.id, [], accessMethod);
+  storeNavigationContext(message.id, [], accessMethod, instance.returnTo);
 
   console.log(`[PersistentPanelRecovery] Recovered panel ${panelId}${sessionId ? ` (session: ${sessionId})` : ''} (accessMethod: ${accessMethod})`);
 }
