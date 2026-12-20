@@ -296,7 +296,7 @@ describe('the key and the fates of the message', () => {
     rest.on('post', /^\/channels\/\d+\/messages$/, async () => { await gate; return undefined; });
     _setAlertTimingForTests({ budgetMs: 100 });
     const holder = notify({ text: 'held', key });
-    await vi.waitFor(() => expect(rest.creates(DM)).toHaveLength(1));
+    await vi.waitFor(() => expect(rest.creates(DM)).toHaveLength(1), { timeout: NOTIFY_MS, interval: 5 });
     await updateAlerts({ now: T0, state: failing(), snapshots: list });
     expect(onDisk().alerts['snapshot-failed'].message).toEqual({ state: 'failed', at: T0, error: 'Another request for this key is still running; try again' });
     release();
@@ -328,7 +328,7 @@ describe('the key and the fates of the message', () => {
     rest.on('post', /^\/channels\/\d+\/messages$/, async () => { await gate; return undefined; });
     _setAlertTimingForTests({ budgetMs: 2_000 });
     const holder = notify({ text: 'held', key });
-    await vi.waitFor(() => expect(rest.creates(DM)).toHaveLength(1));
+    await vi.waitFor(() => expect(rest.creates(DM)).toHaveLength(1), { timeout: NOTIFY_MS, interval: 5 });
     const alert = updateAlerts({ now: T0, state: failing(), snapshots: list });
     await new Promise(resolve => setTimeout(resolve, 50));
     release();
@@ -355,7 +355,7 @@ describe('sending found at a start', () => {
     if (posted) rest.on('post', /^\/channels\/\d+\/messages$/, async () => { await gate; return undefined; });
     else rest.hang('post', /^\/channels\/\d+\/messages$/);
     const run = updateAlerts({ now: T0, state: failing(), snapshots: list });
-    await vi.waitFor(() => expect(rest.creates(DM)).toHaveLength(1));
+    await vi.waitFor(() => expect(rest.creates(DM)).toHaveLength(1), { timeout: NOTIFY_MS, interval: 5 });
     const left = fs.readFileSync(statePath(), 'utf8');
     release();
     await run;

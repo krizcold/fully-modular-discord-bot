@@ -46,16 +46,15 @@ async function load() {
   };
 }
 
-/** Sends one request as the web UI would and collects the answers until none comes for a moment. */
+/** Sends one request as the web UI would, waits for its first answer, then collects any more for a quiet moment. */
 async function ask(type: string, data: object): Promise<any[]> {
   const requestId = `${type}_${++n}`;
   process.emit('message' as any, { type, requestId, data } as any);
-  let seen = -1;
-  while (seen !== sent.length) {
-    seen = sent.length;
-    await new Promise(resolve => setTimeout(resolve, 150));
-  }
-  return sent.filter(m => m.requestId === requestId).map(m => m.data);
+  const answers = () => sent.filter(m => m.requestId === requestId).map(m => m.data);
+  const deadline = Date.now() + 20_000;
+  while (answers().length === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  return answers();
 }
 
 /** The disk refuses the record's create (EROFS). */

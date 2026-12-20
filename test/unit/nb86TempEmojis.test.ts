@@ -49,6 +49,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { discordError, httpError, rateLimitError } from '../helpers/fakeOwnerRest';
 import { scriptedBackend } from '../helpers/scriptedPg';
 import { sharedRows } from '../helpers/sharedRows';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB86 section 2 (design.md): temporary emojis in the bot's own emoji list, through createTemporaryEmoji,
 // reactWithTemporaryEmoji, removeTemporaryEmoji and the pass. Discord is a fake REST given through _setEmojiRestFactory;
@@ -639,10 +640,10 @@ describe('the reaction and the removal', () => {
     await settled();
     expect(register()[0]).toMatchObject({ state: 'live' });
     expect(register()[0].claim).toBeUndefined();
-    await vi.waitFor(() => expect(rest.of('delete')).toHaveLength(1), { timeout: 5000, interval: 20 });
+    await vi.waitFor(() => expect(rest.of('delete')).toHaveLength(1), { timeout: WAIT_MS, interval: 20 });
     expect(realNow() - start).toBeGreaterThanOrEqual(590);
     await settled();
-    await vi.waitFor(async () => { await settled(); expect(register()).toEqual([]); });
+    await vi.waitFor(async () => { await settled(); expect(register()).toEqual([]); }, { timeout: WAIT_MS, interval: 20 });
   });
 
   it('13: a failed reaction answers react-failed with its text and deletes the emoji', async () => {
@@ -756,7 +757,7 @@ describe('the pass', () => {
     await vi.waitFor(() => expect(rest.deletes()).toContain('c1'), { timeout: 5000, interval: 20 });
     await new Promise(resolve => setTimeout(resolve, 300));
     expect(rest.deletes()).not.toContain('d1');
-    await vi.waitFor(async () => { await settled(); expect(register().map(e => e.name)).toEqual(['pat_dddddddd']); });
+    await vi.waitFor(async () => { await settled(); expect(register().map(e => e.name)).toEqual(['pat_dddddddd']); }, { timeout: WAIT_MS, interval: 20 });
   });
 
   it('7: a creating entry whose name Discord does not hold is dropped; one whose list read fails stays', async () => {
@@ -982,7 +983,7 @@ describe('fleet: the register as a shared key on Postgres', () => {
     await storedFirst([]);
     const hold = holdOurFlush();
     const first = createTemporaryEmoji(fakeClient(), { owner: 'pat', image: PNG, keepForMs: 60_000 });
-    await vi.waitFor(() => expect(hold.onWire()).toBe(true));
+    await vi.waitFor(() => expect(hold.onWire()).toBe(true), { timeout: WAIT_MS, interval: 5 });
     const second = createTemporaryEmoji(fakeClient(), { owner: 'pat', image: PNG, keepForMs: 60_000 });
     await new Promise(resolve => setTimeout(resolve, 50));
     const opsWhileOnWire = rowQueue.ops(KEY).length;
@@ -999,7 +1000,7 @@ describe('fleet: the register as a shared key on Postgres', () => {
     const theirs = Array.from({ length: 10 }, (_, i) => entry(`bravo_${i}`, { id: `b${i}`, claim: otherClaim() }));
     const hold = holdOurFlush({ entries: theirs });
     const call = createTemporaryEmoji(fakeClient(), { owner: 'pat', image: PNG, keepForMs: 60_000 });
-    await vi.waitFor(() => expect(hold.onWire()).toBe(true));
+    await vi.waitFor(() => expect(hold.onWire()).toBe(true), { timeout: WAIT_MS, interval: 5 });
     const second = dm.updateGlobalModuleData(REGISTER_FILE, REGISTER_CATEGORY, { entries: [] }, (v: unknown) => v).outcome;
     const opsWhileOnWire = rowQueue.ops(KEY).length;
     hold.letGo();

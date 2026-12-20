@@ -116,6 +116,8 @@ export interface BotRun {
   reached: string[];
   /** The list in use; a test adds the new main's address to it, as the addresses hook does. */
   list: string[];
+  /** Move checks (checkMoveTarget) started and not yet returned. */
+  checksRunning: number;
   stop(): Promise<void>;
 }
 
@@ -128,7 +130,7 @@ export async function startBot(
   list: string[], recordedStore: string, claims: (entry: string) => Promise<boolean> = async () => true,
   readNotice: () => Promise<NoticeRead> = async () => ({ kind: 'none' }), nodeName = 'node-a',
 ): Promise<BotRun> {
-  const r = { leaves: [] as string[], moved: [] as string[], retires: [] as RetireOnWire[], reached: [] as string[], list: [...list] } as BotRun;
+  const r = { leaves: [] as string[], moved: [] as string[], retires: [] as RetireOnWire[], reached: [] as string[], list: [...list], checksRunning: 0 } as BotRun;
   const chooser = new MainChooser({
     entries: () => parseAddressList(r.list.join(',')),
     probe: entries => probe(...entries.map(e => e.raw)),
@@ -150,7 +152,10 @@ export async function startBot(
     startLeave: reason => { r.leaves.push(reason); },
   });
   backend.setMoveSteps({
-    checkTarget: entry => checkMoveTarget(entry, () => recordedStore),
+    checkTarget: async entry => {
+      r.checksRunning++;
+      try { return await checkMoveTarget(entry, () => recordedStore); } finally { r.checksRunning--; }
+    },
     claims,
     settleRetires: (epoch, entry) => settleRetires(backend, epoch, entry, {
       retiresToSettle: () => [...r.retires],

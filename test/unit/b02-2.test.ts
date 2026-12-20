@@ -84,10 +84,10 @@ describe('set and destroy at the bound', () => {
   });
 });
 
-async function withApp(name: string, run: (base: string, dir: string, cookie: string) => Promise<void>): Promise<void> {
+async function withApp(name: string, run: (base: string, dir: string, cookie: string) => Promise<void>, confirmMs = WAIT_MS): Promise<void> {
   const dir = path.join(process.env.DATA_DIR!, name);
   fs.mkdirSync(dir, { recursive: true });
-  const store = new FileSessionStore({ dir, sweepIntervalMs: 60 * 60 * 1000, confirmMs: 150 });
+  const store = new FileSessionStore({ dir, sweepIntervalMs: 60 * 60 * 1000, confirmMs });
   store.stop();
   const pp = new passport.Passport();
   pp.serializeUser((user: any, done) => done(null, user));
@@ -116,7 +116,12 @@ describe('GET /auth/logout through passport', () => {
   it('the user-less save landed and the old file delete is still pending: success, cookie cleared', async () => {
     await withApp('_b022_logout_ok', async (base, dir, cookie) => {
       const release = hold('unlink', dir);
-      const response = await fetch(`${base}/auth/logout`, { headers: { cookie } });
+      const answer = fetch(`${base}/auth/logout`, { headers: { cookie } });
+      const userless = () => fs.readdirSync(dir).some(n => n.endsWith('.json') && !fs.readFileSync(path.join(dir, n), 'utf8').includes('"u1"'));
+      const deadline = Date.now() + WAIT_MS;
+      while (!userless() && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+      release();
+      const response = await answer;
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ success: true });
       expect(response.headers.get('set-cookie') ?? '').toMatch(/^smdb.sid=;/);
@@ -135,7 +140,7 @@ describe('GET /auth/logout through passport', () => {
       expect(response.status).toBe(202);
       expect(await response.json()).toEqual({ success: false, error: 'Logout could not be confirmed' });
       expect(response.headers.get('set-cookie') ?? '').not.toMatch(/^smdb.sid=;/);
-    });
+    }, 150);
   });
 
   it('the user-less save refused: Failed to logout', async () => {

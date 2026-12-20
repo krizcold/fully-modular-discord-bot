@@ -5,7 +5,7 @@ import { PostgresBackend, provisionSeedRows } from '../../src/bot/internalSetup/
 import { fixedDatabase } from './fixedDatabase';
 import { untilReady } from './pgReady';
 import { ClaimStore, type Heartbeat } from '../../src/bot/internalSetup/fleet/claimStore';
-import { claimTimings, type Me } from '../../src/bot/internalSetup/fleet/claimRules';
+import { claimTimings, type ClaimTimings, type Me } from '../../src/bot/internalSetup/fleet/claimRules';
 import { poolFor, startPostgres } from './postgres';
 
 // NB4's real-Postgres rig: one provisioned database, claim stores per process, and direct moves of the claim clock
@@ -23,7 +23,7 @@ export interface ClaimRig {
   url: string;
   backend: PostgresBackend;
   stores: ClaimStore[];
-  store(): ClaimStore;
+  store(timings?: ClaimTimings): ClaimStore;
   /** Moves the database time of the last tick back, as if ms passed with no tick. */
   idle(ms: number): Promise<void>;
   clock(): Promise<{ upMs: number; lastGapMs: number }>;
@@ -44,8 +44,8 @@ export async function startClaimRig(): Promise<ClaimRig> {
   const stores: ClaimStore[] = [];
   return {
     container, direct, url, backend, stores,
-    store() {
-      const s = new ClaimStore(url, TIMINGS);
+    store(timings = TIMINGS) {
+      const s = new ClaimStore(url, timings);
       stores.push(s);
       return s;
     },

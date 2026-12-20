@@ -94,9 +94,10 @@ async function expectRefusedOnce(target: string, expected: string): Promise<void
   expect(refusals(target).filter(line => !cutByTime(line))).toEqual([expected]);
 }
 
-/** The watch stopped: within 8 s, under the server's 10 s idle cutoff, no check session on W and no scratch schema there. */
+/** The watch stopped and its last check returned (within its 60 s whole bound): within 8 s, under the server's 10 s idle cutoff, no check session on W and no scratch schema there. */
 async function expectNothingLeft(r: BotRun): Promise<void> {
   r.chooser.stop();
+  await waitFor(() => r.checksRunning === 0, 90_000 * TIME_SCALE);
   await waitFor(async () => (await directW.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = 'smdb-move-check'`)).rows[0].n === 0, 8_000);
   const scratch = await directW.query(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname LIKE 'smdb\\_shape\\_%'`);
   expect(scratch.rows[0].n).toBe(0);

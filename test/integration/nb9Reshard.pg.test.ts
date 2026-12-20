@@ -19,9 +19,11 @@ let b: ClaimStore;
 let s: ClaimStore;
 beforeAll(async () => {
   rig = await startClaimRig();
-  a = rig.store();
-  b = rig.store();
-  s = rig.store();
+  // A loaded PC's Postgres in Docker can pass the 750 ms lock wait of claimTimings(30); 67 still needs lockMs under statementMs.
+  const timings = { ...TIMINGS, statementMs: 4000, lockMs: 3000 };
+  a = rig.store(timings);
+  b = rig.store(timings);
+  s = rig.store(timings);
 }, PG_READY_MS + 120_000 * TIME_SCALE);
 afterAll(async () => { await rig?.stop(); });
 beforeEach(async () => { await rig.reset(); });
@@ -57,13 +59,24 @@ async function startOverlap(attempt = randomUUID(), wanted = 8) {
   return attempt;
 }
 
+/** Sessions holding a granted lock on the test database, other than this read's own. */
+const lockHolders = async () => (await rig.direct.query(`SELECT DISTINCT a.pid, coalesce(a.application_name, '') AS app, a.state,
+  round(extract(epoch FROM now() - a.query_start)::numeric, 1)::float8 AS query_age_s, l.locktype, l.mode
+  FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+  WHERE l.granted AND a.datname = current_database() AND a.pid <> pg_backend_pid() AND l.locktype IN ('advisory', 'tuple', 'transactionid', 'relation')
+    AND (l.locktype <> 'relation' OR l.mode NOT IN ('AccessShareLock'))`)).rows
+  .map(r => ({ app: r.app, state: r.state, queryAgeS: r.query_age_s, lock: `${r.locktype} ${r.mode}` }));
+
 /**
  * The standby's real take of shards 0 to k-1 of count 8 (capacity k) for the open attempt; ready through its renewal.
  * With k under 8, A's heartbeat capacity must hold the other 8 - k, or NB4's no-room rule takes more.
  */
 async function standbyRows(ids: number[], ready: boolean, holder: Me = S) {
   const { attempt } = await reshard();
-  const took = await s.standbyTake({ me: holder, capacity: ids.length, ttlMs: TIMINGS.ttlMs, attempt, shardCount: 8 });
+  const took = await s.standbyTake({ me: holder, capacity: ids.length, ttlMs: TIMINGS.ttlMs, attempt, shardCount: 8 }).catch(async (error: unknown) => {
+    if ((error as { cause?: { code?: string } })?.cause?.code !== '55P03') throw error;
+    throw new Error(`the standby take hit the lock timeout; holders: ${JSON.stringify(await lockHolders())}`);
+  });
   expect(took.kind === 'done' ? took.taken.map(p => p.shardId) : took).toEqual(ids);
   if (ready && took.kind === 'done') {
     await s.renewStandby({ me: holder, pairs: took.taken.map(p => ({ ...p, ready: true })), ttlMs: TIMINGS.ttlMs });
