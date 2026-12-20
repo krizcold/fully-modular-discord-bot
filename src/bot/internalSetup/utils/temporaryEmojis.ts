@@ -90,8 +90,10 @@ const limitLogged = new Set<string>();
 let passTimer: NodeJS.Timeout | null = null;
 let passRunning: Promise<void> | null = null;
 let stopStepAdded = false;
+let timersStopped = false;
 
 export function _resetTemporaryEmojis(): void {
+  timersStopped = false;
   for (const timer of timers.values()) clearTimeout(timer);
   timers.clear();
   keptLogged.clear();
@@ -471,11 +473,11 @@ function markDue(name: string): void {
 }
 
 function schedule(client: Client, entry: EmojiEntry): void {
-  if (timers.has(entry.name)) return;
+  if (timersStopped || timers.has(entry.name)) return;
   const timer = setTimeout(() => {
     timers.delete(entry.name);
     void timedRemoval(client, entry.name).catch(error => console.error(`[TempEmoji] The removal of ${entry.name} failed:`, error));
-  }, Math.max(0, entry.removeAt - Date.now()));
+  }, Math.min(PASS_MS, Math.max(0, entry.removeAt - Date.now())));
   timer.unref?.();
   timers.set(entry.name, timer);
 }
@@ -484,7 +486,14 @@ async function timedRemoval(client: Client, name: string): Promise<void> {
   if (stoppedServing()) return;
   const appId = await appIdOf(client);
   if (!appId) return;
-  const claimed = await claimEntries((e, now) => e.name === name && e.removeAt <= now);
+  const entry = readRegister().entries.find(e => e.name === name);
+  if (!entry) return;
+  const now = Date.now();
+  if (entry.removeAt > now) {
+    if (entry.state === 'live' && !claimLive(entry, now)) schedule(client, entry);
+    return;
+  }
+  const claimed = await claimEntries((e, at) => e.name === name && e.removeAt <= at);
   if (claimed && claimed.held.length > 0) await removeHeld(appId, claimed.held);
 }
 
@@ -652,6 +661,7 @@ export function startTemporaryEmojiPass(client: Client): Promise<void> {
     addStopStep(() => {
       if (passTimer) clearInterval(passTimer);
       passTimer = null;
+      timersStopped = true;
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     });

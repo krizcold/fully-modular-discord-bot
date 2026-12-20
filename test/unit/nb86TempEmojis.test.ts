@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   confirm: null as null | (() => string | undefined),
   lease: false,
   real: null as null | ((...a: any[]) => any),
+  stopSteps: [] as Array<() => unknown>,
 }));
 
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => {
@@ -21,6 +22,10 @@ vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => {
       h.updates += 1;
       h.log.push('update');
       return h.update ? h.update(...a) : real.updateGlobalModuleData(...a);
+    },
+    addStopStep: (step: () => unknown) => {
+      h.stopSteps.push(step);
+      return real.addStopStep(step);
     },
     confirmWrite: async (...a: any[]) => {
       const answer = h.confirm?.() ?? await real.confirmWrite(...a);
@@ -40,7 +45,7 @@ import { _resetRowQueue, rowQueue, updatedBy } from '../../src/bot/internalSetup
 import { setStoppedServingHook } from '../../src/bot/internalSetup/utils/servingGate';
 import { ROOT_CONFIG_PATH } from '../../src/bot/internalSetup/utils/configManager';
 import {
-  _emojiRegisterIdle, _resetTemporaryEmojis, _setEmojiRequestMs, _setEmojiRestFactory, CLAIM_MS, createTemporaryEmoji, reactWithTemporaryEmoji,
+  _emojiRegisterIdle, _resetTemporaryEmojis, _setEmojiRequestMs, _setEmojiRestFactory, CLAIM_MS, createTemporaryEmoji, PASS_MS, reactWithTemporaryEmoji,
   REGISTER_CATEGORY, REGISTER_FILE, removeTemporaryEmoji, runTemporaryEmojiPass, startTemporaryEmojiPass, type EmojiEntry,
 } from '@internal/utils/temporaryEmojis';
 import { getModuleRegistry, resetModuleRegistry } from '@internal/utils/moduleRegistry';
@@ -204,6 +209,26 @@ function later(ms: number): void {
 }
 
 let rest: FakeEmojiRest;
+const realSetTimeout = globalThis.setTimeout;
+
+type Removal = { ms: number; fn: () => void; handle: NodeJS.Timeout };
+
+/** Fires a captured removal timer now, by hand, with its real timer cleared. */
+function fireNow(removal: Removal): void {
+  clearTimeout(removal.handle);
+  removal.fn();
+}
+
+/** Records each removal timer the service sets: its delay, its callback and its handle. */
+function spyRemovals(): Removal[] {
+  const seen: Removal[] = [];
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...args: unknown[]) => {
+    const handle = realSetTimeout(fn, ms, ...args) as unknown as NodeJS.Timeout;
+    if (String(fn).includes('timedRemoval')) seen.push({ ms: ms ?? 0, fn, handle });
+    return handle;
+  }) as typeof setTimeout);
+  return seen;
+}
 
 beforeEach(async () => {
   skew = 0;
@@ -226,6 +251,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await settled();
   _resetTemporaryEmojis();
   _setEmojiRestFactory(null);
   _setEmojiRequestMs(null);
@@ -644,6 +670,67 @@ describe('the reaction and the removal', () => {
     expect(realNow() - start).toBeGreaterThanOrEqual(590);
     await settled();
     await vi.waitFor(async () => { await settled(); expect(register()).toEqual([]); }, { timeout: WAIT_MS, interval: 20 });
+  });
+
+  it('6: a timer that fires before removeAt by the clock arms again with no register write, and the DELETE comes once', async () => {
+    const removals = spyRemovals();
+    const answer = await reactWithTemporaryEmoji(fakeClient(), { message: fakeMessage(), owner: 'pat', image: PNG, keepForMs: 60_000 });
+    expect(answer.ok).toBe(true);
+    await settled();
+    expect(removals).toHaveLength(1);
+    h.updates = 0;
+    fireNow(removals[0]);
+    await vi.waitFor(() => expect(removals).toHaveLength(2), { timeout: WAIT_MS, interval: 5 });
+    expect(h.updates).toBe(0);
+    expect(rest.of('delete')).toEqual([]);
+    later(60_000);
+    fireNow(removals[1]);
+    await vi.waitFor(() => expect(rest.of('delete')).toHaveLength(1), { timeout: WAIT_MS, interval: 20 });
+    await vi.waitFor(async () => { await settled(); expect(register()).toEqual([]); }, { timeout: WAIT_MS, interval: 20 });
+    expect(rest.of('delete')).toHaveLength(1);
+  });
+
+  it('6: a removal timer is never set past PASS_MS, and a capped wake re-arms with no register write', async () => {
+    const removals = spyRemovals();
+    const warnings: string[] = [];
+    const onWarning = (w: Error) => warnings.push(w.name);
+    process.on('warning', onWarning);
+    try {
+      await seed([entry('pat_farfar00', { id: rest.add('pat_farfar00', 'f1'), removeAt: Date.now() + 30 * 86_400_000, by: updatedBy() })]);
+      await startTemporaryEmojiPass(fakeClient());
+      await settled();
+      h.updates = 0;
+      await new Promise(resolve => realSetTimeout(resolve, 400));
+      expect(removals).toHaveLength(1);
+      expect(removals[0].ms).toBeLessThanOrEqual(PASS_MS);
+      expect(warnings).not.toContain('TimeoutOverflowWarning');
+      fireNow(removals[0]);
+      await new Promise(resolve => realSetTimeout(resolve, 200));
+      await settled();
+      expect(h.updates).toBe(0);
+      expect(removals).toHaveLength(2);
+      expect(removals[1].ms).toBeLessThanOrEqual(PASS_MS);
+      expect(rest.deletes()).toEqual([]);
+    } finally {
+      process.off('warning', onWarning);
+    }
+  });
+
+  it('6: after the stop step, a timer that fires for an entry not yet due arms no new timer', async () => {
+    const removals = spyRemovals();
+    await seed([entry('pat_stopped0', { id: rest.add('pat_stopped0', 's1'), removeAt: Date.now() + 600_000, by: updatedBy() })]);
+    await startTemporaryEmojiPass(fakeClient());
+    await settled();
+    expect(removals).toHaveLength(1);
+    const steps = h.stopSteps.filter(step => String(step).includes('timersStopped'));
+    expect(steps).toHaveLength(1);
+    await steps[0]();
+    fireNow(removals[0]);
+    await new Promise(resolve => realSetTimeout(resolve, 200));
+    await settled();
+    expect(removals).toHaveLength(1);
+    expect(h.updates).toBe(0);
+    expect(rest.deletes()).toEqual([]);
   });
 
   it('13: a failed reaction answers react-failed with its text and deletes the emoji', async () => {
