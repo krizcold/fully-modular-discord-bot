@@ -168,7 +168,7 @@ describe('step (e) on a real target: retireReached reads BATCH_PRESENT on W', ()
     bot.retires.push({ guildId: G, answer: Promise.resolve(retired) });
     bot.list = [entryA, entryW];
     bot.chooser.confirmNow();
-    await waitFor(() => bot!.moved.length === 1, 60_000);
+    await waitFor(() => bot!.moved.length === 1, PG_READY_MS);
     expect(bot.retires).toEqual([]);
   }
 

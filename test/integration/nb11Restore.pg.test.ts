@@ -3,6 +3,7 @@ import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { untilReady } from '../helpers/pgReady';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from '../helpers/fixedDatabase';
@@ -98,6 +99,7 @@ const tokenOf = (c: number, nodeId = 'node-a'): FenceToken => ({ nodeId, claim: 
 const none = () => null;
 const monoIn = (ms: number) => process.hrtime.bigint() + BigInt(ms) * 1_000_000n;
 const sleep = (ms: number) => new Promise(resolve => { setTimeout(resolve, ms); });
+const pollUntil = async (done: () => boolean | Promise<boolean>) => { const end = Date.now() + WAIT_MS; while (Date.now() < end && !(await done())) await sleep(50); };
 
 beforeAll(async () => {
   container = await startPostgres();
@@ -294,10 +296,11 @@ describe('through the real stack', () => {
     await bury(g, 5, { 'a.json': '{"a":1}' }, { 'l.jsonl': 'one\ntwo\n' });
     expect(await ws.hydrate(g, tokenOf(claim))).toBe('ready');
     expect(await applyOperatorDataWrite(restoreReq(g))).toEqual({ ok: true, retiredAt: 5, reason: 'test', copied: 2, keptUntil: expect.any(Number) });
-    for (let i = 0; i < 50 && ws.stateOf(g) !== 'ready'; i++) await sleep(50);
+    await pollUntil(() => ws.stateOf(g) === 'ready');
+    expect(ws.stateOf(g)).toBe('ready');
     expect(loadData('a.json', { guildId: g, category: 'm' }, null)).toEqual({ a: 1 });
     expect(await rows(`SELECT chunk FROM smdb_data.guild_append WHERE guild_id = $1 ORDER BY seq`, [g])).toEqual([{ chunk: 'one\ntwo\n' }]);
-  }, 60_000);
+  }, HEAVY_TEST_MS);
 
   it('a second restore of an entry already restored is refused as live data naming it, and the restored docs stay live', async () => {
     const { ws } = await stack();
@@ -305,12 +308,13 @@ describe('through the real stack', () => {
     await bury(g, 5, { 'a.json': '{"a":1}' });
     expect(await ws.hydrate(g, tokenOf(claim))).toBe('ready');
     expect(await applyOperatorDataWrite(restoreReq(g, 5))).toEqual({ ok: true, retiredAt: 5, reason: 'test', copied: 1, keptUntil: expect.any(Number) });
-    for (let i = 0; i < 50 && ws.stateOf(g) !== 'ready'; i++) await sleep(50);
+    await pollUntil(() => ws.stateOf(g) === 'ready');
+    expect(ws.stateOf(g)).toBe('ready');
     expect(await applyOperatorDataWrite(restoreReq(g, 5))).toEqual({ ok: false, code: 'invalid', refusal: 'live-data', retiredAt: 5, error: LIVE(g, 5) });
     expect(await liveDocs(g)).toEqual([{ filename: 'a.json', doc: '{"a":1}' }]);
     expect(await graveRows(g)).toEqual([{ filename: 'a.json', retired_at: expect.anything() }]);
     expect((await rows(`SELECT used_at FROM smdb_data.guild_data_graveyard WHERE guild_id = $1 AND retired_at = 5`, [g]))[0].used_at).not.toBeNull();
-  }, 60_000);
+  }, HEAVY_TEST_MS);
 
   it('a stall before COMMIT answers unavailable by 45 s, reopens the set, and the server rolls back', async () => {
     const { ws } = await stack();
@@ -417,7 +421,7 @@ describe('the delete through the real stack', () => {
     const g = freshGuild();
     expect(await ws.hydrate(g, tokenOf(claim))).toBe('ready');
     expect(saveDataTracked('a.json', { guildId: g, category: 'm' }, { a: 1 }).outcome).toBe('saved');
-    expect(await ws.flushGuildNow(g, 5 * SECOND)).toBe('ok');
+    expect(await ws.flushGuildNow(g, WAIT_MS)).toBe('ok');
     ws.evict(g);
     const waitingOnLocks = async () => Number((await rows(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`, []))[0].n);
     const seen: unknown[] = [];
@@ -428,31 +432,31 @@ describe('the delete through the real stack', () => {
       await lock.query(`SELECT 1 FROM smdb_data.guild_ownership WHERE guild_id = $1 FOR UPDATE`, [g]);
       const deleting = deleteGuildNamespace(g, 'webui-operator-delete', 5 * SECOND, monoIn(40 * SECOND));
       expect(guildDataOpOf(g)).toBe('delete');
-      for (let i = 0; i < 100 && await waitingOnLocks() < base + 1; i++) await sleep(50);
+      await pollUntil(async () => await waitingOnLocks() >= base + 1);
       expect(await waitingOnLocks()).toBe(base + 1);
       expect(ws.stateOf(g)).toBeNull();
       expect(driver.admitEvent(g, () => { seen.push(loadData('a.json', { guildId: g, category: 'm' }, null)); })).toBe(false);
-      for (let i = 0; i < 100 && await waitingOnLocks() < base + 2; i++) await sleep(50);
+      await pollUntil(async () => await waitingOnLocks() >= base + 2);
       expect(await waitingOnLocks()).toBe(base + 2);
       await lock.query('COMMIT');
       expect(await deleting).toEqual({ ok: true });
     } finally {
       lock.release();
     }
-    for (let i = 0; i < 200 && seen.length === 0; i++) await sleep(50);
+    await pollUntil(() => seen.length > 0);
     expect(seen).toEqual([null]);
     expect(ws.stateOf(g)).toBe('ready');
     expect(loadData('a.json', { guildId: g, category: 'm' }, null)).toBeNull();
     expect(await liveDocs(g)).toEqual([]);
     expect(await graveRows(g)).toEqual([{ filename: 'a.json', retired_at: expect.anything() }]);
-  }, 60_000);
+  }, HEAVY_TEST_MS);
 
   it('a retire on a stalled connection answers by 45 s, and every row stays live', async () => {
     const { ws } = await stack();
     const g = freshGuild();
     expect(await ws.hydrate(g, tokenOf(claim))).toBe('ready');
     expect(saveDataTracked('a.json', { guildId: g, category: 'm' }, { a: 1 }).outcome).toBe('saved');
-    expect(await ws.flushGuildNow(g, 5 * SECOND)).toBe('ok');
+    expect(await ws.flushGuildNow(g, WAIT_MS)).toBe('ok');
     const undo = onStatement(/^INSERT INTO smdb_data\.guild_ownership AS o\b/, () => hop.stall());
     const sent = process.hrtime.bigint();
     try {
