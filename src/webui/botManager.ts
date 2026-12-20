@@ -2706,9 +2706,9 @@ export class BotManager {
   }
 
   /** NB15: one panel, list or invoke message to the child; a reply it never gave carries noAnswer. */
-  async panelIpc(type: string, data: any): Promise<any> {
+  async panelIpc(type: string, data: any, timeoutMs: number = IPC_TIMEOUT_MS): Promise<any> {
     try {
-      return await this.sendIPCMessage(type, data);
+      return await this.sendIPCMessage(type, data, timeoutMs);
     } catch (error) {
       return panelIpcFailure(error);
     }

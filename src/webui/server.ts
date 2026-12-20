@@ -19,6 +19,7 @@ import { createGuildPanelRoutes } from './routes/guildPanels';
 import { createGuildSubscriptionRoutes } from './routes/guildSubscriptions';
 import { createUpdateRouter } from './routes/update';
 import { createDevModulesRoutes } from './routes/devmodules';
+import { createPluginRoutes } from './routes/plugins';
 import { createUsageRoutes } from './routes/usage';
 import { createFleetRoutes } from './routes/fleet';
 import { createManagedRoutes } from './routes/managed';
@@ -291,6 +292,7 @@ export function createSocketApp(botManager: BotManager, migration: MigrationServ
   app.use('/api/commands', createCommandRoutes(botManager));
   app.use('/api/update', createUpdateRouter(botManager));
   app.use('/api/devmodules', createDevModulesRoutes(botManager));
+  app.use('/api/plugins', createPluginRoutes(botManager));
   app.use('/api/usage', createUsageRoutes(botManager));
   app.use('/api/fleet', createFleetRoutes(botManager));
   app.use('/api/data/graveyard', createGraveyardRoutes(botManager));

@@ -258,7 +258,7 @@ class Standby {
 
   private login(shards: Array<{ shardId: number; claim: number | null }>, holder: string | null): void {
     if (isStopping() || this.stopping) return;
-    this.client = this.ingest.buildClient({ intents: this.intents, partials: [Partials.Message, Partials.Reaction, Partials.User] });
+    this.client = this.ingest.buildClient({ intents: this.intents, partials: [Partials.Message, Partials.Reaction, Partials.User, Partials.GuildMember] });
     this.runtime = new LeaseRuntime(this.ingest);
     this.runtime.startStandby({ processId: holder, shardCount: this.count, leases: leasesFor(shards) }, this.token);
   }

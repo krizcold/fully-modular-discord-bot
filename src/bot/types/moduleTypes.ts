@@ -280,6 +280,12 @@ export interface ModuleHooks {
 
   /** Called when module is being unloaded (hot-reload) */
   onUnload?: (context: ModuleContext) => void | Promise<void>;
+
+  /**
+   * Gateway intents the module needs beyond its manifest's requiredIntents, worked out at
+   * boot (for example from saved data). Read once before login, like the manifest's.
+   */
+  requiredIntents?: () => string[] | Promise<string[]>;
 }
 
 /**

@@ -147,6 +147,10 @@ export const ROUTE_ROWS: AccessRow[] = [
     ['POST', '/clear-crash-history'],
   ]),
   ...under('/api/devmodules', 'dev', [['GET', '/list'], ['POST', '/:name/reload'], ['POST', '/reload-all']]),
+  ...under('/api/plugins', 'dev', [
+    ['GET', '/catalog'], ['GET', '/'], ['GET', '/guild-info'], ['GET', '/:id'], ['GET', '/:id/runs'],
+    ['POST', '/validate'], ['POST', '/save'], ['POST', '/publish'], ['DELETE', '/:id'],
+  ]),
   ...under('/api/usage', 'dev', [['GET', '/global'], ['GET', '/guilds'], ['GET', '/guild/:guildId']]),
   ...under('/api/fleet', 'dev', [['GET', '/state']]),
   ...under('/api/data/graveyard', 'dev', [['GET', '/'], ['POST', '/restore']]),

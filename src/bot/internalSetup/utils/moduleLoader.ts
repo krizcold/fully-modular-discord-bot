@@ -420,6 +420,7 @@ export class ModuleLoader {
           onLoad: typeof imported.onLoad === 'function' ? imported.onLoad : undefined,
           onReady: typeof imported.onReady === 'function' ? imported.onReady : undefined,
           onUnload: typeof imported.onUnload === 'function' ? imported.onUnload : undefined,
+          requiredIntents: typeof imported.requiredIntents === 'function' ? imported.requiredIntents : undefined,
         };
       } catch (error) {
         console.error(`[ModuleLoader] Failed to load hooks from ${manifest.name}:`, error);

@@ -143,9 +143,9 @@ describe("re4: a JSON standby's 'reshard:standby-ready' follows each shard's sta
     expect(r.channel.of('reshard:standby-ready')).toEqual([{ type: 'reshard:standby-ready', data: { attempt: '' } }]);
   });
 
-  it('the Client is built with the message, reaction and user partials', async () => {
+  it('the Client is built with the message, reaction, user and member partials, as a normal boot builds it', async () => {
     const r = await boot({ env: jsonEnv() });
-    expect(r.ingest.getClient()!.options.partials).toEqual([Partials.Message, Partials.Reaction, Partials.User]);
+    expect(r.ingest.getClient()!.options.partials).toEqual([Partials.Message, Partials.Reaction, Partials.User, Partials.GuildMember]);
   });
 });
 

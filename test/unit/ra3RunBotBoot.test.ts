@@ -196,10 +196,10 @@ function panelModule(name: string, displayName: string, panelIds: string[]) {
 const loggedPlain = () => logs.map(a => a.map(String).join(' '));
 
 describe('the login of a normal boot', () => {
-  it('logs the intents it logs in with and builds the client with the message, reaction and user partials', async () => {
+  it('logs the intents it logs in with and builds the client with the message, reaction, user and member partials', async () => {
     await run();
     expect(logs).toContainEqual(['Logging in with intents:', DEFAULT_NAMES]);
-    expect(h.buildOptions.partials).toEqual([Partials.Message, Partials.Reaction, Partials.User]);
+    expect(h.buildOptions.partials).toEqual([Partials.Message, Partials.Reaction, Partials.User, Partials.GuildMember]);
     expect(h.buildOptions.intents.reduce((a: number, b: number) => a | b, 0)).toBe(DEFAULT_BITS);
   });
 

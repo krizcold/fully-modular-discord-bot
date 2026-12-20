@@ -324,7 +324,7 @@ function App() {
 
         {currentTab === 'appstore' && <AppStorePanel />}
 
-        {currentTab === 'devmodules' && <DevModulesPanel />}
+        {currentTab === 'devmodules' && <PsDevWorkspace />}
       </div>
     </div>
   );

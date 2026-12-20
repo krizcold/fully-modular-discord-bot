@@ -150,6 +150,22 @@ export async function loadModules(client: Client): Promise<number[]> {
       }
     }
 
+    for (const module of loadedModules) {
+      if (!module.hooks?.requiredIntents) continue;
+      try {
+        const extra = await Promise.race([
+          Promise.resolve(module.hooks.requiredIntents()),
+          new Promise<string[]>(resolve => { setTimeout(() => resolve([]), 10_000).unref(); }),
+        ]);
+        for (const intentName of Array.isArray(extra) ? extra : []) {
+          const intentValue = GatewayIntentBits[intentName as keyof typeof GatewayIntentBits];
+          if (typeof intentValue === 'number') moduleIntents.add(intentValue);
+        }
+      } catch (error) {
+        console.warn(`[ModuleLoader] ${module.manifest.name}: could not work out its extra intents:`, error);
+      }
+    }
+
     console.log(`[ModuleLoader] Loaded ${loadedModules.length} modules`);
     console.log(`[ModuleLoader] Module intents:`, Array.from(moduleIntents).map(i => {
       const name = Object.entries(GatewayIntentBits).find(([_, v]) => v === i)?.[0];
@@ -720,7 +736,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
   // Partials are REQUIRED for reaction events on uncached messages (e.g. a
   // giveaway or halloffame message from before a restart) - without them
   // discord.js silently drops those events. Every internal and module
-  // reaction handler already fetches partials before use.
+  // reaction handler already fetches partials before use. GuildMember lets guildMemberRemove fire for an uncached member.
   // Construction goes through IngestService: {shards, shardCount} come from
   // this process's lease (the whole shard set). Every
   // interaction gets its write ledger and its reply gate (BT-3).
@@ -728,7 +744,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
     ? getIngestService().adoptClient(adopted, installReplyGate)
     : getIngestService().buildClient({
       intents: finalIntents,
-      partials: [Partials.Message, Partials.Reaction, Partials.User],
+      partials: [Partials.Message, Partials.Reaction, Partials.User, Partials.GuildMember],
     }, installReplyGate);
   installMaintenanceGate(client);
   installModulePresence(client);
