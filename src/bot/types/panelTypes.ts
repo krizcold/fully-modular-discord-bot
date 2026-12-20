@@ -116,7 +116,7 @@ export interface PanelContext {
   accessMethod: 'system_panel' | 'guild_panel' | 'direct_command' | 'web_ui'; // How the panel was accessed
   data?: any; // Additional data passed between panel interactions
   navigationStack?: string[]; // Track panel navigation history for nested return buttons
-  returnTo?: { category?: string; page: number }; // The admin panel list and page that Back returns to
+  returnTo?: { category?: string; page: number; menuPage?: number }; // The admin panel list and page that Back returns to
   fromRequest?: boolean; // A request row from another machine's web UI (NB15): no 'web-ui-owner' pass
 }
 
@@ -231,7 +231,7 @@ export interface PersistentPanelInstance {
   state?: string;
   sessionData?: any;
   accessMethod?: 'system_panel' | 'guild_panel' | 'direct_command' | 'web_ui';
-  returnTo?: { category?: string; page: number };
+  returnTo?: { category?: string; page: number; menuPage?: number };
 }
 
 // Persistent panel storage structure

@@ -224,7 +224,9 @@ describe("a server's raw JSON panels are for devs only (PLAN.md ruling 11)", () 
       for (const m of src.matchAll(/generateAdminPanel\(([^()]*)\)/g)) {
         if (/:\s*number/.test(m[1])) continue;
         calls += 1;
-        expect(m[1].split(',').length, `${file}: ${m[0]}`).toBe(5);
+        const args = m[1].split(',');
+        expect([5, 6], `${file}: ${m[0]}`).toContain(args.length);
+        expect(args[4], `${file}: ${m[0]}`).toMatch(/user\.id|viewerId/);
       }
     }
     expect(calls).toBeGreaterThanOrEqual(9);

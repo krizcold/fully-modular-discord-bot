@@ -8,7 +8,7 @@ import { registerButtonHandler } from '../../events/interactionCreate/buttonHand
 import { getPanelManager } from '../panelManager';
 import { PanelContext } from '../../../types/panelTypes';
 import { storeNavigationContext, getNavigationContext } from './panelButtonHandler';
-import { parseBackId, parseOpenId } from './adminPanelReturn';
+import { parseBackId, parseOpenId, parseCategoryId, parseCategoryAction, buildCategoryAction, parseTrailingPage } from './adminPanelReturn';
 import {
   categoryRequiresWarning,
   createCategoryWarning,
@@ -37,26 +37,22 @@ export function registerAdminPanelHandlers(client: Client, scope: 'guild' | 'sys
     await interaction.update(response);
   }, { timeoutMs: null });
 
-  // Category navigation: admin_panel_{scope}_cat_{categoryName}_{page}
+  // Category navigation: admin_panel_{scope}_cat_{category}_{page}_{menuPage}
   registerButtonHandler(client, `admin_panel_${scope}_cat`, async (client, interaction) => {
-    const customId = interaction.customId;
-    const match = customId.match(/admin_panel_\w+_cat_(.+)_(-?\d+)$/);
-    if (!match) return;
-
-    const categoryName = decodeURIComponent(match[1]);
-    const page = parseInt(match[2], 10);
+    const parsed = parseCategoryId(scope, interaction.customId);
+    if (!parsed) return;
+    const { category: categoryName, page, menuPage } = parsed;
     if (page < 0) return;
 
     // Check if category requires warning and this is the first access (page 0)
     if (page === 0 && categoryRequiresWarning(categoryName)) {
-      const targetButtonId = `cat_${encodeURIComponent(categoryName)}_0`;
-      const warningResponse = createCategoryWarning(categoryName, targetButtonId, scope);
+      const warningResponse = createCategoryWarning(categoryName, buildCategoryAction(categoryName, 0, menuPage), scope, menuPage);
       await interaction.update(warningResponse);
       return;
     }
 
     const panelManager = getPanelManager(client);
-    const response = panelManager.generateAdminPanel(page, categoryName, interaction.guildId, scope, interaction.user.id);
+    const response = panelManager.generateAdminPanel(page, categoryName, interaction.guildId, scope, interaction.user.id, menuPage);
     await interaction.update(response);
   }, { timeoutMs: null });
 
@@ -84,20 +80,21 @@ export function registerAdminPanelHandlers(client: Client, scope: 'guild' | 'sys
   registerButtonHandler(client, `admin_panel_${scope}_open`, openPanel, { timeoutMs: null });
   registerButtonHandler(client, `admin_panel_${scope}_go`, openPanel, { timeoutMs: null });
 
-  // Back button from panels: admin_panel_{scope}_back[_{page}[_{category}]]; the plain id falls back to the stored context
+  // Back button from panels: admin_panel_{scope}_back[_{page}[~{category}[~{menuPage}]]]; the plain id falls back to the stored context
   registerButtonHandler(client, `admin_panel_${scope}_back`, async (client, interaction) => {
     const target = parseBackId(interaction.customId)?.target
       ?? getNavigationContext(interaction.message.id)?.returnTo
       ?? { page: 0 };
     const panelManager = getPanelManager(client);
-    const response = panelManager.generateAdminPanel(target.page, target.category, interaction.guildId, scope, interaction.user.id);
+    const response = panelManager.generateAdminPanel(target.page, target.category, interaction.guildId, scope, interaction.user.id, target.menuPage);
     await interaction.update(response);
   }, { timeoutMs: null });
 
-  // Menu button from category view: admin_panel_{scope}_menu - always goes to main menu
+  // Menu button from category view: admin_panel_{scope}_menu_{menuPage}
   registerButtonHandler(client, `admin_panel_${scope}_menu`, async (client, interaction) => {
+    const menuPage = parseTrailingPage(interaction.customId);
     const panelManager = getPanelManager(client);
-    const response = panelManager.generateAdminPanel(0, undefined, interaction.guildId, scope, interaction.user.id);
+    const response = panelManager.generateAdminPanel(menuPage, undefined, interaction.guildId, scope, interaction.user.id);
     await interaction.update(response);
   }, { timeoutMs: null });
 }
@@ -136,22 +133,20 @@ export function registerCategoryWarningHandlers(client: Client) {
     const scope = match[1] as 'guild' | 'system';
     const targetAction = match[2];
 
-    // Handle category navigation: cat_{categoryName}_{page}
-    const catMatch = targetAction.match(/^cat_(.+)_(\d+)$/);
-    if (catMatch) {
-      const categoryName = decodeURIComponent(catMatch[1]);
-      const page = parseInt(catMatch[2], 10);
+    // Handle category navigation: cat_{category}_{page}_{menuPage}
+    const cat = parseCategoryAction(targetAction);
+    if (cat && cat.page >= 0) {
       const panelManager = getPanelManager(client);
-      const response = panelManager.generateAdminPanel(page, categoryName, interaction.guildId, scope, interaction.user.id);
+      const response = panelManager.generateAdminPanel(cat.page, cat.category, interaction.guildId, scope, interaction.user.id, cat.menuPage);
       await interaction.update(response);
       return;
     }
   }, { timeoutMs: null });
 
-  // Cancel warning button: category_warning_cancel_{scope}
+  // Cancel warning button: category_warning_cancel_{scope}_{menuPage}
   registerButtonHandler(client, 'category_warning_cancel', async (client, interaction) => {
     const customId = interaction.customId;
-    const match = customId.match(/^category_warning_cancel_(guild|system)$/);
+    const match = customId.match(/^category_warning_cancel_(guild|system)_(\d+)$/);
     if (!match) return;
 
     const scope = match[1] as 'guild' | 'system';
@@ -159,6 +154,7 @@ export function registerCategoryWarningHandlers(client: Client) {
     await handleCategoryWarningCancel(
       interaction,
       scope,
+      parseInt(match[2], 10),
       (page, category, guildId, scope, viewerId) => panelManager.generateAdminPanel(page, category, guildId, scope, viewerId)
     );
   }, { timeoutMs: null });

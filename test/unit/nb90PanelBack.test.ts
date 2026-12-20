@@ -37,7 +37,7 @@ import { updatePanelDynamic } from '../../src/bot/internalSetup/utils/panel/pers
 const GUILD = '555555555555555555';
 const USER = '222222222222222222';
 const LONG_ID = 'x'.repeat(62);
-const FITS_74 = `z${'q'.repeat(73)}`;
+const FITS_72 = `z${'q'.repeat(71)}`;
 const FALLS_77 = `z${'r'.repeat(76)}`;
 const TOO_LONG_78 = `y${'s'.repeat(77)}`;
 const EMOJI_CAT = '\u{1F600}\u{1F601}\u{1F602}';
@@ -149,7 +149,7 @@ beforeAll(() => {
   manager.registerPanel(panel(LONG_ID, 'Long') as any);
   for (let n = 0; n < 8; n++) manager.registerPanel(panel(`long${n}`, 'Long') as any);
   for (let n = 0; n < 16; n++) manager.registerPanel(panel(`w${String(n).padStart(2, '0')}`, 'W') as any);
-  manager.registerPanel(panel(FITS_74, 'W') as any);
+  manager.registerPanel(panel(FITS_72, 'W') as any);
   manager.registerPanel(panel(FALLS_77, 'W') as any);
   manager.registerPanel(panel(TOO_LONG_78, 'Y') as any);
   manager.registerPanel(panel('y1', 'Y') as any);
@@ -236,7 +236,7 @@ describe('Back from a panel', () => {
     const open = openOf(LONG_ID);
     expect(open).toBeTruthy();
     expect(open.length).toBeLessThanOrEqual(DISCORD_MAX_CUSTOM_ID);
-    expect(parseOpenId('guild', open).target).toEqual({ category: 'Long', page: 1 });
+    expect(parseOpenId('guild', open).target).toEqual({ category: 'Long', page: 1, menuPage: 0 });
     for (const id of lastIds) expect(id.length).toBeLessThanOrEqual(DISCORD_MAX_CUSTOM_ID);
     await press(open);
     expect(backId().length).toBeLessThanOrEqual(DISCORD_MAX_CUSTOM_ID);
@@ -314,24 +314,24 @@ describe('Back from a persistent panel opened from the list', () => {
 describe('Open ids within 100 characters', () => {
   const opened = (panelId: string) => expect(lastIds).toContain(`panel_${panelId}_btn_noop`);
 
-  it('carries page 3 for a 74-character panel id and Back returns there with no stored context', async () => {
+  it('carries page 3 for a 72-character panel id and Back returns there with no stored context', async () => {
     list(2, 'W');
-    const open = openOf(FITS_74);
-    expect(open.startsWith('admin_panel_guild_go_2~W_')).toBe(true);
+    const open = openOf(FITS_72);
+    expect(open.startsWith('admin_panel_guild_go_2~W~0_')).toBe(true);
     expect(open.length).toBeLessThanOrEqual(DISCORD_MAX_CUSTOM_ID);
     await press(open);
-    opened(FITS_74);
+    opened(FITS_72);
     const components = message.components;
     freshMessage();
     message.components = components;
     await press(backId());
-    expect(lastIds).toContain(openOf(FITS_74));
+    expect(lastIds).toContain(openOf(FITS_72));
   });
 
-  it("falls back to today's Open id for a 77-character panel id and still opens it", async () => {
+  it('falls back to the main menu as the return target for a 77-character panel id and still opens it', async () => {
     list(2, 'W');
     const open = openOf(FALLS_77);
-    expect(open).toBe(`admin_panel_guild_open_${FALLS_77}`);
+    expect(open).toBe(`admin_panel_guild_go_0_${FALLS_77}`);
     expect(open.length).toBe(DISCORD_MAX_CUSTOM_ID);
     await press(open);
     opened(FALLS_77);
@@ -340,7 +340,7 @@ describe('Open ids within 100 characters', () => {
   it('drops an emoji category that cannot fit and opens the right panel', async () => {
     list(0, EMOJI_CAT);
     const open = openOf(EMOJI_PANEL);
-    expect(open).toBe(`admin_panel_guild_open_${EMOJI_PANEL}`);
+    expect(open).toBe(`admin_panel_guild_go_0_${EMOJI_PANEL}`);
     await press(open);
     opened(EMOJI_PANEL);
   });

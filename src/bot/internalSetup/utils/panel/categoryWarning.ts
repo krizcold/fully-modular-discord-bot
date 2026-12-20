@@ -42,7 +42,8 @@ export function categoryRequiresWarning(categoryName: string): boolean {
 export function createCategoryWarning(
   categoryName: string,
   targetButtonId: string,
-  scope: 'guild' | 'system'
+  scope: 'guild' | 'system',
+  menuPage: number
 ): PanelResponse {
   const warningConfig = CATEGORIES_REQUIRING_WARNING[categoryName];
   if (!warningConfig) {
@@ -79,7 +80,7 @@ export function createCategoryWarning(
         .setStyle(ButtonStyle.Danger)
         .setEmoji('⚠️'),
       new ButtonBuilder()
-        .setCustomId(`category_warning_cancel_${scope}`)
+        .setCustomId(`category_warning_cancel_${scope}_${menuPage}`)
         .setLabel('Go Back')
         .setStyle(ButtonStyle.Secondary)
     );
@@ -90,13 +91,14 @@ export function createCategoryWarning(
 }
 
 /**
- * Handle cancel button - returns to main menu
+ * Handle cancel button - returns to the main-menu page the category was browsed from
  */
 export async function handleCategoryWarningCancel(
   interaction: ButtonInteraction,
   scope: 'guild' | 'system',
+  menuPage: number,
   generateAdminPanel: (page: number, category?: string, guildId?: string | null, scope?: 'guild' | 'system', viewerId?: string) => PanelResponse
 ): Promise<void> {
-  const response = generateAdminPanel(0, undefined, interaction.guildId, scope, interaction.user.id);
+  const response = generateAdminPanel(menuPage, undefined, interaction.guildId, scope, interaction.user.id);
   await interaction.update(response);
 }

@@ -205,9 +205,10 @@ export class PanelManager {
     category?: string,
     guildId?: string | null,
     scope?: 'system' | 'guild',
-    viewerId?: string
+    viewerId?: string,
+    menuPage: number = 0
   ): PanelResponse {
-    return generateAdminPanel(this.panels, this.config, page, category, guildId, scope, viewerId);
+    return generateAdminPanel(this.panels, this.config, page, category, guildId, scope, viewerId, menuPage);
   }
 
   /**

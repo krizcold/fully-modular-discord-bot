@@ -16,7 +16,7 @@ import { createV2Response, V2Colors } from './v2/v2Builders';
 import { PAGINATION_DEFAULTS } from './paginationUtils';
 import { categoryRequiresWarning } from './categoryWarning';
 import { isDevUser } from './panelPermissions';
-import { buildOpenId } from './adminPanelReturn';
+import { buildOpenId, buildCategoryId, buildMenuId, resolveCategory } from './adminPanelReturn';
 
 // Constants
 const MAX_ITEMS_PREVIEW = 3; // Show up to 3 items per category (+ "..." if more)
@@ -97,18 +97,18 @@ export function generateAdminPanel(
   category?: string,
   guildId?: string | null,
   scope?: 'system' | 'guild',
-  viewerId?: string
+  viewerId?: string,
+  menuPage: number = 0
 ): PanelResponse {
   const allItems = getAdminPanelList(panels, config, guildId, scope, viewerId);
-
-  // If viewing a specific category, show category detail view
-  if (category) {
-    return generateCategoryView(allItems, config, category, page, scope);
-  }
-
-  // Main view: show categories as sections
   const categorized = groupByCategory(allItems);
   const categoryNames = Array.from(categorized.keys());
+
+  if (category) {
+    const resolved = resolveCategory(categoryNames, category);
+    if (resolved) return generateCategoryView(allItems, config, resolved, page, scope, menuPage);
+    page = menuPage;
+  }
 
   // Pagination for categories
   const totalCategories = categoryNames.length;
@@ -181,7 +181,7 @@ export function generateAdminPanel(
       // Multiple panels - folder button
       section.setButtonAccessory(
         new ButtonBuilder()
-          .setCustomId(`admin_panel_${scopePrefix}_cat_${encodeURIComponent(categoryName)}_0`)
+          .setCustomId(buildCategoryId(scopePrefix, categoryName, 0, currentPage))
           .setLabel('Browse')
           .setEmoji('📂')
           .setStyle(ButtonStyle.Secondary)
@@ -247,7 +247,8 @@ function generateCategoryView(
   config: PanelManagerConfig,
   category: string,
   page: number = 0,
-  scope?: 'system' | 'guild'
+  scope?: 'system' | 'guild',
+  menuPage: number = 0
 ): PanelResponse {
   const categoryItems = allItems.filter(item => item.category === category);
 
@@ -280,7 +281,7 @@ function generateCategoryView(
   // Include category in button ID so return navigation knows where to go back
   const scopePrefix = scope || 'guild';
   for (const item of pageItems) {
-    const openId = buildOpenId(scopePrefix, item.id, { category, page: currentPage });
+    const openId = buildOpenId(scopePrefix, item.id, { category, page: currentPage, menuPage });
     if (!openId) {
       container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${item.icon} ${item.name}**`));
       continue;
@@ -312,7 +313,7 @@ function generateCategoryView(
 
   navRow.addComponents(
     new ButtonBuilder()
-      .setCustomId(`admin_panel_${scopePrefix}_cat_${encodeURIComponent(category)}_${currentPage - 1}`)
+      .setCustomId(buildCategoryId(scopePrefix, category, currentPage - 1, menuPage))
       .setLabel(PAGINATION_DEFAULTS.prevLabel)
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(currentPage === 0)
@@ -328,7 +329,7 @@ function generateCategoryView(
 
   navRow.addComponents(
     new ButtonBuilder()
-      .setCustomId(`admin_panel_${scopePrefix}_cat_${encodeURIComponent(category)}_${currentPage + 1}`)
+      .setCustomId(buildCategoryId(scopePrefix, category, currentPage + 1, menuPage))
       .setLabel(PAGINATION_DEFAULTS.nextLabel)
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(currentPage >= totalPages - 1)
@@ -336,7 +337,7 @@ function generateCategoryView(
 
   navRow.addComponents(
     new ButtonBuilder()
-      .setCustomId(`admin_panel_${scopePrefix}_menu`)
+      .setCustomId(buildMenuId(scopePrefix, menuPage))
       .setLabel('Back')
       .setStyle(ButtonStyle.Secondary)
   );
