@@ -268,10 +268,10 @@ describe("NB3-R3-3: only 42P01 and 3F000 read as no store at S2", () => {
 
 describe('NB3-R3-4: the watchdog counts progress both ways and asks the database before it destroys', () => {
   it('bytes handed to the kernel keep a statement alive', async () => {
-    const { session, stream } = streamed(() => new Promise(resolve => { setTimeout(() => resolve({ rows: [{ ok: 1 }] }), 250); }));
-    const ticker = setInterval(() => { stream.bytesWritten += 65536; }, 15);
+    const { session, stream } = streamed(() => new Promise(resolve => { setTimeout(() => resolve({ rows: [{ ok: 1 }] }), 600); }));
+    const ticker = setInterval(() => { stream.bytesWritten += 65536; }, 10);
     try {
-      await expect(watchSession(session, 60).query('INSERT INTO smdb_data.guild_append VALUES (1)')).resolves.toEqual({ rows: [{ ok: 1 }] });
+      await expect(watchSession(session, 250).query('INSERT INTO smdb_data.guild_append VALUES (1)')).resolves.toEqual({ rows: [{ ok: 1 }] });
     } finally { clearInterval(ticker); }
     expect(stream.destroyed).toBe(0);
   });

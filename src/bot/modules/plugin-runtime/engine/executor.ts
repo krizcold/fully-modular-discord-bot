@@ -1220,13 +1220,33 @@ export class PatternTimeout extends Error {
 const regexContext = vm.createContext(Object.create(null));
 const regexTest = new vm.Script('new RegExp(source, flags).test(input)');
 
-function boundedTest(source: string, flags: string, input: string, ms: number): boolean {
-  Object.assign(regexContext, { source, flags, input });
+/** Test seam: each count above zero makes one run report a timeout without running. */
+export const regexTimeoutSeam = { forced: 0 };
+
+const TIMED_OUT = Symbol('timed out');
+
+function runOnce(ms: number): boolean | typeof TIMED_OUT {
+  if (regexTimeoutSeam.forced > 0) {
+    regexTimeoutSeam.forced -= 1;
+    return TIMED_OUT;
+  }
   try {
     return regexTest.runInContext(regexContext, { timeout: ms }) === true;
   } catch (error) {
-    if ((error as { code?: string })?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw new PatternTimeout(ms);
+    if ((error as { code?: string })?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return TIMED_OUT;
     return false;
+  }
+}
+
+// vm's timeout is wall time, so a loaded host can stop a harmless pattern once; only two timeouts in a row count.
+function boundedTest(source: string, flags: string, input: string, ms: number): boolean {
+  Object.assign(regexContext, { source, flags, input });
+  try {
+    const first = runOnce(ms);
+    if (first !== TIMED_OUT) return first;
+    const second = runOnce(ms);
+    if (second === TIMED_OUT) throw new PatternTimeout(ms);
+    return second;
   } finally {
     Object.assign(regexContext, { source: '', flags: '', input: '' });
   }

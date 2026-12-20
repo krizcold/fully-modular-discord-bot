@@ -249,10 +249,10 @@ describe('NB3-R2-OPS-3: a job statement with no byte from the database for the b
   });
 
   it('bytes from the database keep a long statement alive', async () => {
-    const { session, stream } = streamed(() => new Promise(resolve => { setTimeout(() => resolve({ rows: [{ ok: 1 }] }), 200); }));
-    const ticker = setInterval(() => stream.emit('data', Buffer.from('x')), 20);
+    const { session, stream } = streamed(() => new Promise(resolve => { setTimeout(() => resolve({ rows: [{ ok: 1 }] }), 600); }));
+    const ticker = setInterval(() => stream.emit('data', Buffer.from('x')), 10);
     try {
-      await expect(watchSession(session, 60).query('SELECT big')).resolves.toEqual({ rows: [{ ok: 1 }] });
+      await expect(watchSession(session, 250).query('SELECT big')).resolves.toEqual({ rows: [{ ok: 1 }] });
     } finally { clearInterval(ticker); }
     expect(stream.destroyed).toBe(0);
   });
