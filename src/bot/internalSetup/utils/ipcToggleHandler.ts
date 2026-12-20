@@ -132,6 +132,11 @@ function leftInTestMode(commandName: string, enabled: boolean): { success: true;
   return { success: true, message: `Command "${commandName}" is switched ${enabled ? 'on' : 'off'}; in test mode its global Discord entry is left for the next registration outside test mode` };
 }
 
+function skippedByRegistration(commandName: string): { success: true; message: string } {
+  console.log(`[Toggle] Switched off command ${commandName}; registration skips it, so it has no Discord entry of its own`);
+  return { success: true, message: `Command "${commandName}" is switched off; registration skips it, so it has no Discord entry of its own` };
+}
+
 export async function toggleCommand(
   client: Client,
   commandName: string,
@@ -170,8 +175,11 @@ export async function toggleCommand(
       return { success: true };
     } else {
       // UNREGISTER from Discord
-      const { testModeLeavesGlobal } = await import('../events/clientReady/registerCommands');
+      const { testModeLeavesGlobal, skipCommand } = await import('../events/clientReady/registerCommands');
       if (testModeLeavesGlobal(commandDef)) return leftInTestMode(commandName, false);
+      if (commandDef && skipCommand(commandDef)) {
+        return skippedByRegistration(commandName);
+      }
       const commandType = commandDef?.type ?? 1; // ChatInput default
       const isTestOnly = commandDef?.testOnly === true;
 

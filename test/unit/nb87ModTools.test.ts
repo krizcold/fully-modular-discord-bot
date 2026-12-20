@@ -619,3 +619,60 @@ describe('fix round 4: the Mod Tools note and the reloader', () => {
     }
   });
 });
+
+describe('NB94: the switch-off asks registration, and a failed stale delete has its own note', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('switching off a module User command named Mod Tools leaves the bot Mod Tools User entry', async () => {
+    h.local = [tool('Ping User', USR), { name: 'Mod Tools', type: USR, callback: () => undefined }];
+    const { client, log, lists } = fakeApp({ global: [{ id: 'group-u', name: 'Mod Tools', type: USR }] });
+    const answer: any = await toggleCommand(client, 'Mod Tools', false);
+    expect(answer.success).toBe(true);
+    expect(answer.message).toBe('Command "Mod Tools" is switched off; registration skips it, so it has no Discord entry of its own');
+    expect(log.filter(l => l.startsWith('delete'))).toEqual([]);
+    expect(lists.global.map(c => c.id)).toEqual(['group-u']);
+  });
+
+  it('switching off a ChatInput command with no description leaves the entry of the same name', async () => {
+    h.local = [{ name: 'stats', type: ApplicationCommandType.ChatInput, callback: () => undefined }];
+    const { client, log } = fakeApp({ global: [{ id: 'stats-1', name: 'stats', type: ApplicationCommandType.ChatInput }] });
+    expect((await toggleCommand(client, 'stats', false)).success).toBe(true);
+    expect(log.filter(l => l.startsWith('delete'))).toEqual([]);
+  });
+
+  it('switching off an ordinary command deletes its entry', async () => {
+    h.local = [{ name: 'Bonk User', type: USR, callback: () => undefined }];
+    const { client, log } = fakeApp({ global: [{ id: 'bonk-1', name: 'Bonk User', type: USR }] });
+    expect((await toggleCommand(client, 'Bonk User', false)).success).toBe(true);
+    expect(log.filter(l => l.startsWith('delete'))).toEqual(['delete global Bonk User/2']);
+  });
+
+  it('a failed delete of a stale staff entry gives the delete note and not the create note', async () => {
+    h.local = [tool('Ping Message', MSG)];
+    const { client } = fakeApp({ global: [{ id: 'old-ping', name: 'Ping Message', type: MSG }] });
+    const del = client.application.commands.delete;
+    client.application.commands.delete = vi.fn(async (id: string, guildId?: string) => {
+      if (id === 'old-ping') throw Object.assign(new Error('refused'), { code: 50001 });
+      return del(id, guildId);
+    });
+    const result = await registerCommands(client, { runOrphanCleanup: true });
+    expect(result?.note).toContain('1 stale Mod Tools entr(ies) could not be deleted (see the bot log)');
+    expect(result?.note).not.toContain('could not be created or updated');
+    expect(result?.failed).toBeGreaterThanOrEqual(1);
+  });
+
+  it('a failed create gives the create note and not the delete note', async () => {
+    h.local = [tool('Ping Message', MSG)];
+    const { client } = fakeApp();
+    client.application.commands.create = vi.fn(async () => { throw Object.assign(new Error('refused'), { code: 50035 }); });
+    const result = await registerCommands(client, { runOrphanCleanup: false });
+    expect(result?.note).toContain('the Mod Tools entry could not be created or updated (see the bot log)');
+    expect(result?.note).not.toContain('could not be deleted');
+  });
+});

@@ -373,14 +373,16 @@ export default async function registerCommands(
       client, localCommands, disabledCommands, globalCommands, guildCommands, appCommands, guildCmds,
       noReloadSinceRead, partial: runOrphanCleanup ? null : (options.context ?? 'reload'),
     });
-    const modToolsFailed = layout.failed;
+    const modToolsFailed = layout.createFailed;
+    const modToolsDeleteFailed = layout.deleteFailed;
     const known = [...localCommands.filter((c: any) => !isStaffTool(c)), ...layout.entries];
 
-    result.failed = disabledFailed + modToolsFailed;
+    result.failed = disabledFailed + modToolsFailed + modToolsDeleteFailed;
     if (result.deleted > 0 || disabledFailed > 0) {
       console.log(`[i] Disabled commands: ${result.deleted} unregistered, ${disabledFailed} could not be unregistered`);
     }
     if (modToolsFailed > 0) console.log(`[ModTools] ${modToolsFailed} Mod Tools change(s) did not reach Discord`);
+    if (modToolsDeleteFailed > 0) console.log(`[ModTools] ${modToolsDeleteFailed} stale Mod Tools entr(ies) could not be deleted`);
 
 
     // Remove orphan commands only if auto-cleanup is enabled (default: OFF)
@@ -544,7 +546,10 @@ export default async function registerCommands(
     const modToolsNote = modToolsFailed > 0
       ? 'the Mod Tools entry could not be created or updated (see the bot log)'
       : undefined;
-    const notes = [sweepNote, disabledNote, modToolsNote].filter((n): n is string => !!n);
+    const modToolsDeleteNote = modToolsDeleteFailed > 0
+      ? `${modToolsDeleteFailed} stale Mod Tools entr(ies) could not be deleted (see the bot log)`
+      : undefined;
+    const notes = [sweepNote, disabledNote, modToolsNote, modToolsDeleteNote].filter((n): n is string => !!n);
     if (notes.length > 0) result.note = notes.join('; ');
 
     // Save current test guild for future cleanup tracking; an unfinished
@@ -590,12 +595,13 @@ interface LayoutState {
 }
 
 /** Deletes stale staff entries under the gates, then registers the Mod Tools entries the layout gives. */
-async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; failed: number }> {
+async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; createFailed: number; deleteFailed: number }> {
   const staffTools = s.localCommands.filter((c: any) => isStaffTool(c) && !skipCommand(c, true) && !s.disabledCommands.has(c.name));
   const entries = modToolsEntries(staffTools);
   const inScope = (type: number): boolean => !s.types || s.types.includes(type);
   const known = [...s.localCommands.filter((c: any) => !isStaffTool(c)), ...entries];
-  let failed = 0;
+  let createFailed = 0;
+  let deleteFailed = 0;
   let reason: string | null | undefined;
   const kept = new Set<string>();
   const lists: Array<[any, any, boolean]> = [[s.globalCommands, s.appCommands, false], [s.guildCommands, s.guildCmds, true]];
@@ -625,7 +631,7 @@ async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; failed:
         console.log(`[ModTools] Deleted the ${isTest ? 'local' : 'global'} entry "${appCommand.name}" (Type: ${ApplicationCommandType[appCommand.type]}): it is listed in Mod Tools`);
       } catch (e: any) {
         if (e?.code !== COMMAND_GONE_CODE) {
-          failed++;
+          deleteFailed++;
           console.error(`[ModTools] Failed to delete the entry "${appCommand.name}":`, e);
         }
       }
@@ -638,9 +644,9 @@ async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; failed:
       continue;
     }
     const existing = (entry.testOnly ? s.guildCommands : s.globalCommands)?.find((cmd: any) => cmd.name === entry.name && cmd.type === entry.type);
-    if (!await commandRegistration(createBasePayload(entry), entry, existing, s.guildCmds, s.appCommands)) failed++;
+    if (!await commandRegistration(createBasePayload(entry), entry, existing, s.guildCmds, s.appCommands)) createFailed++;
   }
-  return { entries, failed };
+  return { entries, createFailed, deleteFailed };
 }
 
 /**
@@ -673,7 +679,7 @@ export async function syncModTools(client: Client, type: number, toggled: { name
     client, localCommands: getLocalCommands(), disabledCommands, globalCommands, guildCommands, appCommands, guildCmds,
     noReloadSinceRead, partial: null, types: [type],
   });
-  return layout.failed === 0;
+  return layout.createFailed === 0 && layout.deleteFailed === 0;
 }
 
 /** Registers one command that was switched back on, by the same rules and payload as a full registration. */
