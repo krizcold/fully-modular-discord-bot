@@ -8,6 +8,7 @@ import { folderSyncFailed, syncWords } from '../../src/bot/internalSetup/utils/f
 import { DATA_ROOT, dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { stubAppendHandles, type AppendStub } from '../helpers/fileHandleStub';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 // NB19 decisions 6 and 7: a restore whose copy the disk does not confirm restores nothing, in the words of the
 // failure's kind, and every rename of /data/G in a restore forgets the folder records under it.
@@ -29,9 +30,10 @@ function bury(g: string, ms: number): void {
 async function save(p: string): Promise<{ answer: string; t: ReturnType<typeof fileTicket> }> {
   enqueueWrite(p, '{"v":1}');
   const t = fileTicket(p);
-  return { answer: await confirmFile(t, 3000), t };
+  return { answer: await confirmFile(t, WAIT_MS), t };
 }
-const copyNamed = (g: string) => fs.readdirSync(dataPath('_graveyard')).filter(n => n.startsWith(`.copy-${g}-`) || n.startsWith(`.restore-${g}-`));
+const deadlineIn = (ms: number) => process.hrtime.bigint() + BigInt(ms) * 1_000_000n;
+const copyNamed =(g: string) => fs.readdirSync(dataPath('_graveyard')).filter(n => n.startsWith(`.copy-${g}-`) || n.startsWith(`.restore-${g}-`));
 
 beforeEach(() => {
   setBackendKind('file');
@@ -48,12 +50,12 @@ afterEach(async () => {
   setBackendKind(null);
 });
 
-describe.skipIf(!POSIX)('rows 13, 57 and 69: a restore whose copy is not confirmed', () => {
+describe.skipIf(!POSIX)('rows 13, 57 and 69: a restore whose copy is not confirmed', { timeout: HEAVY_TEST_MS }, () => {
   it('13: EIO on a folder of the copy: T4 and T18, no "could not be copied", the copy dropped, nothing restored', async () => {
     const g = freshGuild();
     bury(g, 1000);
     stub.failDirSync(new RegExp(`/_graveyard/\\.copy-${g}-1000-\\d+/m$`), 'EIO');
-    const reply = await restoreGuildFromGraveyard(g, 1000);
+    const reply = await restoreGuildFromGraveyard(g, 1000, deadlineIn(WAIT_MS));
     expect(reply).toEqual({ ok: false, code: 'io-error', error: 'the disk did not confirm the copy of entry 1000 (EIO); nothing was restored; check the disk, then restart the machine and try again' });
     const line = errors.find(e => e.startsWith(`[DataManager] Cannot restore guild ${g}: the copy of entry ${g}-1000 is written, but the disk did not confirm the sync of `));
     expect(line).toMatch(/\.copy-\d+-1000-\d+[\\/]m \(EIO\)$/);
@@ -68,7 +70,7 @@ describe.skipIf(!POSIX)('rows 13, 57 and 69: a restore whose copy is not confirm
     expect((await save(path.join(x, 'f.json'))).answer).toBe('unavailable');
     const g = freshGuild();
     bury(g, 1000);
-    const reply = await restoreGuildFromGraveyard(g, 1000);
+    const reply = await restoreGuildFromGraveyard(g, 1000, deadlineIn(WAIT_MS));
     expect(reply).toEqual({
       ok: false, code: 'io-error',
       error: 'the copy of entry 1000 is not trusted, since the disk did not confirm a folder sync earlier in this process (EIO); nothing was restored; check the disk, then restart the machine and try again',
@@ -82,19 +84,19 @@ describe.skipIf(!POSIX)('rows 13, 57 and 69: a restore whose copy is not confirm
     const g = freshGuild();
     bury(g, 1000);
     stub.rejectDirOpen(ROOT, 'EMFILE', 1);
-    const reply = await restoreGuildFromGraveyard(g, 1000);
+    const reply = await restoreGuildFromGraveyard(g, 1000, deadlineIn(WAIT_MS));
     expect(reply).toEqual({ ok: false, code: 'io-error', error: `${DATA_ROOT} could not be opened for the sync of the copy of entry 1000 (EMFILE); nothing was restored; try again` });
     expect(folderSyncFailed()).toBe(false);
   });
 });
 
-describe.skipIf(!POSIX)('rows 11 and 29: the records after a move', () => {
+describe.skipIf(!POSIX)('rows 11 and 29: the records after a move', { timeout: HEAVY_TEST_MS }, () => {
   it('11: after a delete and a restore of /data/G, the next save there syncs up to /data', async () => {
     stub.statAs(new RegExp(`^${fwd(ROOT)}`), real => ({ birthtimeNs: real.birthtimeNs > 0n ? real.birthtimeNs : 7n }), 1_000_000);
     const g = freshGuild();
     expect((await save(dataPath(g, 'm', 'a.json'))).answer).toBe('ok');
-    expect(await deleteGuildNamespace(g, 'test', 5000)).toEqual({ ok: true });
-    expect(await restoreGuildFromGraveyard(g)).toMatchObject({ ok: true });
+    expect(await deleteGuildNamespace(g, 'test', WAIT_MS, deadlineIn(WAIT_MS))).toEqual({ ok: true });
+    expect(await restoreGuildFromGraveyard(g, undefined, deadlineIn(WAIT_MS))).toMatchObject({ ok: true });
     const mark = stub.dirSyncs.length;
     expect((await save(dataPath(g, 'm', 'b.json'))).answer).toBe('ok');
     expect(stub.dirSyncs.slice(mark)).toEqual([dataPath(g, 'm'), dataPath(g), ROOT]);
@@ -104,7 +106,7 @@ describe.skipIf(!POSIX)('rows 11 and 29: the records after a move', () => {
     stub.statAs(new RegExp(`^${fwd(ROOT)}`), real => ({ birthtimeNs: real.birthtimeNs > 0n ? real.birthtimeNs : 7n }), 1_000_000);
     const g = freshGuild();
     expect((await save(dataPath(g, 'm', 'a.json'))).answer).toBe('ok');
-    expect(await deleteGuildNamespace(g, 'test', 5000)).toEqual({ ok: true });
+    expect(await deleteGuildNamespace(g, 'test', WAIT_MS, deadlineIn(WAIT_MS))).toEqual({ ok: true });
     const mark = stub.dirSyncs.length;
     expect((await save(dataPath(g, 'm', 'b.json'))).answer).toBe('ok');
     expect(stub.dirSyncs.slice(mark)).toEqual([dataPath(g, 'm'), dataPath(g), ROOT]);
@@ -121,7 +123,7 @@ describe.skipIf(!POSIX)('rows 11 and 29: the records after a move', () => {
       if (path.resolve(String(to)) === live && /[\\/]\.restore-/.test(String(from))) throw Object.assign(new Error('ENOSPC: no space left on device, rename'), { code: 'ENOSPC' });
       return realRename(from, to);
     });
-    const reply = await restoreGuildFromGraveyard(g, 1000, undefined, true);
+    const reply = await restoreGuildFromGraveyard(g, 1000, deadlineIn(WAIT_MS), true);
     expect(reply.ok).toBe(false);
     expect(fs.readFileSync(dataPath(g, 'm', 'a.json'), 'utf8')).toBe('{"v":1}');
     const mark = stub.dirSyncs.length;
@@ -133,7 +135,7 @@ describe.skipIf(!POSIX)('rows 11 and 29: the records after a move', () => {
     const g = freshGuild();
     expect((await save(dataPath(g, 'm', 'a.json'))).answer).toBe('ok');
     stub.failDirSync(ROOT, 'EIO');
-    expect(await deleteGuildNamespace(g, 'test', 5000)).toEqual({ ok: true, moveUnconfirmed: 'EIO' });
+    expect(await deleteGuildNamespace(g, 'test', WAIT_MS, deadlineIn(WAIT_MS))).toEqual({ ok: true, moveUnconfirmed: 'EIO' });
     const p = dataPath(g, 'm', 'b.json');
     const { answer, t } = await save(p);
     expect(answer).toBe('unavailable');

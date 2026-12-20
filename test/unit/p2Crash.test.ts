@@ -48,6 +48,7 @@ import { allowDropLines, droppedLines } from '../helpers/p1Guard';
 import { notices } from '../helpers/p1Mocks';
 import { BUYER, PREMIUM, SERVERS, p1World } from '../helpers/p1World';
 import { DUMMY_KEY, DUMMY_PATH, brokenAgreement, dummyDriver, ownerOf } from '../helpers/p2DummyDriver';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const A = SERVERS[0];
 const B = SERVERS[1];
@@ -634,11 +635,11 @@ describe.each(KINDS)('for a $kind', k => {
       expect(w.recordOf(k.who).active.providerSubId).toBe(high);
 
       inject.failRename.clear();
-      await vi.waitFor(() => expect(pl1Lines(lines, w)).toHaveLength(1), { timeout: 20_000, interval: 50 });
+      await vi.waitFor(() => expect(pl1Lines(lines, w)).toHaveLength(1), { timeout: WAIT_MS, interval: 50 });
       await w.settle();
       expect(w.recordOf(k.who).active.providerSubId).toBe(low);
       expect(pl1Lines(lines, w)).toEqual([PL1(high, k.words)]);
-    }, 60_000);
+    }, HEAVY_TEST_MS);
   });
 
   it("T12: the cancel of a found record premium now holds is refused before the provider call, and the record stays live", async () => {

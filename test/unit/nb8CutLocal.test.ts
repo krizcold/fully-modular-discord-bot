@@ -17,6 +17,7 @@ import { enqueueWrite, flushAll } from '../../src/bot/internalSetup/utils/dataBa
 import { configureWriterLock, releaseWriterLock, writerLockDepth, writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { ProcessLock } from '../../src/bot/internalSetup/utils/processLock';
 import { dataPath } from '../../src/utils/dataRoot';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 
 const seams = { pid: () => process.pid, alive: () => true, startOf: (pid: number) => `start-${pid}`, now: () => Date.now() };
 const A = () => dataPath('123', 'premium.json');
@@ -24,6 +25,7 @@ const B = () => dataPath('123', 'premium-events.json');
 let hour = 0;
 const nextName = () => `hourly-${new Date(Date.UTC(2026, 10, 14) + ++hour * 3600_000).toISOString().replace(/[:.]/g, '-')}`;
 const managers: BotManager[] = [];
+let property: { stop: boolean; run: Promise<unknown> } | null = null;
 const realLstat = fs.promises.lstat.bind(fs.promises);
 const under = (p: unknown, dir: string) => path.resolve(String(p)).startsWith(path.resolve(dir) + path.sep);
 
@@ -71,7 +73,12 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  if (property) {
+    property.stop = true;
+    await property.run.catch(() => undefined);
+    property = null;
+  }
   vi.restoreAllMocks();
   for (const m of managers.splice(0)) m.cancelCrashRestart();
   while (writerLockDepth() > 0) releaseWriterLock();
@@ -80,9 +87,12 @@ afterEach(() => {
 });
 
 describe("the web UI's local take", () => {
-  it('property: writes before pass 1 ends, queued ahead of the final op and queued during it never leave B ahead of A', async () => {
-    await fc.assert(
+  it('property: writes before pass 1 ends, queued ahead of the final op and queued during it never leave B ahead of A', { timeout: HEAVY_TEST_MS }, async () => {
+    const runs = { stop: false, run: Promise.resolve() as Promise<unknown> };
+    property = runs;
+    runs.run = fc.assert(
       fc.asyncProperty(fc.tuple(fc.integer({ min: 0, max: 3 }), fc.integer({ min: 0, max: 3 }), fc.integer({ min: 0, max: 3 })), async ([inPass1, ahead, during]) => {
+        if (runs.stop) return;
         fs.rmSync(dataPath('_snapshots'), { recursive: true, force: true });
         fs.writeFileSync(A(), '{"n":0}');
         fs.writeFileSync(B(), '{"n":0}');
@@ -118,6 +128,7 @@ describe("the web UI's local take", () => {
       }),
       { numRuns: 15 },
     );
+    await runs.run;
   });
 
   it('a guild replaced by an import holding the lock between pass 1 and the final op is in the snapshot once, as replaced', async () => {
