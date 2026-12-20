@@ -13,13 +13,13 @@ import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
 import { getPanelManager } from './panelManager';
 import getLocalCommands from './getLocalCommands';
-import { buildCommandPayload } from './commandUtils';
 import { resolveClientApplication } from './clientApplication';
 import { LoadedModule } from '../../types/moduleTypes';
 import { maintenanceIpcRefusal } from './maintenance';
 import { componentConfigPath, getLastAppliedDisabledCommands, readConfigFile, setLastAppliedDisabledCommands } from './appStoreConfigFile';
 import { onSharedApplied } from './dataManager';
 import { onIpcMessage } from '../../../utils/ipcRouter';
+import { isStaffTool } from './modTools';
 
 const componentConfigKey = 'global/appstore/component-config.json';
 
@@ -127,6 +127,11 @@ function findCommandDef(commandName: string): any | null {
 
 // ─── Toggle Handlers ───
 
+function leftInTestMode(commandName: string, enabled: boolean): { success: true; message: string } {
+  console.log(`[Toggle] Switched ${enabled ? 'on' : 'off'} global command ${commandName} in test mode; its Discord entry is left for the next registration outside test mode`);
+  return { success: true, message: `Command "${commandName}" is switched ${enabled ? 'on' : 'off'}; in test mode its global Discord entry is left for the next registration outside test mode` };
+}
+
 export async function toggleCommand(
   client: Client,
   commandName: string,
@@ -142,22 +147,31 @@ export async function toggleCommand(
     const appCommands = (await resolveClientApplication(client))?.commands;
     if (!appCommands) return { success: false, error: 'Command manager not available' };
 
+    if (isStaffTool(commandDef)) {
+      const { syncModTools } = await import('../events/clientReady/registerCommands');
+      if (!await syncModTools(client, commandDef.type, { name: commandName, enabled })) {
+        return { success: false, error: `The Mod Tools entry on Discord was not updated for "${commandName}" (see the bot log)` };
+      }
+      console.log(`[Toggle] Applied the Mod Tools layout for staff tool: ${commandName}`);
+      return { success: true };
+    }
+
     if (enabled) {
       // RE-REGISTER with Discord
       if (!commandDef) {
         return { success: false, error: `Command definition not found for "${commandName}"` };
       }
 
-      const payload = buildCommandPayload(commandDef);
-      if (commandDef.testOnly && guildId) {
-        await appCommands.create(payload, guildId);
-      } else {
-        await appCommands.create(payload);
-      }
+      const { registerOneCommand, testModeLeavesGlobal } = await import('../events/clientReady/registerCommands');
+      if (testModeLeavesGlobal(commandDef)) return leftInTestMode(commandName, true);
+      const registered = await registerOneCommand(client, commandDef);
+      if (!registered.success) return registered;
       console.log(`[Toggle] Registered command: ${commandName}`);
       return { success: true };
     } else {
       // UNREGISTER from Discord
+      const { testModeLeavesGlobal } = await import('../events/clientReady/registerCommands');
+      if (testModeLeavesGlobal(commandDef)) return leftInTestMode(commandName, false);
       const commandType = commandDef?.type ?? 1; // ChatInput default
       const isTestOnly = commandDef?.testOnly === true;
 

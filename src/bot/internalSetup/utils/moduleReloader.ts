@@ -25,7 +25,7 @@ import {
 } from './pathHelpers';
 import { applyComponentToggleState } from './ipcToggleHandler';
 import { reRegisterSlashCommands } from './commandUtils';
-import { isAutoCleanupEnabled } from '../events/clientReady/registerCommands';
+import { isAutoCleanupEnabled, skipCommand } from '../events/clientReady/registerCommands';
 import { clearSchemaCache, getModulesWithSettings } from './settings/settingsDiscovery';
 import { createAllSettingsPanels } from './settings/settingsPanelFactory';
 import { STOPPED_SERVING_TEXT, stoppedServing } from './servingGate';
@@ -81,6 +81,7 @@ function unfinishedChange(module: string): string | null {
 
 interface CapturedCommand {
   name: string;
+  description?: string;
   type: number;
   testOnly: boolean;
 }
@@ -107,6 +108,7 @@ export async function deleteModuleCommandsFromDiscord(
     const guildCommands = hasTestOnly && guildId ? await application.commands.fetch({ guildId }) : undefined;
 
     for (const cmd of commands) {
+      if (skipCommand(cmd)) continue;
       const list = cmd.testOnly ? guildCommands : globalCommands;
       if (!list) continue;
 
@@ -581,6 +583,7 @@ export async function unloadModuleUnmarked(client: Client, moduleName: string): 
     .filter((c: any) => c && typeof c.name === 'string')
     .map((c: any) => ({
       name: c.name,
+      description: c.description,
       type: (c.type ?? ApplicationCommandType.ChatInput) as number,
       testOnly: !!c.testOnly
     }));

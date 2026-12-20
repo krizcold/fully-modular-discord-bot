@@ -14,8 +14,8 @@ export const LIMITS = {
   optionsMax: 25,
   /** Characters an emoji field may hold, <:name:id> included. */
   emojiMax: 64,
-  /** Discord takes 5 right-click commands of each kind per scope. */
-  contextMenusMax: 5,
+  /** Discord takes 15 right-click commands of each kind per scope. */
+  contextMenusMax: 15,
   buttonsMax: 5,
   menuChoicesMax: 25,
   menuTextMax: 100,

@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, CommandInteraction, ContextMenuCommandInteraction, Interaction, PermissionsBitField, MessageFlags } from 'discord.js';
+import { ActionRowBuilder, ApplicationCommandType, ButtonBuilder, ButtonStyle, Client, CommandInteraction, ContextMenuCommandInteraction, Interaction, PermissionsBitField, MessageFlags } from 'discord.js';
 import getLocalCommands from '../../utils/getLocalCommands';
 import { getConfigProperty } from '../../utils/configManager';
 import { getPremiumManager } from '../../utils/premiumManager';
@@ -7,6 +7,8 @@ import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 import { isCommandRunnable } from '../../utils/commandGate';
 import { noteConsoleOutcome } from '../../utils/consoleInteraction';
+import { MOD_TOOLS_NAME, MOD_TOOLS_PANEL_ID } from '../../utils/modTools';
+import { getPanelManager } from '../../utils/panelManager';
 
 /** A gate's ephemeral refusal, unawaited as before; on the console it is also the invoke's outcome. */
 function refuse(interaction: CommandInteraction, payload: { content: string; components?: any[] }): void {
@@ -42,8 +44,25 @@ function userGated(commandObject: any): boolean {
 
 const testServer = process.env.GUILD_ID || ''; // Test server ID
 
+async function openModTools(client: Client, interaction: ContextMenuCommandInteraction): Promise<void> {
+  try {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const panelManager = getPanelManager(client);
+    const context = panelManager.createDirectCommandContext(MOD_TOOLS_PANEL_ID, interaction, client);
+    const response = await panelManager.handlePanelInteraction(context);
+    await interaction.editReply(response as any);
+  } catch (error) {
+    console.error('[ModTools] The Mod Tools panel could not be opened:', error);
+  }
+}
+
 export default async function handleCommands(client: Client, interaction: Interaction) {
   if (!interaction.isChatInputCommand() && !interaction.isContextMenuCommand()) return;
+
+  if (interaction.isContextMenuCommand() && interaction.commandName === MOD_TOOLS_NAME) {
+    await openModTools(client, interaction);
+    return;
+  }
 
   // Get commands fresh each time (supports hot-reload; new modules are visible immediately)
   const localCommandsSets = getLocalCommands();
@@ -58,16 +77,22 @@ export default async function handleCommands(client: Client, interaction: Intera
     }
   });
 
+  const wantedType = (interaction as any).commandType;
+  const commandObject = localCommands.find(
+    (cmd) => cmd.name === interaction.commandName &&
+      (wantedType === undefined || (cmd.type ?? ApplicationCommandType.ChatInput) === wantedType)
+  );
+
+  if (!commandObject) {
+    noteConsoleOutcome(interaction, { refusal: `no such command: ${interaction.commandName}` });
+    return;
+  }
+
+  await runCommand(client, interaction as CommandInteraction, commandObject);
+}
+
+export async function runCommand(client: Client, interaction: CommandInteraction, commandObject: any): Promise<void> {
   try {
-    const commandObject = localCommands.find(
-      (cmd) => cmd.name === interaction.commandName
-    );
-
-    if (!commandObject) {
-      noteConsoleOutcome(interaction, { refusal: `no such command: ${interaction.commandName}` });
-      return;
-    }
-
     const gate = isCommandRunnable(commandObject.name);
     if (!gate.runnable) {
       refuse(interaction, {

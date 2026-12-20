@@ -15,6 +15,7 @@ import * as fs from 'fs';
 import { componentConfigPath, getLastAppliedDisabledCommands, readConfigFile, setLastAppliedDisabledCommands } from '../../utils/appStoreConfigFile';
 import { resolveClientApplication } from '../../utils/clientApplication';
 import { getHeldBack, getLoadFailures, getReloadState } from '../../utils/loadFailures';
+import { MOD_TOOLS_NAME, isStaffTool, modToolsEntries } from '../../utils/modTools';
 
 /** Check if auto-cleanup is enabled in AppStore config (default: false) */
 export function isAutoCleanupEnabled(): boolean {
@@ -249,6 +250,9 @@ const internalOrHandledKeys = [
   'devOnly',
   'messageTriggerSafe',
   'initialize',
+  'staffTool',
+  'fitsTarget',
+  '_modToolsEntry',
 ];
 
 /** What the orphan sweep did; registerCommands returns null when registration itself did not run to the end. */
@@ -261,7 +265,7 @@ export interface OrphanSweepResult {
 
 export default async function registerCommands(
   client: Client,
-  options: { runOrphanCleanup?: boolean } = {}
+  options: { runOrphanCleanup?: boolean; context?: PartialContext } = {}
 ): Promise<OrphanSweepResult | null> {
   const runOrphanCleanup = options.runOrphanCleanup !== false;
   console.log('[i] Registering commands...');
@@ -326,6 +330,8 @@ export default async function registerCommands(
 
       const { name, testOnly, type = typeChat } = localCommand;
 
+      if (isStaffTool(localCommand)) continue;
+
       if (skipCommand(localCommand)) {
         continue;
       }
@@ -360,12 +366,21 @@ export default async function registerCommands(
       const commandData: any = createBasePayload(localCommand)
       //commandData.description = testOnly ? `[TEST] ${description}` : description;
 
-      await commandRegistration(commandData, localCommand, existingCommand, guildCmds, client);
+      await commandRegistration(commandData, localCommand, existingCommand, guildCmds, appCommands);
     }
-    result.failed = disabledFailed;
+
+    const layout = await layoutModTools({
+      client, localCommands, disabledCommands, globalCommands, guildCommands, appCommands, guildCmds,
+      noReloadSinceRead, partial: runOrphanCleanup ? null : (options.context ?? 'reload'),
+    });
+    const modToolsFailed = layout.failed;
+    const known = [...localCommands.filter((c: any) => !isStaffTool(c)), ...layout.entries];
+
+    result.failed = disabledFailed + modToolsFailed;
     if (result.deleted > 0 || disabledFailed > 0) {
       console.log(`[i] Disabled commands: ${result.deleted} unregistered, ${disabledFailed} could not be unregistered`);
     }
+    if (modToolsFailed > 0) console.log(`[ModTools] ${modToolsFailed} Mod Tools change(s) did not reach Discord`);
 
 
     // Remove orphan commands only if auto-cleanup is enabled (default: OFF)
@@ -462,19 +477,20 @@ export default async function registerCommands(
     // Remove global commands that are no longer present locally
     if (cleanupEnabled && globalCommands) {
       for (const appCommand of globalCommands.values()) {
+        if (testMode && appCommand.name === MOD_TOOLS_NAME && appCommand.type !== typeChat) continue;
         // Find local command matching name AND type
-        const foundLocal = localCommands.some(localCmd =>
+        const foundLocal = known.some(localCmd =>
           localCmd.name === appCommand.name &&
           (localCmd.type ?? typeChat) === appCommand.type && // Compare type
           !localCmd.testOnly // Ensure it's marked as global locally
         );
 
         // Also consider testMode: If testMode is ON, we shouldn't find *any* corresponding local command unless it's testOnly
-        const shouldExistGlobally = !testMode || localCommands.find(cmd => cmd.name === appCommand.name && (cmd.type ?? typeChat) === appCommand.type)?.testOnly;
+        const shouldExistGlobally = !testMode || known.find(cmd => cmd.name === appCommand.name && (cmd.type ?? typeChat) === appCommand.type)?.testOnly;
 
         if (!foundLocal || !shouldExistGlobally) {
           // Avoid deleting if in test mode and it *should* be global (but wasn't registered)
-          if (testMode && localCommands.some(cmd => cmd.name === appCommand.name && (cmd.type ?? typeChat) === appCommand.type && !cmd.testOnly)) {
+          if (testMode && known.some(cmd => cmd.name === appCommand.name && (cmd.type ?? typeChat) === appCommand.type && !cmd.testOnly)) {
             console.log(`[Test Mode] Skipping deletion of global command: ${appCommand.name} (Type: ${ApplicationCommandType[appCommand.type]})`);
             continue;
           }
@@ -494,7 +510,7 @@ export default async function registerCommands(
     if (cleanupEnabled && !halted) {
       for (const guildCommand of guildCommands.values()) {
         // Find local command matching name AND type
-        const foundLocal = localCommands.some(localCmd =>
+        const foundLocal = known.some(localCmd =>
           localCmd.name === guildCommand.name &&
           (localCmd.type ?? typeChat) === guildCommand.type && // Compare type
           localCmd.testOnly // Ensure it's marked as testOnly locally
@@ -503,7 +519,7 @@ export default async function registerCommands(
         if (!foundLocal) {
           // Don't delete if in testMode and it *should* be a global command (we handle global deletion above)
           // This check might be redundant if the above global check works correctly, but safe to keep
-          const correspondingLocal = localCommands.find(cmd => cmd.name === guildCommand.name && (cmd.type ?? typeChat) === guildCommand.type);
+          const correspondingLocal = known.find(cmd => cmd.name === guildCommand.name && (cmd.type ?? typeChat) === guildCommand.type);
           if (testMode && correspondingLocal && !correspondingLocal.testOnly) {
             continue;
           }
@@ -525,7 +541,10 @@ export default async function registerCommands(
     const disabledNote = disabledFailed > 0
       ? `${disabledFailed} disabled command(s) could not be unregistered (see the bot log)`
       : undefined;
-    const notes = [sweepNote, disabledNote].filter((n): n is string => !!n);
+    const modToolsNote = modToolsFailed > 0
+      ? 'the Mod Tools entry could not be created or updated (see the bot log)'
+      : undefined;
+    const notes = [sweepNote, disabledNote, modToolsNote].filter((n): n is string => !!n);
     if (notes.length > 0) result.note = notes.join('; ');
 
     // Save current test guild for future cleanup tracking; an unfinished
@@ -536,6 +555,149 @@ export default async function registerCommands(
     console.error(`There was an error while registering commands:\n${error}`);
     return null;
   }
+}
+
+export type PartialContext = 'reload' | 'plugin';
+
+/** Why the bot's own stale entries must stay, or null when every module's staff tools are known. */
+async function keepReason(partial: PartialContext | null, noReloadSinceRead: () => boolean): Promise<string | null> {
+  if (partial === 'plugin') return 'a Plugin Studio publish registers without the full module list; the next full registration decides';
+  if (partial === 'reload') return 'a module was hot reloaded; the next full registration decides';
+  if (!noReloadSinceRead()) return 'a module reload was running';
+  const failed = getLoadFailures();
+  if (failed.length > 0) return `these modules did not load, lack a dependency or could not be read: ${failed.join(', ')}`;
+  const held = getHeldBack();
+  if (held.length > 0) return `these modules are held back on this machine until they are updated, or uninstalled and installed again: ${held.join(', ')}`;
+  const absent = await installedButAbsent();
+  const failedNow = getLoadFailures();
+  if (failedNow.length > 0) return `these modules did not load, lack a dependency or could not be read: ${failedNow.join(', ')}`;
+  if (absent === null) return 'the installed module list could not be read';
+  if (absent.length > 0) return `these installed modules are missing: ${absent.join(', ')}`;
+  return null;
+}
+
+interface LayoutState {
+  client: Client;
+  localCommands: any[];
+  disabledCommands: Set<string>;
+  globalCommands: any;
+  guildCommands: any;
+  appCommands: any;
+  guildCmds: any;
+  noReloadSinceRead: () => boolean;
+  partial: PartialContext | null;
+  types?: number[];
+}
+
+/** Deletes stale staff entries under the gates, then registers the Mod Tools entries the layout gives. */
+async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; failed: number }> {
+  const staffTools = s.localCommands.filter((c: any) => isStaffTool(c) && !skipCommand(c, true) && !s.disabledCommands.has(c.name));
+  const entries = modToolsEntries(staffTools);
+  const inScope = (type: number): boolean => !s.types || s.types.includes(type);
+  const known = [...s.localCommands.filter((c: any) => !isStaffTool(c)), ...entries];
+  let failed = 0;
+  let reason: string | null | undefined;
+  const kept = new Set<string>();
+  const lists: Array<[any, any, boolean]> = [[s.globalCommands, s.appCommands, false], [s.guildCommands, s.guildCmds, true]];
+  for (const [list, manager, isTest] of lists) {
+    if (!list) continue;
+    for (const appCommand of list.values()) {
+      if (!inScope(appCommand.type)) continue;
+      if (testMode && !isTest) {
+        if (appCommand.name === MOD_TOOLS_NAME && appCommand.type !== typeChat) kept.add(`false:${appCommand.type}`);
+        continue;
+      }
+      const ownedElsewhere = known.some((c: any) =>
+        c.name === appCommand.name && (c.type ?? typeChat) === appCommand.type && !!c.testOnly === isTest);
+      if (ownedElsewhere) continue;
+      const staffEntry = s.localCommands.some((t: any) => isStaffTool(t) && t.name === appCommand.name && t.type === appCommand.type);
+      const staleGroup = appCommand.name === MOD_TOOLS_NAME && appCommand.type !== typeChat;
+      if (!staffEntry && !staleGroup) continue;
+      if (reason === undefined) reason = await keepReason(s.partial, s.noReloadSinceRead);
+      if (reason === null && !s.noReloadSinceRead()) reason = 'a module reload was running';
+      if (reason !== null) {
+        if (staleGroup) kept.add(`${isTest}:${appCommand.type}`);
+        console.log(`[ModTools] Kept the ${isTest ? 'local' : 'global'} entry "${appCommand.name}" (Type: ${ApplicationCommandType[appCommand.type]}): ${reason}`);
+        continue;
+      }
+      try {
+        await manager.delete(appCommand.id);
+        console.log(`[ModTools] Deleted the ${isTest ? 'local' : 'global'} entry "${appCommand.name}" (Type: ${ApplicationCommandType[appCommand.type]}): it is listed in Mod Tools`);
+      } catch (e: any) {
+        if (e?.code !== COMMAND_GONE_CODE) {
+          failed++;
+          console.error(`[ModTools] Failed to delete the entry "${appCommand.name}":`, e);
+        }
+      }
+    }
+  }
+  for (const entry of entries) {
+    if (!inScope(entry.type) || (testMode && !entry.testOnly)) continue;
+    if (kept.has(`${!entry.testOnly}:${entry.type}`)) {
+      console.log(`[ModTools] Did not register the ${entry.testOnly ? 'local' : 'global'} entry "${entry.name}" (Type: ${ApplicationCommandType[entry.type]}): the ${entry.testOnly ? 'global' : 'local'} one stays until the next full registration`);
+      continue;
+    }
+    const existing = (entry.testOnly ? s.guildCommands : s.globalCommands)?.find((cmd: any) => cmd.name === entry.name && cmd.type === entry.type);
+    if (!await commandRegistration(createBasePayload(entry), entry, existing, s.guildCmds, s.appCommands)) failed++;
+  }
+  return { entries, failed };
+}
+
+/**
+ * Applies the Mod Tools layout of one context type again after a staff tool was switched on or off, through the
+ * same gates as a full registration. False when the lists could not be read.
+ */
+export async function syncModTools(client: Client, type: number, toggled: { name: string; enabled: boolean }): Promise<boolean> {
+  if (!guildId) return false;
+  const reloadAtRead = getReloadState();
+  const noReloadSinceRead = (): boolean => {
+    const now = getReloadState();
+    return now.inFlight === 0 && now.started === reloadAtRead.started;
+  };
+  const read = getDisabledCommands();
+  if (!read) return false;
+  const disabledCommands = new Set(read);
+  if (toggled.enabled) disabledCommands.delete(toggled.name); else disabledCommands.add(toggled.name);
+  const application = await resolveClientApplication(client);
+  if (!application) return false;
+  const appCommands = application.commands;
+  const guildCmds = {
+    fetch: () => appCommands.fetch({ guildId }),
+    create: (data: any) => appCommands.create(data, guildId),
+    edit: (id: string, data: any) => appCommands.edit(id, data, guildId),
+    delete: (id: string) => appCommands.delete(id, guildId),
+  };
+  const globalCommands = await appCommands.fetch();
+  const guildCommands = await guildCmds.fetch();
+  const layout = await layoutModTools({
+    client, localCommands: getLocalCommands(), disabledCommands, globalCommands, guildCommands, appCommands, guildCmds,
+    noReloadSinceRead, partial: null, types: [type],
+  });
+  return layout.failed === 0;
+}
+
+/** Registers one command that was switched back on, by the same rules and payload as a full registration. */
+export async function registerOneCommand(client: Client, localCommand: any): Promise<{ success: boolean; error?: string }> {
+  const name = localCommand?.name;
+  if (localCommand?.testOnly && !guildId) return { success: false, error: 'GUILD_ID is not set' };
+  if (skipCommand(localCommand)) {
+    console.log(`[registerCommands] Did not register "${name}": registration skips it`);
+    return { success: false, error: `Command "${name}" is not registered: registration skips it (see the bot log)` };
+  }
+  const application = await resolveClientApplication(client);
+  if (!application) return { success: false, error: 'Command manager not available' };
+  const appCommands = application.commands;
+  const guildCmds = {
+    create: (data: any) => appCommands.create(data, guildId),
+    edit: (id: string, data: any) => appCommands.edit(id, data, guildId as string),
+  };
+  const type = localCommand.type ?? typeChat;
+  const list: any = localCommand.testOnly ? await appCommands.fetch({ guildId: guildId as string }) : await appCommands.fetch();
+  const existing = list?.find((cmd: any) => cmd.name === name && cmd.type === type);
+  if (!await commandRegistration(createBasePayload(localCommand), localCommand, existing, guildCmds, appCommands)) {
+    return { success: false, error: `Command "${name}" did not reach Discord (see the bot log)` };
+  }
+  return { success: true };
 }
 
 /**
@@ -559,12 +721,16 @@ function createBasePayload(localCommand: any): any {
  * @param localCommand The command object from the local file.
  * @returns True if the command should be skipped, false otherwise.
  */
-function skipCommand(localCommand: any) {
+/** In testMode a global command's Discord entry is left as it is: registration, the toggle and the reloader skip it. */
+export function testModeLeavesGlobal(localCommand: any): boolean {
+  return !!testMode && !localCommand?.testOnly;
+}
 
-  const { name, testOnly, type = typeChat } = localCommand || {};
+export function skipCommand(localCommand: any, anyMode = false) {
 
-  if (testMode && !testOnly) {
-    // In test mode, skip global commands
+  const { name, type = typeChat } = localCommand || {};
+
+  if (!anyMode && testModeLeavesGlobal(localCommand)) {
     return true;
   }
 
@@ -584,6 +750,10 @@ function skipCommand(localCommand: any) {
     console.warn(`Name "${name}" is invalid for User/Message command. It must be 1-32 characters. Skipping.`);
     return true;
   }
+  if ((type === typeUser || type === typeMessage) && name === MOD_TOOLS_NAME && !localCommand._modToolsEntry) {
+    console.warn(`[ModTools] The name "${name}" is the bot's own staff entry. Skipping.`);
+    return true;
+  }
 
   return false;
 }
@@ -594,15 +764,16 @@ function skipCommand(localCommand: any) {
  * @param localCommand The local command object.
  * @param existingCommand The existing command object from Discord, if any.
  * @param guildCmds The guild-scoped command manager (REST) for test commands.
- * @param client The Discord client instance.
+ * @param appCommands The application's command manager for global commands.
+ * @returns False when the payload is invalid or Discord refused the create or edit.
  */
 async function commandRegistration(
   commandData: any,
   localCommand: any,
   existingCommand: ApplicationCommand | undefined,
   guildCmds: any,
-  client: Client,
-) {
+  appCommands: any,
+): Promise<boolean> {
 
   const {testOnly = false, permissionsRequired, options, type = typeChat } = localCommand;
 
@@ -646,13 +817,13 @@ async function commandRegistration(
       finalCommandDataTyped = finalCommand as RESTPostAPIContextMenuApplicationCommandsJSONBody;
   } else {
       console.error(`Invalid type encountered in commandRegistration for "${finalCommand.name}".`);
-      return;
+      return false;
   }
 
-  
+
   // ---> Perform Registration/Edit <---
-  const targetManager = localCommand.testOnly ? guildCmds : client.application?.commands;
-  if (!targetManager) return; // what lmao how
+  const targetManager = localCommand.testOnly ? guildCmds : appCommands;
+  if (!targetManager) return false;
 
   try {
       if (existingCommand) {
@@ -665,8 +836,10 @@ async function commandRegistration(
         await targetManager.create(finalCommandDataTyped);
         console.log(`Registered ${localCommand.testOnly ? 'local' : 'global'} command: ${finalCommand.name} (Type: ${ApplicationCommandType[type]})`);
       }
+      return true;
   } catch (error) {
       console.error(`Error creating/editing command "${finalCommand.name}" (Type: ${ApplicationCommandType[type]}):`, error);
       console.error('Payload causing error:', JSON.stringify(finalCommandDataTyped, null, 2));
+      return false;
   }
 }

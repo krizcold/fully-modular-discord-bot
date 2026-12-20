@@ -2,7 +2,7 @@
  * Shared command utilities
  *
  * Used by moduleReloader, ipcToggleHandler, and ipcReloadHandler
- * to avoid duplicating command payload building and re-registration logic.
+ * to avoid duplicating the re-registration logic.
  */
 
 import * as fs from 'fs';
@@ -10,41 +10,12 @@ import * as path from 'path';
 import { Client } from 'discord.js';
 
 /**
- * Keys that are internal to our command system and should NOT
- * be sent to the Discord API when registering commands.
- */
-export const COMMAND_INTERNAL_KEYS = [
-  'callback',
-  'requiredIntents',
-  'permissionsRequired',
-  'testOnly',
-  'botPermissions',
-  'devOnly',
-  'messageTriggerSafe',
-  'initialize',
-];
-
-/**
- * Build a Discord API payload from a local command definition,
- * stripping internal-only keys.
- */
-export function buildCommandPayload(commandDef: any): any {
-  const payload: any = {};
-  for (const key in commandDef) {
-    if (!COMMAND_INTERNAL_KEYS.includes(key) && commandDef.hasOwnProperty(key)) {
-      payload[key] = commandDef[key];
-    }
-  }
-  return payload;
-}
-
-/**
  * Pass `{ runOrphanCleanup: false }` from hot-reload paths; the registry is
  * transient there and a full sweep can wrongly delete valid commands.
  */
 export async function reRegisterSlashCommands(
   client: Client,
-  options: { runOrphanCleanup?: boolean } = {}
+  options: { runOrphanCleanup?: boolean; context?: 'reload' | 'plugin' } = {}
 ): Promise<{ sweep: string; deleted: number; note?: string } | null> {
   try {
     const isProd = process.env.NODE_ENV !== 'development';

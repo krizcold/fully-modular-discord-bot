@@ -150,6 +150,12 @@ export interface ContextMenuCommandOptions<TInteraction extends UserContextMenuC
    */
   contexts?: InteractionContextType[];
 
+  /** Listed in the Mod Tools entry of its type, with no Apps menu entry of its own. */
+  staffTool?: boolean;
+
+  /** Whether a staff tool applies to the right-clicked target; a throw leaves it out of the list. */
+  fitsTarget?: (client: Client, interaction: TInteraction) => boolean | Promise<boolean>;
+
   initialize?: (client: Client) => void;
   callback: (client: Client, interaction: TInteraction) => void;
   handleModalSubmit?: (client: Client, interaction: ModalSubmitInteraction) => Promise<void>;

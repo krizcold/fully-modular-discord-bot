@@ -157,9 +157,10 @@ describe('C13-1 the bot applies one key\'s toggles in arrival order', () => {
     const order: string[] = [];
     let releaseFetch!: () => void;
     const fetchGate = new Promise<void>((r) => { releaseFetch = r; });
+    let registered = [{ id: 'c1', name: 'alpha', type: 1 }];
     const client: any = { application: { commands: {
-      fetch: async () => { order.push('fetch'); await fetchGate; return [{ id: 'c1', name: 'alpha', type: 1 }]; },
-      delete: async () => { order.push('delete'); },
+      fetch: async () => { order.push('fetch'); await fetchGate; return registered; },
+      delete: async () => { order.push('delete'); registered = []; },
       create: async () => { order.push('create'); },
     } } };
     const sent: any[] = [];
@@ -175,7 +176,7 @@ describe('C13-1 the bot applies one key\'s toggles in arrival order', () => {
       expect(order).toEqual(['fetch']);
       releaseFetch();
       await vi.waitFor(() => expect(sent.length).toBe(2));
-      expect(order).toEqual(['fetch', 'delete', 'create']);
+      expect(order).toEqual(['fetch', 'delete', 'fetch', 'create']);
       expect(sent.map((m) => m.requestId)).toEqual(['off', 'on']);
     } finally {
       for (const l of process.listeners('message').slice(before)) process.off('message', l as any);

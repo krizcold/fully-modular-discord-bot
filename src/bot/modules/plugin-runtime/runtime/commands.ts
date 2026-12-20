@@ -14,6 +14,7 @@ import areCommandsDifferent from '@internal/utils/areCommandsDifferent';
 import { getModuleRegistry } from '@internal/utils/moduleRegistry';
 import { reRegisterSlashCommands } from '@internal/utils/commandUtils';
 import { resolveClientApplication } from '@internal/utils/clientApplication';
+import { MOD_TOOLS_NAME, modToolsEntries } from '@internal/utils/modTools';
 import { LIMITS } from '../engine/limits';
 import { ContextMenuTrigger, OptionType, PluginDef, SlashCommandTrigger, TriggerAccess } from '../engine/types';
 import { CommandKind, getPublished, listPlugins, MODULE_NAME, PublishedCommand, setPublished } from './store';
@@ -129,12 +130,12 @@ export function namesOwnedElsewhere(): Map<string, string> {
   return owners;
 }
 
-function commandsElsewhere(): Array<{ name: string; module: string; type?: number; testOnly: boolean }> {
-  const list: Array<{ name: string; module: string; type?: number; testOnly: boolean }> = [];
+function commandsElsewhere(): Array<{ name: string; module: string; type?: number; testOnly: boolean; staffTool: boolean }> {
+  const list: Array<{ name: string; module: string; type?: number; testOnly: boolean; staffTool: boolean }> = [];
   for (const mod of getModuleRegistry().getAllModules()) {
     if (mod.manifest.name === MODULE_NAME) continue;
     for (const cmd of mod.commands ?? []) {
-      if (cmd?.name) list.push({ name: cmd.name, module: mod.manifest.name, type: cmd.type, testOnly: !!cmd.testOnly });
+      if (cmd?.name) list.push({ name: cmd.name, module: mod.manifest.name, type: cmd.type, testOnly: !!cmd.testOnly, staffTool: cmd.staffTool === true });
     }
   }
   return list;
@@ -148,12 +149,17 @@ export function installCommands(): { installed: BuiltCommand[]; skipped: string[
   const elsewhere = commandsElsewhere();
   const owners = namesOwnedElsewhere();
   const menus = new Map<string, number>();
-  for (const cmd of elsewhere) {
+  const entries = [...elsewhere.filter(cmd => !cmd.staffTool), ...modToolsEntries(elsewhere.filter(cmd => cmd.staffTool))];
+  for (const cmd of entries) {
     const kind = kindOf(cmd);
     if (kind !== 'slash') menus.set(`${kind}:${cmd.testOnly}`, (menus.get(`${kind}:${cmd.testOnly}`) ?? 0) + 1);
   }
   const installed: BuiltCommand[] = [];
   for (const cmd of commands) {
+    if (kindOf(cmd) !== 'slash' && cmd.name === MOD_TOOLS_NAME) {
+      skipped.push(`${labelOf(cmd)} was left off: "${MOD_TOOLS_NAME}" is reserved for the bot's staff tools`);
+      continue;
+    }
     const owner = owners.get(cmd.name);
     if (owner) {
       skipped.push(`${labelOf(cmd)} is already a command of the ${owner} module`);
@@ -261,6 +267,7 @@ async function deleteStale(application: Application | null, held: HeldLists | nu
   for (const cmd of stale) {
     if (owners.has(cmd.name)) continue;
     const kind = cmd.kind ?? 'slash';
+    if (kind !== 'slash' && cmd.name === MOD_TOOLS_NAME) continue;
     if (!application || !held) {
       stay(cmd, 'the bot could not read its commands on Discord');
       continue;
@@ -299,7 +306,7 @@ const toPublished = (c: BuiltCommand, signature: string | undefined): PublishedC
 export async function publishCommands(client: Client): Promise<PublishResult> {
   const before = getPublished();
   const { installed, skipped } = installCommands();
-  const synced = await reRegisterSlashCommands(client, { runOrphanCleanup: false });
+  const synced = await reRegisterSlashCommands(client, { runOrphanCleanup: false, context: 'plugin' });
   if (synced === null) {
     return { ok: false, registered: [], removed: [], skipped, error: 'Discord did not accept the command update, so nothing was published. Check that the bot is online and GUILD_ID is set, then publish again.' };
   }

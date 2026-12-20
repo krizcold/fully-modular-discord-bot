@@ -41,14 +41,12 @@ vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({
   }),
 }));
 vi.mock('../../src/bot/internalSetup/utils/getLocalCommands', () => ({
-  default: () => [{ name: 'c1' }, { name: 'c2' }, { name: 'c3' }],
-}));
-vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({
-  buildCommandPayload: (def: any) => ({ name: def.name }),
+  default: () => [{ name: 'c1', description: 'c1' }, { name: 'c2', description: 'c2' }, { name: 'c3', description: 'c3' }],
 }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
   resolveClientApplication: async () => ({
     commands: {
+      fetch: async () => [],
       create: (payload: { name: string }) => new Promise<void>(resolve => {
         fake.calls.push(`create ${payload.name}`);
         fake.creates.push({ name: payload.name, release: resolve });
@@ -92,6 +90,7 @@ beforeEach(async () => {
   fs.rmSync(CONFIG, { force: true });
   vi.resetModules();
   toggles = await import('../../src/bot/internalSetup/utils/ipcToggleHandler');
+  await import('../../src/bot/internalSetup/events/clientReady/registerCommands');
   dm = await import('../../src/bot/internalSetup/utils/dataManager');
   listener = null;
   const realOn = process.on.bind(process);

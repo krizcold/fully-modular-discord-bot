@@ -9,6 +9,7 @@ import { panelButtonRoom, panelKey } from './panels';
 /** The longest value a button carries, as CARRIED_VALUE allows. */
 const CARRIED_VALUE_MAX = 25;
 import { LIMITS } from './limits';
+import { MOD_TOOLS_NAME } from '@internal/utils/modTools';
 import { CARRIED_VALUE, checkInputs, INPUT_SOURCES, INPUT_TYPES, triggerGives, triggerTokensUsed } from './flows';
 import { countComponents, embedChars, isModern, looksLikeMessageRef, messageButtons, messageMenus, messageRows, partsText } from './message';
 import { MATH_OPS, ONE_NUMBER_OPS, readNumber, TEXT_SEPARATORS } from './math';
@@ -1171,6 +1172,7 @@ function normTrigger(raw: unknown, bag: Bag, path: string): Trigger | null {
     case 'contextMenu': {
       const name = str(raw.name).trim().replace(/\s+/g, ' ');
       need(bag, CONTEXT_MENU_NAME.test(name), `${path}.name`, "A right-click command's name is 1 to 32 letters, numbers, spaces, - _ or '");
+      need(bag, name !== MOD_TOOLS_NAME, `${path}.name`, `"${MOD_TOOLS_NAME}" is reserved for the bot's staff tools; pick another name`);
       const target = CONTEXT_TARGETS.includes(raw.target) ? raw.target : 'message';
       return { id, type: 'contextMenu', name, target, testOnly: raw.testOnly !== false, actions, ...common };
     }

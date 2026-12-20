@@ -81,6 +81,17 @@ beforeEach(() => {
   state.deleted = [];
 });
 
+describe('the bot\'s Mod Tools entry', () => {
+  it('a plugin removal leaves the bot\'s Mod Tools entry on Discord', async () => {
+    state.published = [{ name: 'Mod Tools', testOnly: true, pluginId: 'p', kind: 'message' }];
+    state.test = [{ id: 'bot-mod-tools', name: 'Mod Tools', type: ApplicationCommandType.Message }];
+    const result = await publishCommands({} as never);
+    expect(state.deleted).toEqual([]);
+    expect(result.removed).toEqual([]);
+    expect(state.test.map(c => c.id)).toEqual(['bot-mod-tools']);
+  });
+});
+
 describe('data-2: what Discord holds after the sync', () => {
   it('lists and records only commands Discord holds, and names the rest as skipped', async () => {
     state.plugins = [plugin('p', [slash('hello'), slash('quote')])];

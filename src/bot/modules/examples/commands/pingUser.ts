@@ -11,6 +11,7 @@ const pingUserCommand: ContextMenuCommandOptions<UserContextMenuCommandInteracti
   name: 'Ping User',
   type: ApplicationCommandType.User,
   testOnly: false,
+  staffTool: true,
   requiredIntents: [GatewayIntentBits.Guilds],
 
   callback: async (client: Client, interaction: UserContextMenuCommandInteraction) => {

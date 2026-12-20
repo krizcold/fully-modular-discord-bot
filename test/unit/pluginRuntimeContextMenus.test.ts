@@ -83,10 +83,12 @@ describe('right-click commands in the editor', () => {
     expect(plugin([menu('a', 'x'.repeat(33))]).errors).toHaveLength(1);
   });
 
-  it('allows 5 of each kind and one name per command', () => {
-    const five = [1, 2, 3, 4, 5].map(n => menu(`m${n}`, `Message ${n}`));
-    expect(plugin([...five, ...[1, 2, 3, 4, 5].map(n => menu(`u${n}`, `Member ${n}`, 'user'))]).errors).toEqual([]);
-    expect(plugin([...five, menu('m6', 'Message 6')]).errors.map(e => e.message)).toContain('Discord takes at most 5 right-click commands on messages');
+  it('allows 15 of each kind and one name per command', () => {
+    const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    const fifteen = upTo(15).map(n => menu(`m${n}`, `Message ${n}`));
+    expect(plugin([...fifteen, ...upTo(15).map(n => menu(`u${n}`, `Member ${n}`, 'user'))]).errors.map(e => e.message)).not.toContain('Discord takes at most 15 right-click commands on messages');
+    expect(plugin([...fifteen, ...upTo(15).map(n => menu(`u${n}`, `Member ${n}`, 'user'))]).errors.map(e => e.message)).not.toContain('Discord takes at most 15 right-click commands on members');
+    expect(plugin([...fifteen, menu('m16', 'Message 16')]).errors.map(e => e.message)).toContain('Discord takes at most 15 right-click commands on messages');
     const clash = plugin([menu('a', 'hello'), { id: 'b', type: 'slashCommand', name: 'hello', description: 'Hi', actions: [{ type: 'reply', content: 'hi' }] }]);
     expect(clash.errors.map(e => e.message)).toContain('Two commands share a name');
   });
@@ -152,14 +154,38 @@ describe('right-click commands on Discord', () => {
     expect(skipped).toEqual(['"thank" (right-click on members) in b is already used by another plugin']);
   });
 
-  it('leaves off a menu command when other modules use up the 5 slots', () => {
+  it('leaves off a menu command when other modules use up the 15 slots', () => {
     state.plugins = [plugin([menu('a', 'Save as quote'), menu('b', 'Thank', 'user')]).plugin];
-    state.elsewhere = [1, 2, 3, 4, 5].map(n => ({ name: `Ping ${n}`, type: ApplicationCommandType.Message, testOnly: true }));
+    state.elsewhere = Array.from({ length: 15 }, (_, i) => ({ name: `Ping ${i + 1}`, type: ApplicationCommandType.Message, testOnly: true }));
     state.own.commands = [];
     const { installed, skipped } = installCommands();
     expect(installed.map(c => c.name)).toEqual(['Thank']);
-    expect(skipped[0]).toBe('"Save as quote" (right-click on messages) was left off: Discord takes at most 5 right-click commands on messages in the test server');
+    expect(skipped[0]).toBe('"Save as quote" (right-click on messages) was left off: Discord takes at most 15 right-click commands on messages in the test server');
     state.elsewhere = [];
+  });
+
+  it('counts the staff tools of other modules as one Mod Tools entry', () => {
+    state.plugins = [plugin([menu('a', 'Save as quote')]).plugin];
+    state.elsewhere = [
+      ...Array.from({ length: 13 }, (_, i) => ({ name: `Ping ${i + 1}`, type: ApplicationCommandType.Message, testOnly: true })),
+      ...Array.from({ length: 4 }, (_, i) => ({ name: `Tool ${i + 1}`, type: ApplicationCommandType.Message, testOnly: true, staffTool: true })),
+    ];
+    state.own.commands = [];
+    const { installed, skipped } = installCommands();
+    expect(skipped).toEqual([]);
+    expect(installed.map(c => c.name)).toEqual(['Save as quote']);
+    state.elsewhere = [];
+  });
+
+  it('refuses a right-click command named Mod Tools, and a stored one is not installed', () => {
+    const refused = plugin([menu('a', 'Mod Tools')]);
+    expect(refused.errors.map(e => e.message)).toContain('"Mod Tools" is reserved for the bot\'s staff tools; pick another name');
+    state.plugins = [{ ...plugin([menu('a', 'Save as quote')]).plugin, triggers: [{ ...refused.plugin.triggers[0] }] }];
+    state.elsewhere = [];
+    state.own.commands = [];
+    const { installed, skipped } = installCommands();
+    expect(installed).toEqual([]);
+    expect(skipped).toEqual(['"Mod Tools" (right-click on messages) was left off: "Mod Tools" is reserved for the bot\'s staff tools']);
   });
 
   it('lists new and removed menu commands apart from slash commands of the same name', () => {

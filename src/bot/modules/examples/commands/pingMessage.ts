@@ -10,6 +10,7 @@ const pingMessageCommand: ContextMenuCommandOptions<MessageContextMenuCommandInt
   name: 'Ping Message',
   type: ApplicationCommandType.Message,
   testOnly: false,
+  staffTool: true,
   requiredIntents: [GatewayIntentBits.Guilds],
   permissionsRequired: ['SendMessages', 'ReadMessageHistory'],
   botPermissions: ['SendMessages'],

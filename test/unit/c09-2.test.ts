@@ -272,14 +272,14 @@ describe('review round rows (C09-2)', () => {
       delete: del,
     };
     const client: any = { application: { commands }, guilds: { cache: new Map() } };
-    await deleteModuleCommandsFromDiscord(client, [{ name: 'tcmd', type: 1, testOnly: true } as any]);
+    await deleteModuleCommandsFromDiscord(client, [{ name: 'tcmd', description: 'd', type: 1, testOnly: true } as any]);
     expect(del).toHaveBeenCalledWith('t1', 'g-test');
   });
 
   it('logs and deletes nothing when the bot application cannot be resolved', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const client: any = { application: null, rest: { get: async () => { throw new Error('401'); } }, guilds: { cache: new Map() } };
-    await deleteModuleCommandsFromDiscord(client, [{ name: 'gcmd', type: 1, testOnly: false } as any]);
+    await deleteModuleCommandsFromDiscord(client, [{ name: 'gcmd', description: 'd', type: 1, testOnly: false } as any]);
     expect(err.mock.calls.some((c) => String(c[0]).includes('Commands not deleted from Discord'))).toBe(true);
   });
 
@@ -289,7 +289,7 @@ describe('review round rows (C09-2)', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const commands = { fetch: vi.fn(async () => new Map()), delete: vi.fn() };
-      await deleteModuleCommandsFromDiscord({ application: { commands } } as any, [{ name: 'tcmd', type: 1, testOnly: true } as any]);
+      await deleteModuleCommandsFromDiscord({ application: { commands } } as any, [{ name: 'tcmd', description: 'd', type: 1, testOnly: true } as any]);
       expect(err.mock.calls.some((c) => String(c[0]).includes('GUILD_ID is not set'))).toBe(true);
     } finally {
       process.env.GUILD_ID = saved;
