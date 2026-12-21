@@ -213,7 +213,7 @@ describe("the watch for the replay's save", () => {
     await normal(pm);
     await tick(20);
     expect(await applySharedOp({ op: 'premium.setMessages', args: { args: [{ moduleBlocked: 'x' }] } })).toMatchObject({ ok: true });
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 4000, interval: 20 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 20 });
     await settleQueue();
     expect(jsonOf(PREMIUM).eventsApplied).toEqual({ w1: 1 });
     expect(linesOf(AUDIT).some(l => l.action === 'subscription.expire.paid')).toBe(true);
@@ -224,7 +224,7 @@ describe("the watch for the replay's save", () => {
     hooks.confirm = (t, ms, real) => (t === ticket ? Promise.reject(new Error('disk gone')) : real(t, ms));
     startPremiumTickers();
     await normal(pm);
-    await vi.waitFor(() => expect(logged(spies.error)).toContain("[PremiumManager] The watch for the replay's save failed (disk gone)"), { timeout: 3000, interval: 10 });
+    await vi.waitFor(() => expect(logged(spies.error)).toContain("[PremiumManager] The watch for the replay's save failed (disk gone)"), { interval: 10 });
   });
 
   it('the watch ends with the stop and asks the disk nothing more', async () => {
@@ -253,7 +253,7 @@ describe("the watch for the replay's save", () => {
     const pm = newProcess();
     startPremiumTickers();
     await normal(pm);
-    await vi.waitFor(() => expect(hooks.deletes.length).toBeGreaterThan(0), { timeout: 4000, interval: 10 });
+    await vi.waitFor(() => expect(hooks.deletes.length).toBeGreaterThan(0), { interval: 10 });
     expect(okAt.length).toBeGreaterThan(0);
     expect(hooks.deletes[0] - okAt[0]).toBeLessThan(800);
   });

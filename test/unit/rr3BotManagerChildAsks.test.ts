@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const safety = vi.hoisted(() => ({
   safe: false,
@@ -68,7 +69,7 @@ describe('rr3 a restart the bot process asks for', () => {
     expect(manager.takeMigrationLock(JOB)).toBe(true);
     child.emit('message', { type: 'control:restart-bot', data: { reason: 'The database accepted the login again' } });
     expect(lines(warnSpy)).toContain(`${ASKED}The database accepted the login again`);
-    await vi.waitFor(() => expect(lines(errorSpy).filter(line => line.startsWith(NOT_DONE))).toEqual([`${NOT_DONE}A data migration is running`]), { timeout: 2000 });
+    await vi.waitFor(() => expect(lines(errorSpy).filter(line => line.startsWith(NOT_DONE))).toEqual([`${NOT_DONE}A data migration is running`]), { timeout: WAIT_MS });
     expect(forks.children).toHaveLength(1);
     expect(child.signals).toEqual([]);
   });
@@ -78,7 +79,7 @@ describe('rr3 a restart the bot process asks for', () => {
     expect(manager.takeMigrationLock(JOB)).toBe(true);
     expect(() => child.emit('message', { type: 'control:restart-bot' })).not.toThrow();
     expect(lines(warnSpy)).toContain(`${ASKED}no reason given`);
-    await vi.waitFor(() => expect(lines(errorSpy)).toContain(`${NOT_DONE}A data migration is running`), { timeout: 2000 });
+    await vi.waitFor(() => expect(lines(errorSpy)).toContain(`${NOT_DONE}A data migration is running`), { timeout: WAIT_MS });
   });
 
   it('rr3 a request whose reason is no text logs "no reason given"', async () => {
@@ -105,7 +106,7 @@ describe('rr3 the shut down button of the access-log channel', () => {
     const { manager, child } = await running();
     child.emit('message', { type: 'control:shutdown-bot' });
     expect(lines(warnSpy)).toContain('[BotManager] control:shutdown-bot received from access-log action');
-    await vi.waitFor(() => expect(manager.isRunning()).toBe(false), { timeout: 2000 });
+    await vi.waitFor(() => expect(manager.isRunning()).toBe(false), { timeout: WAIT_MS });
     expect(child.signals).toEqual(['SIGTERM']);
     expect(forks.children).toHaveLength(1);
   });

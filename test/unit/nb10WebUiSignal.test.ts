@@ -49,6 +49,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { gate } from './nb10PremiumRig';
 import { testSocketPath } from '../helpers/testSocket';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const target = dataPath('global', 'nb10signal', 'x.json');
 const second = dataPath('global', 'nb10signal', 'y.json');
@@ -115,7 +116,7 @@ async function sigtermDuring(manager: BotManager, handlers: Array<(...a: any[]) 
   const held = gate();
   heldRename(held.promise);
   const first = manager.runSharedOp('global.write', { rel: 'nb10signal/x.json', contentJson: '{"v":1}', expectSha: 'absent' });
-  await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(true), { timeout: 2000, interval: 5 });
+  await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(true), { timeout: WAIT_MS, interval: 5 });
   const queued = manager.runSharedOp('global.write', { rel: 'nb10signal/y.json', contentJson: '{"v":2}', expectSha: 'absent' });
   const stopping = handlers.map(handler => Promise.resolve(handler()));
   expect(await queued).toMatchObject({ ok: false, code: 'stopping', error: ROUTE_TEXT.exiting });
@@ -140,7 +141,7 @@ describe("src/webui/index.ts's SIGTERM handler", () => {
     await vi.waitFor(() => expect(ctl.order).toContain('exit 0'), { interval: 10 });
     expect(ctl.order).toEqual(['x.json landed', 'stopSessionStore', 'flushBeforeExit', 'forced exit armed', 'exit 0']);
     expect(ctl.exits).toEqual([0]);
-  }, 30_000);
+  }, HEAVY_TEST_MS);
 
   it("beside src/index.ts's handler, as main() installs both: nothing exits before the op landed, and the first exit is 0", async () => {
     await import('../../src/index');
@@ -154,5 +155,5 @@ describe("src/webui/index.ts's SIGTERM handler", () => {
     await vi.waitFor(() => expect(ctl.exits).toHaveLength(2), { interval: 10 });
     expect(ctl.exits).toEqual([0, 0]);
     expect(ctl.order.indexOf('exit 0')).toBeGreaterThan(ctl.order.indexOf('flushBeforeExit'));
-  }, 30_000);
+  }, HEAVY_TEST_MS);
 });

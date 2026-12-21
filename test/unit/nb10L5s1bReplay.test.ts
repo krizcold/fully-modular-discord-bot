@@ -47,6 +47,7 @@ import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/pa
 import { flushAll } from '../../src/bot/internalSetup/utils/dataManager';
 import { AUDIT, clearGlobal, gate, JOURNAL, logged, paidSub, PREMIUM, quiet, rawOf, settleQueue, state, tick, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 type Manager = ReturnType<typeof getPremiumManager>;
 const role = process.env.BOT_PROCESS_ROLE;
@@ -221,6 +222,6 @@ describe('the watch for the save that carries the marks', () => {
     first.open('unavailable');
     await tick(10);
     second.open();
-    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: 3000, interval: 10 });
+    await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { timeout: WAIT_MS, interval: 10 });
   });
 });

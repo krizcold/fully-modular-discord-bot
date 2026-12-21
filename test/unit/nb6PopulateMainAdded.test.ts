@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
 // NB6 part 22, the guard of nb6PopulateMain.test.ts, through the real src/index.ts main(): a populate that adds the
 // schema keys config.json lacks still logs "saved".
 
@@ -61,7 +63,7 @@ async function runMain(kind: 'file' | 'postgres', body: string): Promise<void> {
   setBackendKind(kind);
   await import('../../src/index');
   await vi.waitFor(() => expect(logs.some(l => l.startsWith('[Main] config.json populate') || l.startsWith('[Main] Skipped populating'))).toBe(true), { timeout: 15_000, interval: 10 });
-  await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(false), { timeout: 2000, interval: 10 });
+  await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(false), { interval: 10 });
 }
 
 describe('the boot populate log in src/index.ts', () => {
@@ -72,5 +74,5 @@ describe('the boot populate log in src/index.ts', () => {
     const written = JSON.parse(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8'));
     expect(written.testMode).toBe(true);
     expect(Object.keys(written).length).toBeGreaterThan(1);
-  }, 30_000);
+  }, HEAVY_TEST_MS);
 });

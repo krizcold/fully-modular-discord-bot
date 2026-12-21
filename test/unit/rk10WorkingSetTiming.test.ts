@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkingSetManager } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import type { FenceToken, FlushOutcome, GuildFlushBatch } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { FakeStore, tokenFor } from '../helpers/fakeStore';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -70,7 +71,7 @@ describe('flushAllDirty with no flagged set', () => {
     expect(ws.save(g, 'm', 'a.json', '{"a":1}')).toBe('accepted');
     store.holdNext = true;
     const now = ws.flushGuildNow(g, 2000);
-    await vi.waitFor(() => expect(store.held).not.toBeNull(), { timeout: 1000, interval: 1 });
+    await vi.waitFor(() => expect(store.held).not.toBeNull(), { timeout: WAIT_MS, interval: 1 });
     const all = ws.flushAllDirty();
     void Promise.resolve().then(() => store.held!.resolve({ ok: false, reason: 'unavailable', commitUnanswered: true }));
     expect(await all).toEqual([]);

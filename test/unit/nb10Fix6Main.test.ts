@@ -30,6 +30,7 @@ import { ROOT_CONFIG_PATH } from '../../src/bot/internalSetup/utils/configManage
 import { setSharedWriteGate } from '../../src/bot/internalSetup/utils/dataManager';
 import { writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { freshWriterLock } from '../helpers/nb10Rig';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const logs: string[] = [];
 const BROKEN = '{"DEVS": ["1"],';
@@ -64,6 +65,6 @@ describe('the boot populate of a config.json that cannot be parsed', () => {
     expect(logs).not.toContain('[Main] config.json populate: saved');
     expect(logs.some(l => l.startsWith('[ConfigManager] config.json cannot be read (') && l.endsWith('); left it as it is'))).toBe(true);
     expect(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8')).toBe(BROKEN);
-    await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(false), { timeout: 2000, interval: 10 });
-  }, 30_000);
+    await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(false), { timeout: WAIT_MS, interval: 10 });
+  }, HEAVY_TEST_MS);
 });

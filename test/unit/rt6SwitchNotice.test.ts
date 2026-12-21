@@ -9,7 +9,7 @@ import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { FakeOwnerRest } from '../helpers/fakeOwnerRest';
-import { NOTIFY_MS } from '../helpers/time.mjs';
+import { NOTIFY_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'rt6-token';
 const A = 'postgres://bot:pw@a.example:5432/bot';
@@ -102,7 +102,7 @@ describe('switch-notice: one at a time', () => {
     setBackendKind('postgres');
     rest.hang('post', /^\/channels\/\d+\/messages$/);
     const first = post(ok);
-    await vi.waitFor(() => expect(rest.creates()).toHaveLength(1), { timeout: 1_000, interval: 5 });
+    await vi.waitFor(() => expect(rest.creates()).toHaveLength(1), { timeout: WAIT_MS, interval: 5 });
     _setManagedTiming({ notifyMs: 600, switchMs: 150 });
     const started = Date.now();
     const second = await post({ ...ok, machine: 'N' });

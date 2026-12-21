@@ -6,6 +6,7 @@ import { getFlushFailures, getPending, MKDIR_RETRY_MS, setGuildViewCache } from 
 import * as dm from '../../src/bot/internalSetup/utils/dataManager';
 import { setBackendKind } from '../helpers/backendKind';
 import { REAL_FS } from '../helpers/forwardingFs';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 vi.mock('fs', async orig => (await import('../helpers/forwardingFs')).forwardingFs(await orig<any>()));
 
@@ -46,7 +47,7 @@ function guild(cache: boolean, files: Record<string, string>) {
 }
 
 async function until(what: string, cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 5000; i++) {
+  for (const end = Date.now() + WAIT_MS; Date.now() < end;) {
     if (cond()) return;
     await new Promise(resolve => { setImmediate(resolve); });
   }

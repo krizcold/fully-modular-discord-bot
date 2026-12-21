@@ -8,6 +8,9 @@ import {
   READ_ANSWERS_SQL,
   REQUEST_CLAIM_SQL,
 } from '../../src/bot/internalSetup/utils/dataBackends/guildRequestSql';
+import { WAIT_MS } from '../helpers/time.mjs';
+
+const realNow = Date.now;
 
 const GUILD = String(1n << 22n);
 const OWNER = { via: 'owner', userId: 'web-ui-owner' };
@@ -116,8 +119,14 @@ function sweepOf(db: { query: any }, panel?: PanelHooks, batches: string[] = ['b
   });
 }
 
+async function drain(): Promise<void> {
+  for (let i = 0; i < 500; i++) await new Promise(resolve => setImmediate(resolve));
+}
+
 async function waitFor(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 500 && !check(); i++) await new Promise(resolve => setImmediate(resolve));
+  const deadline = realNow() + WAIT_MS;
+  while (!check() && realNow() < deadline) await new Promise(resolve => setImmediate(resolve));
+  expect(check()).toBe(true);
 }
 
 const rolesAnswer = (fill: string) => ({ success: true, roles: [fill] });
@@ -163,7 +172,7 @@ describe('the answers to reads sent from other machines', () => {
     });
     await sweepOf(f.db, hooks({ a, b })).pass();
     await waitFor(() => f.count(READ_ANSWERS_READ_BACK_SQL) > 0);
-    await waitFor(() => false);
+    await drain();
     expect(f.count(READ_ANSWERS_READ_BACK_SQL)).toBe(1);
     expect(f.calls.find(c => c.text === READ_ANSWERS_READ_BACK_SQL)!.values).toEqual([['r1', 'r2']]);
     expect(f.table.get('r1')!.reply).toBe(textOf(a));
@@ -242,7 +251,7 @@ describe('the answers to reads sent from other machines', () => {
     await sweepOf(f.db, hooks({ a: rolesAnswer('mine') })).pass();
     await waitFor(() => errors.length > 0);
     for (let i = 0; i < 12; i++) await vi.advanceTimersByTimeAsync(1000);
-    await waitFor(() => false);
+    await drain();
     expect(f.count(READ_ANSWERS_SQL)).toBe(1);
     expect(errors).toEqual([
       "[GuildRequests] Could not record the answers to 1 reads sent from other machines (read-back lost); their senders read can't confirm",
@@ -328,7 +337,7 @@ describe('the answer to a data change sent from another machine', () => {
     await s.pass();
     await waitFor(() => logs.length > 0);
     release();
-    await waitFor(() => f.count(ANSWER_READ_BACK_SQL) > 0 || logs.length > 1 || warns.length > 1);
+    await drain();
     expect(f.table.get('w1')).toEqual({ batch: 'b2', state: 'done', reply: '{"ok":true}' });
     expect(logs).toEqual([`[GuildRequests] write of m/f.json for server ${GUILD}, sent from ALPHA: saved`]);
     expect(warns).toEqual([

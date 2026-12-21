@@ -34,6 +34,7 @@ import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/pa
 import { writeMaintenanceFile } from '../../src/utils/maintenanceFile';
 import { ME, OrderStore, order, settle } from '../helpers/nx5Rig';
 import { clearGlobal, DUMMY_STATE, gate, jsonOf, logged, paidSub, PREMIUM, quiet, settleQueue, TIERS, writePremium } from './nb10PremiumRig';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const m = maintenance as any;
 const role = process.env.BOT_PROCESS_ROLE;
@@ -89,16 +90,16 @@ async function answerWhileOpen(kind: RegExp): Promise<OrderStore> {
   expect(acceptedOpsRunning()).toBe(0);
   expect(openWorkElsewhere().join('; ')).toMatch(kind);
   const store = await inOrder();
-  await vi.waitFor(() => expect(store.acks).toHaveLength(1), { timeout: 3000, interval: 20 });
+  await vi.waitFor(() => expect(store.acks).toHaveLength(1), { timeout: WAIT_MS, interval: 20 });
   expect(store.acks[0]).toMatchObject({ saved: null, ...NULL_COUNTS });
   expect(hasHeldWrites()).toBe(true);
   return store;
 }
 
 async function answerOnceEnded(store: OrderStore): Promise<void> {
-  await vi.waitFor(() => expect(openWorkElsewhere()).toEqual([]), { timeout: 3000, interval: 20 });
+  await vi.waitFor(() => expect(openWorkElsewhere()).toEqual([]), { timeout: WAIT_MS, interval: 20 });
   m.noteSaveOrder(order());
-  await vi.waitFor(() => expect(store.acks).toHaveLength(2), { timeout: 3000, interval: 20 });
+  await vi.waitFor(() => expect(store.acks).toHaveLength(2), { timeout: WAIT_MS, interval: 20 });
   expect(store.acks[1].saved).toBe(true);
 }
 
@@ -216,11 +217,11 @@ describe('G8-14: the leave waits while counted work runs', () => {
     const running = getPremiumManager().cancelPaidSubscription('guild:70000000000000001');
     await vi.waitFor(() => expect(seen).toEqual(['sub1']));
     const store = await inOrder();
-    await vi.waitFor(() => expect(store.acks).toHaveLength(1), { timeout: 3000, interval: 20 });
+    await vi.waitFor(() => expect(store.acks).toHaveLength(1), { timeout: WAIT_MS, interval: 20 });
 
     m.noteSaveOrder(null);
     const waits = () => logged(spies.warn).filter(l => l.includes('[Maintenance] Nothing is held, but work this process accepted still runs'));
-    await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: 3000, interval: 20 });
+    await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: WAIT_MS, interval: 20 });
     expect(waits()[0]).toContain('premium: 1 change(s) waiting for a payment provider');
     await new Promise(resolve => setTimeout(resolve, 150));
     expect(sent.filter(s => s.type === 'control:restart-bot')).toEqual([]);
@@ -238,7 +239,7 @@ describe('G8-14: the leave waits while counted work runs', () => {
     try {
       m.startLeave('The hook says running');
       const waits = () => logged(spies.warn).filter(l => l.includes('[Maintenance] Nothing is held, but work this process accepted still runs'));
-      await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: WAIT_MS, interval: 20 });
       expect(waits()[0]).toMatch(/does not restart until it ends, or the operator restarts it, which cuts that work and drops any change it has not saved$/);
     } finally {
       removeHeldSaver(saver);
@@ -258,15 +259,15 @@ describe('G8-14: the leave waits while counted work runs', () => {
       m.startLeave('The hook says running');
       const waits = () => logged(spies.warn).filter(l => l.includes('[Maintenance] Nothing is held, but work this process accepted still runs'));
       const retries = () => logged(spies.warn).filter(l => l.includes('the bot process keeps them and tries again'));
-      await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(waits()).toHaveLength(1), { timeout: WAIT_MS, interval: 20 });
       files = ['premium-tiers.json'];
-      await vi.waitFor(() => expect(retries().length).toBeGreaterThan(0), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(retries().length).toBeGreaterThan(0), { timeout: WAIT_MS, interval: 20 });
       files = [];
-      await vi.waitFor(() => expect(waits()).toHaveLength(2), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(waits()).toHaveLength(2), { timeout: WAIT_MS, interval: 20 });
       expect(waits()[1]).toContain(W);
       expect(sent.filter(s => s.type === 'control:restart-bot')).toEqual([]);
       work = null;
-      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(sent.filter(s => s.type === 'control:restart-bot')).toHaveLength(1), { timeout: WAIT_MS, interval: 20 });
     } finally {
       removeHeldSaver(saver);
     }

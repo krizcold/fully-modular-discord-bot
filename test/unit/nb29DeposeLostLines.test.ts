@@ -83,7 +83,7 @@ describe('a deposition while two flush tries are on the wire', () => {
 
   it('names the path whose try fails as not saved when that try ends, while the other try still runs', async () => {
     gateB.open();
-    await vi.waitFor(() => expect(errors).toContain(notSaved(B)), { timeout: 2_000, interval: 5 });
+    await vi.waitFor(() => expect(errors).toContain(notSaved(B)), { interval: 5 });
     expect(fileFlushOnTheWire()).toBe(true);
     expect(naming(C)).toEqual([]);
   });

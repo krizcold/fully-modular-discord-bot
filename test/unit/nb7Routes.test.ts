@@ -9,6 +9,7 @@ import { ROUTE_TEXT } from '../../src/webui/botManager';
 import { dataPath } from '../../src/utils/dataRoot';
 import { BACKUPS, FakeChild, backupNames, botFor, call, put, readJson, resetData, startApp } from '../helpers/configRig';
 import { GUILD, heldRow, isInsert, nb7Rig, resetNb7, type Rig } from '../helpers/nb7Rig';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // The restore route reads the guild's newest graveyard entry through the reader before it sends (NB14 decision 13); the
 // rig scripts the request database only, so the reader answers that this guild has no entry.
@@ -194,7 +195,7 @@ describe('the order of checks', () => {
       return new Promise(resolve => { release = () => resolve({ rows: [heldRow()] }); });
     };
     const one = call(base, 'POST', '/api/config/update', { file: 'config.json', config: { a: 1 }, guildId: GUILD });
-    for (let i = 0; i < 50 && rig.holderCalls.length === 0; i++) await new Promise(r => setTimeout(r, 10));
+    for (const end = performance.now() + WAIT_MS; performance.now() < end && rig.holderCalls.length === 0;) await new Promise(r => setTimeout(r, 10));
     const two = call(base, 'POST', '/api/config/update', { file: 'config.json', config: { a: 2 }, guildId: GUILD });
     await new Promise(r => setTimeout(r, 100));
     expect(rig.holderCalls).toHaveLength(1);

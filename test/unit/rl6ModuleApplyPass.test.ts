@@ -23,6 +23,7 @@ import { applyRig, fakeLoader, reloaderFakes } from '../helpers/nb6ApplyRig';
 import { readStoreRecord, writeStoreRecord, type ModuleEntry } from '../../src/bot/internalSetup/utils/sharedRecords';
 import { startModule } from '../../src/bot/internalSetup/utils/moduleCrashes';
 import { INSTALLED_KEY } from '../../src/bot/internalSetup/utils/sharedModules';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const rig = applyRig();
 const S_FILES = { 'module.json': '{"name":"m","version":"1.0.0"}', 'index.js': 'exports.v = 1;\n' };
@@ -183,7 +184,7 @@ describe('the pass while an apply of the module runs', () => {
     let passDone = false;
     const passing = rig.pass().then(() => { passDone = true; });
     try {
-      await vi.waitFor(() => { if (!passDone) throw new Error('the pass waited on the running apply'); }, { timeout: 3_000, interval: 5 });
+      await vi.waitFor(() => { if (!passDone) throw new Error('the pass waited on the running apply'); }, { timeout: WAIT_MS, interval: 5 });
     } finally {
       release();
       await first;

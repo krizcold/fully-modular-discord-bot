@@ -1,5 +1,6 @@
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // updateRepository and removeRepository with their awaited forms: their checks of a new URL or branch, the 409 and 202
 // answers on a Postgres bot through the real flush over scripted clients (helpers/sharedRows.ts), and a JSON bot's
@@ -89,7 +90,7 @@ function holdAtLock(): { release: () => void } {
 }
 
 async function until(test: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !test(); i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+  for (const end = performance.now() + WAIT_MS; !test() && performance.now() < end;) await new Promise<void>(resolve => { setImmediate(resolve); });
   expect(test()).toBe(true);
 }
 

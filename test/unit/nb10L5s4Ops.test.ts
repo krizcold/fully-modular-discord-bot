@@ -211,7 +211,7 @@ describe('a due migration updates the subscription it finds again by id', () => 
     registerFake({ migrateSubscriptionPrice: async () => { called = true; await held.promise; } });
     const pm = getPremiumManager();
     const run = pm.processDueMigrations();
-    await vi.waitFor(() => expect(called).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(called).toBe(true), { interval: 5 });
     expect(pm.deleteTier('low')).toBe(true);
     held.open();
     await run;

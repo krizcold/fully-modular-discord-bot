@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // moduleReloader.ts: a reload refused for an unfinished change (T31 f), and the initializer turn of a live load
 // (decisions 67, 78, 99): the turn's begin, which returns are awaited, the failure record, the window, the log of a
@@ -185,7 +186,7 @@ describe('a turn past 60 s', () => {
   }
 
   async function ended(): Promise<void> {
-    await vi.waitFor(() => expect(openStarts.has('m')).toBe(false), { timeout: 2000, interval: 2 });
+    await vi.waitFor(() => expect(openStarts.has('m')).toBe(false), { timeout: WAIT_MS, interval: 2 });
   }
 
   it('closes the start\'s window before the reload logs its end', async () => {

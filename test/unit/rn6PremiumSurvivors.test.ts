@@ -35,6 +35,7 @@ import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/pa
 import type { PaymentProvider } from '../../src/bot/internalSetup/utils/payment/paymentTypes';
 import { AUDIT, clearGlobal, jsonOf, linesOf, logged, paidSub, PREMIUM, quiet, settleQueue, TIERS, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const G = '70000000000000001';
 const G2 = '70000000000000002';
@@ -93,7 +94,7 @@ const m = () => getPremiumManager();
 const audit = async () => { await settleQueue(); return linesOf(AUDIT); };
 const stored = async () => { await settleQueue(); return jsonOf(PREMIUM); };
 const noticesOf = (kind: string) => notices.sent.filter(n => n.kind === kind);
-const until = async (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { timeout: 2000, interval: 2 });
+const until = async (fn: () => boolean) => vi.waitFor(() => expect(fn()).toBe(true), { timeout: WAIT_MS, interval: 2 });
 
 let spies: ReturnType<typeof quiet>;
 

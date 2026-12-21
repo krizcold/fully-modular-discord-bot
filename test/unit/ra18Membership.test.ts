@@ -23,6 +23,7 @@ vi.mock('../../src/bot/internalSetup/utils/ipcCommandHandler', async orig => ({
 import { Status } from 'discord.js';
 import { GuildRequestSweep, membershipOf } from '../../src/bot/internalSetup/fleet/guildRequests';
 import { ANSWER_SQL, REQUEST_CLAIM_SQL } from '../../src/bot/internalSetup/utils/dataBackends/guildRequestSql';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const GUILD = String(1n << 22n);
 
@@ -106,7 +107,7 @@ describe('the real start hooks of a command invoke', () => {
       apply: async () => ({ ok: true }),
     });
     await sweep.pass();
-    for (let i = 0; i < 200 && !answers.has('c1'); i++) await new Promise(resolve => setImmediate(resolve));
+    for (const end = performance.now() + WAIT_MS; performance.now() < end && !answers.has('c1');) await new Promise(resolve => setImmediate(resolve));
     expect(answers.get('c1')).toEqual({
       success: false, ran: false, code: 'not-allowed', command: 'devtool',
       error: '/devtool is a developer command and runs only from the console of its own machine; nothing was run.',

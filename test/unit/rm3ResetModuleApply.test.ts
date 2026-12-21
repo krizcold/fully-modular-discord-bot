@@ -15,6 +15,7 @@ import path from 'path';
 import type { Client } from 'discord.js';
 import { applyRig, fakeLoader } from '../helpers/nb6ApplyRig';
 import { _resetModuleApply, beginBootApplies, bootCompileModules, setModuleApplyClient } from '../../src/bot/internalSetup/utils/moduleApply';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const rig = applyRig();
 const S_FILES = { 'module.json': '{"name":"m","version":"1.0.0"}', 'index.js': 'exports.v = 1;\n' };
@@ -62,7 +63,7 @@ describe('_resetModuleApply', () => {
       await held;
     };
     const first = rig.apply('m', u);
-    await vi.waitFor(() => expect(reached).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(reached).toBe(true), { timeout: WAIT_MS, interval: 5 });
     fakeLoader.duringLoad = null;
     _resetModuleApply();
     setModuleApplyClient({} as Client);

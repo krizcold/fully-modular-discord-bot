@@ -16,6 +16,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { FakeStore } from '../helpers/fakeStore';
 import { freshGuild } from '../helpers/gateRig';
 import { LEASED } from '../helpers/readinessRig';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // A retire's entry kept for step (e) of a database move, the working set evicted or kept after a retire, and the
 // Postgres restore's answers and log lines.
@@ -96,7 +97,7 @@ describe('a retire whose answer came after the database epoch moved', () => {
     let answer!: (v: RetireOutcome) => void;
     store.retireImpl = () => new Promise<RetireOutcome>(resolve => { answer = resolve; });
     const deleting = deleteGuildNamespace(g, 'test', 1000);
-    await vi.waitFor(() => expect(listed(3, g)).toHaveLength(1), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(listed(3, g)).toHaveLength(1), { timeout: WAIT_MS, interval: 5 });
     expect(listed(0, g)).toEqual([]);
     answer({ ok: true, moved: 1, retiredAt: 9 });
     expect(await deleting).toEqual({ ok: true });

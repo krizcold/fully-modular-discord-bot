@@ -1,5 +1,6 @@
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // L5 run A, chunk rg5: module credentials on a JSON bot and a Postgres bot (NB6 decision 28) through the real
 // AppStoreManager, the real facade and the real flush over scripted clients (helpers/sharedRows.ts); and
@@ -96,7 +97,7 @@ function holdAtLock(): { release: () => void } {
 }
 
 async function until(test: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !test(); i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+  for (const end = performance.now() + WAIT_MS; !test() && performance.now() < end;) await new Promise<void>(resolve => { setImmediate(resolve); });
   expect(test()).toBe(true);
 }
 
@@ -106,7 +107,7 @@ async function answersWhileMutexHeld<T>(call: () => Promise<T>): Promise<T> {
   let settled = false;
   const answer = call().finally(() => { settled = true; });
   try {
-    for (let i = 0; i < 50 && !settled; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    for (const end = performance.now() + WAIT_MS; !settled && performance.now() < end;) await new Promise<void>(resolve => { setImmediate(resolve); });
     expect(settled).toBe(true);
   } finally {
     hold.release();

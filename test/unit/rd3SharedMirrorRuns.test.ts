@@ -139,11 +139,11 @@ describe("another process's doc notices (decision 10)", () => {
     startWithStep();
     rig.state.rows.put(KEY, 'v1');
     listen.deps!.onDoc(KEY);
-    await vi.waitFor(() => expect(rig.read('a.json')).toBe('v1'), { timeout: 1000 });
+    await vi.waitFor(() => expect(rig.read('a.json')).toBe('v1'));
     await tick();
     rig.state.rows.put(KEY, 'v2');
     listen.deps!.onDoc(KEY);
-    await vi.waitFor(() => expect(rig.read('a.json')).toBe('v2'), { timeout: 1000 });
+    await vi.waitFor(() => expect(rig.read('a.json')).toBe('v2'));
   });
 
   it('notices during an apply run one more apply after it, which takes the newer row', async () => {
@@ -154,7 +154,7 @@ describe("another process's doc notices (decision 10)", () => {
     const lock = withMirrorLock(KEY, async () => { locked.resolve(); await hold.promise; });
     await locked.promise;
     listen.deps!.onDoc(KEY);
-    await vi.waitFor(() => expect(rig.state.pg.sent.some(s => s.sql.startsWith('SELECT body, sha'))).toBe(true), { timeout: 1000 });
+    await vi.waitFor(() => expect(rig.state.pg.sent.some(s => s.sql.startsWith('SELECT body, sha'))).toBe(true));
     rig.state.rows.put(KEY, 'v2');
     listen.deps!.onDoc(KEY);
     listen.deps!.onDoc(KEY);
@@ -162,7 +162,7 @@ describe("another process's doc notices (decision 10)", () => {
     await tick();
     hold.resolve();
     await lock;
-    await vi.waitFor(() => expect(rig.read('a.json')).toBe('v2'), { timeout: 1000 });
+    await vi.waitFor(() => expect(rig.read('a.json')).toBe('v2'));
     await tick();
     await tick();
     expect(keyLists()).toBe(2);
@@ -173,7 +173,7 @@ describe("another machine's module notices", () => {
   it("runs the module step for that module, not as a rehash", async () => {
     startWithStep();
     notice('m');
-    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(1), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(1));
     expect(moduleCalls('m')[0]).toEqual({ modules: ['m'], rehash: false });
   });
 
@@ -192,7 +192,7 @@ describe("another machine's module notices", () => {
     await tick();
     expect(moduleCalls('m')).toHaveLength(1);
     first.resolve();
-    await vi.waitFor(() => expect(moduleCalls('m').length).toBeGreaterThanOrEqual(2), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls('m').length).toBeGreaterThanOrEqual(2));
     await runSharedPass();
     await runSharedPass();
     expect(moduleCalls('m')).toHaveLength(2);
@@ -201,10 +201,10 @@ describe("another machine's module notices", () => {
   it('a notice after a module run ended runs the step again', async () => {
     startWithStep();
     notice('m');
-    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(1), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(1));
     await tick();
     notice('m');
-    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(2), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(2));
   });
 
   it('a module notice waits for a running pass', async () => {
@@ -222,12 +222,12 @@ describe("another machine's module notices", () => {
       return true;
     };
     const run = runSharedPass();
-    await vi.waitFor(() => expect(order).toEqual(['full-start']), { timeout: 1000 });
+    await vi.waitFor(() => expect(order).toEqual(['full-start']));
     notice('m');
     expect(moduleCalls()).toHaveLength(0);
     full.resolve();
     await run;
-    await vi.waitFor(() => expect(order).toEqual(['full-start', 'full-end', 'module']), { timeout: 1000 });
+    await vi.waitFor(() => expect(order).toEqual(['full-start', 'full-end', 'module']));
   });
 
   it('a module run holds off a second run of the same module until it ends', async () => {
@@ -244,18 +244,18 @@ describe("another machine's module notices", () => {
     notice('m');
     expect(moduleCalls('m')).toHaveLength(1);
     first.resolve();
-    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(2), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(2));
   });
 
   it("the minute's pass runs after a module run ended", async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     startWithStep();
     notice('m');
-    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(1), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls('m')).toHaveLength(1));
     await tick();
     await tick();
     vi.advanceTimersByTime(60_000);
-    await vi.waitFor(() => expect(fullCalls()).toHaveLength(1), { timeout: 1000 });
+    await vi.waitFor(() => expect(fullCalls()).toHaveLength(1));
   });
 });
 
@@ -270,7 +270,7 @@ describe('a pass started after the reset is not released by a run from before it
       return true;
     };
     const before = runSharedPass();
-    await vi.waitFor(() => expect(fullCalls()).toHaveLength(1), { timeout: 1000 });
+    await vi.waitFor(() => expect(fullCalls()).toHaveLength(1));
     _resetSharedMirror();
     startWithStep();
     notice('m');
@@ -281,7 +281,7 @@ describe('a pass started after the reset is not released by a run from before it
     notice('x');
     expect(moduleCalls('x')).toHaveLength(0);
     mod.resolve();
-    await vi.waitFor(() => expect(moduleCalls('x')).toHaveLength(1), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls('x')).toHaveLength(1));
   });
 
   it('a module run from before the reset leaves the module run after it in place', async () => {
@@ -305,7 +305,7 @@ describe('a pass started after the reset is not released by a run from before it
     notice('x');
     expect(moduleCalls('x')).toHaveLength(0);
     next.resolve();
-    await vi.waitFor(() => expect(moduleCalls('x')).toHaveLength(1), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls('x')).toHaveLength(1));
   });
 });
 
@@ -320,7 +320,7 @@ describe("a module run's answer clears the pass's stop lines", () => {
     };
     const n = moduleCalls(name).length;
     notice(name);
-    await vi.waitFor(() => expect(moduleCalls(name)).toHaveLength(n + 1), { timeout: 1000 });
+    await vi.waitFor(() => expect(moduleCalls(name)).toHaveLength(n + 1));
     await tick();
     await tick();
   }

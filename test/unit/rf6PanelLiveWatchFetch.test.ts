@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { EventEmitter } from 'events';
 import { LIVE_REASONS, PanelLiveWatch, type FetchAnswer, type WatchDeps } from '../../src/webui/utils/panelLiveWatch';
 
@@ -196,7 +197,7 @@ describe('rf6 real clock', () => {
     try {
       rig.w.watch(G, 'p', 'owner', 'BRAVO');
       const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-      for (let i = 0; i < 200 && !(rig.asked.length >= 2 && rig.statuses.at(-1)?.live === true); i++) await tick();
+      for (const end = performance.now() + WAIT_MS; !(rig.asked.length >= 2 && rig.statuses.at(-1)?.live === true) && performance.now() < end;) await tick();
       expect(rig.asked.length).toBe(2);
       expect(rig.statuses.at(-1)).toEqual({ panelId: 'p', live: true, reason: null });
       for (let i = 0; i < 5; i++) await tick();

@@ -34,6 +34,7 @@ import { readSourceText } from '../helpers/sourceText';
 import { setBackendKind } from '../helpers/backendKind';
 import { fakeClock, NOT_LEASED, readinessRig, stopDrivers, watch } from '../helpers/readinessRig';
 import { useTestConfirmWindow } from '../helpers/gateWindow';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 useTestConfirmWindow();
 
@@ -295,7 +296,7 @@ describe('T1: what the IPC listener sends', () => {
     pm.manager.executePanelForWebUI = vi.fn(async () => ({ success: true, data }));
     await listen(async replies => {
       emitIpc({ type: 'panel:execute', requestId: 'nb15-1', data: { panelId: 'p', userId: 'web-ui-owner' } });
-      for (let i = 0; i < 50 && replies.length < 1; i++) await new Promise(r => setTimeout(r, 5));
+      for (const end = performance.now() + WAIT_MS; performance.now() < end && replies.length < 1;) await new Promise(r => setTimeout(r, 5));
       expect(replies).toEqual([{ requestId: 'nb15-1', data: { success: true, data: { n: '12345678901234567890', self: '[Circular]' } } }]);
     });
   });
@@ -304,7 +305,7 @@ describe('T1: what the IPC listener sends', () => {
     pm.manager.executePanelForWebUI = vi.fn(async () => ({ success: true, data: { toJSON() { throw new Error('no'); } } }));
     await listen(async replies => {
       emitIpc({ type: 'panel:execute', requestId: 'nb15-2', data: { panelId: 'p', userId: 'web-ui-owner' } });
-      for (let i = 0; i < 50 && replies.length < 1; i++) await new Promise(r => setTimeout(r, 5));
+      for (const end = performance.now() + WAIT_MS; performance.now() < end && replies.length < 1;) await new Promise(r => setTimeout(r, 5));
       expect(replies).toHaveLength(1);
       expect(replies[0].data).toMatchObject({ success: true, oversize: { reason: 'not-serializable' } });
       expect(() => JSON.stringify(replies[0])).not.toThrow();

@@ -2,6 +2,7 @@ import fs from 'fs';
 import { createHash } from 'crypto';
 import type { QueryResult } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import { dataPath } from '../../src/utils/dataRoot';
 import { cancelQueued } from '../../src/bot/internalSetup/utils/dataBackends/fileBackend';
@@ -133,8 +134,8 @@ function accept(name: string, bytes: Buffer | null, base: string, check?: Record
   return rowQueue.accept(keyOf(name), fileOf(name), { body: bytes }, { sha: base, caller: true, ...(check ? { check } : {}) });
 }
 
-async function ticks(until: () => boolean, max = 100): Promise<void> {
-  for (let i = 0; i < max && !until(); i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+async function ticks(until: () => boolean): Promise<void> {
+  for (const end = performance.now() + WAIT_MS; !until() && performance.now() < end;) await new Promise<void>(resolve => { setImmediate(resolve); });
 }
 
 let warn: ReturnType<typeof vi.spyOn>;
@@ -208,7 +209,7 @@ describe('the landing check of an op whose first answer was lost', () => {
       return runSpec(spec, 'commit');
     }];
     await flushRows();
-    await ticks(() => woke, 5);
+    await ticks(() => woke);
     expect(woke).toBe(true);
     expect(t.op.state).toBe('queued');
     expect(db.docs.has(keyOf('k4.json'))).toBe(false);
@@ -292,7 +293,7 @@ describe('how a try that ends without an outcome leaves the op', () => {
     let woke = false;
     void rowChange(t).then(() => { woke = true; });
     await flushRows();
-    await ticks(() => woke, 5);
+    await ticks(() => woke);
     expect(woke).toBe(true);
   });
 

@@ -10,6 +10,7 @@ import { runSharedPass, startSharedPass } from '../../src/bot/internalSetup/util
 import { readStoreRecord } from '../../src/bot/internalSetup/utils/sharedRecords';
 import { mirrorRig, setView } from '../helpers/nb6Mirror';
 import { sha } from '../helpers/sharedRows';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // The bot's pass leaves an App Store key to this process's op while one is queued (NB6 decision 31 with 21 step 1).
 // Once that op stored its version and left, the key is applied again, so a row another machine stored meanwhile
@@ -42,14 +43,14 @@ describe("an App Store key the pass left to this process's op", () => {
       return undefined;
     };
     rowQueue.accept(KEY, m.file(NAME), { body: Buffer.from('mine') }, { sha: sha('v1'), caller: false });
-    await vi.waitFor(() => expect(m.sql()).toContain('COMMIT'), { timeout: 1000 });
+    await vi.waitFor(() => expect(m.sql()).toContain('COMMIT'), { timeout: WAIT_MS });
 
     await expect(runSharedPass()).resolves.toMatchObject({ answered: true });
     expect(m.read(NAME)).toBeNull();
 
     release();
-    await vi.waitFor(() => expect(rowQueue.ops(KEY)).toEqual([]), { timeout: 1000 });
-    await vi.waitFor(() => expect(m.read(NAME)).toBe('theirs'), { timeout: 1000 });
+    await vi.waitFor(() => expect(rowQueue.ops(KEY)).toEqual([]), { timeout: WAIT_MS });
+    await vi.waitFor(() => expect(m.read(NAME)).toBe('theirs'), { timeout: WAIT_MS });
     expect(m.state.pg.sent.filter(s => s.sql === LIST_KEYS).map(s => s.params ?? (s.raw as { values?: unknown[] }).values)).toEqual([[[KEY]]]);
     expect(m.superseded()).toEqual({});
     const record = readStoreRecord();

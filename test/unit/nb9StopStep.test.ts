@@ -74,7 +74,7 @@ async function served() {
   markDone(r.store);
   await new Promise(resolve => setTimeout(resolve, 1100));
   r.channel.deliver({ type: 'reshard:promoted' });
-  for (let i = 0; i < 50 && r.runs.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  for (const end = Date.now() + WAIT_MS; r.runs.length === 0 && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 5));
   return r;
 }
 

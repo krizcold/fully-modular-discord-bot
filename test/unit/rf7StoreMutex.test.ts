@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import fs from 'fs';
 import { appStoreConfigPath } from '../../src/bot/internalSetup/utils/appStoreConfigFile';
 import { StoreWriteError, awaitStoreDoc, storeFileSha, storeMutex, watchStoreDoc, type StoreMutexHold } from '../../src/bot/internalSetup/utils/appStoreManager';
@@ -107,7 +108,7 @@ describe('watchStoreDoc logs a refusal that came after the accept', () => {
     const errors: string[] = [];
     vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { errors.push(a.map(String).join(' ')); });
     watchStoreDoc(refusedTicket(refusal));
-    await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0), { timeout: WAIT_MS, interval: 2 });
     return errors;
   }
 

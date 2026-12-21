@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dataPath } from '../../src/utils/dataRoot';
 import { sharedPlan, type SharedTxOutcome, type SharedTxSpec } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
+import { WAIT_MS } from '../helpers/time.mjs';
 import {
   LOCK_SQL, UPSERT_SQL,
   _resetRowQueue, configureRowFlush, deposeRows, flushRows, reopenRows, rowChange, rowCommitOwed, rowOpsLanded, rowQueue,
@@ -110,7 +111,7 @@ describe('a stored op', () => {
     const t = accept('appstore', 'wake.json', { s: 1 });
     let woke: string | null = null;
     void rowChange(t).then(() => { woke = t.op.state; });
-    await vi.waitFor(() => expect(woke).not.toBeNull(), { timeout: 1000, interval: 5 });
+    await vi.waitFor(() => expect(woke).not.toBeNull(), { timeout: WAIT_MS, interval: 5 });
     expect(woke).toBe('store');
     expect(rowCommitOwed(t)).toBe(true);
     expect(rowTicketState(t)).toBe('open');
@@ -123,7 +124,7 @@ describe('the deposition', () => {
   it("an App Store key's op stored after the deposition lands with no mirror written", async () => {
     const open = gate();
     const t = accept('appstore', 'late.json', { s: 2 });
-    await vi.waitFor(() => expect(rig.calls).toBe(1), { timeout: 1000, interval: 5 });
+    await vi.waitFor(() => expect(rig.calls).toBe(1), { timeout: WAIT_MS, interval: 5 });
     deposeRows('node-b/proc-2');
     open();
     await flushRows();
@@ -136,7 +137,7 @@ describe('the deposition', () => {
   it("an App Store key's op waiting for its landing block lands at the deposition, and its block never runs", async () => {
     const open = heldStoreLanding();
     const t = accept('appstore', 'held.json', { s: 3 });
-    await vi.waitFor(() => expect(t.op.state).toBe('store'), { timeout: 1000, interval: 5 });
+    await vi.waitFor(() => expect(t.op.state).toBe('store'), { timeout: WAIT_MS, interval: 5 });
     deposeRows('node-b/proc-2');
     expect(rowTicketState(t)).toBe('landed');
     expect(rowQueue.ops('global/appstore/held.json')).toHaveLength(0);
@@ -149,7 +150,7 @@ describe('the deposition', () => {
     const open = gate();
     rig.fail = true;
     const t = accept('rp1', 'words.json', { w: 1 });
-    await vi.waitFor(() => expect(rig.calls).toBe(1), { timeout: 1000, interval: 5 });
+    await vi.waitFor(() => expect(rig.calls).toBe(1), { timeout: WAIT_MS, interval: 5 });
     deposeRows('node-b/proc-2');
     deposeRows('node-c/proc-3');
     open();
@@ -169,7 +170,7 @@ describe('the reopen', () => {
     expect(rig.calls).toBe(0);
     reopenRows();
     expect(rowsDeposed()).toBe(false);
-    await vi.waitFor(() => expect(rowTicketState(t)).toBe('landed'), { timeout: 1000, interval: 5 });
+    await vi.waitFor(() => expect(rowTicketState(t)).toBe('landed'), { timeout: WAIT_MS, interval: 5 });
     expect(rig.calls).toBe(1);
   });
 

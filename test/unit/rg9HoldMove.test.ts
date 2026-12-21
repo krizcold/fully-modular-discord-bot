@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import type { DatabaseChooser, MoveSteps } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 
@@ -208,7 +209,7 @@ describe('useDatabase', () => {
     expect(await backend.useDatabase(TO, steps())).toBe(true);
     await vi.waitFor(() => {
       expect(error).toHaveBeenCalledWith('[PostgresBackend] The pool of the database this process left did not end cleanly:', expect.any(Error));
-    }, { timeout: 1000, interval: 5 });
+    }, { timeout: WAIT_MS, interval: 5 });
   });
 
   it('a database listener that throws is logged and the move goes on', async () => {

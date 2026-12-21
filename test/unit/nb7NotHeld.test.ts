@@ -7,6 +7,7 @@ import { guildDataOpOf, RESTORE_TEXTS, setGuildDataBackend } from '../../src/bot
 import type { RestoreOutcome } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { setBackendKind } from '../helpers/backendKind';
 import { LEASED, NOT_LEASED, readinessRig, stopDrivers, watch } from '../helpers/readinessRig';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB7 decision 2: a bot process asked to change or read a guild whose shard it does not serve answers not-held at once,
 // before the ready wait and before NB11's admission; nothing is read, hydrated or queued.
@@ -92,7 +93,7 @@ describe('NB7 decision 2: not-held', () => {
     store.restoreGuild = () => new Promise<RestoreOutcome>(resolve => { release = resolve; });
     const answerByMono = () => (process.hrtime.bigint() + 45_000_000_000n).toString();
     const first = applyOperatorDataWrite({ guildId, module: '', filename: '', op: 'restore-graveyard', contentJson: '{}', answerByMono: answerByMono() });
-    for (let i = 0; i < 50 && guildDataOpOf(guildId) !== 'restore'; i++) await flush();
+    for (const end = Date.now() + WAIT_MS; guildDataOpOf(guildId) !== 'restore' && Date.now() < end;) await flush();
     expect(guildDataOpOf(guildId)).toBe('restore');
     expect(await applyOperatorDataWrite({ guildId, module: '', filename: '', op: 'restore-graveyard', contentJson: '{}', answerByMono: answerByMono() })).toMatchObject({ ok: false, code: 'invalid', error: RESTORE_TEXTS.alreadyRunning });
     setStoppedServingHook(() => true);

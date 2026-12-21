@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as loaded from '../../src/bot/internalSetup/utils/dataManager';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB10 mutation survivors (chunk 8): the bot process's one stop. SIGTERM and SIGINT start it, a deposed stop exits 75,
 // a failing stop step or after-drain step is logged and the rest still run, and a second install adds no listener.
@@ -40,7 +41,7 @@ describe('the signals that start the stop', () => {
     const handler = handlerFor(on, 'SIGTERM');
     expect(handler).toBeTypeOf('function');
     handler!();
-    await vi.waitFor(() => expect(exits).toEqual([0]), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(exits).toEqual([0]), { timeout: WAIT_MS, interval: 5 });
   });
 
   it('SIGINT runs the stop and the process exits 0', async () => {
@@ -50,7 +51,7 @@ describe('the signals that start the stop', () => {
     const handler = handlerFor(on, 'SIGINT');
     expect(handler).toBeTypeOf('function');
     handler!();
-    await vi.waitFor(() => expect(exits).toEqual([0]), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(exits).toEqual([0]), { timeout: WAIT_MS, interval: 5 });
   });
 
   it('a second install adds no second listener', async () => {
@@ -89,7 +90,7 @@ describe('failing stop steps', () => {
 
     const late = new Error('late final step broke');
     dm.addFinalStopStep(() => { throw late; });
-    await vi.waitFor(() => expect(error.mock.calls).toContainEqual(['[Data] A stop step failed:', late]), { timeout: 1000, interval: 5 });
+    await vi.waitFor(() => expect(error.mock.calls).toContainEqual(['[Data] A stop step failed:', late]), { timeout: WAIT_MS, interval: 5 });
   });
 });
 

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { dataPath } from '../../src/utils/dataRoot';
 import {
   checkWriterLock, configureWriterLock, onDeposed, releaseWriterLock, takeWriterLock, writerLockDepth, writerLockPath,
@@ -82,7 +83,7 @@ describe('the writer lock check of a holder', () => {
     expect(deposed).toEqual([4242]);
     expect(sharedWritesClosedLost()).toBe(true);
     expect(saveDataTracked('nb10after.json', { scope: 'global', category: 'nb10check' }, { v: 2 })).toEqual({ outcome: 'refused', cause: 'writer-lost' });
-    for (let i = 0; i < 50 && queuedFilePaths().some(p => p.includes('nb10check')); i++) await new Promise(r => setTimeout(r, 10));
+    for (const end = performance.now() + WAIT_MS; performance.now() < end && queuedFilePaths().some(p => p.includes('nb10check'));) await new Promise(r => setTimeout(r, 10));
     expect(queuedFilePaths().some(p => p.includes('nb10check'))).toBe(false);
     await new Promise(r => setTimeout(r, 50));
     expect(fs.existsSync(dataPath('global', 'nb10check', 'nb10deposed.json'))).toBe(false);

@@ -65,7 +65,7 @@ function contents(value: unknown, out: string[] = []): string[] {
 async function pressEverything(moduleResult: BulkModuleUpdateResult): Promise<string> {
   api.all.mockResolvedValue(moduleResult);
   await updateManagerPanel.handleButton!(pressed(), 'update_everything');
-  await vi.waitFor(() => expect(api.show).toHaveBeenCalled(), { timeout: 2000, interval: 5 });
+  await vi.waitFor(() => expect(api.show).toHaveBeenCalled(), { interval: 5 });
   const shown = JSON.parse(JSON.stringify((api.show.mock.calls[0] as unknown[])[2]));
   const status = contents(shown).filter(t => t.includes('**Status:**') || t.includes('Bot Manager is pulling'));
   expect(status).toHaveLength(1);

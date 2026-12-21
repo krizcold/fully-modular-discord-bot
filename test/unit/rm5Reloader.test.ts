@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // moduleReloader.ts's single load, reload, unload and bulk reload with a fake loader, registry and compile, and the
 // real start bookkeeping (moduleCrashes) and load failure list.
@@ -100,7 +101,7 @@ function deferred() {
 
 /** Lets microtasks and I/O run until a fake timer is scheduled, so the advance that follows reaches it. */
 async function untilTimer(): Promise<void> {
-  for (let i = 0; i < 200 && vi.getTimerCount() === 0; i++) await new Promise(r => setImmediate(r));
+  for (const end = performance.now() + WAIT_MS; vi.getTimerCount() === 0 && performance.now() < end;) await new Promise(r => setImmediate(r));
   expect(vi.getTimerCount()).toBeGreaterThan(0);
 }
 
@@ -214,7 +215,7 @@ describe('loadModuleUnmarked', () => {
     throwOnError = line => line.startsWith('[Reloader] Command initialize failed for m:');
     pending.reject(new Error('late failure'));
     const t33 = '[Error] m: finishing its start failed (stderr is closed)';
-    for (let i = 0; i < 200 && !errors.includes(t33); i++) await new Promise(r => setImmediate(r));
+    for (const end = performance.now() + WAIT_MS; !errors.includes(t33) && performance.now() < end;) await new Promise(r => setImmediate(r));
     expect(errors).toContain(t33);
   });
 });
@@ -230,7 +231,7 @@ describe('reloadModule', () => {
     let held: ((error: unknown, stdout?: string, stderr?: string) => void) | null = null;
     h.compile = cb => { held = cb; };
     const first = reloadModule(client, 'm');
-    for (let i = 0; i < 200 && !held; i++) await new Promise(r => setImmediate(r));
+    for (const end = performance.now() + WAIT_MS; !held && performance.now() < end;) await new Promise(r => setImmediate(r));
     expect(held).not.toBeNull();
     expect(isReloading('m')).toBe(true);
     expect(await reloadModule(client, 'm')).toEqual({ success: false, moduleName: 'm', error: 'Module is already being reloaded' });
@@ -323,7 +324,7 @@ describe('reloadModules', () => {
     expect(lateStarts().map(s => s.module)).toEqual(['m']);
     expect(startFailureOf('m')).toBeUndefined();
     pending.resolve();
-    for (let i = 0; i < 200 && openStarts.has('m'); i++) await new Promise(r => setImmediate(r));
+    for (const end = performance.now() + WAIT_MS; openStarts.has('m') && performance.now() < end;) await new Promise(r => setImmediate(r));
     expect(openStarts.has('m')).toBe(false);
     expect(startFailureOf('m')).toBeUndefined();
   });

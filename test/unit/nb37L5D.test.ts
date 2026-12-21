@@ -84,7 +84,7 @@ describe('the nothing-held wait names the leave\'s end', () => {
     const saver = workSaver();
     try {
       m.startLeave('The shards changed', { attempt: 'a-1' });
-      await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { interval: 20 });
       expect(nothingHeld()[0]).toBe(`[Maintenance] Nothing is held, but work this process accepted still runs and may save changes (${W}); the bot process keeps running and ${UNTIL('stop for the hand-over', 'stops')}`);
     } finally {
       removeHeldSaver(saver);
@@ -102,7 +102,7 @@ describe('the nothing-held wait names the leave\'s end', () => {
       } finally {
         (process as any).send = own;
       }
-      await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { interval: 20 });
       expect(nothingHeld()[0]).toBe(`[Maintenance] Nothing is held, but work this process accepted still runs and may save changes (${W}); the bot process keeps running and ${UNTIL('stop', 'stops')}`);
     } finally {
       removeHeldSaver(saver);
@@ -133,7 +133,7 @@ describe('the nothing-held wait', () => {
     const saver = workSaver();
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { interval: 20 });
       saver.work = null;
       await vi.waitFor(() => expect(restarts()).toHaveLength(1), { interval: 20 });
     } finally {
@@ -160,7 +160,7 @@ describe('the nothing-held wait', () => {
     const saver = workSaver();
     try {
       m.startLeave('The hook says running');
-      await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { timeout: 3000, interval: 20 });
+      await vi.waitFor(() => expect(nothingHeld()).toHaveLength(1), { interval: 20 });
       maintenance._resetMaintenance();
       const passes = saver.resaves;
       await pause(400);
@@ -228,7 +228,7 @@ describe('the watcher\'s answers', () => {
     s.store.saveOrder = null;
     maintenance.noteClaimsLapsed(25);
     await s.probe('answers');
-    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 3000, interval: 20 });
+    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { interval: 20 });
   });
 });
 
@@ -382,7 +382,7 @@ describe('the maintenance boot\'s poll', () => {
     expect(logs.filter(l => l.includes('saving what this process holds'))).toEqual([]);
     expect(restarts()).toEqual([]);
     writeMaintenanceFile('running', 'm');
-    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 3000, interval: 20 });
+    await vi.waitFor(() => expect(restarts()).toHaveLength(1), { interval: 20 });
     expect(logs).toContain('[Maintenance] maintenance.json says running; saving what this process holds before it restarts');
   });
 
@@ -396,7 +396,7 @@ describe('the maintenance boot\'s poll', () => {
       logs.push(String(args[0]));
     });
     writeMaintenanceFile('running', 'm');
-    await vi.waitFor(() => expect(errors.filter(e => e[0] === '[Maintenance] The maintenance poll failed:')).toHaveLength(1), { timeout: 3000, interval: 20 });
+    await vi.waitFor(() => expect(errors.filter(e => e[0] === '[Maintenance] The maintenance poll failed:')).toHaveLength(1), { interval: 20 });
     expect(errors.find(e => e[0] === '[Maintenance] The maintenance poll failed:')).toEqual(['[Maintenance] The maintenance poll failed:', boom]);
   });
 });

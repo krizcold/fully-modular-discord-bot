@@ -25,6 +25,7 @@ import { PREMIUM_KEY } from '../helpers/nb6PremiumRig';
 import { APP_ID, SECOND_APP_ID, SECOND_TOKEN, SKU, type DiscordSettings, type FakeEntitlement } from '../helpers/p6Discord';
 import { GUILD, heldDiscord, p6World, USERS, type P6World } from '../helpers/p6World';
 import { allowDropLines } from '../helpers/p1Guard';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const U = USERS[0];
 const U2 = USERS[1];
@@ -81,7 +82,7 @@ function helpers(w: P6World) {
 const linesSince = (w: P6World, at: number): string[] => w.logs.slice(at);
 
 describe.each(BACKENDS)('P6 part 2, claim 5 on %s: rounds install what events missed and save nothing when quiet', (_name, backend) => {
-  const w = p6World(backend);
+  const w = p6World(backend, { opsHeld: true });
   const h = helpers(w);
   afterEach(async () => {
     await w.teardown();
@@ -179,7 +180,7 @@ describe.each([
   ['its own copy of the create event (R7 every)', 'event' as const],
   ['its next round only (R7 one)', 'round' as const],
 ])('P6 part 2, decision 8 on the mirror rig: another machine installs a purchase first, and this process meets it through %s', (_how, path) => {
-  const w = p6World('rig');
+  const w = p6World('rig', { opsHeld: true });
   const h = helpers(w);
   afterEach(async () => {
     if (w.rig) w.rig.m.state.rows.fault = undefined;
@@ -221,7 +222,7 @@ describe.each([
 });
 
 describe('P6 part 2, claims 5 and 6: rounds (the JSON files)', () => {
-  const w = p6World('json');
+  const w = p6World('json', { opsHeld: true });
   const h = helpers(w);
   afterEach(async () => {
     setMaintenanceGate(null);
@@ -970,7 +971,8 @@ describe('P6 part 2, claims 5 and 6: rounds (the JSON files)', () => {
     // The clock stops half a second after the round comes due: premium's first retry of a held save (1 second later,
     // inside runHeldResave, NX5 G8-9) is not watched (E8).
     await vi.advanceTimersByTimeAsync(30 * SEC + 500);
-    for (let i = 0; i < 2000 && (seen.length === 0 || acceptedOpsRunning() > 0); i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    const until = process.hrtime.bigint() + BigInt(WAIT_MS) * 1_000_000n;
+    while ((seen.length === 0 || acceptedOpsRunning() > 0) && process.hrtime.bigint() < until) await new Promise<void>(resolve => { setImmediate(resolve); });
     for (let i = 0; i < 50; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
     const heldSave = (getPremiumManager() as any).saveHeld;
     const stored = JSON.parse(fs.readFileSync(dataPath('global', 'premium-tiers.json'), 'utf8'));
@@ -991,7 +993,7 @@ for (const firstWindow of ['oldest', 'newest'] as const) {
 }
 
 describe('P6 part 2, claim 5 K8: step 1 over 250 entitlements under every paging setting of R6', () => {
-  const w = p6World('json');
+  const w = p6World('json', { opsHeld: true });
   const h = helpers(w);
   afterEach(async () => {
     await w.teardown();

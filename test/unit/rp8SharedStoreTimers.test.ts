@@ -2,6 +2,7 @@ import fs from 'fs';
 import v8 from 'v8';
 import vm from 'vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import {
   _resetRowQueue,
@@ -32,13 +33,13 @@ async function settleTurns(turns = 5) {
   for (let i = 0; i < turns; i++) await macrotask();
 }
 
-async function until(done: () => boolean, turns = 2000) {
-  for (let i = 0; i < turns && !done(); i++) await macrotask();
+async function until(done: () => boolean) {
+  for (const end = performance.now() + WAIT_MS; !done() && performance.now() < end;) await macrotask();
   expect(done()).toBe(true);
 }
 
 async function collected(ref: WeakRef<object>): Promise<boolean> {
-  for (let i = 0; i < 10; i++) {
+  for (const end = performance.now() + WAIT_MS; performance.now() < end;) {
     await macrotask();
     gc();
     await macrotask();

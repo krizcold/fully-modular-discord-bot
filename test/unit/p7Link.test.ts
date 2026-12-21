@@ -337,6 +337,7 @@ describe.each(BACKENDS)('P7 part 3 on %s: claim 2, the link', (_name, backend) =
 
   it("L-9 (D1, D20): with every Patreon call slowed to 20 s the answer comes within 45 s with the link saved and PT21's can't-confirm sentence; a web UI with no answer shows PT26; a gate closing after the exchange refuses with nothing saved (fails on a build with a timeout per call only)", async () => {
     await w.setup({ settings: QUIET });
+    w.holdOp(true);
     w.fake.pledge(P1, PTIER.A);
     w.setPumpStep(100);
     for (const route of ['token', 'identity', 'member'] as const) w.fake.slow(route, 20 * SEC);

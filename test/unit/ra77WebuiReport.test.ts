@@ -6,6 +6,7 @@ import {
 } from '../../src/webui/utils/webuiDataReader';
 import { parseAddressList } from '../../src/utils/databaseAddress';
 import type { NoticeRead, ProbeAnswer, StoreReport } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const A = 'postgres://bot:pw@a.example:5432/bot';
 const DATE = '2026-11-05T12:00:00.000Z';
@@ -33,7 +34,10 @@ function reported(): StoreReport {
 }
 
 async function settled(cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !cond(); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const end = performance.now() + WAIT_MS; !cond();) {
+    if (performance.now() >= end) throw new Error('[Test] the choice never settled');
+    await new Promise(resolve => setImmediate(resolve));
+  }
 }
 
 beforeEach(() => {

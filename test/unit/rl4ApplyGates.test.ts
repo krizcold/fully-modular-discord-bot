@@ -30,6 +30,7 @@ import { storeMutex, type StoreMutexHold } from '../../src/bot/internalSetup/uti
 import { getReloadState } from '../../src/bot/internalSetup/utils/loadFailures';
 import { endStart, startModule } from '../../src/bot/internalSetup/utils/moduleCrashes';
 import { dataPath } from '../../src/utils/dataRoot';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const rig = applyRig();
 const S_FILES = { 'module.json': '{"name":"m","version":"1.0.0"}', 'index.js': 'exports.v = 1;\n' };
@@ -67,7 +68,7 @@ const hold: StoreMutexHold = { release: () => undefined };
 const applyHeld = (module: string, to: string) =>
   applyModuleChange({ module, to, source: 'rows', displaced: 'backups', reason: 'pass', tag: '1:ALPHA', version: '2.0.0', updatedBy: 'BRAVO/p-bravo' }, hold);
 
-const polled = () => vi.waitFor(() => expect(probe.isReloadingCalls).toBeGreaterThanOrEqual(2), { timeout: 2000, interval: 5 });
+const polled = () => vi.waitFor(() => expect(probe.isReloadingCalls).toBeGreaterThanOrEqual(2), { timeout: WAIT_MS, interval: 5 });
 
 describe('the wait on a reload of the module', () => {
   it('an apply waits while a reload of the module runs and applies once it ends', async () => {
@@ -95,7 +96,7 @@ describe('the wait on a reload of the module', () => {
     await polled();
     expect(run.settled()).toBeNull();
     clock = t0 + 60_000;
-    await vi.waitFor(() => expect(run.settled()).not.toBeNull(), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(run.settled()).not.toBeNull(), { timeout: WAIT_MS, interval: 5 });
     expect(run.settled()).toEqual({ outcome: 'deferred', reason: 'reload', error: null, loaded: false });
     expect(fakeLoader.loads).toEqual([]);
     expect(rig.live('m')).toBeNull();
@@ -115,9 +116,9 @@ describe('the wait on a reload of the module', () => {
       probe.isReloadingCalls = 0;
       const inner = track(applyModuleChange({ module, to: u, source: 'rows', displaced: 'backups', reason: 'pass', tag: '1:ALPHA', version: '2.0.0', updatedBy: 'BRAVO/p-bravo' }, hold));
       try {
-        await vi.waitFor(() => expect(inner.settled() !== null || probe.isReloadingCalls >= 2).toBe(true), { timeout: 2000, interval: 5 });
+        await vi.waitFor(() => expect(inner.settled() !== null || probe.isReloadingCalls >= 2).toBe(true), { timeout: WAIT_MS, interval: 5 });
         clock = t0 + 60_000;
-        await vi.waitFor(() => expect(inner.settled()).not.toBeNull(), { timeout: 2000, interval: 5 });
+        await vi.waitFor(() => expect(inner.settled()).not.toBeNull(), { timeout: WAIT_MS, interval: 5 });
         nested = inner.settled();
       } finally {
         now.mockRestore();

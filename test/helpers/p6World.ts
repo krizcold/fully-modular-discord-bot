@@ -15,7 +15,9 @@ import { acceptedOpsRunning } from '../../src/bot/internalSetup/utils/maintenanc
 import { notices } from './p1Mocks';
 import { AUDIT_KEY, PREMIUM_KEY, premiumRig } from './nb6PremiumRig';
 import { APP_ID, BOT_TOKEN, FakeDiscord, SKU, type DiscordSettings } from './p6Discord';
-import { CONFIRM_WINDOW_MS } from './time.mjs';
+import { CONFIRM_WINDOW_MS, WAIT_MS } from './time.mjs';
+
+const realNow = Date.now;
 
 // P6's world (sheet P6, section 10): the real PremiumManager in the bot role over the JSON files, or as
 // p6World('rig') over the mirror rig of helpers/nb6PremiumRig.ts; the registry with the real DiscordProvider and the
@@ -79,7 +81,8 @@ const realSleep = (ms: number): Promise<void> => new Promise<void>(resolve => { 
 const ENV_KEYS =['DISCORD_APPLICATION_ID', 'DISCORD_TOKEN', 'BOT_PROCESS_ROLE'] as const;
 const FAKED: Array<'Date' | 'setTimeout' | 'clearTimeout' | 'setInterval' | 'clearInterval'> = ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'];
 
-export function p6World(backend: 'json' | 'rig' = 'json') {
+/** `opsHeld`: the file's ops wait on the faked clock across settles (its rounds), so settle gives them only a short drain. */
+export function p6World(backend: 'json' | 'rig' = 'json', opts: { opsHeld?: boolean } = {}) {
   const rig = backend === 'rig' ? premiumRig() : null;
   const saved: Record<string, string | undefined> = {};
   let fake = new FakeDiscord();
@@ -91,6 +94,7 @@ export function p6World(backend: 'json' | 'rig' = 'json') {
   const logs: string[] = [];
   let spies: Array<{ mockRestore: () => void }> = [];
   let clockOn = false;
+  let opHeld = opts.opsHeld === true;
   /** The clock of each run of premium's expiry check since setup, in every process (the minute checker's or `tick()`'s). */
   const expiryChecks: number[] = [];
 
@@ -123,7 +127,13 @@ export function p6World(backend: 'json' | 'rig' = 'json') {
       if (clockOn) await vi.advanceTimersByTimeAsync(0);
       if (i >= 3 && (!rig || rowQueue.keys().length === 0)) break;
     }
-    for (let i = 0; i < 200 && acceptedOpsRunning() > 0; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    if (opHeld) {
+      for (let i = 0; i < 200 && acceptedOpsRunning() > 0; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    } else {
+      const end = realNow() + WAIT_MS;
+      while (acceptedOpsRunning() > 0 && realNow() < end) await new Promise<void>(resolve => { setImmediate(resolve); });
+      if (acceptedOpsRunning() > 0) throw new Error(`p6World: an accepted op still ran after ${WAIT_MS} ms`);
+    }
     await pump(flushAll());
   };
   const sharedOp = async (name: string, args: unknown): Promise<OpReply> => {
@@ -223,6 +233,8 @@ export function p6World(backend: 'json' | 'rig' = 'json') {
     logs,
     expiryChecks,
     settle,
+    /** A test that holds an op on purpose says so: settle then gives a running op only a short drain. */
+    holdOp(on: boolean) { opHeld = on; },
     op,
     sharedOp,
     appRoute,
@@ -288,7 +300,9 @@ export function p6World(backend: 'json' | 'rig' = 'json') {
     },
     async teardown(): Promise<void> {
       _setConfirmWindowForTests(null);
+      opHeld = true;
       await halt();
+      opHeld = opts.opsHeld === true;
       vi.unstubAllGlobals();
       if (rig) await rig.teardown();
       if (clockOn) {

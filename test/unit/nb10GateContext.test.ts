@@ -64,7 +64,7 @@ describe('reads during a held local op (NB10 test 36)', () => {
     app = await startApp(a => a.use('/api/appstore', createAppStoreRoutes(manager)));
     const held = gate();
     const op = manager.runLocalOp('held op', async () => { await held.promise; return { ok: true }; });
-    await vi.waitFor(() => expect(writerLockDepth()).toBe(1), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(writerLockDepth()).toBe(1), { interval: 5 });
 
     const tiers = await call(app.url, 'GET', '/api/appstore/premium/tiers');
     expect(tiers.status).toBe(200);

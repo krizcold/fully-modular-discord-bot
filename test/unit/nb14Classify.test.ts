@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
+
+const realNow = Date.now;
 
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
@@ -271,7 +274,8 @@ describe('the sweep', () => {
   ] as const)('%s that never answers rejects at its bound; nothing more is sent, release(true), the failure logged', async (_name, match, seconds) => {
     const { backend, statements, releases } = scripted(sweepAnswers(sql => (match(sql) ? 'hang' : null)));
     const swept = throughFacade(backend);
-    for (let i = 0; i < 500 && !statements().some(match); i++) await new Promise(resolve => { setImmediate(resolve); });
+    for (const end = realNow() + WAIT_MS; realNow() < end && !statements().some(match);) await new Promise(resolve => { setImmediate(resolve); });
+    expect(statements().some(match)).toBe(true);
     await vi.advanceTimersByTimeAsync(seconds * SECOND - 1);
     expect(releases).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);

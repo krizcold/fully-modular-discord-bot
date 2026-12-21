@@ -34,6 +34,7 @@ vi.mock('../../src/webui', () => ({ startWebUI: async () => undefined, flushBefo
 import { setSharedWriteGate } from '../../src/bot/internalSetup/utils/dataManager';
 import { writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { freshWriterLock } from '../helpers/nb10Rig';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const logs: string[] = [];
 const writer = (child: any, data: object) => child.emit('message', { type: 'data:writer', data });
@@ -85,12 +86,12 @@ describe('src/index.ts main() with a child that waits for the data files', () =>
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(safety.validateHealth).not.toHaveBeenCalled();
     writer(child, { stage: 'shared' });
-    await vi.waitFor(() => expect(safety.validateHealth).toHaveBeenCalledTimes(1), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(safety.validateHealth).toHaveBeenCalledTimes(1), { timeout: WAIT_MS, interval: 5 });
     expect(safety.validateHealth).toHaveBeenCalledWith(60000);
-    await vi.waitFor(() => expect(logs).toContain('[Main] Bot health validated - marking as stable'), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(logs).toContain('[Main] Bot health validated - marking as stable'), { timeout: WAIT_MS, interval: 5 });
     child.exitCode = 0;
     child.emit('exit', 0, null);
-  }, 30_000);
+  }, HEAVY_TEST_MS);
 
   it('a child that exits before its shared report starts no validation', async () => {
     ctl.onFork = child => writer(child, { stage: 'waiting', holder: { role: 'webui', pid: 77 } });

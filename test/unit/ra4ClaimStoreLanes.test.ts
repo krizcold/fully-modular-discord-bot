@@ -166,9 +166,9 @@ describe('a failed statement destroys its connection', () => {
     let calls = 0;
     const { store, clients } = await rig(() => [first, 'hang' as const][calls++] ?? { rows: [] });
     const one = store.readRow(4, 0).then(() => null, (e: unknown) => e);
-    await vi.waitFor(() => expect(clients[0]?.sent.length ?? 0).toBe(1), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(clients[0]?.sent.length ?? 0).toBe(1), { interval: 2 });
     const two = store.readRow(4, 1).then(() => null, (e: unknown) => e);
-    await vi.waitFor(() => expect(clients[1]?.sent.length ?? 0).toBe(1), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(clients[1]?.sent.length ?? 0).toBe(1), { interval: 2 });
     store.pause();
     expect(clients.map(c => c.destroyed)).toEqual([false, true]);
     answerFirst({ rows: [] });
@@ -191,7 +191,7 @@ describe('pause and retarget end the statements on the wire at once', () => {
     const r = await rig(() => 'hang', T, end);
     const call = start(r.store);
     call.catch(() => undefined);
-    await vi.waitFor(() => expect(r.clients[0]?.sent.length ?? 0).toBeGreaterThan(0), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(r.clients[0]?.sent.length ?? 0).toBeGreaterThan(0), { interval: 2 });
     return { ...r, call };
   }
 
@@ -236,7 +236,7 @@ describe('pause and retarget end the statements on the wire at once', () => {
       const { store } = await rig(() => ({ rows: [] }), T, () => Promise.reject(new Error('pool end failed')));
       store.retarget(ENTRY);
       const prefix = '[Shards] The claims pool of the database this process left did not end cleanly:';
-      await vi.waitFor(() => expect(logged.mock.calls.some(c => c[0] === prefix)).toBe(true), { timeout: 1000, interval: 2 });
+      await vi.waitFor(() => expect(logged.mock.calls.some(c => c[0] === prefix)).toBe(true), { interval: 2 });
       expect(logged.mock.calls.find(c => c[0] === prefix)).toEqual([prefix, 'pool end failed']);
     } finally {
       logged.mockRestore();

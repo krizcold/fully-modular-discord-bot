@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const realClient = vi.hoisted(() => ({ make: null as null | ((config: unknown) => unknown) }));
 vi.mock('../../src/bot/internalSetup/utils/pgClient', async orig => {
@@ -122,7 +123,7 @@ describe('a transaction with no check', () => {
     const held = new Promise<void>(resolve => { release = resolve; });
     rig.answer = text => (text === 'SELECT 1' ? held : undefined);
     const run = tx(plain([st('SELECT 1')]));
-    await vi.waitFor(() => expect(texts()).toContain('SELECT 1'), { timeout: 1000, interval: 5 });
+    await vi.waitFor(() => expect(texts()).toContain('SELECT 1'), { timeout: WAIT_MS, interval: 5 });
     expect(webuiSessionsOpen()).toBe(1);
     release();
     expect(await run).toMatchObject({ kind: 'committed' });
@@ -247,7 +248,7 @@ describe('setting the web UI sessions', () => {
     await ticks();
     expect(rig.sessions).toBe(0);
     useWebuiSessions(deps());
-    await vi.waitFor(() => expect(rowTicketState(t)).toBe('landed'), { timeout: 1000, interval: 5 });
+    await vi.waitFor(() => expect(rowTicketState(t)).toBe('landed'), { timeout: WAIT_MS, interval: 5 });
     expect(rig.sessions).toBe(1);
     expect(texts()).toContain('COMMIT');
   });

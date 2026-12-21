@@ -11,6 +11,7 @@ vi.mock('../../src/bot/internalSetup/fleet/shardBoot', async importOriginal => {
 });
 
 import { setupFleetIPCHandlers } from '../../src/bot/internalSetup/utils/ipcFleetHandler';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 let sent: Array<Record<string, unknown>> = [];
 let realSend: typeof process.send;
@@ -75,7 +76,7 @@ describe('the web UI messages about a standby', () => {
     h.reshard = { onMessage: () => Promise.reject(failure) };
     deliver({ type: 'reshard:standby-state' });
     const error = console.error as unknown as ReturnType<typeof vi.fn>;
-    for (let i = 0; i < 50 && error.mock.calls.length === 0; i++) await new Promise(resolve => setImmediate(resolve));
+    for (const end = performance.now() + WAIT_MS; performance.now() < end && error.mock.calls.length === 0;) await new Promise(resolve => setImmediate(resolve));
     expect(error.mock.calls).toEqual([['[Shards] Could not handle the standby state the web UI sent:', failure]]);
   });
 });

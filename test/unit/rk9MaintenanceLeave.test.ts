@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const h = vi.hoisted(() => ({
   pass: 0,
@@ -75,7 +76,7 @@ const restartSent = () => sent.some(m => m.type === 'control:restart-bot');
 
 async function leaveFor(passes: number): Promise<void> {
   startLeave('The hook says running');
-  await vi.waitFor(() => { if (retries() < passes && !restartSent()) throw new Error('waiting for passes'); }, { timeout: 2000, interval: 2 });
+  await vi.waitFor(() => { if (retries() < passes && !restartSent()) throw new Error('waiting for passes'); }, { timeout: WAIT_MS, interval: 2 });
 }
 
 async function firstHeld(): Promise<string> {
@@ -101,7 +102,7 @@ describe('rk9 the hand-over end asks once and keeps asking with its attempt', ()
     retireForReshard('att-2', 'Resharding again');
     expect(sent).toHaveLength(1);
     expect(logs.filter(l => l.includes('asking the web UI process to stop this bot process'))).toHaveLength(1);
-    await vi.waitFor(() => { if (sent.length < 2) throw new Error('no re-send yet'); }, { timeout: 2000, interval: 2 });
+    await vi.waitFor(() => { if (sent.length < 2) throw new Error('no re-send yet'); }, { timeout: WAIT_MS, interval: 2 });
     expect(sent[1]).toEqual({ type: 'control:reshard-retire', data: { attempt: 'att-1' } });
   });
 });

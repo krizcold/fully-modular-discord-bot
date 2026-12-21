@@ -126,7 +126,7 @@ describe('a restore copy that is dropped', () => {
     expect(await restoreGuildDirFromGraveyard(g, X, hooks({ writerTaken: () => true }))).toEqual({ ok: false, why: 'writer-lost' });
     expect(lines(errorSpy)).toContain(writerLostLine(g));
     expect(restores(g)).toEqual([]);
-    await vi.waitFor(() => expect(asides(g)).toEqual([]), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(asides(g)).toEqual([]), { timeout: WAIT_MS, interval: 2 });
     await settled(rmCalls);
     expect(lines(warnSpy).filter(l => l.includes('restore copy'))).toEqual([]);
     expect(tree(entryDir(g, X))).toMatchObject(FILES);
@@ -188,7 +188,7 @@ describe('a restore copy that is dropped', () => {
     expect(await restoreGuildDirFromGraveyard(g, X, hooks({ writerTaken: () => true }))).toEqual({ ok: false, why: 'writer-lost' });
     const [aside] = asides(g);
     expect(aside).toBeDefined();
-    await vi.waitFor(() => expect(lines(warnSpy)).toContain(`[DataManager] Failed to remove dropped restore copy ${aside} (removed at the next sweep): Error: EBUSY`), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(lines(warnSpy)).toContain(`[DataManager] Failed to remove dropped restore copy ${aside} (removed at the next sweep): Error: EBUSY`), { timeout: WAIT_MS, interval: 2 });
   });
 });
 

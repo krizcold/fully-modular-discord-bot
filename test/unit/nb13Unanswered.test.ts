@@ -359,7 +359,7 @@ describe('1.12 to 1.19: what callers are told', () => {
     runInLedger(ledger, 'm', () => saveData('b.json', { guildId: h, category: 'm' }, { v: 1 }));
     try {
       const verdict = verdictOf([ledger]);
-      await vi.waitFor(() => expect(typeof ws.heldGuilds().find(x => x.guildId === g)?.reason).toBe('string'), { timeout: 2000 });
+      await vi.waitFor(() => expect(typeof ws.heldGuilds().find(x => x.guildId === g)?.reason).toBe('string'));
       store.mode = 'landed-unanswered';
       await vi.waitFor(() => expect(ws.unansweredGuilds().all).toEqual([g]));
       store.mode = 'commit';

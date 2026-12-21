@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 
@@ -66,7 +67,7 @@ const errorLines = () => vi.mocked(console.error).mock.calls.map(c => c.map(Stri
 const warnLines = () => vi.mocked(console.warn).mock.calls.map(c => c.map(String).join(' '));
 
 async function until(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const end = performance.now() + WAIT_MS; !check() && performance.now() < end;) await new Promise(resolve => setImmediate(resolve));
   expect(check()).toBe(true);
 }
 

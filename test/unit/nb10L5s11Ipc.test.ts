@@ -39,6 +39,7 @@ import { applyOperatorDataWrite, setupDataIPCHandlers } from '../../src/bot/inte
 import { carriedWrites } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
 import { flushAll } from '../../src/bot/internalSetup/utils/dataManager';
 import { dataPath } from '../../src/utils/dataRoot';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const G = '123456789012345678';
 const file = () => dataPath(G, 'mod', 'x.json');
@@ -222,7 +223,7 @@ describe('the guild data IPC route', () => {
     process.send = send as any;
     setupDataIPCHandlers();
     process.emit('message' as any, message as any);
-    await vi.waitFor(() => expect(send).toHaveBeenCalled(), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(send).toHaveBeenCalled(), { timeout: WAIT_MS, interval: 5 });
     return (send.mock.calls[0] as any[])[0];
   }
 

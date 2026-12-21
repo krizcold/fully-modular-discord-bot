@@ -50,7 +50,7 @@ async function uninstallLines(): Promise<string[]> {
     spy.mockRestore();
   }
   run!();
-  await vi.waitFor(() => { if (h.updateCalls === 0) throw new Error('no update yet'); }, { timeout: 2000, interval: 2 });
+  await vi.waitFor(() => { if (h.updateCalls === 0) throw new Error('no update yet'); }, { interval: 2 });
   await new Promise(resolve => setImmediate(resolve));
   return lines.filter(l => l.includes('uninstalled on'));
 }

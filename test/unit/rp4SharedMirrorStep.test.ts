@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { dataPath } from '../../src/utils/dataRoot';
 import { readDocRecord, writeDocRecord } from '../../src/bot/internalSetup/utils/sharedRecords';
 import {
@@ -228,7 +229,7 @@ describe('the mirror step writes only stored ops', () => {
     const gate = new Promise<void>(resolve => { release = resolve; });
     fake.control.before = call => (call === 1 ? gate : 'fail');
     const first = accept('behind.json', '{"b":1}');
-    for (let i = 0; i < 50 && fake.calls() === 0; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    for (const end = performance.now() + WAIT_MS; fake.calls() === 0 && performance.now() < end;) await new Promise<void>(resolve => { setImmediate(resolve); });
     expect(fake.calls()).toBe(1);
     const next = accept('behind.json', '{"b":2}', shaOf(buf('{"b":1}')));
     expect(next.op).not.toBe(first.op);

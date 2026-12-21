@@ -18,7 +18,9 @@ import {
   CAMPAIGN_ID, CLIENT_ID, CLIENT_SECRET, CREATOR_TOKEN, FakePatreon, PTIER, TIER_AMOUNT, TIER_TITLE, WEBHOOK_SECRET,
   type PatreonSettings, type Posted,
 } from './p7Patreon';
-import { CONFIRM_WINDOW_MS } from './time.mjs';
+import { CONFIRM_WINDOW_MS, WAIT_MS } from './time.mjs';
+
+const realNow = Date.now;
 
 // P7's world (sheet P7, section 10): the real PremiumManager in the bot role over the JSON files, or as p7World('rig')
 // over the mirror rig of helpers/nb6PremiumRig.ts; the registry with the real PatreonProvider and the Dummy (and, with
@@ -223,6 +225,7 @@ export function p7World(backend: 'json' | 'rig' = 'json') {
   const logs: string[] = [];
   let spies: Array<{ mockRestore: () => void }> = [];
   let clockOn = false;
+  let opHeld = false;
   /** How far the faked clock moves per pass of `pump` (1 ms; a row whose op waits tens of seconds raises it). */
   let pumpStep = 1;
   /** Each signed-in Discord user's session (kept across requests, as the session store keeps it). */
@@ -250,7 +253,13 @@ export function p7World(backend: 'json' | 'rig' = 'json') {
       if (clockOn) await vi.advanceTimersByTimeAsync(0);
       if (i >= 3 && (!rig || rowQueue.keys().length === 0)) break;
     }
-    for (let i = 0; i < 200 && acceptedOpsRunning() > 0; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    if (opHeld) {
+      for (let i = 0; i < 200 && acceptedOpsRunning() > 0; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    } else {
+      const end = realNow() + WAIT_MS;
+      while (acceptedOpsRunning() > 0 && realNow() < end) await new Promise<void>(resolve => { setImmediate(resolve); });
+      if (acceptedOpsRunning() > 0) throw new Error(`p7World: an accepted op still ran after ${WAIT_MS} ms`);
+    }
     await pump(flushAll());
   };
   const sharedOp = async (name: string, args: unknown): Promise<OpReply> => {
@@ -386,6 +395,8 @@ export function p7World(backend: 'json' | 'rig' = 'json') {
     logs,
     sessions,
     settle,
+    /** A test that holds an op on purpose says so: settle then gives a running op only a short drain. */
+    holdOp(on: boolean) { opHeld = on; },
     pump,
     op,
     sharedOp,
@@ -468,7 +479,9 @@ export function p7World(backend: 'json' | 'rig' = 'json') {
     },
     async teardown(): Promise<void> {
       _setConfirmWindowForTests(null);
+      opHeld = true;
       await halt();
+      opHeld = false;
       fake.setPoster(null);
       vi.unstubAllGlobals();
       if (rig) await rig.teardown();

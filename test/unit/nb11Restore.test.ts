@@ -755,7 +755,7 @@ describe('a throw leaves nothing behind', () => {
     expect(await restoring).toEqual({ ok: false, code: 'backend-unavailable', error: unknownText(g, 5) });
     expect(guildDataOpOf(g)).toBeUndefined();
     expect(evict).toHaveBeenCalledWith(g);
-    await vi.waitFor(() => expect(seen).toEqual([{ v: 'committed' }]), { timeout: 500 });
+    await vi.waitFor(() => expect(seen).toEqual([{ v: 'committed' }]));
     expect(setOf(ws, g)).toBeDefined();
     expect(setOf(ws, g)).not.toBe(before);
     expect(ws.stateOf(g)).toBe('ready');
@@ -1372,7 +1372,7 @@ describe('the state x exit table (Postgres cells)', () => {
       expect(await applyOperatorDataWrite(restoreRequest(c.g, 5))).toMatchObject({ ok: true });
       expect(c.ws.stateOf(c.g)).not.toBe('ready');
       c.store.hydrateMode = 'ok';
-      await vi.waitFor(() => expect(c.ws.stateOf(c.g)).toBe('ready'), { timeout: 4 * SECOND });
+      await vi.waitFor(() => expect(c.ws.stateOf(c.g)).toBe('ready'));
       expect(loadData('r.json', opts(c.g), null)).toEqual({ v: 'restored' });
       await expectRestored(c);
     }],

@@ -22,6 +22,7 @@ import { addCycles, customIdFor, FakeRefusal, type FakeSettings, type PayPalEven
 import { BOT_CLIENT_ID, EXTRA_PLANS, heldPayPal, IDS, ONCE_LINK, p5World, planId, TIERS, type Delivered, type PlanKind, type TierId } from '../helpers/p5World';
 import { onceEnd, onceProof } from '../helpers/p5Model';
 import { FINAL_CYCLES, HOUR, onceKit, PL16, PL16_ALREADY, PL17, PL17_ANY, PL18, PL18_ENDED, PL18_NONE, PL18_UNCOUNTED, PL19, PL6, PW7, PW7_NONE, PW8, RF } from '../helpers/p5pOnce';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const DAY = 86_400_000;
 const T0 = Date.UTC(2027, 0, 31, 12);
@@ -106,7 +107,7 @@ const tierNow = (k: Kind): string | null => (k === 'guild' ? premium().resolveAc
 /** Premium's copy with no `updatedAt`, to compare two moments. */
 const plain = (): any => JSON.parse(JSON.stringify(w.stored()?.subscriptions ?? {}, (key, value) => (key === 'updatedAt' ? undefined : value)));
 async function until(check: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 400; i++) {
+  for (const end = performance.now() + WAIT_MS; performance.now() < end;) {
     if (check()) return;
     await new Promise(resolve => setTimeout(resolve, 5));
   }

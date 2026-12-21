@@ -29,7 +29,7 @@ describe('B1: SIGTERM while decideBoot waits on its pass', () => {
 
     const sentAt = Date.now();
     for (const l of process.listeners('SIGTERM')) if (!signals.includes(l)) (l as (signal: string) => void)('SIGTERM');
-    await vi.waitFor(() => expect(exits).toHaveLength(1), { timeout: 1000, interval: 10 });
+    await vi.waitFor(() => expect(exits).toHaveLength(1), { interval: 10 });
     expect(exits[0].code).toBe(0);
     expect(exits[0].at - sentAt).toBeLessThan(1000);
     expect(console.error).not.toHaveBeenCalled();

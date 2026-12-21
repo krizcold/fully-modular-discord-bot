@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import { ShardClaims, l16Line, type ShardClaimsDeps, type StandbyEnd, type StandbyMode } from '../../src/bot/internalSetup/fleet/shardClaims';
 import type { Pair } from '../../src/bot/internalSetup/fleet/claimRules';
@@ -37,8 +38,8 @@ function build(store: MemClaimStore, over: Partial<ShardClaimsDeps> = {}) {
 
 const flush = () => new Promise<void>(resolve => { setImmediate(resolve); });
 
-async function until(cond: () => boolean, rounds = 50): Promise<void> {
-  for (let i = 0; i < rounds && !cond(); i++) await flush();
+async function until(cond: () => boolean): Promise<void> {
+  for (const end = performance.now() + WAIT_MS; !cond() && performance.now() < end;) await flush();
 }
 
 function fakeTimers(): void {
@@ -356,7 +357,7 @@ describe("re2 the move's renewal (NB5 C5 (c), E1)", () => {
     store.renewMode = 'ok';
     store.releaseHung();
     await move;
-    await until(() => settled, 20);
+    await until(() => settled);
     expect(settled).toBe(true);
   });
 

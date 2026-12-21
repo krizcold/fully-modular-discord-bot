@@ -230,7 +230,7 @@ describe("the pass's module step", () => {
     sm.setSharedModulePassStep(step);
     const write = holdMirrorWrite('c.json');
     const run = sm.runSharedPass();
-    await vi.waitFor(() => expect(write.state.opened).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(write.state.opened).toBe(true), { interval: 5 });
     sm.stopSharedPass();
     write.release();
     expect(await run).toEqual({ answered: false, cause: null });
@@ -245,7 +245,7 @@ describe("the bot's App Store keys in a pass", () => {
     m.state.rows.put(STORE_KEY, text({ modules: {} }));
     const write = holdMirrorWrite('d.json');
     const run = sm.applySharedKeys([m.keyOf('d.json'), STORE_KEY]);
-    await vi.waitFor(() => expect(write.state.opened).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(write.state.opened).toBe(true), { interval: 5 });
     sm.stopSharedPass();
     write.release();
     expect(await run).toEqual({ answered: false, cause: null });
@@ -264,7 +264,7 @@ describe("the bot's App Store keys in a pass", () => {
     const state: { res?: sm.PassResult } = {};
     const run = sm.applySharedKeys([m.keyOf('e.json')]).then(res => { state.res = res; });
     try {
-      await vi.waitFor(() => expect(state.res).toBeDefined(), { timeout: 2000, interval: 5 });
+      await vi.waitFor(() => expect(state.res).toBeDefined(), { interval: 5 });
       expect(state.res).toEqual({ answered: true, cause: null });
       expect(m.read('e.json')).toBe(text({ v: 2 }));
       expect(acquire).not.toHaveBeenCalled();
@@ -281,11 +281,11 @@ describe('one full pass at a time', () => {
     m.state.rows.put(m.keyOf('f.json'), text({ v: 2 }));
     const write = holdMirrorWrite('f.json');
     const first = sm.runSharedPass();
-    await vi.waitFor(() => expect(write.state.opened).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(write.state.opened).toBe(true), { interval: 5 });
     expect(count(LIST)).toBe(1);
     const second = sm.runSharedPass();
     const sentinel = sm.applySharedKeys([m.keyOf('none.json')]);
-    await vi.waitFor(() => expect(count(LIST_KEYS)).toBe(1), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(count(LIST_KEYS)).toBe(1), { interval: 5 });
     await ticks();
     expect(count(LIST)).toBe(1);
     write.release();

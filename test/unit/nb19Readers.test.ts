@@ -146,7 +146,7 @@ describe.skipIf(!POSIX)('row 77: the dropped op and /auth/logout', () => {
     });
     const s = newSession();
     const answered = new Promise<unknown>(resolve => store.set('sid-c1', s, error => resolve(error)));
-    await vi.waitFor(() => expect(renames).toBeGreaterThan(0), { timeout: 3000, interval: 2 });
+    await vi.waitFor(() => expect(renames).toBeGreaterThan(0), { interval: 2 });
     dropPendingForGuild(g);
     expect(await answered).toBeInstanceOf(Error);
     expect(sessionSaveOutcome(s)).toBe('refused');
@@ -221,7 +221,7 @@ describe.skipIf(!POSIX)('row 77: the dropped op and /auth/logout', () => {
         return realRename(from, to);
       });
       const answered = fetch(`${base}/auth/logout`, { headers: { cookie } });
-      await vi.waitFor(() => expect(renames).toBeGreaterThan(0), { timeout: 3000, interval: 2 });
+      await vi.waitFor(() => expect(renames).toBeGreaterThan(0), { interval: 2 });
       dropPendingForGuild(g);
       const response = await answered;
       expect(response.status).toBe(500);

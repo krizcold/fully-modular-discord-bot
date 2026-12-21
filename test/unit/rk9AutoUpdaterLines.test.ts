@@ -22,6 +22,7 @@ vi.mock('../../src/bot/internalSetup/fleet/nodeName', () => ({ getNodeName: () =
 
 import { dataPath } from '../../src/utils/dataRoot';
 import { startModuleAutoUpdater, stopModuleAutoUpdater } from '../../src/bot/internalSetup/utils/moduleAutoUpdater';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const lines: string[] = [];
 
@@ -50,7 +51,7 @@ async function tick(): Promise<string[]> {
     spy.mockRestore();
   }
   run!();
-  await vi.waitFor(() => { if (h.updateCalls === 0) throw new Error('no update yet'); }, { timeout: 2000, interval: 2 });
+  await vi.waitFor(() => { if (h.updateCalls === 0) throw new Error('no update yet'); }, { timeout: WAIT_MS, interval: 2 });
   await new Promise(resolve => setImmediate(resolve));
   return lines.filter(l => l.startsWith('[ModuleAutoUpdater]') && !/Started|Stopped/.test(l));
 }

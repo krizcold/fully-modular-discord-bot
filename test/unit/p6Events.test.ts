@@ -411,6 +411,7 @@ describe('P6 part 2, claim 3 U1 to U4: upgrades, with the round 30 seconds after
   it('A to A2, create-first, R1 past, the events while a round runs: the new record is installed at most 31 seconds after that round ends', async () => {
     allowDropLines('L3');
     await w.setup({ settings: { staleReads: 0, updateEndsAt: 'past', upgradeOrder: 'create-first' } });
+    w.holdOp(true);
     await w.advance(31_000);
     const a = await bought(SKU.A);
     const held = w.fake.holdAnswer('list');
@@ -446,6 +447,7 @@ describe('P6 part 3, claim 3 U5: a downgrade', () => {
   it.each(DOWNGRADES)('B to A, %s, R1 %s: the member ends holding A; queued at its install, A gets PD12 and never paid.sub.started (fails on the started notice put in the carry before the queue)', async (order, r1, kinds) => {
     allowDropLines('L3');
     await w.setup({ settings: { staleReads: 0, updateEndsAt: r1, upgradeOrder: order } });
+    w.holdOp(true);
     await w.advance(31_000);
     const b = await bought(SKU.B);
     const from = w.notices().length;

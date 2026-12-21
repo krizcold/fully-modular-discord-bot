@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import {
   ShardClaims, closeLine, l16Line, releaseFailureLine, releaseLines, type ShardClaimsDeps,
@@ -56,8 +57,8 @@ async function drainWork(c: ShardClaims): Promise<void> {
   expect(anyClaims(c).workRun).toBeNull();
 }
 
-async function waitFor(cond: () => boolean, bound = 200): Promise<void> {
-  for (let i = 0; i < bound && !cond(); i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+async function waitFor(cond: () => boolean): Promise<void> {
+  for (const end = performance.now() + WAIT_MS; !cond() && performance.now() < end;) await new Promise<void>(resolve => { setImmediate(resolve); });
   expect(cond()).toBe(true);
 }
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import {
   confirmWrite,
@@ -38,8 +39,8 @@ function gatedBackend() {
 
 const macrotask = () => new Promise(resolve => setImmediate(resolve));
 
-async function until(cond: () => boolean, maxTurns = 200) {
-  for (let i = 0; i < maxTurns && !cond(); i++) await macrotask();
+async function until(cond: () => boolean) {
+  for (const end = Date.now() + WAIT_MS; !cond() && Date.now() < end;) await macrotask();
 }
 
 beforeEach(() => {
@@ -114,7 +115,7 @@ describe('the data pool the row flush sends on', () => {
     await macrotask();
     const { backend, sharedTx, answer } = gatedBackend();
     setGuildDataBackend(backend);
-    await until(() => sharedTx.mock.calls.length > 0, 50);
+    await until(() => sharedTx.mock.calls.length > 0);
     expect(sharedTx).toHaveBeenCalledTimes(1);
     answer({ kind: 'committed' });
     expect(await confirmWrite(ticket, 20_000)).toBe('ok');
@@ -137,12 +138,12 @@ describe("a row ticket's confirm", () => {
     const ticket = workOp();
     const { backend, sharedTx, answer } = gatedBackend();
     setGuildDataBackend(backend);
-    await until(() => sharedTx.mock.calls.length > 0, 50);
+    await until(() => sharedTx.mock.calls.length > 0);
     vi.spyOn(performance, 'now').mockReturnValue(1_000);
     const confirm = confirmWrite(ticket, 0);
     answer({ kind: 'committed' });
     expect(await confirm).toBe('pending');
-    await until(() => rowQueue.keys().length === 0, 50);
+    await until(() => rowQueue.keys().length === 0);
     expect(ticket.op.state).toBe('landed');
   });
 
@@ -150,7 +151,7 @@ describe("a row ticket's confirm", () => {
     const ticket = workOp();
     const { backend, sharedTx, answer } = gatedBackend();
     setGuildDataBackend(backend);
-    await until(() => sharedTx.mock.calls.length > 0, 50);
+    await until(() => sharedTx.mock.calls.length > 0);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const confirm = confirmWrite(ticket, 5_000);
     await Promise.resolve();

@@ -177,7 +177,7 @@ describe('G8-9 (b): the answer\'s own save run lands premium\'s held change', ()
 
     recover();
     m.noteSaveOrder(order());
-    await vi.waitFor(() => expect(store.acks).toHaveLength(2), { timeout: 3000, interval: 20 });
+    await vi.waitFor(() => expect(store.acks).toHaveLength(2), { interval: 20 });
     expect(store.acks[1]).toMatchObject({ saved: true, unsavedFiles: 0 });
     expect(jsonOf(PREMIUM).subscriptions['guild:70000000000000001']?.active?.tierId).toBe('high');
     expect(pm.retryTimer).not.toBeNull();

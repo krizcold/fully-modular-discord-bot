@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { dataPath } from '../../src/utils/dataRoot';
 import {
   _resetRowQueue, awaitStoreTicket, configureRowFlush, flushRows, rowMirrorsWritten, rowOutcome, rowQueue, shaOf, UPSERT_SQL, useStoreLanding,
@@ -174,7 +175,7 @@ describe("the flush's wait for the store mutex", () => {
     let grant!: (answer: 'hold') => void;
     store.answers.push(new Promise<'hold'>(resolve => { grant = resolve; }));
     const ticket = accept('section.json', '{"s":1}');
-    for (let i = 0; i < 50 && store.s.acquires === 0; i++) await ticks(1);
+    for (const end = performance.now() + WAIT_MS; store.s.acquires === 0 && performance.now() < end;) await ticks(1);
     expect(store.s.acquires).toBe(1);
     expect(ticket.op.state).toBe('store');
     expect(await awaitStoreTicket(ticket, 1000)).toBe('landed');

@@ -38,6 +38,7 @@ import { writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { dataPath } from '../../src/utils/dataRoot';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { gate } from './nb10PremiumRig';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const logs: string[] = [];
 let exitCodes: number[] = [];
@@ -89,9 +90,9 @@ describe('src/index.ts main()', () => {
     await vi.waitFor(() => expect(logs).toContain('[Main] config.json populate: saved'), { timeout: 15_000, interval: 10 });
     expect(ctl.order.indexOf('startWebUI')).toBeLessThan(ctl.order.indexOf('config.json landed'));
     expect(fs.existsSync(ROOT_CONFIG_PATH)).toBe(true);
-    await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(false), { timeout: 2000, interval: 10 });
+    await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(false), { timeout: WAIT_MS, interval: 10 });
     vi.mocked(fs.promises.rename).mockRestore();
-  }, 30_000);
+  }, HEAVY_TEST_MS);
 
   it("its SIGTERM handler answers a queued op the shutting-down text and flushes only after the op in progress landed (test 47)", async () => {
     expect(ctl.handlers.has('SIGTERM')).toBe(true);
@@ -104,7 +105,7 @@ describe('src/index.ts main()', () => {
     const held = gate();
     heldRename(target, held.promise, 'x.json');
     const first = manager.runSharedOp('global.write', { rel: 'nb10main/x.json', contentJson: '{"v":1}', expectSha: 'absent' });
-    await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(true), { timeout: WAIT_MS, interval: 5 });
     const queued = manager.runSharedOp('global.write', { rel: 'nb10main/y.json', contentJson: '{"v":2}', expectSha: 'absent' });
     const stopping = Promise.resolve(ctl.handlers.get('SIGTERM')!());
     expect(await queued).toMatchObject({ ok: false, code: 'stopping', error: ROUTE_TEXT.exiting });
@@ -117,5 +118,5 @@ describe('src/index.ts main()', () => {
     expect(exitCodes).toEqual([0]);
     expect(JSON.parse(fs.readFileSync(target, 'utf8'))).toEqual({ v: 1 });
     expect(fs.existsSync(dataPath('global', 'nb10main', 'y.json'))).toBe(false);
-  }, 30_000);
+  }, HEAVY_TEST_MS);
 });

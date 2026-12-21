@@ -38,6 +38,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { _resetRowQueue, useWebuiSessions, type WebuiSessionDeps } from '../../src/bot/internalSetup/utils/sharedStore';
 import { webuiSessions } from '../helpers/nb6WebuiSession';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const UNCHANGED = '[Main] config.json populate: every key is present; nothing written';
 const logs: string[] = [];
@@ -88,7 +89,7 @@ async function runMain(kind: 'file' | 'postgres', body: string): Promise<void> {
   setBackendKind(kind);
   await import('../../src/index');
   await vi.waitFor(() => expect(logs.some(l => l.startsWith('[Main] config.json populate') || l.startsWith('[Main] Skipped populating'))).toBe(true), { timeout: 15_000, interval: 10 });
-  await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(false), { timeout: 2000, interval: 10 });
+  await vi.waitFor(() => expect(fs.existsSync(writerLockPath())).toBe(false), { timeout: WAIT_MS, interval: 10 });
 }
 
 /** Every key of this image's root schema, as a full JSON populate writes it. */
@@ -114,5 +115,5 @@ describe('the boot populate log in src/index.ts', () => {
     expect(fs.readFileSync(ROOT_CONFIG_PATH, 'utf8')).toBe(full);
     expect(s.rows.docs.get('config.json')?.body.toString('utf8')).toBe(full);
     expect(s.sent.some(q => /^s*(INSERT|UPDATE|DELETE)/i.test(q.sql))).toBe(false);
-  }, 30_000);
+  }, HEAVY_TEST_MS);
 });

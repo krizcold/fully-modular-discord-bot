@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as dm from '../../src/bot/internalSetup/utils/dataManager';
 import type { DataBackend, RetireOutcome } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { setBackendKind } from '../helpers/backendKind';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // L5 run A, chunk rk2 (dataManager.ts): the restore answers an operator reads, and which retires on the wire step (e)
 // of a database move settles.
@@ -63,7 +64,7 @@ describe('retires on the wire at a database move', () => {
     dm.setGuildDataBackend({ retireGuild, databaseEpoch: () => 7 } as unknown as DataBackend);
     dm.setOwnerInfoProvider(() => ({ nodeId: 'n1', processId: 'p1', shardCount: 1, claimOf: () => 1 }));
     const reply = dm.deleteGuildNamespace(G, 'rk2 test');
-    for (let i = 0; i < 100 && retireGuild.mock.calls.length === 0; i++) await new Promise(resolve => setImmediate(resolve));
+    for (const until = Date.now() + WAIT_MS; retireGuild.mock.calls.length === 0 && Date.now() < until;) await new Promise(resolve => setImmediate(resolve));
     expect(retireGuild).toHaveBeenCalledTimes(1);
     expect(dm.retiresToSettle(7)).toEqual([]);
     expect(dm.retiresToSettle(8).map(r => r.guildId)).toEqual([G]);

@@ -1,5 +1,6 @@
 import type { Client } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // BT-4's panel rows (notes/BT.md, "BT-4 design sheet: final"): a web UI or CLI panel action answers success only when
 // every write its run recorded landed and none was refused; otherwise the truth, and its live update is not broadcast.
@@ -404,7 +405,7 @@ describe('the IPC listener', () => {
       emitIpc({ type: 'panel:modal', requestId: 'bt4-1', data: request('panel:modal', 'ipc-refused') });
       manager.current = panels(panel('ipc-ok', { handleDropdown: async () => VIEW }));
       emitIpc({ type: 'panel:dropdown', requestId: 'bt4-2', data: request('panel:dropdown', 'ipc-ok') });
-      for (let i = 0; i < 50 && replies.length < 2; i++) await tick(10);
+      for (const end = Date.now() + WAIT_MS; Date.now() < end && replies.length < 2;) await tick(10);
       expect(replies.sort((a, b) => a.requestId.localeCompare(b.requestId))).toEqual([
         { requestId: 'bt4-1', data: ranFailure('not-ready', false) },
         { requestId: 'bt4-2', data: { success: true, data: { content: 'View' } } },

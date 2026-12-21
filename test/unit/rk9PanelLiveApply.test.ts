@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PanelLiveWatch, type FetchAnswer, type WatchDeps } from '../../src/webui/utils/panelLiveWatch';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 type Have = { haveVersion: number; haveSince: number | null };
 
@@ -25,7 +26,7 @@ function rig() {
     const before = asked.length;
     w.watch('g', 'p', 'u', 'BRAVO');
     expect(asked.length).toBe(before + 1);
-    await vi.waitFor(() => { if (answers.length > 0) throw new Error('not fetched'); }, { timeout: 1000, interval: 1 });
+    await vi.waitFor(() => { if (answers.length > 0) throw new Error('not fetched'); }, { timeout: WAIT_MS, interval: 1 });
     await new Promise(resolve => setImmediate(resolve));
   };
   return { w, asked, emitted, fetchOnce };

@@ -10,6 +10,7 @@ import {
 } from '../../src/bot/internalSetup/fleet/guildRequests';
 import { ANSWER_SQL, REQUEST_CLAIM_SQL } from '../../src/bot/internalSetup/utils/dataBackends/guildRequestSql';
 import type { GuildDataWriteRequest } from '../../src/bot/internalSetup/utils/ipcDataHandler';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const GUILD = String(1n << 22n);
 const CHANNEL = '123456789012345678';
@@ -71,7 +72,7 @@ function hooksAnswering(answer: unknown): PanelHooks {
 }
 
 async function waitFor(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const end = Date.now() + WAIT_MS; !check() && Date.now() < end;) await new Promise(resolve => setImmediate(resolve));
 }
 
 async function applied(body: string, op = 'write'): Promise<GuildDataWriteRequest[]> {

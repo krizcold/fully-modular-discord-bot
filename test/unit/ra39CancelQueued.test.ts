@@ -44,6 +44,7 @@ import {
 } from '../../src/bot/internalSetup/utils/dataBackends/fileBackend';
 import { dataPath } from '../../src/utils/dataRoot';
 import { stubAppendHandles, type AppendStub } from '../helpers/fileHandleStub';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 let n = 0;
 let dir = '';
@@ -319,7 +320,7 @@ describe('a finished cancel', () => {
     await flushAll();
     expect(read(p)).toBe('L1\n');
     expect(getPending(p)).toBeUndefined();
-    for (let i = 0; i < 20 && ref.deref() !== undefined; i++) {
+    for (const until = Date.now() + WAIT_MS; ref.deref() !== undefined && Date.now() < until;) {
       await new Promise(resolve => setImmediate(resolve));
       gc();
     }

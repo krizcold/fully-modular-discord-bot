@@ -23,6 +23,7 @@ import { startApp } from '../helpers/configRig';
 import { FakeDb, emptyStore } from '../helpers/fakePg';
 import { MigrationService } from '../../src/bot/internalSetup/utils/dataMigration';
 import { ENV, PG_URL, seedFile, useDatabaseUrl, wipeRoot, freshJsonBot } from '../helpers/migrationRig';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const JOB = { jobId: 'job-lock-0001', to: 'postgres' as const };
 const tick = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -69,11 +70,11 @@ describe('BotManager under the lock with maintenance.json saying running', () =>
     await tick(5600);
     expect(forks.children).toHaveLength(1);
     manager.releaseMigrationLock();
-    await vi.waitFor(() => expect(forks.children).toHaveLength(2), { timeout: 3000 });
+    await vi.waitFor(() => expect(forks.children).toHaveLength(2), { timeout: WAIT_MS });
     await tick(200);
     expect(forks.children).toHaveLength(2);
     await manager.shutdown();
-  }, 20_000);
+  }, HEAVY_TEST_MS);
 
   it('a recorded crash restart does not run at the release when a stop was requested meanwhile', async () => {
     const manager = new BotManager();

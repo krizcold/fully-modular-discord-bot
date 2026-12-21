@@ -91,7 +91,7 @@ describe('the expiry tick', () => {
     writePremium({ [gh(G)]: { active: manualSub('m1', Date.now() - HOUR, 'gift for events'), paused: [] } });
     const pm = manager();
     pm.startExpiryChecker(5);
-    await vi.waitFor(() => expect(notes.calls.some(c => c.kind === 'manual.grant.ended')).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(notes.calls.some(c => c.kind === 'manual.grant.ended')).toBe(true), { interval: 5 });
     pm.stopExpiryChecker();
     expect(notes.calls.filter(c => c.kind === 'manual.grant.ended')).toEqual([
       { holder: `guild:${G}`, kind: 'manual.grant.ended', payload: { tierName: 'Low', notes: 'gift for events' } },
@@ -103,7 +103,7 @@ describe('the expiry tick', () => {
     writePremium({ [gh(G)]: { active: manualSub('m1', end, 'trial'), paused: [] } });
     const pm = manager();
     pm.startExpiryChecker(5);
-    await vi.waitFor(() => expect(notes.calls.some(c => c.kind === 'manual.grant.ending-soon')).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(notes.calls.some(c => c.kind === 'manual.grant.ending-soon')).toBe(true), { interval: 5 });
     pm.stopExpiryChecker();
     expect(notes.calls.filter(c => c.kind === 'manual.grant.ending-soon')).toEqual([
       { holder: `guild:${G}`, kind: 'manual.grant.ending-soon', payload: { tierName: 'Low', endDate: new Date(end).toISOString() } },

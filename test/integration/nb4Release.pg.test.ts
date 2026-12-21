@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { heartbeat, me, startClaimRig, TIMINGS, type ClaimRig } from '../helpers/pgClaimRig';
-import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
+import { PG_READY_MS, TIME_SCALE, WAIT_MS } from '../helpers/time.mjs';
 import type { ClaimStore } from '../../src/bot/internalSetup/fleet/claimStore';
 import { claimState, type Pair } from '../../src/bot/internalSetup/fleet/claimRules';
 
@@ -125,7 +125,7 @@ describe('the release', () => {
       await renew(a, A);
       const pending = take(a, A).then(() => null, error => error);
       let committing = false;
-      for (let i = 0; i < 150 && !committing; i++) {
+      for (const until = Date.now() + WAIT_MS; !committing && Date.now() < until;) {
         const n = (await rig.direct.query(`SELECT count(*)::int AS n FROM pg_stat_activity
           WHERE application_name = 'smdb-claims' AND state = 'active' AND query = 'COMMIT'`)).rows[0].n;
         committing = n > 0;

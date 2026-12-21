@@ -32,6 +32,7 @@ import { FakeStore, tokenFor } from '../helpers/fakeStore';
 import { scriptedBackend } from '../helpers/scriptedPg';
 import { sharedRows } from '../helpers/sharedRows';
 import { freshGuild, storeGuild, tick } from '../helpers/gateRig';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 
 // NB2 round 1 rulings A, B, C, G and I and the rulings L and M of rounds 2 to 4, in the bot process: the answer bound,
 // the leave step (save, then ask for the restart; it waits while the database does not answer, and gives up a guild
@@ -108,7 +109,7 @@ describe('ruling B: the leave step', () => {
     closeMaintenanceGate('hook', 'm');
     await handleMaintenanceIpc({ type: 'maintenance:leave', requestId: 'a', data: {} });
     await vi.waitFor(() => expect(restarts()).toHaveLength(1));
-    await vi.waitFor(() => expect(restarts().length).toBeGreaterThanOrEqual(3), { timeout: 2000 });
+    await vi.waitFor(() => expect(restarts().length).toBeGreaterThanOrEqual(3));
   });
 
   it('backstop: with the gate closed by the hook, maintenance.json saying running starts the leave step', async () => {
@@ -342,7 +343,7 @@ describe('ruling L: a change the database refuses for its content', () => {
       await vi.waitFor(() => expect(restarts()).toHaveLength(1), { timeout: 10_000 });
       expect(rows.docs.get('global/m/r6stuck.json')?.body.toString('utf8')).toBe(JSON.stringify({ v: 1 }, null, 2));
       await vi.waitFor(() => expect(fs.statSync(file).isFile() && fs.readFileSync(file, 'utf8')).toBe(JSON.stringify({ v: 1 }, null, 2)));
-      expect((console.warn as any).mock.calls.filter((c: unknown[]) => String(c[0]).startsWith(`[Shared] Moved ${file} to `))).toHaveLength(1);
+      await vi.waitFor(() => expect((console.warn as any).mock.calls.filter((c: unknown[]) => String(c[0]).startsWith(`[Shared] Moved ${file} to `))).toHaveLength(1));
       expect(errorsWith('could not write')).toHaveLength(0);
       expect(sent).toContainEqual({ type: 'maintenance:mode', data: { mode: 'held', held: { unsavedGuilds: 1, unsavedFiles: 0, unansweredGuilds: 0 } } });
       expect(getWorkingSet()!.dirtyGuildIds()).toContain(guildId);
@@ -353,7 +354,7 @@ describe('ruling L: a change the database refuses for its content', () => {
       dropPendingForGuild('global');
       fs.rmSync(file, { recursive: true, force: true });
     }
-  }, 20_000);
+  }, HEAVY_TEST_MS);
 
   it('R6-1: once the held guilds failed for their content, the held log says the database refuses them and the restart that drops them follows', async () => {
     const { store, a, b } = await twoStoreGuilds();

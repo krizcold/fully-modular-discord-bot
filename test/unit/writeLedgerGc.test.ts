@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { saveData } from '../../src/bot/internalSetup/utils/dataManager';
 import { INTERACTION_LEDGER_LIFE_MS, openLedger, runInLedger } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // Its own file: one fake clock from the process's first interaction ledger on, so the sweep's queue order holds.
 describe('the sweep keeps no interaction ledger alive itself', () => {
@@ -21,7 +22,7 @@ describe('the sweep keeps no interaction ledger alive itself', () => {
       };
       const ref = make();
       // The save's own flush runs in the ledger's frame and holds it until its I/O ends.
-      const deadline = Date.now() + 5_000;
+      const deadline = Date.now() + WAIT_MS;
       while (ref.deref() && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 5));
         gc();

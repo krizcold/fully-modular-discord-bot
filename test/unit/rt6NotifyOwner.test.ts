@@ -9,7 +9,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
 import { DM, FakeOwnerRest, discordError } from '../helpers/fakeOwnerRest';
-import { NOTIFY_MS } from '../helpers/time.mjs';
+import { NOTIFY_MS, WAIT_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'rt6-token';
 const C = '500000000000000001';
@@ -74,7 +74,7 @@ describe('notify-owner: a request waiting behind another with its key', () => {
     _setManagedTiming({ notifyMs: NOTIFY_MS });
     let firstSettled = false;
     const first = notify({ text: 'first', key: 'held' }).finally(() => { firstSettled = true; });
-    await vi.waitFor(() => expect(createsOf('first')).toHaveLength(1), { timeout: 2_000, interval: 5 });
+    await vi.waitFor(() => expect(createsOf('first')).toHaveLength(1), { timeout: WAIT_MS, interval: 5 });
     _setManagedTiming({ notifyMs: 150 });
     const second = await notify({ text: 'second', key: 'held' });
     expect(second).toEqual({ status: 503, body: { success: false, error: KEY_BUSY } });
@@ -95,12 +95,12 @@ describe('notify-owner: a request waiting behind another with its key', () => {
     });
     _setManagedTiming({ notifyMs: 800 });
     const a = notify({ text: 'a', key: 'line' });
-    await vi.waitFor(() => expect(createsOf('a')).toHaveLength(1), { timeout: 2_000, interval: 5 });
+    await vi.waitFor(() => expect(createsOf('a')).toHaveLength(1), { timeout: WAIT_MS, interval: 5 });
     const b = notify({ text: 'b', key: 'line' });
-    await vi.waitFor(() => expect(arrivals).toContain('b'), { timeout: 2_000, interval: 5 });
+    await vi.waitFor(() => expect(arrivals).toContain('b'), { timeout: WAIT_MS, interval: 5 });
     releaseFirst();
     expect((await a).status).toBe(502);
-    await vi.waitFor(() => expect(createsOf('b')).toHaveLength(1), { timeout: 2_000, interval: 5 });
+    await vi.waitFor(() => expect(createsOf('b')).toHaveLength(1), { timeout: WAIT_MS, interval: 5 });
     _setManagedTiming({ notifyMs: 150 });
     const c = await notify({ text: 'c', key: 'line' });
     expect(c).toEqual({ status: 503, body: { success: false, error: KEY_BUSY } });

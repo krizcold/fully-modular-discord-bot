@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { heartbeat, me, startClaimRig, TIMINGS, type ClaimRig } from '../helpers/pgClaimRig';
-import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
+import { PG_READY_MS, TIME_SCALE, WAIT_MS } from '../helpers/time.mjs';
 import { ClaimFailure, type ClaimStore, type Heartbeat, type TakeRequest } from '../../src/bot/internalSetup/fleet/claimStore';
 import type { Me } from '../../src/bot/internalSetup/fleet/claimRules';
 import { callOffReshard, flipReshard, startReshard, type SqlClient } from '../../src/bot/internalSetup/fleet/reshardStore';
@@ -398,7 +398,7 @@ describe('NB9.md:3076, S0 C5', () => {
       await holder.query(`SELECT 1 FROM smdb_data.shard_claims WHERE shard_count = 4 AND shard_id = 0 FOR UPDATE`);
       const holderPid = Number((await holder.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
       const take = boot(b, B, 8, { writesMeta: { kind: 'direct', from: 4 } }).then(() => null, (error: unknown) => error);
-      for (let i = 0; i < 200 && !terminated; i++) {
+      for (const end = Date.now() + WAIT_MS; !terminated && Date.now() < end;) {
         const blocked = (await rig.direct.query(`SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, [holderPid])).rows[0];
         if (blocked) {
           const pid = Number(blocked.pid);

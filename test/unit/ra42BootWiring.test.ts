@@ -55,6 +55,7 @@ import { moveTargetGeneration, stepLayers, stopMainWatch, type MainChooser } fro
 import { showEntry } from '../../src/utils/databaseAddress';
 import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const A = 'postgres://bot:pw@a.example:5432/bot';
 
@@ -147,7 +148,7 @@ describe('the boot status a reader gets', () => {
     h.backend.entry = A;
     h.identity = async () => ({ ok: false, reason: 'the store differs' });
     f.choose(A);
-    await vi.waitFor(() => expect(getDataBootStatus().state).toBe('refused'), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(getDataBootStatus().state).toBe('refused'), { timeout: WAIT_MS, interval: 5 });
     expect(getDataBootStatus()).toEqual({ mode: 'postgres', state: 'refused', refusalReason: 'the store differs', waitReason: null });
   });
 
@@ -157,7 +158,7 @@ describe('the boot status a reader gets', () => {
     h.backend.entry = A;
     h.identity = async () => ({ ok: false, reason: 'the old refusal' });
     f.choose(A);
-    await vi.waitFor(() => expect(getDataBootStatus().state).toBe('refused'), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(getDataBootStatus().state).toBe('refused'), { timeout: WAIT_MS, interval: 5 });
     h.identity = () => new Promise(() => {});
     _startPostgresRuntime(fakeChooser().chooser);
     expect(getDataBootStatus()).toEqual({ mode: 'postgres', state: 'starting', refusalReason: null, waitReason: null });
@@ -171,7 +172,7 @@ describe('the boot status a reader gets', () => {
     h.backend.entry = A;
     h.identity = async () => ({ ok: false, reason: 'identity first' });
     f.choose(A);
-    await vi.waitFor(() => expect(getDataBootStatus().state).toBe('refused'), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(getDataBootStatus().state).toBe('refused'), { timeout: WAIT_MS, interval: 5 });
     verdict({ state: 'shape', reason: 'shape second', fix: 'shape fix' });
     await flush();
     await flush();
@@ -223,7 +224,7 @@ describe('the store reports to the parent', () => {
     _startPostgresRuntime(f.chooser);
     f.view = { generation: 5, machine: 'M' };
     f.choose(A);
-    await vi.waitFor(() => expect(stores()).toHaveLength(2), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(stores()).toHaveLength(2), { timeout: WAIT_MS, interval: 5 });
     expect(stores()[1]).toEqual({ url: A, tag: '5:M' });
     f.hooks.mainChanged();
     expect(stores()).toHaveLength(2);

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { dataPath } from '../../src/utils/dataRoot';
 import {
   _resetRowQueue, configureRowFlush, flushRows, latestRowTicket, mirrorBytes, OP_SQL, ROW_ACCEPT_BYTES, rowBackend, rowChange, rowCommitOwed,
@@ -185,7 +186,7 @@ describe('the accept of a write', () => {
     const fake = fakeBackend();
     configureRowFlush({ backend: () => fake.backend });
     const ticket = rowQueue.accept(key, fileOf('kick.json'), plain('{"n":2}'), noBase);
-    for (let i = 0; i < 50 && fake.calls() === 0; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+    for (const end = performance.now() + WAIT_MS; fake.calls() === 0 && performance.now() < end;) await new Promise<void>(resolve => { setImmediate(resolve); });
     expect(fake.calls()).toBe(1);
     expect(await rowOutcome(ticket)).toBe('landed');
     expect(fake.docs.get(key)!.body.toString('utf8')).toBe('{"n":2}');

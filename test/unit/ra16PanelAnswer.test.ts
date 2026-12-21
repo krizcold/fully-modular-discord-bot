@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import {
   GuildRequestSweep,
@@ -85,7 +86,8 @@ async function settle(rounds = 50): Promise<void> {
 }
 
 async function waitFor(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !check(); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const end = performance.now() + WAIT_MS; performance.now() < end && !check();) await new Promise(resolve => setImmediate(resolve));
+  expect(check()).toBe(true);
 }
 
 /** Runs the fake clock on until check holds, a second at a time, at most 15 s of fake time. */

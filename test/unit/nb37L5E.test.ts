@@ -108,6 +108,7 @@ import { ME, OrderStore, order, settle } from '../helpers/nx5Rig';
 import { AUDIT, clearGlobal, linesOf, DUMMY_STATE, gate, JOURNAL, jsonOf, paidSub, PREMIUM, quiet, rawOf, settleQueue, state, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
 import { useTestConfirmWindow } from '../helpers/gateWindow';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 useTestConfirmWindow();
 
@@ -356,7 +357,7 @@ describe("premium's open work in words", () => {
       expect(pm.setMessages({ upgradeButtonLabel: 'Open' })).toBe(true);
       expect(pm.openWork()).toBe('premium: 1 save(s) of premium-tiers.json waiting for the database');
       for (const open of h.gates.splice(0)) open('landed');
-      await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: 3000, interval: 10 });
+      await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: WAIT_MS, interval: 10 });
     } finally {
       pm.dispose();
     }
@@ -402,7 +403,7 @@ describe('a due migration stopped part way', () => {
     expect(stored.status).toBe('pending');
     expect(stored.decisions[0].outcome).toBe('migrated');
     expect(stored.decisions[1].outcome).toBeUndefined();
-    await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: 3000, interval: 10 });
+    await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: WAIT_MS, interval: 10 });
   });
 
   it('a deposition during the second decision: the first decision\'s notice is let go and no notice stays open', async () => {
@@ -421,7 +422,7 @@ describe('a due migration stopped part way', () => {
     pm.markStopped('deposed');
     second.open();
     await run;
-    await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: 3000, interval: 10 });
+    await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: WAIT_MS, interval: 10 });
   });
 });
 
@@ -457,7 +458,7 @@ describe("the replay's marks watch", () => {
     h.confirm = (t, ms, real) => (t === ticket ? Promise.resolve('pending') : real(t, ms));
     startPremiumTickers();
     await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
-    await vi.waitFor(() => expect(pm.openWork()).toBe("premium: 1 replay audit line(s) and journal deletes waiting for the save of the replay's marks"), { timeout: 3000, interval: 10 });
+    await vi.waitFor(() => expect(pm.openWork()).toBe("premium: 1 replay audit line(s) and journal deletes waiting for the save of the replay's marks"), { timeout: WAIT_MS, interval: 10 });
   });
 
   it('once the marks landed and the journal is deleted, no work stays open', async () => {
@@ -469,7 +470,7 @@ describe("the replay's marks watch", () => {
     startPremiumTickers();
     await vi.waitFor(() => expect(pm.cacheState()).toBe('normal'), { interval: 10 });
     await vi.waitFor(() => expect(rawOf(JOURNAL)).toBeNull(), { interval: 10 });
-    await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: 3000, interval: 10 });
+    await vi.waitFor(() => expect(pm.openWork()).toBeNull(), { timeout: WAIT_MS, interval: 10 });
   });
 });
 

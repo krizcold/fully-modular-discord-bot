@@ -1,6 +1,7 @@
 import fs from 'fs';
 import net from 'net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB14 test 4 (wip-redesign/sheets/NB14.md, decisions 2, 12, 13 and 15, rulings C7 to C9, C12, C14 and C18): the
 // restore route's replace check, its read of the guild's newest entry N after the plan, its answers, the GET's
@@ -396,9 +397,9 @@ describe('the GET route with ?guildId=', () => {
   });
 });
 
-/** Waits on setImmediate (fake timers leave it real) until check holds, at most 2000 turns. */
+/** Waits on setImmediate (fake timers leave it real) until check holds, at most WAIT_MS. */
 async function until(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 2000 && !check(); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const end = performance.now() + WAIT_MS; performance.now() < end && !check();) await new Promise(resolve => setImmediate(resolve));
   expect(check()).toBe(true);
 }
 
@@ -508,9 +509,9 @@ describe('the reader', () => {
     } finally {
       vi.useRealTimers();
       state.realPool = false;
+      await pg.close();
       await (reader as unknown as { pool: { end: () => Promise<void> } | null }).pool?.end().catch(() => undefined);
       setWebuiDataStoreUrl(null);
-      await pg.close();
     }
   });
 });

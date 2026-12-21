@@ -45,7 +45,7 @@ async function apply(data: object): Promise<any> {
   const requestId = `rk8r-${seq++}`;
   const before = applier.changes.length;
   process.emit('message' as any, { type: 'module:apply', requestId, data } as any);
-  await vi.waitFor(() => expect(sent.some(m => m.requestId === requestId)).toBe(true), { timeout: 2000, interval: 2 });
+  await vi.waitFor(() => expect(sent.some(m => m.requestId === requestId)).toBe(true), { interval: 2 });
   const reply = sent.find(m => m.requestId === requestId).data;
   expect(reply).toEqual({ success: true, applied: 'm1' });
   expect(applier.changes.length).toBe(before + 1);

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 import type { RunBotOptions } from '../../src/bot/internalSetup/fleet/standbyBoot';
 import type { StandbyTaken } from '../../src/bot/internalSetup/fleet/shardBoot';
@@ -196,7 +197,7 @@ describe('rf2: the serve runs once', () => {
   it('with no runBot given, the serve runs the clientInitializer runBot with the JSON taken', async () => {
     const r = await boot({ env: jsonEnv(), defaultRunBot: true });
     promote(r);
-    await vi.waitFor(() => expect(h.defaultRuns).toHaveLength(1), { timeout: 500, interval: 5 });
+    await vi.waitFor(() => expect(h.defaultRuns).toHaveLength(1), { timeout: WAIT_MS, interval: 5 });
     expect((h.defaultRuns[0] as RunBotOptions).taken).toMatchObject({ json: true, count: 3 });
     expect((h.defaultRuns[0] as RunBotOptions).client).toBe(r.ingest.getClient());
   });

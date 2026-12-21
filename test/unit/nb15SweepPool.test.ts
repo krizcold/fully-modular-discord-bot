@@ -49,6 +49,7 @@ import { SERVER_IDENTITY_SQL, _pgRequestDbForTests, _resetGuildRequests, _setGui
 import { BOT_DOWN, heldRow } from '../helpers/nb7Rig';
 import { setBackendKind } from '../helpers/backendKind';
 import { setGuildDataBackend } from '../../src/bot/internalSetup/utils/dataManager';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const iface = (cidr: string, internal = false) => ({ address: cidr.split('/')[0], netmask: '', family: 'IPv4', mac: '', internal, cidr }) as any;
 const ATTACHED = { lo: [iface('127.0.0.1/8', true)], eth0: [iface('172.18.0.5/16')] };
@@ -139,7 +140,7 @@ describe("the web UI's request pool sends nothing on an unprotected client (deci
   it('a peer inside an attached subnet: the server identity, then the insert', async () => {
     fake.remote = '172.18.0.9';
     void route();
-    for (let i = 0; i < 50 && !sentOnRequests().includes(REQUEST_INSERT_SQL); i++) await new Promise(r => setTimeout(r, 5));
+    for (const end = performance.now() + WAIT_MS; performance.now() < end && !sentOnRequests().includes(REQUEST_INSERT_SQL);) await new Promise(r => setTimeout(r, 5));
     expect(sentOnRequests().slice(0, 2)).toEqual([SERVER_IDENTITY_SQL, REQUEST_INSERT_SQL]);
     _resetGuildRequests();
   });

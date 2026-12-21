@@ -29,7 +29,7 @@ import { WebuiDataReader, setWebuiDataStoreUrl } from '../../src/webui/utils/web
 import { _resetGuildRequests, _setGuildRequestDeps, planGuildChange, sendGuildChange, type Plan } from '../../src/webui/utils/guildRequests';
 import { setBackendKind } from '../helpers/backendKind';
 import { startClaimRig, type ClaimRig } from '../helpers/pgClaimRig';
-import { PG_READY_MS, TIME_SCALE } from '../helpers/time.mjs';
+import { HEAVY_TEST_MS, PG_READY_MS, TIME_SCALE, WAIT_MS } from '../helpers/time.mjs';
 import { takeShard } from '../helpers/pgClaims';
 
 // NB7 on real Postgres: the request table as provisioned, the holder check over NB4's rows, the holder's claim and
@@ -381,7 +381,7 @@ describe('through the bot\'s own executor', () => {
     const plan = await planGuildChange(bot, g, 'write');
     expect(plan).toMatchObject({ kind: 'request', holder: { processId: 'p-b' } });
     const replyP = sendGuildChange(bot, plan, { guildId: g, module: 'm', filename: 'a.json', op: 'write', contentJson: '{"by":"b"}' });
-    for (let i = 0; i < 50 && !reached; i++) {
+    for (const end = performance.now() + WAIT_MS; performance.now() < end && !reached;) {
       await s.pass();
       await pause(100);
     }
@@ -401,7 +401,7 @@ describe('through the bot\'s own executor', () => {
     expect(out.status).toBe(503);
     expect(String(out.body.error)).toMatch(/^On n-b: Another bot process took over this guild's data, so the change was not saved/);
     expect((await docsOf(g)).find(d => d.filename === 'a.json')?.doc).toBe('{"by":"c"}');
-  }, 60_000);
+  }, HEAVY_TEST_MS);
 
   it('a restore through the table with less time left than NB11\'s 5 s margin answers out-of-time and restores nothing', async () => {
     const g = shard1Guild(101n);

@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { _setWebuiChoiceDeps, ownChoiceLast, resolveWebuiDatabase } from '../../src/webui/utils/webuiDataReader';
 import { parseAddressList } from '../../src/utils/databaseAddress';
 import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const A = 'postgres://bot:pw@a.example:5432/bot';
 
@@ -27,7 +28,7 @@ describe('ra77: the first read of a fresh web UI process', () => {
     });
     resolveWebuiDatabase();
     expect(probes).toBe(1);
-    for (let i = 0; i < 200 && !('entry' in ownChoiceLast()); i++) await new Promise(resolve => setImmediate(resolve));
+    for (const end = Date.now() + WAIT_MS; !('entry' in ownChoiceLast()) && Date.now() < end;) await new Promise(resolve => setImmediate(resolve));
     expect(ownChoiceLast()).toEqual({ entry: A, tag: '0' });
   });
 });

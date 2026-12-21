@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // clientInitializer.ts's runInitializers: the handler ids each module's turn files under it (fileNewHandlers), a
 // module's boot turn in its start's window (bootTurn: the 60 s and 10 minute bounds, the error lines, how the start
@@ -76,7 +77,7 @@ function deferred<T = void>() {
 }
 
 async function until(cond: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 500 && !cond(); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const end = performance.now() + WAIT_MS; performance.now() < end && !cond();) await new Promise(resolve => setImmediate(resolve));
   if (!cond()) throw new Error(`${what} did not happen`);
 }
 

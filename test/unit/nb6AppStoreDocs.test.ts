@@ -1,5 +1,6 @@
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB6 test 34 (wip-redesign/sheets/NB6.md decisions 28, 33, 36, 51 and 53, rows 89 to 91, 104, 168 and 171 to 173,
 // ruling E1; part 13): App Store doc writes on a Postgres bot through the real AppStoreManager, the real facade and the
@@ -119,7 +120,7 @@ function holdAtLock(): { release: () => void } {
 }
 
 async function until(test: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !test(); i++) await new Promise<void>(resolve => { setImmediate(resolve); });
+  for (const end = performance.now() + WAIT_MS; performance.now() < end && !test();) await new Promise<void>(resolve => { setImmediate(resolve); });
   expect(test()).toBe(true);
 }
 

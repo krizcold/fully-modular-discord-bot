@@ -25,6 +25,7 @@ vi.mock('../../src/bot/internalSetup/utils/maintenance', () => ({ maintenanceIpc
 
 import { validatePlugin } from '../../src/bot/modules/plugin-runtime/engine/validate';
 import { setupPluginIpc, teardownPluginIpc } from '../../src/bot/modules/plugin-runtime/runtime/ipc';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const hadSend = process.send;
 process.send = ((reply: any) => { state.sent.push(reply); return true; }) as typeof process.send;
@@ -38,7 +39,7 @@ afterAll(() => {
 async function ask(type: string, data: object) {
   const requestId = `r${state.sent.length}-${type}`;
   process.emit('message' as never, { type, requestId, data } as never);
-  for (let i = 0; i < 20 && !state.sent.some(s => s.requestId === requestId); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const until = Date.now() + WAIT_MS; !state.sent.some(s => s.requestId === requestId) && Date.now() < until;) await new Promise(resolve => setImmediate(resolve));
   return state.sent.find(s => s.requestId === requestId)?.data;
 }
 

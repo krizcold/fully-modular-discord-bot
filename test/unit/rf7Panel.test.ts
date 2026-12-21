@@ -74,7 +74,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 async function press(button: string): Promise<void> {
   await updateManagerPanel.handleButton!(pressed(), button);
-  await vi.waitFor(() => expect(api.stamp).toHaveBeenCalled(), { timeout: 2000, interval: 2 });
+  await vi.waitFor(() => expect(api.stamp).toHaveBeenCalled(), { interval: 2 });
 }
 
 const panelLines = (lines: string[]) => lines.filter(l => l.startsWith('[UpdateManagerPanel]') && !/ pressed by /.test(l));

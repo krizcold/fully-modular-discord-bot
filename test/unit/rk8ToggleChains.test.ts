@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataPath } from '../../src/utils/dataRoot';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const fake = vi.hoisted(() => ({
   calls: [] as string[],
@@ -128,32 +129,32 @@ describe('the toggle chain of one key', () => {
     await settle();
     expect(fake.creates.map(c => c.name)).toEqual(['c1']);
     fake.creates[0].release();
-    await vi.waitFor(() => expect(fake.creates.length).toBe(2), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(fake.creates.length).toBe(2), { timeout: WAIT_MS, interval: 2 });
     expect(replies.map(r => r.requestId)).toEqual(['t1']);
     toggleCommand('t3', 'c1');
     await settle();
     expect(fake.creates.length).toBe(2);
     fake.creates[1].release();
-    await vi.waitFor(() => expect(fake.creates.length).toBe(3), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(fake.creates.length).toBe(3), { timeout: WAIT_MS, interval: 2 });
     expect(replies.map(r => r.requestId)).toEqual(['t1', 't2']);
     fake.creates[2].release();
-    await vi.waitFor(() => expect(replies.map(r => r.requestId)).toEqual(['t1', 't2', 't3']), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(replies.map(r => r.requestId)).toEqual(['t1', 't2', 't3']), { timeout: WAIT_MS, interval: 2 });
     expect(replies.every(r => r.data.success === true)).toBe(true);
   });
 
   it('toggles of different keys do not wait for each other', async () => {
     toggleCommand('k1', 'c1');
     toggleCommand('k2', 'c2');
-    await vi.waitFor(() => expect(fake.creates.map(c => c.name).sort()).toEqual(['c1', 'c2']), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(fake.creates.map(c => c.name).sort()).toEqual(['c1', 'c2']), { timeout: WAIT_MS, interval: 2 });
     release('c2');
-    await vi.waitFor(() => expect(replies).toEqual([{ requestId: 'k2', data: { success: true } }]), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(replies).toEqual([{ requestId: 'k2', data: { success: true } }]), { timeout: WAIT_MS, interval: 2 });
     release('c1');
-    await vi.waitFor(() => expect(replies.map(r => r.requestId)).toEqual(['k2', 'k1']), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(replies.map(r => r.requestId)).toEqual(['k2', 'k1']), { timeout: WAIT_MS, interval: 2 });
   });
 
   it('a toggle message without data is answered with a failure', async () => {
     listener!({ type: 'component:toggle', requestId: 'nodata' });
-    await vi.waitFor(() => expect(replies.map(r => r.requestId)).toEqual(['nodata']), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(replies.map(r => r.requestId)).toEqual(['nodata']), { timeout: WAIT_MS, interval: 2 });
     expect(replies[0].data.success).toBe(false);
     expect(typeof replies[0].data.error).toBe('string');
   });
@@ -165,12 +166,12 @@ describe('another machine changed component-config.json', () => {
     toggles.applyAllDisabledStatesOnBoot();
     writeConfig({ 'm1:panel:a:b': false });
     dm.runSharedAppliedHooks(KEY);
-    await vi.waitFor(() => expect(fake.calls).toEqual(['unregister a:b']), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(fake.calls).toEqual(['unregister a:b']), { timeout: WAIT_MS, interval: 2 });
     expect(fake.panels.has('ab')).toBe(true);
     fake.calls = [];
     writeConfig({});
     dm.runSharedAppliedHooks(KEY);
-    await vi.waitFor(() => expect(fake.calls).toEqual(['register a:b']), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(fake.calls).toEqual(['register a:b']), { timeout: WAIT_MS, interval: 2 });
   });
 
   it('a key without a name is not an event and is left alone', async () => {
@@ -182,7 +183,7 @@ describe('another machine changed component-config.json', () => {
     expect(fake.calls).toEqual([]);
     writeConfig({ 'm1:event:messageCreate': false });
     dm.runSharedAppliedHooks(KEY);
-    await vi.waitFor(() => expect(fake.calls).toEqual(['detach m1:messageCreate']), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(fake.calls).toEqual(['detach m1:messageCreate']), { timeout: WAIT_MS, interval: 2 });
   });
 
   it('a change to another shared file toggles nothing', async () => {
@@ -195,6 +196,6 @@ describe('another machine changed component-config.json', () => {
     expect(fake.calls).toEqual([]);
     expect(fake.attached.get('m1:messageCreate')).toBe(1);
     dm.runSharedAppliedHooks(KEY);
-    await vi.waitFor(() => expect(fake.calls).toEqual(['detach m1:messageCreate']), { timeout: 1000, interval: 2 });
+    await vi.waitFor(() => expect(fake.calls).toEqual(['detach m1:messageCreate']), { timeout: WAIT_MS, interval: 2 });
   });
 });

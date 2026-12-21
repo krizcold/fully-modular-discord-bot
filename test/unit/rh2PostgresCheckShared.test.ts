@@ -4,6 +4,7 @@ import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/
 import { PostgresBackend, type SharedStatement } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { FLUSH_STATEMENT_BYTES } from '../../src/bot/internalSetup/utils/storableData';
 import { fixedDatabase } from '../helpers/fixedDatabase';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const backends: PostgresBackend[] = [];
 afterEach(async () => {
@@ -46,7 +47,7 @@ function rig(answer: (sql: string, params?: unknown[]) => Answer, onRelease?: (d
 }
 
 async function until(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !done(); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const end = Date.now() + WAIT_MS; !done() && Date.now() < end;) await new Promise(resolve => setImmediate(resolve));
   expect(done()).toBe(true);
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));

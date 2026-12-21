@@ -46,6 +46,7 @@ import { ME, OrderStore, order, settle } from '../helpers/nx5Rig';
 import { clearGlobal, DUMMY_STATE, jsonOf, logged, paidSub, PREMIUM, quiet, settleQueue, writePremium } from './nb10PremiumRig';
 import { gh } from '../helpers/p1Holder';
 import { useTestConfirmWindow } from '../helpers/gateWindow';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 useTestConfirmWindow();
 
@@ -121,7 +122,7 @@ describe('G8-9 (a) and (b): a change premium held before the order', () => {
     refuse('premium-tiers.json');
     const expired = { type: 'subscription.expired', providerId: 'discord', providerSubId: 'd1', holder: 'guild:70000000000000001', state: { status: 'expired', startDate: new Date().toISOString(), endDate: new Date(Date.now() - 1000).toISOString(), autoRenew: false } };
     runEntitlementEvent(() => getPaymentRegistry().emitEvent(expired as any));
-    await vi.waitFor(() => expect((getPremiumManager() as any).saveHeld).toBe(true), { timeout: 2000, interval: 20 });
+    await vi.waitFor(() => expect((getPremiumManager() as any).saveHeld).toBe(true), { timeout: WAIT_MS, interval: 20 });
     // The event's audit line lands; what stays held is premium's in-memory save alone.
     await settleQueue();
     expect(hasHeldWrites()).toBe(true);

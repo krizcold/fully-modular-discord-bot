@@ -63,7 +63,7 @@ describe('a refresh that failed while its pass still writes', () => {
     };
     let reply: SharedOpReply | undefined;
     const pending = applySharedOp({ op: 'premium.setTier', args: { args: [] } }).then(r => { reply = r; });
-    await vi.waitFor(() => expect(called).toBe(1), { timeout: 2000, interval: 1 });
+    await vi.waitFor(() => expect(called).toBe(1), { interval: 1 });
     await turns(20);
     expect(reply).toBeUndefined();
     endPass();

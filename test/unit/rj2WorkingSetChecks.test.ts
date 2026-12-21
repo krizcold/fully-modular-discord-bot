@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { WorkingSetManager } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import type { DataBackend, FlushFate, FlushOutcome, GuildFlushBatch } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import { tokenFor } from '../helpers/fakeStore';
@@ -60,7 +61,7 @@ async function readySet(docs: Record<string, string> = {}) {
 
 const drain = () => new Promise<void>(resolve => { setImmediate(resolve); });
 async function until(cond: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 200 && !cond(); i++) await drain();
+  for (const end = performance.now() + WAIT_MS; !cond() && performance.now() < end;) await drain();
   if (!cond()) throw new Error(`did not see ${what}`);
 }
 

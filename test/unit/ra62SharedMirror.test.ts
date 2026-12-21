@@ -335,7 +335,7 @@ describe('the record changes while the row is read', () => {
     const gate = hold();
     const f = entryMoves('p.json', () => gate.promise);
     const run = applySharedKeys([m.keyOf('p.json')]);
-    await vi.waitFor(() => expect(f.bodyCalls).toBe(2), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(f.bodyCalls).toBe(2), { interval: 5 });
     stopSharedPass();
     gate.release();
     expect(await run).toEqual({ answered: false, cause: null });
@@ -365,14 +365,14 @@ describe('one apply per key at a time', () => {
     f.body = n => (n >= 2 ? gate2.promise : undefined);
     const seen = wrapSelect();
     const a = applySharedKeys([m.keyOf('r.json')]);
-    await vi.waitFor(() => expect(write.state.opened).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(write.state.opened).toBe(true), { interval: 5 });
     m.state.rows.put(m.keyOf('r.json'), text({ v: 3 }));
     const b = applySharedKeys([m.keyOf('r.json')]);
-    await vi.waitFor(() => expect(seen.listed).toBe(2), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(seen.listed).toBe(2), { interval: 5 });
     write.release();
-    await vi.waitFor(() => expect(f.bodyCalls).toBe(2), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(f.bodyCalls).toBe(2), { interval: 5 });
     const c = applySharedKeys([m.keyOf('r.json')]);
-    await vi.waitFor(() => expect(seen.listed).toBe(3), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(seen.listed).toBe(3), { interval: 5 });
     gate2.release();
     await Promise.all([a, b, c]);
     expect(m.read('r.json')).toBe(text({ v: 3 }));
@@ -386,10 +386,10 @@ describe('one apply per key at a time', () => {
     const f = faults();
     const seen = wrapSelect();
     const a = applySharedKeys([m.keyOf('s.json')]);
-    await vi.waitFor(() => expect(write.state.opened).toBe(true), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(write.state.opened).toBe(true), { interval: 5 });
     m.state.rows.put(m.keyOf('s.json'), text({ v: 3 }));
     const b = applySharedKeys([m.keyOf('s.json')]);
-    await vi.waitFor(() => expect(seen.listed).toBe(2), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(seen.listed).toBe(2), { interval: 5 });
     stopSharedPass();
     const atStop = f.bodyCalls;
     write.release();
@@ -404,7 +404,7 @@ describe('a key left for a pending op of this process', () => {
     const rig = listenRig();
     _setListenClientFactory(rig.factory as never);
     startSharedPass();
-    await vi.waitFor(() => expect(rig.clients[0]?.queries).toContain('LISTEN smdb_guild_requests'), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(rig.clients[0]?.queries).toContain('LISTEN smdb_guild_requests'), { interval: 5 });
   }
 
   it('is applied again once the op landed, when it was pending at the start', async () => {
@@ -421,7 +421,7 @@ describe('a key left for a pending op of this process', () => {
     begin.release();
     await dm.flushAll();
     expect(rowTicketState(save.ticket!)).toBe('landed');
-    await vi.waitFor(() => expect(count(LIST_KEYS)).toBeGreaterThan(listed), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(count(LIST_KEYS)).toBeGreaterThan(listed), { interval: 5 });
   });
 
   it('is applied again once the op landed, when the op came during the row read', async () => {
@@ -433,7 +433,7 @@ describe('a key left for a pending op of this process', () => {
     const begin = hold();
     f.body = n => (n === 1 ? read.promise : undefined);
     const run = applySharedKeys([m.keyOf('u.json')]);
-    await vi.waitFor(() => expect(f.bodyCalls).toBe(1), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(f.bodyCalls).toBe(1), { interval: 5 });
     f.begin = begin.promise;
     const save = dm.saveDataTracked('u.json', m.opts, { v: 'mine' }) as { ticket?: RowTicket };
     read.release();
@@ -444,6 +444,6 @@ describe('a key left for a pending op of this process', () => {
     begin.release();
     await dm.flushAll();
     expect(rowTicketState(save.ticket!)).toBe('landed');
-    await vi.waitFor(() => expect(count(LIST_KEYS)).toBeGreaterThan(listed), { timeout: 2000, interval: 5 });
+    await vi.waitFor(() => expect(count(LIST_KEYS)).toBeGreaterThan(listed), { interval: 5 });
   });
 });

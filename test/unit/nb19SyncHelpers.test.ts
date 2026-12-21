@@ -98,6 +98,7 @@ import { InstallQueue } from '../../src/webui/utils/installQueue';
 import { componentConfigPath } from '../../src/bot/internalSetup/utils/appStoreConfigFile';
 import { createAppStoreRoutes } from '../../src/webui/routes/appstore';
 import { describeBulkModuleUpdate, triggerAllModuleUpdates, type BulkModuleUpdateResult } from '../../src/updater';
+import { WAIT_MS } from '../helpers/time.mjs';
 
 const STORE = dataPath('global', 'appstore');
 const INSTALLED = path.join(STORE, 'installed.json');
@@ -420,7 +421,7 @@ describe('rows 19, 20, 34, 35 and 37: the App Store lists', () => {
   it('38: the load with a missing repos.json and a failed chain logs T7, no "Failed to load config"', async () => {
     failAt(STORE);
     new AppStoreManager();
-    await vi.waitFor(() => expect(errors).toContain(`[AppStoreManager] The repos config can't be confirmed as saved: ${T1(REPOS, 'sync', path.resolve(STORE), 'EIO')}`), { timeout: 3000, interval: 10 });
+    await vi.waitFor(() => expect(errors).toContain(`[AppStoreManager] The repos config can't be confirmed as saved: ${T1(REPOS, 'sync', path.resolve(STORE), 'EIO')}`), { interval: 10 });
     expect(JSON.parse(fs.readFileSync(REPOS, 'utf8')).repositories.length).toBeGreaterThan(0);
     expect(errors.some(e => e.includes('Failed to load config'))).toBe(false);
   });
@@ -433,7 +434,7 @@ describe('rows 19, 20, 34, 35 and 37: the App Store lists', () => {
     failAt(STORE);
     errors.length = 0;
     new AppStoreManager();
-    await vi.waitFor(() => expect(errors).toContain(`[AppStoreManager] The installed config can't be confirmed as saved: ${T1(INSTALLED, 'sync', path.resolve(STORE), 'EIO')}`), { timeout: 3000, interval: 10 });
+    await vi.waitFor(() => expect(errors).toContain(`[AppStoreManager] The installed config can't be confirmed as saved: ${T1(INSTALLED, 'sync', path.resolve(STORE), 'EIO')}`), { interval: 10 });
     expect(installed().alpha).toBeUndefined();
     expect(errors.some(e => e.includes('Failed to load config') || e.includes('could not be written'))).toBe(false);
   });
@@ -483,7 +484,7 @@ describe('rows 19, 20, 34, 35 and 37: the App Store lists', () => {
 
 describe('rows 68 and 72: the install queue and the bulk update text', () => {
   async function runJob(queue: InstallQueue, job: { id: string }): Promise<any> {
-    for (let i = 0; i < 400; i++) {
+    for (const until = Date.now() + WAIT_MS; Date.now() < until;) {
       const found = (queue as any).jobs.find((j: { id: string }) => j.id === job.id);
       if (found && (found.status === 'failed' || found.status === 'completed')) return found;
       await new Promise(resolve => setTimeout(resolve, 5));

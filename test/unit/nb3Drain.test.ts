@@ -7,7 +7,7 @@ import { failFlushes } from '../helpers/configRig';
 import { setBackendKind } from '../helpers/backendKind';
 import { FakeDb } from '../helpers/fakePg';
 import { FakeHost, PG_URL, freshJsonBot, serviceFor, useDatabaseUrl, wipeRoot } from '../helpers/migrationRig';
-import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+import { HEAVY_TEST_MS, WAIT_MS } from '../helpers/time.mjs';
 
 // A test here runs a whole job, which a busy machine slowed past the config's 30 s.
 vi.setConfig({ testTimeout: HEAVY_TEST_MS });
@@ -91,7 +91,7 @@ describe('the drain inside a job (S3)', () => {
       return (realOpen as any)(p, ...rest);
     }) as typeof fs.promises.open);
     expect(saveDataTracked('queued.json', { guildId: G, category: 'mod' }, { q: 1 }).outcome).toBe('saved');
-    for (let i = 0; i < 50 && refused === 0; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    for (const end = Date.now() + WAIT_MS; refused === 0 && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 10));
     expect(refused).toBe(1);
     expect(fs.existsSync(target)).toBe(false);
     const db = new FakeDb();
