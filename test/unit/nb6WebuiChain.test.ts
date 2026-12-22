@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // with a refused row op (part 6's gap); and the web UI's exit drain, which sends a row op on its own session (part 7's
 // gap). Row ops go out on helpers/nb6WebuiSession.ts's sessions over helpers/sharedRows.ts's tables.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 import { BotManager } from '../../src/webui/botManager';

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // pass moved a mirror aside before a body read answered after the 10 s bound. The chain keeps the writer lock until the
 // pass has written the mirror. Rows are another machine's, written by helpers/sharedRows.ts as the flush stores them.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('fs', async orig => (await import('../helpers/forwardingFs')).forwardingFs(await orig<any>()));
 // R3-B1's follow-up: a throw in what follows the op (landOrCancel reads the file queue first).

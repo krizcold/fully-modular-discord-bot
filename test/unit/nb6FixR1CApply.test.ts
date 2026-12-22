@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // the bot's handler answers it (moduleApply.ts removal's `unloadFailed` for a failed unload).
 
 const h = vi.hoisted(() => ({ dirs: { source: '', build: '', dist: '', dev: '' } }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 
 vi.mock('child_process', async orig => {
   const real = await orig<any>();

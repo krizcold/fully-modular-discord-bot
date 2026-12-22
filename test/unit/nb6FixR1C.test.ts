@@ -22,7 +22,7 @@ const registry = vi.hoisted(() => {
   return { get: (id: string) => providers[id], on: () => undefined, off: () => undefined };
 });
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', () => ({ getPaymentRegistry: () => registry }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const real = await orig<any>();
   const { fakeFork } = await import('../helpers/forkMock');

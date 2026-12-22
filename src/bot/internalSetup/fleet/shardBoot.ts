@@ -27,6 +27,7 @@ import { readShardRecord, writeShardRecord } from './shardRecord';
 import { processId as thisProcessId } from './processId';
 import { parentSlotAsker, slotThrottlerBuilder } from './identifySlots';
 import { JsonReshard, Reshard } from './reshard';
+import { discordFactChanged, endBootWait, noteBootWait, noteDatabaseStop, noteDataRefusal, noteEmptyPlan, noteTokenRefused } from './discordState';
 
 const VERIFY_POLL_MS = 1_000;
 /** NB9 30 and C5: a promoted standby waits at most this long for the data layer's verdict. */
@@ -162,6 +163,7 @@ function startJsonReshard(nodeName: string, shardCount: number, ledger: Identify
     maxConcurrency: () => ledger.getMaxConcurrency(),
     handOver: (reason, attempt) => {
       handedOver = true;
+      discordFactChanged();
       runtime.stopServing(JSON_HAND_OVER_STOP_MS);
       startLeave(reason, { attempt });
     },
@@ -187,16 +189,21 @@ function configuredPostgres(): boolean {
 async function awaitDataVerdict(standby = false): Promise<'serving' | 'refused' | 'stopping' | 'timeout'> {
   let lastWaitLog = -Infinity;
   const start = performance.now();
-  for (;;) {
-    if (standby && isStopping()) return 'stopping';
-    const state = getDataBootStatus().state;
-    if (state === 'serving' || state === 'refused') return state;
-    if (standby && performance.now() - start >= RESHARD_SERVE_WAIT_MS) return 'timeout';
-    if (Date.now() - lastWaitLog >= WAIT_LOG_MS) {
-      console.log(`[Shards] Waiting for the database to verify before taking shards (state: ${state})`);
-      lastWaitLog = Date.now();
+  try {
+    for (;;) {
+      if (standby && isStopping()) return 'stopping';
+      const { state, waitReason } = getDataBootStatus();
+      if (state === 'serving' || state === 'refused') return state;
+      if (standby && performance.now() - start >= RESHARD_SERVE_WAIT_MS) return 'timeout';
+      if (Date.now() - lastWaitLog >= WAIT_LOG_MS) {
+        console.log(`[Shards] Waiting for the database to verify before taking shards (state: ${state})`);
+        lastWaitLog = Date.now();
+      }
+      noteBootWait(waitReason ? `it waits for its database: ${waitReason}` : 'the database does not answer');
+      await sleep(VERIFY_POLL_MS);
     }
-    await sleep(VERIFY_POLL_MS);
+  } finally {
+    endBootWait();
   }
 }
 
@@ -256,11 +263,13 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
   const refusedBoot = async (): Promise<ShardBootContext> => {
     await standby?.release();
     console.error('[Shards] The data layer refused this database, so this bot process connects no shard to Discord');
+    noteDataRefusal(getDataBootStatus().refusalReason ?? 'the data layer refused the database');
     return noShards();
   };
 
   if (!postgres) {
     if (getDataBootStatus().state === 'refused') return refusedBoot();
+    if (gatewayError === 'HTTP 401') noteTokenRefused(true);
     if (!gateway && process.env.DISCORD_TOKEN) {
       console.warn(`[Shards] /gateway/bot failed (${gatewayError}); assuming 1 recommended shard`);
     }
@@ -292,6 +301,7 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
   if (gatewayError === 'HTTP 401') {
     await standby?.release();
     console.error(TOKEN_REFUSED_LINE);
+    noteTokenRefused(true);
     return noShards();
   }
 
@@ -304,6 +314,7 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
   if (pg && pg.connectionState().state === 'latched') {
     await standby?.release();
     console.error(`[Shards] This bot process stopped writing to its database before it took shards (${pg.latchReason() ?? 'no cause recorded'}), so it connects no shard to Discord`);
+    noteDatabaseStop(pg.latchReason() ?? 'it stopped writing to its database');
     return noShards();
   }
   let serveReserve: IdentifyReserve | null = null;
@@ -366,7 +377,10 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     fitness,
     gateClosed: isMaintenanceGateClosed,
     isStopping,
-    stopServingStep: () => runtime.stopServing(timings.ttlMs / 3),
+    stopServingStep: () => {
+      discordFactChanged();
+      runtime.stopServing(timings.ttlMs / 3);
+    },
     noteLapsed: seconds => {
       pg?.noteLapse();
       noteClaimsLapsed(seconds);
@@ -445,9 +459,10 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     const why = shardClaims.databaseStopWhy();
     if (why === null) return false;
     console.error(`[Shards] This bot process stopped writing to its database while it was taking shards (${why}), so it connects no shard to Discord`);
+    noteDatabaseStop(why);
     return true;
   };
-  if (!(await shardClaims.firstRenewal())) {
+  if (!(await shardClaims.firstRenewal().finally(endBootWait))) {
     if (isStopping()) return never();
     if (stoppedByDatabase()) return noShards();
     return never();
@@ -465,8 +480,10 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     if (again.error === 'HTTP 401') {
       tokenRefused = true;
       console.error(TOKEN_REFUSED_LINE);
+      noteTokenRefused(true);
       return null;
     }
+    noteBootWait(`it cannot take shards: Discord did not say how many it needs (${again.error})`);
     if (Date.now() - lastCountLog >= WAIT_LOG_MS) {
       lastCountLog = Date.now();
       console.warn(`[Shards] Cannot resolve the shard count yet: /gateway/bot failed (${again.error}); retrying every ${timings.renewMs / 1000} s unless the database holds a count`);
@@ -481,6 +498,7 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     if (!drawn) return never();
     shardCount = drawn.shardCount;
     const pairs = shardClaims.stoppedServing() ? [] : drawn.pairs;
+    if (pairs.length === 0) noteEmptyPlan();
     const ledger = new IdentifyLedger(process.env.DISCORD_TOKEN, shardCount, gateway?.sessionStartLimit ?? null, gateway?.recommendedShards ?? null);
     ledgerRef = ledger;
     await runtime.applyGrant({ processId, shardCount, leases: leasesFor(pairs) });
@@ -497,7 +515,7 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     const kept = standby.pairs.length > 0 && shardCount === standby.count && drawn.lost.length === 0 && pairs.length === standby.pairs.length;
     return finish(shardCount, pairs.length, ledger, kept);
   }
-  const taken = await shardClaims.bootTake(localCount, () => tokenRefused);
+  const taken = await shardClaims.bootTake(localCount, () => tokenRefused).finally(endBootWait);
   if (isStopping()) return never();
   if (stoppedByDatabase()) return noShards();
   if (!taken) {
@@ -526,6 +544,7 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     console.log(`[Shards] Running ${pairs.length} of ${shardCount} shard(s) in this process: ${pairs.map(p => p.shardId).sort((a, b) => a - b).join(', ')}`);
   } else {
     const plan = taken.answer.plan;
+    noteEmptyPlan(plan);
     console.log(`[Shards] Running none of ${shardCount} shard(s) (FLEET_SHARD_CAPACITY ${settings.capacity}): ${plan.heldElsewhere} held by other machines, ${plan.waitingForOwner} waiting for their own machine to restart, ${plan.leftToOthers} left to machines with room`);
   }
   return finish(shardCount, pairs.length, ledger);

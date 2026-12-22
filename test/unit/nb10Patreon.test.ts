@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Discord user and the web UI's registry raises no event; with no child the op runs in the local chain and
 // premium-tiers.json holds the link before the page answers.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const reg = vi.hoisted(() => ({ emitted: [] as any[], listeners: [] as Array<(e: any) => void> }));
 const LINK = vi.hoisted(() => ({ user: '80000000000000001', nonce: 'n0nce', expires: Date.parse('2099-01-01T00:00:00.000Z') }));
 vi.mock('child_process', async orig => {

@@ -13,7 +13,7 @@ const st = vi.hoisted(() => ({
   invalidate: 0,
 }));
 
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 vi.mock('../../src/bot/internalSetup/utils/dataBackends/fileBackend', async importOriginal => {

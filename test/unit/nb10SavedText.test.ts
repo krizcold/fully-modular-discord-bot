@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // NB10 test 44: on a JSON bot the config routes answer only once the write landed; an answer the child could not yet
 // confirm is 202 with the not-confirmed text, and nothing says "saved successfully" for it.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { fakeFork } = await import('../helpers/forkMock');

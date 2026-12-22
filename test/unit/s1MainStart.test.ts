@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 // refusal itself. Through the real src/index.ts main(): no line then claims that the web UI started.
 
 const h = vi.hoisted(() => ({ socket: false, network: false }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: async () => undefined }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('tsconfig-paths', () => ({ register: () => undefined }));
 vi.mock('dotenv/config', () => ({}));
 vi.mock('../../src/webui/utils/logCapture', () => ({ initLogCapture: () => undefined }));

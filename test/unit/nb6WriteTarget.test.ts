@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // held flag, and the main tag: the bot process's data:store report carries it from MainChooser.view(), and the web
 // UI's resolution answers the report's tag or the own choice's. The route answers built on them are part 10's rows.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { fakeFork } = await import('../helpers/forkMock');

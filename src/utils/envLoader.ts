@@ -64,6 +64,8 @@ const fileSeededEnvKeys = new Set<string>();
 
 // Why the last loadCredentials could not read /data/.env (null: read, or no file).
 let envReadError: string | null = null;
+// The read error a quiet load logged last.
+let toldReadError: string | null = null;
 
 /**
  * Non-null when the last loadCredentials found /data/.env in place but could
@@ -102,8 +104,16 @@ export function isContainerPinned(key: string): boolean {
  * 2. /data/.env file (overrides docker-compose if exists)
  *
  * This ensures CasaOS compatibility while allowing Web-UI to manage credentials.
+ *
+ * `quiet`, for a caller on a timer: only a read error is logged, once until the file is read again.
  */
-export function loadCredentials(): BotCredentials {
+export function loadCredentials({ quiet = false }: { quiet?: boolean } = {}): BotCredentials {
+  const say = (line: string): void => { if (!quiet) console.log(line); };
+  const readFailed = (error: unknown): void => {
+    envReadError = error instanceof Error ? error.message : String(error);
+    if (!quiet || envReadError !== toldReadError) console.error('[EnvLoader] Error loading /data/.env:', error);
+    if (quiet) toldReadError = envReadError;
+  };
   const isPlaceholder = isPlaceholderValue;
 
   // Start with docker-compose env vars (CasaOS compatibility)
@@ -155,8 +165,7 @@ export function loadCredentials(): BotCredentials {
     raw = fs.readFileSync(dataEnvPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      envReadError = error instanceof Error ? error.message : String(error);
-      console.error('[EnvLoader] Error loading /data/.env:', error);
+      readFailed(error);
     }
   }
   if (raw !== null) {
@@ -188,12 +197,12 @@ export function loadCredentials(): BotCredentials {
           fileSeededEnvKeys.delete(key);
         }
       }
-      console.log('[EnvLoader] Loaded credentials from /data/.env');
+      say('[EnvLoader] Loaded credentials from /data/.env');
     } catch (error) {
-      envReadError = error instanceof Error ? error.message : String(error);
-      console.error('[EnvLoader] Error loading /data/.env:', error);
+      readFailed(error);
     }
   }
+  if (envReadError === null) toldReadError = null;
 
   // Clean up placeholder values - set them to undefined
   for (const [key, value] of Object.entries(credentials)) {
@@ -205,13 +214,13 @@ export function loadCredentials(): BotCredentials {
   // Default MAIN_GUILD_ID to GUILD_ID if not set
   if (!credentials.MAIN_GUILD_ID || credentials.MAIN_GUILD_ID.trim() === '') {
     credentials.MAIN_GUILD_ID = credentials.GUILD_ID;
-    console.log('[EnvLoader] MAIN_GUILD_ID not set, defaulting to GUILD_ID');
+    say('[EnvLoader] MAIN_GUILD_ID not set, defaulting to GUILD_ID');
   }
 
   // Auto-generate OAUTH_CALLBACK_URL if not set but OAuth is enabled
   if (credentials.ENABLE_GUILD_WEBUI === 'true' && !credentials.OAUTH_CALLBACK_URL) {
     // We can't get the domain here, so this will be handled by the OAuth config
-    console.log('[EnvLoader] OAUTH_CALLBACK_URL will be auto-generated');
+    say('[EnvLoader] OAUTH_CALLBACK_URL will be auto-generated');
   }
 
   return credentials;

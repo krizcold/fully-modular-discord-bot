@@ -602,7 +602,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
       // Unconditional: a crashed child may still be waiting on its automatic
       // start, which the shutdown calls off.
       const wasRunning = botManager.isRunning();
-      await botManager.shutdown(false);
+      await botManager.shutdown(false, 'stop', 'rollback');
       if (wasRunning) await new Promise(resolve => setTimeout(resolve, 2000));
 
       if (kinds[0] === 'dir') {

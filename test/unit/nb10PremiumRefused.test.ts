@@ -35,7 +35,7 @@ vi.mock('../../src/bot/internalSetup/utils/premiumNotifications', () => ({
   },
 }));
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 import { BotManager, inLocalOp } from '../../src/webui/botManager';

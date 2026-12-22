@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // NB9 E10 (the web UI's side, a JSON standby only) and code review round 1's lane C finding 3 (E9 after the
 // credentials check), through a real start() with the forkMock children and the IPC messages the bot sends.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { fakeFork } = await import('../helpers/forkMock');

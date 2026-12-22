@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
   syncFolder: null as null | ((dir: string) => Promise<unknown> | null),
   syncFolderSync: null as null | ((dir: string) => unknown),
 }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 vi.mock('../../src/bot/internalSetup/utils/folderChain', async orig => {

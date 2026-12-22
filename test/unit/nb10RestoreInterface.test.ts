@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // data:guild-write and the web UI queues nothing under the guild; the executor's compare and its facade write are one
 // synchronous turn; a not-ready refusal answers the still-loading text; with no child the guild-wide ops answer bot-down.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const turn = vi.hoisted(() => ({ events: [] as string[], refuse: false }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

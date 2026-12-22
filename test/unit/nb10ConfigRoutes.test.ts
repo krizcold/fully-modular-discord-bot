@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // message carrying the sha of the body the route read, and the web UI process writes nothing; with no child the write
 // runs in the local chain under the writer lock; a child that has not reported answers starting.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { fakeFork } = await import('../helpers/forkMock');

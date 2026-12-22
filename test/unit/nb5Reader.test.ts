@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 // NB5 section 8 test 13 (decision 17) and G8's rows: the web UI's database, from the bot process's report, its
 // starting refusal, or the web UI process's own choice; chooseNow(); the pools built through pgConfig.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const pools = vi.hoisted(() => ({ configs: [] as any[], ended: 0 }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

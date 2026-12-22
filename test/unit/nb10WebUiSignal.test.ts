@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // flushBeforeExit, and the first exit is code 0, with no forced exit armed before the drain.
 
 const ctl = vi.hoisted(() => ({ order: [] as string[], exits: [] as number[], manager: null as any, sigterm: [] as Array<(...a: any[]) => unknown> }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: async () => undefined }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const fork = () => { throw new Error('this test forks no bot process'); };

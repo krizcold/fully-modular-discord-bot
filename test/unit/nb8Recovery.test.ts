@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // real BotManager. Each journal on disk is left by the real restore (postRestore) stopped at a point by an injected
 // rename error or a latch, then this process's memory is reset as a new process's would be.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

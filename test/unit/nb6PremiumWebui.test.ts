@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // that settles after 8 s holds the local chain's step: its notice goes out before the writer lock is released, and the
 // op after it meets no effect of it. The web UI's row ops go out on helpers/nb6WebuiSession.ts's sessions.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => {
   const real = await orig<typeof import('../../src/bot/internalSetup/utils/payment/paymentRegistry')>();

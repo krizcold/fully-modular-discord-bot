@@ -5,7 +5,7 @@ import { WAIT_MS } from '../helpers/time.mjs';
 // holds what the bot prints and the start sees the bot log in. The fork stand-in follows Node's fork: without silent
 // the child's stdout and stderr are the parent's own, and the child has no streams to read.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const out = vi.hoisted(() => ({ terminal: [] as string[] }));
 
 vi.mock('child_process', async orig => {

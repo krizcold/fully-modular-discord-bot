@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // NB5 section 8 test 17 (decision 23): the owner channel setting's GET and PUT on the setup routes, over a fake REST,
 // a fake prober (the web UI's own choice and chooseNow()), a fake reader row and a spy on shortLivedClient.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const pg = vi.hoisted(() => ({
   configs: [] as any[],
   statements: [] as Array<{ text: string; values?: unknown[] }>,

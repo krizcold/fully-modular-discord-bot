@@ -2,11 +2,11 @@ import fs from 'fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // NB10 test 39 (row 39's src/index.ts half), through the real main() and the real BotManager.start() and whenStage():
-// a child that reports `waiting` makes main() log the waiting line, not "Bot started successfully", and the health
-// clock starts only once the child reports `shared`; a child that exits before `shared` starts no validation.
+// a child that reports `waiting` makes main() log the waiting line, not "Bot started successfully", and its health
+// timer starts only once the child reports `shared` and is cancelled by its exit; one that exits before `shared` starts none.
 
 const ctl = vi.hoisted(() => ({ children: [] as any[], onFork: null as null | ((child: any) => void), handlers: new Map<string, (...a: any[]) => unknown>() }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: (() => undefined) as any }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: (() => undefined) as any, cancelled: 0 }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { EventEmitter } = await import('events');
@@ -68,7 +68,8 @@ beforeAll(() => {
 beforeEach(() => {
   freshWriterLock('webui');
   logs.length = 0;
-  safety.validateHealth = vi.fn(async () => undefined);
+  safety.cancelled = 0;
+  safety.validateHealth = vi.fn(() => () => { safety.cancelled++; });
 });
 
 afterAll(() => {
@@ -87,10 +88,11 @@ describe('src/index.ts main() with a child that waits for the data files', () =>
     expect(safety.validateHealth).not.toHaveBeenCalled();
     writer(child, { stage: 'shared' });
     await vi.waitFor(() => expect(safety.validateHealth).toHaveBeenCalledTimes(1), { timeout: WAIT_MS, interval: 5 });
-    expect(safety.validateHealth).toHaveBeenCalledWith(60000);
-    await vi.waitFor(() => expect(logs).toContain('[Main] Bot health validated - marking as stable'), { timeout: WAIT_MS, interval: 5 });
+    expect(safety.validateHealth).toHaveBeenCalledWith(60000, expect.any(Function));
+    expect(safety.cancelled).toBe(0);
     child.exitCode = 0;
     child.emit('exit', 0, null);
+    expect(safety.cancelled).toBe(1);
   }, HEAVY_TEST_MS);
 
   it('a child that exits before its shared report starts no validation', async () => {
@@ -101,6 +103,5 @@ describe('src/index.ts main() with a child that waits for the data files', () =>
     child.emit('exit', 1, null);
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(safety.validateHealth).not.toHaveBeenCalled();
-    expect(logs).not.toContain('[Main] Bot health validated - marking as stable');
   }, 30_000);
 });

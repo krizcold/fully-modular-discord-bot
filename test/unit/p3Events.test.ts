@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // the JSON files with the fake of helpers/p3Stripe.ts as Stripe; deliveries run as payment.webhook, or through the web
 // UI's route where a row needs the deliveries record.
 
-vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }) }));
+vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => (await import('../helpers/p1Mocks')).bareRegistry(await orig<any>()));
 vi.mock('../../src/bot/internalSetup/utils/premiumNotifications', async () => (await import('../helpers/p1Mocks')).noticeModule());
 vi.mock('../../src/bot/internalSetup/utils/appStoreManager', async orig => {

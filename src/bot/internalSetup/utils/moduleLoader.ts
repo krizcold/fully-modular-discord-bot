@@ -28,6 +28,13 @@ export interface ModuleLoaderOptions {
   onModuleCode?: (m: { name: string; path: string; version: string }) => ModuleStart | 'skip';
 }
 
+const filesNotLoaded = new Map<string, string[]>();
+
+/** The files of the module that did not load at its last load. */
+export function filesThatDidNotLoad(moduleName: string): string[] {
+  return [...(filesNotLoaded.get(moduleName) ?? [])];
+}
+
 /**
  * ModuleLoader - Discovers, loads, and initializes bot modules
  */
@@ -366,23 +373,25 @@ export class ModuleLoader {
       initialized: false,
       importedFiles: []
     };
+    const notLoaded: string[] = [];
+    filesNotLoaded.set(manifest.name, notLoaded);
 
     // Load commands
     const commandsPath = path.join(modulePath, 'commands');
     if (fs.existsSync(commandsPath)) {
-      module.commands = await this.loadCommands(commandsPath, module.importedFiles);
+      module.commands = await this.loadCommands(commandsPath, notLoaded, module.importedFiles);
     }
 
     // Load events
     const eventsPath = path.join(modulePath, 'events');
     if (fs.existsSync(eventsPath)) {
-      module.events = await this.loadEvents(eventsPath, module.importedFiles);
+      module.events = await this.loadEvents(eventsPath, notLoaded, module.importedFiles);
     }
 
     // Load panels
     const panelsPath = path.join(modulePath, 'panels');
     if (fs.existsSync(panelsPath)) {
-      module.panels = await this.loadPanels(panelsPath, manifest.name, module.importedFiles);
+      module.panels = await this.loadPanels(panelsPath, manifest.name, notLoaded, module.importedFiles);
     }
 
     // Load exports
@@ -404,6 +413,7 @@ export class ModuleLoader {
             `[ModuleLoader] Failed to load export "${exportName}" from ${manifest.name}:`,
             error
           );
+          notLoaded.push(exportPath);
         }
       }
     }
@@ -424,6 +434,7 @@ export class ModuleLoader {
         };
       } catch (error) {
         console.error(`[ModuleLoader] Failed to load hooks from ${manifest.name}:`, error);
+        notLoaded.push(hooksFile);
       }
     }
 
@@ -433,9 +444,10 @@ export class ModuleLoader {
   /**
    * Load commands from a commands directory
    * @param commandsPath - Path to commands directory
+   * @param notLoaded - Gets each file that did not load
    * @returns Array of command definitions
    */
-  private async loadCommands(commandsPath: string, importedFiles?: string[]): Promise<any[]> {
+  private async loadCommands(commandsPath: string, notLoaded: string[], importedFiles?: string[]): Promise<any[]> {
     const commands: any[] = [];
 
     const fileExtension = this.isProd ? '.js' : '.ts';
@@ -453,6 +465,7 @@ export class ModuleLoader {
         }
       } catch (error) {
         console.error(`[ModuleLoader] Failed to load command ${file}:`, error);
+        notLoaded.push(file);
         recordLoadFailure(file);
       }
     }
@@ -463,9 +476,10 @@ export class ModuleLoader {
   /**
    * Load event handlers from an events directory
    * @param eventsPath - Path to events directory
+   * @param notLoaded - Gets each file that did not load
    * @returns Map of event names to handler arrays
    */
-  private async loadEvents(eventsPath: string, importedFiles?: string[]): Promise<Map<string, Function[]>> {
+  private async loadEvents(eventsPath: string, notLoaded: string[], importedFiles?: string[]): Promise<Map<string, Function[]>> {
     const events = new Map<string, Function[]>();
 
     const eventDirs = fs
@@ -491,6 +505,7 @@ export class ModuleLoader {
           }
         } catch (error) {
           console.error(`[ModuleLoader] Failed to load event handler ${file}:`, error);
+          notLoaded.push(file);
         }
       }
 
@@ -506,9 +521,10 @@ export class ModuleLoader {
    * Load panels from a panels directory
    * @param panelsPath - Path to panels directory
    * @param moduleName - The module's manifest name, stamped on each panel as `_moduleName`
+   * @param notLoaded - Gets each file that did not load
    * @returns Array of panel definitions
    */
-  private async loadPanels(panelsPath: string, moduleName: string, importedFiles?: string[]): Promise<any[]> {
+  private async loadPanels(panelsPath: string, moduleName: string, notLoaded: string[], importedFiles?: string[]): Promise<any[]> {
     const panels: any[] = [];
 
     const fileExtension = this.isProd ? '.js' : '.ts';
@@ -528,6 +544,7 @@ export class ModuleLoader {
         }
       } catch (error) {
         console.error(`[ModuleLoader] Failed to load panel ${file}:`, error);
+        notLoaded.push(file);
       }
     }
 

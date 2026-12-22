@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // next delivery runs the op; a recorded id with a bad signature runs the op and answers 400; the same id of two
 // providers is two entries; an id is forgotten after 4 days; the 10,001st id drops the oldest.
 
-vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }) }));
+vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }) }));
 const providers = vi.hoisted(() => ({} as Record<string, unknown>));
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => {
   const actual = await orig<any>();

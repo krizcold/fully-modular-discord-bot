@@ -15,12 +15,16 @@ import path from 'path';
 import fs from 'fs';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
-import { ModuleLoader, hotLoadRefusal } from './moduleLoader';
+import { filesThatDidNotLoad, ModuleLoader, hotLoadRefusal } from './moduleLoader';
+import type { LeftOut } from '../fleet/discordState';
+import { dataPath } from '../../../utils/dataRoot';
 import { LoadedModule, ModuleManifest } from '../../types/moduleTypes';
 import { getPanelManager } from './panelManager';
 import {
   findModuleManifests,
   getModuleDataPath,
+  getModulesDir,
+  getSourceModulesDir,
   getBuildRoot
 } from './pathHelpers';
 import { applyComponentToggleState } from './ipcToggleHandler';
@@ -145,6 +149,31 @@ export function markReloading(module: string): void {
 
 export function unmarkReloading(module: string): void {
   reloadingModules.delete(module);
+}
+
+function isDisabled(module: string): boolean {
+  return [getSourceModulesDir(), getModulesDir()].some(dir => {
+    if (fs.existsSync(path.join(dir, `${module}.disabled`))) return true;
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dir, module, 'module.json'), 'utf-8')).enabled === false;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * The modules installed.json lists that are not registered, and the registered ones with files that did not load. A
+ * disabled module and one being reloaded are in neither. Throws when installed.json cannot be read.
+ */
+export function leftOutModules(): LeftOut {
+  const registered = getModuleRegistry().getAllModules().map(m => m.manifest.name);
+  const file = dataPath('global', 'appstore', 'installed.json');
+  const installed = fs.existsSync(file) ? Object.keys(JSON.parse(fs.readFileSync(file, 'utf-8')).modules ?? {}) : [];
+  return {
+    modules: installed.filter(name => !registered.includes(name) && !isReloading(name) && !isDisabled(name)).sort(),
+    partOf: registered.filter(name => !isReloading(name) && filesThatDidNotLoad(name).length > 0).sort(),
+  };
 }
 
 export interface ReloadResult {

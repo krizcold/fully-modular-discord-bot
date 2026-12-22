@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // rerun of step 8 at a fresh module's tick.
 
 const h = vi.hoisted(() => ({ syncFolder: null as null | ((dir: string) => unknown) }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 const owner = vi.hoisted(() => ({ posts: [] as Array<{ text: string; key: string }> }));
 vi.mock('../../src/webui/utils/ownerNotify', async orig => {

@@ -152,7 +152,7 @@ function manager() {
   const m: any = Object.create(BotManager.prototype);
   Object.assign(m, {
     botProcess: child, pendingIpcRejects: new Set(), stageWaiters: [], childStage: 'none',
-    isRunning: () => true, stageReached: () => true,
+    isRunning: () => true, stageReached: () => true, startHealthTimer: () => undefined,
   });
   return { m, child };
 }

@@ -24,8 +24,8 @@ const KEPT_NAMES = new Set([
   'CI', 'FORCE_COLOR', 'NO_COLOR', 'TEST',
 ]);
 const KEPT_PREFIXES = ['LC_', 'XDG_', 'VITEST', 'SMDB_', 'DOCKER_', 'TESTCONTAINERS_', '__STRYKER_'];
-// The SMDB_ names src reads (the manager's reshard standby), which a shell must not hand a test.
-const SRC_PREFIXES = ['SMDB_RESHARD_'];
+// The SMDB_ names src reads (the manager's reshard standby, the crash guard's folder), which a shell must not hand a test.
+const SRC_PREFIXES = ['SMDB_RESHARD_', 'SMDB_GUARD_DIR'];
 
 // Windows names its variables in any case.
 export function kept(key: string): boolean {

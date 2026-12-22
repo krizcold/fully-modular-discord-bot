@@ -27,7 +27,7 @@ vi.mock('child_process', async orig => {
   const fork = vi.fn(() => fakeFork());
   return { ...actual, fork, default: { ...actual, fork } };
 });
-vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }) }));
+vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }) }));
 vi.mock('pg', async orig => {
   const real = await orig<any>();
   class Pool {

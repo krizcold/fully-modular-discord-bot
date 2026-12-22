@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // NB8 test 8's web UI rows (decisions 18, 38, 39, 41): a writer whose local ops write A, then B, each with one counter,
 // around the local take's pass 1 and its final op; a guild an import replaces between pass 1 and the final op; Q3.
 
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 import { BotManager } from '../../src/webui/botManager';

@@ -29,57 +29,86 @@ BUILD_COMPLETE_ID=$(cat /app/dist/.build-complete 2>/dev/null || echo "")
 
 SAFE_MODE_MARKER=/data/build-safe-mode.json
 SAFE_MODE_BUILD=0
-COMPILE_FAIL_REASON=""
+MERGED=0
+MERGE_FAIL_REASON=""
 
-stage_sources() {
+# /app/dist-base is the image's own compile of /app/src, with tsc's incremental record
+stage_image() {
     rm -rf /app/build /app/dist
     mkdir -p /app/build /app/dist
-    echo "[Build] Copying /app/src -> /app/build"
+    echo "[Build] Copying /app/src -> /app/build and /app/dist-base -> /app/dist"
     cp -a /app/src/. /app/build/
+    cp -a /app/dist-base/. /app/dist/
 }
 
-apply_overlays() {
-    if [ -d /app/custom ]; then
+# The files under /app/custom that the image's seed does not hold, except bot/internalSetup
+added_custom_files() {
+    [ -d /app/custom ] || return 0
+    cd /app/custom || return 1
+    found=$(find . -type d -path "./bot/internalSetup" -prune -o -type f -print) || return 1
+    printf '%s\n' "$found" | while IFS= read -r relpath; do
+        relpath="${relpath#./}"
+        [ -e "/app/custom-seed/$relpath" ] || printf '%s\n' "$relpath"
+    done
+}
+
+# Called in an "if", where set -e does not apply: every step answers its own failure
+merge_added() {
+    CUSTOM_FILES=$(added_custom_files) || { MERGE_FAIL_REASON="/app/custom could not be read"; return 1; }
+    if [ -n "$CUSTOM_FILES" ]; then
         echo "[Build] Applying /app/custom overlay (skipping bot/internalSetup)"
-        cd /app/custom
-        find . -type d -path "./bot/internalSetup" -prune -o -type f -print | while read -r relpath; do
-            relpath="${relpath#./}"
-            [ -z "$relpath" ] && continue
+        MERGED=1
+        printf '%s\n' "$CUSTOM_FILES" | while IFS= read -r relpath; do
             target="/app/build/$relpath"
-            mkdir -p "$(dirname "$target")"
-            cp -a "/app/custom/$relpath" "$target"
-        done
-        cd /app
+            mkdir -p "$(dirname "$target")" && cp -a "/app/custom/$relpath" "$target" || exit 1
+        done || { MERGE_FAIL_REASON="A file of /app/custom could not be copied to /app/build"; return 1; }
     fi
 
-    if [ -d /data/appstore-modules ]; then
-        echo "[Build] Merging /data/appstore-modules -> /app/build/bot/modules"
-        mkdir -p /app/build/bot/modules
-        for moddir in /data/appstore-modules/*/; do
-            [ -d "$moddir" ] || continue
-            modname=$(basename "$moddir")
-            rm -rf "/app/build/bot/modules/$modname"
-            cp -a "$moddir" "/app/build/bot/modules/"
-        done
-    fi
+    find /data/appstore-modules/ > /dev/null || { MERGE_FAIL_REASON="/data/appstore-modules could not be read"; return 1; }
+    for moddir in /data/appstore-modules/*/; do
+        [ -d "$moddir" ] || continue
+        [ "$MERGED" -eq 1 ] || echo "[Build] Merging /data/appstore-modules -> /app/build/bot/modules"
+        MERGED=1
+        modname=$(basename "$moddir")
+        if [ -d "/app/dist/bot/modules/$modname" ]; then
+            # tsc does not write a file its record lists as written, so the record goes with the replaced module's files
+            rm -rf "/app/dist/.tsbuildinfo" "/app/dist/bot/modules/$modname"
+        fi
+        mkdir -p /app/build/bot/modules &&
+            rm -rf "/app/build/bot/modules/$modname" &&
+            cp -a "$moddir" "/app/build/bot/modules/" ||
+            { MERGE_FAIL_REASON="The module $modname could not be copied to /app/build"; return 1; }
+    done
 }
 
-compile_ts() {
-    echo "[Build] Applying production tsconfig"
-    cp /app/tsconfigprod.json /app/tsconfig.json
-
+compile_merged() {
     echo "[Build] Compiling TypeScript"
-    if ! /app/node_modules/.bin/tsc -p /app/tsconfig.json; then
-        COMPILE_FAIL_REASON="TypeScript compilation failed"
+    TSC_EXIT=0
+    TSC_OUTPUT=$(cd /app && /app/node_modules/.bin/tsc -p /app/tsconfig.json 2>&1) || TSC_EXIT=$?
+    [ -z "$TSC_OUTPUT" ] || printf '%s\n' "$TSC_OUTPUT"
+    if [ "$TSC_EXIT" -ne 0 ]; then
+        MERGE_FAIL_REASON=$(printf '%s\n' "$TSC_OUTPUT" | grep -m 1 'error TS')
+        [ -n "$MERGE_FAIL_REASON" ] || MERGE_FAIL_REASON="The TypeScript compiler ended with code $TSC_EXIT and named no error"
         return 1
     fi
 
-    if [ ! -f /app/dist/index.js ]; then
-        COMPILE_FAIL_REASON="index.js was not created by TypeScript compilation"
-        return 1
-    fi
+    echo "[Build] Copying non-TypeScript assets to /app/dist"
+    (
+        cd /app/build || exit 1
+        find . -type f \( -name "*.js" -o -name "*.json" -o -name "*.css" -o -name "*.html" -o -name "*.jsx" \) | while IFS= read -r f; do
+            target="/app/dist/${f#./}"
+            mkdir -p "$(dirname "$target")" && cp "$f" "$target" || exit 1
+        done
+    ) || { MERGE_FAIL_REASON="The merged files that are not TypeScript could not be copied to /app/dist"; return 1; }
+}
 
-    return 0
+build_merged() {
+    merge_added || return 1
+    if [ "$MERGED" -eq 0 ]; then
+        echo "[Build] No module or custom file to merge: starting the image's own compile"
+        return 0
+    fi
+    compile_merged
 }
 
 if [ "$IMAGE_BUILD_ID" != "$APPLIED_BUILD_ID" ] || [ "$BUILD_COMPLETE_ID" != "$IMAGE_BUILD_ID" ] || [ ! -s /app/dist/index.js ]; then
@@ -89,58 +118,29 @@ if [ "$IMAGE_BUILD_ID" != "$APPLIED_BUILD_ID" ] || [ "$BUILD_COMPLETE_ID" != "$I
     echo "[Build] buildId mismatch or /app/dist incomplete - rebuilding /app/build and /app/dist"
     rm -f /data/applied-version.json
 
-    stage_sources
-    apply_overlays
+    stage_image
 
-    if ! compile_ts; then
+    if ! build_merged; then
         SAFE_MODE_BUILD=1
         echo ""
         echo "############################################################"
-        echo "##  BUILD FAILED - STARTING IN SAFE MODE                  ##"
+        echo "##  BUILD FAILED - STARTING WITHOUT WHAT WAS ADDED        ##"
         echo "############################################################"
-        echo "##  Failed step: $COMPILE_FAIL_REASON"
-        echo "##  The merged build does not compile. A custom or        ##"
-        echo "##  appstore module is most likely broken.                ##"
+        echo "##  Reason: $MERGE_FAIL_REASON"
+        echo "##  The added files could not be merged into the image's  ##"
+        echo "##  sources and built. This start leaves out:             ##"
+        echo "##    /app/custom                                         ##"
+        echo "##    /data/appstore-modules                              ##"
         echo "##                                                        ##"
-        echo "##  Retrying with pristine baked sources only:            ##"
-        echo "##    /app/custom overlay:      SKIPPED                   ##"
-        echo "##    /data/appstore-modules:   SKIPPED                   ##"
-        echo "##                                                        ##"
-        echo "##  Fix or remove the broken custom/appstore files,       ##"
-        echo "##  then restart the container.                           ##"
+        echo "##  Fix what the reason names, then restart the           ##"
+        echo "##  container.                                            ##"
         echo "############################################################"
         echo ""
 
-        node -e "const fs=require('fs');fs.writeFileSync('/data/build-safe-mode.json',JSON.stringify({reason:process.argv[1],timestamp:new Date().toISOString()},null,2)+'\n');" "$COMPILE_FAIL_REASON" || true
-        # Clear the applied-version marker so the next boot retries the full overlay build
-        rm -f /data/applied-version.json
+        node -e "const fs=require('fs');fs.writeFileSync('/data/build-safe-mode.json',JSON.stringify({reason:process.argv[1],timestamp:new Date().toISOString()},null,2)+'\n');" "$MERGE_FAIL_REASON" || true
 
-        stage_sources
-
-        if ! compile_ts; then
-            echo "ERROR: pristine baked sources also failed to compile: $COMPILE_FAIL_REASON"
-            echo "ERROR: the image itself is broken"
-            echo "Waiting 60s before exit to avoid a hot restart loop..."
-            sleep 60
-            exit 1
-        fi
-
-        echo "[Build] SAFE MODE build succeeded - running pristine baked sources"
+        stage_image
     fi
-
-    echo "[Build] Copying non-TypeScript assets to /app/dist"
-    cd /app/build
-    find . -type f \( -name "*.js" -o -name "*.json" -o -name "*.css" -o -name "*.html" -o -name "*.jsx" \) | while read -r f; do
-        rel="${f#./}"
-        target="/app/dist/$rel"
-        mkdir -p "$(dirname "$target")"
-        cp "$f" "$target"
-    done
-    cd /app
-
-    echo "[Build] Generating /app/dist/webui/public/build-info.js"
-    mkdir -p /app/dist/webui/public
-    node -e "const fs=require('fs');const v=JSON.parse(fs.readFileSync('/app/image-version.json','utf8'));fs.writeFileSync('/app/dist/webui/public/build-info.js','window.BOT_BUILD = '+JSON.stringify(v)+';\n');"
 
     sync
 
@@ -202,7 +202,7 @@ cd /app
 
 RECORD_CRASH_JS='
 const fs=require("fs");
-const P="/data/update-safety.json";
+const P=(process.env.SMDB_GUARD_DIR||"/data")+"/update-safety.json";
 const D={safeMode:false,maxConsecutiveCrashes:3,crashWindowMs:300000,crashCount:0,crashHistory:[],lastSuccessfulStart:null,currentVersion:null};
 let c={...D};
 try{c={...D,...JSON.parse(fs.readFileSync(P,"utf8"))}}catch(e){}

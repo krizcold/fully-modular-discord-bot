@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // sendStatus sends, and deleted by sharedModules.ts's unpublish statement, through helpers/sharedRows.ts; the module
 // list is read through the real App Store routes on the web UI's reader pool.
 
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const real = await orig<any>();
   const { fakeFork } = await import('../helpers/forkMock');

@@ -32,7 +32,8 @@ function gitEnv(repo: GitRepo): NodeJS.ProcessEnv {
   };
 }
 
-function withoutCredential(text: string, token: string | null | undefined): string {
+/** The text with the login of every address and the token in its three forms replaced by ***. */
+export function withoutCredential(text: string, token: string | null | undefined): string {
   let out = text.replace(/\/\/[^/\s@]+@/g, '//***@');
   if (!token) return out;
   for (const form of [token, encodeURIComponent(token), basicOf(token)]) out = out.split(form).join('***');

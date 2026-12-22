@@ -5,11 +5,11 @@
 
 import fs from 'fs';
 import path from 'path';
-import { dataPath } from './dataRoot';
+import { DATA_ROOT, dataPath } from './dataRoot';
 import { atomicWriteFileSync } from '../bot/internalSetup/utils/atomicWrite';
 
 // Configuration paths
-const SAFETY_CONFIG_PATH = dataPath('update-safety.json');
+const SAFETY_CONFIG_PATH = path.join(process.env.SMDB_GUARD_DIR || DATA_ROOT, 'update-safety.json');
 const CRASH_LOGS_DIR = dataPath('crash-logs');
 const BACKUPS_DIR = dataPath('backups');
 const RECOVERY_DIR = dataPath('recovery');
@@ -361,19 +361,14 @@ export class UpdateSafetyManager {
     }
   }
 
-  /**
-   * Validate bot health after startup
-   */
-  public async validateHealth(timeoutMs: number = 60000): Promise<boolean> {
-    return new Promise((resolve) => {
-      console.log(`[UpdateSafety] Starting health validation (${timeoutMs}ms grace period)`);
-
-      setTimeout(() => {
-        // If we reach this point, bot hasn't crashed during grace period
-        this.recordSuccessfulStart();
-        resolve(true);
-      }, timeoutMs);
-    });
+  /** Records a successful start once timeoutMs have passed, then calls onStable; the answer cancels it. */
+  public validateHealth(timeoutMs: number, onStable: () => void): () => void {
+    console.log(`[UpdateSafety] Starting health validation (${timeoutMs}ms grace period)`);
+    const timer = setTimeout(() => {
+      this.recordSuccessfulStart();
+      onStable();
+    }, timeoutMs);
+    return () => clearTimeout(timer);
   }
 }
 

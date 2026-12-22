@@ -140,6 +140,7 @@ function stopRig(onWait: (self: any) => void = () => undefined) {
     promote: vi.fn(),
     currentChildGone: P.currentChildGone,
     failPendingIpc: P.failPendingIpc,
+    endHealthTimer: () => undefined,
     pendingIpcRejects: new Set([(e: Error) => { failed.push(e); }]),
   };
   return { self, child, failed };

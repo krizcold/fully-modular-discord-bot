@@ -41,7 +41,7 @@ describe('the bot process entry', () => {
     exits.mockRestore();
   });
 
-  it('a deposition reports deposed with the holder, then calls beginStop(true), the deposed stop, after the listeners of that run', async () => {
+  it('a deposition reports deposed with the holder, then calls beginStop(75), the deposed stop, after the listeners of that run', async () => {
     expect(deposed.listeners).toHaveLength(1);
     const sent: any[] = [];
     const realSend = process.send;
@@ -52,7 +52,7 @@ describe('the bot process entry', () => {
       expect(deposed.stops).toEqual([]);
       await Promise.resolve();
       await Promise.resolve();
-      expect(deposed.stops).toEqual([[true]]);
+      expect(deposed.stops).toEqual([[75]]);
     } finally {
       process.send = realSend;
     }

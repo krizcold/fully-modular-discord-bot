@@ -18,7 +18,7 @@ vi.mock('../../src/bot/internalSetup/utils/premiumNotifications', () => ({
     return { delivered: true, via: 'dm' };
   },
 }));
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 import { PremiumManager } from '../../src/bot/internalSetup/utils/premiumManager';

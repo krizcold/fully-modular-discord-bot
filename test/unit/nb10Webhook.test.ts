@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // a child unreported for 5 s answers 503; with no child the local chain handles it; a handler error answers 400 and a
 // not-ok answer 503.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const hook = vi.hoisted(() => ({ secret: 'whsec_nb10', bodies: [] as string[], inLocalOp: null as null | (() => boolean) }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

@@ -7,7 +7,7 @@ import { WAIT_MS } from '../helpers/time.mjs';
 
 // NB3 code review round 1, the operations side: NB3-RS-2, RS-3 (the CLI), RS-4, RS-6, RS-7 and WS-1.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const graveyard = vi.hoisted(() => ({ files: [] as any[], pg: [] as any[], pgReads: 0 }));
 const writes = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 vi.mock('child_process', async orig => {

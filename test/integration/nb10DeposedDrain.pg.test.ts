@@ -7,7 +7,7 @@ import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { initWorkingSet } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
-import { beginStop, installStopHandler, saveDataTracked } from '../../src/bot/internalSetup/utils/dataManager';
+import { beginStop, EXIT_DEPOSED, installStopHandler, saveDataTracked } from '../../src/bot/internalSetup/utils/dataManager';
 import { checkWriterLock, configureWriterLock, onDeposed, takeWriterLock, writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { setBackendKind } from '../helpers/backendKind';
 import { poolFor, startPostgres } from '../helpers/postgres';
@@ -76,7 +76,7 @@ describe('a deposed bot process', () => {
       return undefined as never;
     }) as typeof process.exit);
     installStopHandler();
-    onDeposed(() => { void Promise.resolve().then(() => beginStop(true)); });
+    onDeposed(() => { void Promise.resolve().then(() => beginStop(EXIT_DEPOSED)); });
 
     // The flush is held behind a table lock, so the write is accepted and not landed when the deposition comes.
     const blocker: PoolClient = await direct.connect();

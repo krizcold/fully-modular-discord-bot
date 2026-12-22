@@ -7,7 +7,7 @@ import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { fixedDatabase } from '../helpers/fixedDatabase';
 import { initWorkingSet } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
-import { beginStop, installStopHandler, saveDataTracked } from '../../src/bot/internalSetup/utils/dataManager';
+import { beginStop, EXIT_DEPOSED, installStopHandler, saveDataTracked } from '../../src/bot/internalSetup/utils/dataManager';
 import { checkWriterLock, configureWriterLock, onDeposed, takeWriterLock, writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { setBackendKind } from '../helpers/backendKind';
 import { poolFor, startPostgres } from '../helpers/postgres';
@@ -55,7 +55,7 @@ describe('a deposed bot process whose database refuses the drain', () => {
     let code: number | undefined | null = null;
     vi.spyOn(process, 'exit').mockImplementation(((c?: number) => { code = c; order.push(`exit ${c}`); return undefined as never; }) as typeof process.exit);
     installStopHandler();
-    onDeposed(() => { void Promise.resolve().then(() => beginStop(true)); });
+    onDeposed(() => { void Promise.resolve().then(() => beginStop(EXIT_DEPOSED)); });
 
     // The table stays locked through the 30 s drain: the write never lands.
     const blocker: PoolClient = await direct.connect();

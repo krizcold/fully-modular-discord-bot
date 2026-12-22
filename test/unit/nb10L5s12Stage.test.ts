@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => ({
   ...(await orig<any>()),

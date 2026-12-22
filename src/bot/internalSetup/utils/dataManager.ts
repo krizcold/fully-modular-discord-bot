@@ -612,10 +612,20 @@ export function _resetStopHandler(): void {
   for (const steps of [stopSteps, finalStopSteps, releaseSteps]) steps.length = 0;
 }
 
-/** Starts the stop as a signal would; deposed: another process took the lock, so the exit code is EXIT_DEPOSED. */
-export function beginStop(deposed = false): Promise<void> {
-  if (deposed && !stopBegun) stopExitCode = EXIT_DEPOSED;
+/** Starts the stop as a signal would; the process exits with exitCode, unless a stop has begun and keeps its own. */
+export function beginStop(exitCode = 0): Promise<void> {
+  if (!stopBegun) stopExitCode = exitCode;
   return stopRunner ? stopRunner() : Promise.resolve();
+}
+
+/** The start of the bot process rejected: its stop with exit code 1, unless a stop has begun. */
+export function stopAfterFailedStart(error: unknown): void {
+  if (isStopping()) {
+    console.error('[Main] The start of the bot process failed during its stop:', error);
+    return;
+  }
+  console.error('[Main] The bot process stops: its start failed:', error);
+  void beginStop(1);
 }
 
 // The web UI process installs the shared gate (none in the bot process): outside a change it applies itself, every

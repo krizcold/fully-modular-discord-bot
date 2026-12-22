@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // NB10 test 36 (its GET part): while a local op holds the writer lock, the web UI's read routes of the premium tiers
 // and the Dummy variants load both caches from absent files and queue no write, inside the op's frame or outside it.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 const reg = vi.hoisted(() => ({ current: null as any }));
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => {

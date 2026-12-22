@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 // flushBeforeExit are stand-ins that record the order; BotManager is the real one (a subclass that keeps the instance).
 
 const ctl = vi.hoisted(() => ({ order: [] as string[], manager: null as any, handlers: new Map<string, (...a: any[]) => unknown>() }));
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: vi.fn(async () => undefined) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('tsconfig-paths', () => ({ register: () => undefined }));
 vi.mock('dotenv/config', () => ({}));
 vi.mock('../../src/webui/utils/logCapture', () => ({ initLogCapture: () => undefined }));

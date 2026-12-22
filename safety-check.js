@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 
 // Configuration paths
-const SAFETY_CONFIG_PATH = '/data/update-safety.json';
+const SAFETY_CONFIG_PATH = path.join(process.env.SMDB_GUARD_DIR || '/data', 'update-safety.json');
 const CRASH_LOGS_DIR = '/data/crash-logs';
 const BACKUPS_DIR = '/data/backups';
 

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // walk, bounded at 60 s, ending at `exiting`; the lock is checked at its end; the syncs, the manifest and the rename run
 // after it. A real BotManager with no child (or a forkMock child), the real writer lock under the test's data folder.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

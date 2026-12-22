@@ -12,7 +12,6 @@ import { BotManager, inLocalOp, populateTakeCause } from './webui/botManager';
 import { endGuildRequests } from './webui/utils/guildRequests';
 import { startWebUI, flushBeforeExit } from './webui';
 import { ensureConfigPopulated } from './bot/internalSetup/utils/configManager';
-import { getSafetyManager } from './utils/updateSafety';
 import { exitProcess, setSharedWriteGate } from './bot/internalSetup/utils/dataManager';
 import { carryWrites, runSealed, writesOf } from './bot/internalSetup/utils/dataBackends/writeLedger';
 import { truthText, verdictOf } from './bot/internalSetup/utils/dataBackends/replyGate';
@@ -74,7 +73,6 @@ async function main() {
 
   // Check for safe mode flag
   const isSafeMode = process.argv.includes('--safe-mode');
-  const safetyManager = getSafetyManager();
 
   if (isSafeMode) {
     console.log('');
@@ -144,11 +142,6 @@ async function main() {
       } else {
         console.log('[Main] Bot started successfully');
       }
-
-      // Health validation (60 second grace period) counts from the moment the bot opened its data files.
-      botManager.whenStage('shared').then(() => safetyManager.validateHealth(60000)).then(() => {
-        console.log('[Main] Bot health validated - marking as stable');
-      }, () => { /* the child exited first; its exit records the crash */ });
     } else {
       if (result.reason === 'credentials_missing') {
         console.log('[Main] [Info] Bot not started - Credentials not configured');

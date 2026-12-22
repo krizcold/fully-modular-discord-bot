@@ -6,7 +6,7 @@ import { TIME_SCALE, WAIT_MS } from '../helpers/time.mjs';
 // progress ends its land-or-cancel step (at most 10 s) before flushBeforeExit; run for the two control.ts exit routes.
 // The SIGTERM handlers of src/index.ts and src/webui/index.ts are nb10MainEntry.test.ts and nb10WebUiSignal.test.ts.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const order = vi.hoisted(() => [] as string[]);
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => ({

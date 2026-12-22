@@ -34,6 +34,7 @@ import {
 } from './reshardRules';
 import { callOffReshard, closeReshard, flipReshard, readFacts } from './reshardStore';
 import { getShardCountOverride } from './placement';
+import { noteBootWait } from './discordState';
 import { reshardOverlap } from '../../../utils/envLoader';
 
 export type Clocks = () => { perf: number; wall: number };
@@ -548,6 +549,7 @@ export class ShardClaims {
       await this.renewOnce();
       if (this.databaseStop !== null) return false;
       if (this.firstRenewalAt !== null) return true;
+      noteBootWait(`it cannot take shards: the database did not renew its claims${this.latestFailure ? ` (${describeFailureClass(this.latestFailure)})` : ''}`);
       const now = this.clocks().wall;
       if (this.latestFailure && now - lastLog >= FAILURE_LOG_MS) {
         lastLog = now;
@@ -614,6 +616,7 @@ export class ShardClaims {
           lastFailureLog = now;
           this.log.warn(`[Shards] Cannot take shards yet: the take failed (${describeFailureClass(classifyFailure(error))}); retrying every ${seconds(this.deps.timings.renewMs)} s`);
         }
+        noteBootWait(`it cannot take shards: the database did not answer the take (${describeFailureClass(classifyFailure(error))})`);
         await sleep(this.deps.timings.renewMs);
         continue;
       }
@@ -632,6 +635,7 @@ export class ShardClaims {
         continue;
       }
       if (answer.kind === 'held') {
+        noteBootWait(`it waits for shards that other bot processes hold: ${heldNames(answer.rows)}`);
         const n = writesMeta ? takeCount : answer.read.metaCount;
         if (writesMeta?.kind === 'change') {
           once(`L14:${answer.read.attempt}`, l14Line(n ?? 0, answer.read.fromCount ?? 0, answer.rows));
@@ -661,6 +665,7 @@ export class ShardClaims {
         }
         lastRenewedAt = answer.predecessorRenewedAt;
         const { shardIds, remainingMs } = answer.plan.wait;
+        noteBootWait(`it waits for shards ${shardIds.join(', ')}, which the previous bot process of this machine stopped without releasing`);
         const predicted = waitLine ? waitLine.remainingMs - (now - waitLine.at) : null;
         if (predicted === null || Math.abs(predicted - remainingMs) > this.deps.timings.renewMs) {
           waitLine = { at: now, remainingMs };

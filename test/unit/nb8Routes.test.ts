@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // lock, journal and state files under the test's data folder, and snapshots taken by the real local take. The folder
 // syncs answer 'earlier' once the flag is set, as on Linux, so the rows run on Windows too; a row can hold a sync.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

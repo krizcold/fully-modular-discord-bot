@@ -6,7 +6,7 @@ import { WAIT_MS } from '../helpers/time.mjs';
 // sent before a stop is worded by BotManager's stop state, keeping the provider sentence of a premium or payment op;
 // the unreadable-lock text names the file and the check; each held-elsewhere text names a next step.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { fakeFork } = await import('../helpers/forkMock');

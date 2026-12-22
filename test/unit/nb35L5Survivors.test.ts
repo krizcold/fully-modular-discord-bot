@@ -196,6 +196,7 @@ describe('runBot: a boot whose data layer serves', () => {
       startSharedPass: () => { ctl.order.push('startSharedPass'); },
     })],
     [`${R}utils/sharedOps`, () => ({ setupSharedOpsIPC: () => undefined })],
+    [`${R}utils/moduleReloader`, () => ({ leftOutModules: () => null })],
     [`${R}utils/moduleApply`, () => ({
       recoverModuleApplies: () => { ctl.order.push('recovery'); },
       beginBootApplies: () => { ctl.order.push('bootApplies'); },

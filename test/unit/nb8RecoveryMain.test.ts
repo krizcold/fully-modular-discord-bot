@@ -7,14 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // the journal before the populate, skips the populate while the restore stands, and starts the bot with recovery's op
 // as its own once recovery ends; in safe mode it starts nothing and logs the safe-mode line.
 
-const h = vi.hoisted(() => ({ webStarted: 0 }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: async () => undefined }));
+const h = vi.hoisted(() => ({ webStarted: 0, bot: null as any }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({ crashHistory: [] }), validateHealth: () => () => undefined }));
 vi.mock('tsconfig-paths', () => ({ register: () => undefined }));
 vi.mock('dotenv/config', () => ({}));
 vi.mock('../../src/webui/utils/logCapture', () => ({ initLogCapture: () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/webui', () => ({
-  startWebUI: async () => { h.webStarted += 1; },
+  startWebUI: async (bot: unknown) => { h.webStarted += 1; h.bot = bot; },
   flushBeforeExit: async () => undefined,
 }));
 vi.mock('child_process', async orig => {
@@ -112,7 +112,7 @@ describe("main()'s recovery", () => {
     expect(lines()).toContain("[Main] [Warning] Safe mode: the backup restore's recovery ended (the restore ended failed with the data unchanged); the bot was not started and waits for a manual start");
   });
 
-  it("a latch in recovery: main() logs its skip line and starts nothing", async () => {
+  it('a latch in recovery: main() logs its skip line and starts nothing, and the report to the manager is waiting, then held once the record is removed', async () => {
     await stagedJournal();
     fs.mkdirSync(dataPath('_snapshots', '.restore-t', 'data', '123', 'x'), { recursive: true });
     const real = fs.renameSync;
@@ -126,6 +126,9 @@ describe("main()'s recovery", () => {
     (await import('module')).syncBuiltinESMExports();
     expect(starts).toHaveLength(0);
     expect(lines()).toContain("[Main] Bot not started: the backup restore could not finish; the Backups section of the bot manager's Bot settings says what to do (smdb backups list on a bot without a manager)");
+    expect(h.bot.managerReport()).toEqual({ state: 'waiting', detail: expect.stringMatching(/^The last backup restore stopped part way, so the bot does not start;/) });
+    fs.rmSync(dataPath('_snapshots', 'restore.json'));
+    expect(h.bot.managerReport()).toEqual({ state: 'held', detail: "a backup restore could not finish when the bot's container started, so the bot was not started. Press R Restart to start it" });
   });
 
   it("sets the web panel's role first: another boot's record is removed and this boot's sets the flag", async () => {

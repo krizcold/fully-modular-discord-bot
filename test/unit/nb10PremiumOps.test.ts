@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // a child that has not reported answers 503 starting. The operator routes of decision 9 and every guild subscription
 // route (mounted behind a stand-in session that admits the guild's owner) are each a row.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const dummy = vi.hoisted(() => ({
   id: 'dummy',
   adminListVariants: () => [], adminSetVariant: vi.fn(), adminDeleteVariant: vi.fn(() => true),

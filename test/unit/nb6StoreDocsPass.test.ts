@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // nothing. The rows are another machine's, written by helpers/sharedRows.ts as the flush stores them; the mirrors and
 // the store record are the real pass's. Also: the web UI's passes never apply a module (decisions 31 and 44).
 
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const real = await orig<any>();
   const { fakeFork } = await import('../helpers/forkMock');

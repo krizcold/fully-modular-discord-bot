@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // NB3 code review round 2, the operations side: NB3-R2-5, NB3-R2-OPS-1 (the CLI), OPS-2 and OPS-5.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const chown = vi.hoisted(() => ({ fail: [] as Array<(uid: number) => boolean>, calls: [] as Array<[number, number]> }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

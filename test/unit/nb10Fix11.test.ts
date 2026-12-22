@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // tickets and refusals after the cancel's wait, never by the reply's pending or partial fields (NB10-R11-D1,
 // NB10-R10-D2, NB10-R11-T1); a no-answer reply to a provider op carries the provider sentence (NB10-R11-O1).
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 const fb = vi.hoisted(() => ({ queued: null as string[] | null }));
 vi.mock('../../src/bot/internalSetup/utils/dataBackends/fileBackend', async orig => {

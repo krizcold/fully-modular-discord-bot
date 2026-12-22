@@ -26,7 +26,7 @@ vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => {
     saveDataTracked: (f: string, o: any, d: unknown) => (inject.refuseSave ? { outcome: 'refused', cause: 'storage-failing' } : real.saveDataTracked(f, o, d)),
   };
 });
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 import { getPremiumManager, isPremiumReplaying, PremiumManager, resetPremiumManager } from '../../src/bot/internalSetup/utils/premiumManager';

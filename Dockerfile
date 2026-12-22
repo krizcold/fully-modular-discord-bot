@@ -14,7 +14,7 @@ RUN npm install -g npm@11
 # Install git (needed by AppStore module manager)
 RUN apk add --no-cache git
 
-# Create dist (built fresh on each container start)
+# Create dist (empty in the image: start.sh fills it from /app/dist-base)
 RUN mkdir -p /app/dist
 
 # Change ownership BEFORE npm install (only 3 files at this point - FAST!)
@@ -51,11 +51,33 @@ RUN mkdir -p /app/src/updater && \
     fi && \
     rm -rf /tmp/updaters
 
+# Compile into /app/dist-base, tsc's incremental record included (a type error fails the image build).
+# The compile writes to /app/dist: the record names its outputs relative to itself, and start.sh copies it back there.
+RUN set -e; \
+    cp /app/tsconfigprod.json /app/tsconfig.json; \
+    mkdir -p /app/build; \
+    cp -a /app/src/. /app/build/; \
+    cd /app; \
+    /app/node_modules/.bin/tsc -p /app/tsconfig.json; \
+    test -s /app/dist/index.js; \
+    cd /app/build; \
+    find . -type f \( -name "*.js" -o -name "*.json" -o -name "*.css" -o -name "*.html" -o -name "*.jsx" \) | while read -r f; do \
+      mkdir -p "/app/dist/$(dirname "$f")"; \
+      cp "$f" "/app/dist/$f"; \
+    done; \
+    cd /app; \
+    cp -a /app/dist /app/dist-base; \
+    rm -rf /app/build /app/dist; \
+    mkdir /app/dist
+
 # Copy safety check + rollback scripts for crash loop prevention.
 # safety-check.js require()s rollback.js from the same dir during auto-recovery,
 # so both must ship in the image.
 COPY --chown=node:node safety-check.js /app/safety-check.js
 COPY --chown=node:node rollback.js /app/rollback.js
+
+# The crash guard's file (update-safety.json) is in the container: a new container starts with no crash history
+ENV SMDB_GUARD_DIR=/app
 
 # Bake the seed for /app/custom (copied to /app/custom by start.sh on first boot)
 COPY --chown=node:node custom-seed/ /app/custom-seed/
@@ -70,6 +92,10 @@ RUN set -e; \
     if [ "$FINAL_DATE" = "unknown" ]; then FINAL_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ); fi; \
     export FINAL_DATE; \
     node -e "const fs=require('fs');const pkg=require('/app/package.json');const meta=JSON.parse(fs.readFileSync('/app/.build-meta.json','utf8'));const commit=meta.commit||null;const commitShort=commit?commit.slice(0,7):null;const branch=meta.branch||null;const buildDate=process.env.FINAL_DATE;const buildId=commit||buildDate;fs.writeFileSync('/app/image-version.json',JSON.stringify({version:pkg.version,commit,commitShort,branch,buildId,buildDate},null,2));"
+
+RUN set -e; \
+    mkdir -p /app/dist-base/webui/public; \
+    node -e "const fs=require('fs');const v=JSON.parse(fs.readFileSync('/app/image-version.json','utf8'));fs.writeFileSync('/app/dist-base/webui/public/build-info.js','window.BOT_BUILD = '+JSON.stringify(v)+';\n');"
 
 # Copy start script and give execution permissions
 COPY --chown=node:node start.sh /app/start.sh

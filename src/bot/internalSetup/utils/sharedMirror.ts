@@ -12,6 +12,7 @@ import { atomicReplace } from './dataBackends/fileBackend';
 import { databaseView, mainTagOf } from './dataBackends/mainDatabase';
 import { PostgresBackend } from './dataBackends/postgresBackend';
 import { atomicWriteFileSync } from './atomicWrite';
+import { endBootWait, noteBootWait } from '../fleet/discordState';
 import { docRecordPath, readDocRecord, readStoreRecord, storeRecordPath, writeDocRecord, writeStoreRecord, type DocEntry, type DocRecord, type RecordRead } from './sharedRecords';
 import { startSharedListener, stopSharedListener } from './sharedListener';
 import { dropOwedStoreDoc, isLinesKey, mirrorPathOf, onRowKeySettled, ROOT_CONFIG_KEY, rowBackend, rowQueue, setCheckedKeyApplier, shaOf, sharedKeyFor, STORE_MUTEX_MS, storeLandingOf, withMirrorLock } from './sharedStore';
@@ -918,6 +919,14 @@ export async function bootShared(): Promise<'done' | 'stopped'> {
     bootDone = true;
     return 'done';
   }
+  try {
+    return await bootPasses();
+  } finally {
+    endBootWait();
+  }
+}
+
+async function bootPasses(): Promise<'done' | 'stopped'> {
   let loggedAt: number | null = null;
   for (;;) {
     if (stopped()) return 'stopped';
@@ -931,6 +940,9 @@ export async function bootShared(): Promise<'done' | 'stopped'> {
     }
     if (res.cause !== null) bootCauseLocal = res.local === true;
     bootCause = res.cause ?? bootCause;
+    noteBootWait(bootCauseLocal
+      ? `it waits for this machine to write the shared files (${bootCause})`
+      : `it waits for the database to bring the shared files up to date (${bootCause})`);
     const now = Date.now();
     if (loggedAt === null || now - loggedAt >= BOOT_LOG_MS) {
       loggedAt = now;

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // SIGTERM, so the child's exit drain runs, and that restart does not count as a crash.
 
 const forks = vi.hoisted(() => ({ children: [] as any[], exitCode: 0 as number | null }));
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

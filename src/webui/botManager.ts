@@ -10,7 +10,7 @@ import { holderWords, onDeposed, probeWriterLock, readWriterHolder, releaseWrite
 import { containerPath, noteReportedFolderSyncFailure, syncWords, type SyncKind } from '../bot/internalSetup/utils/folderChain';
 import type { TakeAnswer, TakeKind } from '../bot/internalSetup/utils/backups/snapshotTake';
 import {
-  backupWorkRunning, gateRestartText, gateStartText, gateTakeWords, gateWriteText, migrationRefusal, restoreGate, restoreOp,
+  backupWorkRunning, gateRestartText, gateStartText, gateTakeWords, gateWriteText, migrationRefusal, restoreGate, restoreLatch, restoreOp,
   RESTART_DURING_RESTORE_TEXT, stoppedDuringRestoreLine, type ClosedRestoreGate, type RestoreOp,
 } from './backups/restoreState';
 import { readState } from './backups/state';
@@ -36,6 +36,7 @@ import type { RunningMigration } from '../bot/internalSetup/utils/dataMigration'
 import { standbyAskVerdict, untilSeconds } from '../bot/internalSetup/fleet/reshardRules';
 import { IDENTIFY_SPACING_MS } from '../bot/internalSetup/fleet/constants';
 import { isGuildWebUIEnabled } from './auth/oauthConfig';
+import { ChildStates, customFilesText, discordStateOf, lastErrorLine, leftOutText, type ManagerReport } from './managerReport';
 
 const MIGRATION_RUNNING = 'A data migration is running';
 
@@ -46,6 +47,8 @@ const MIGRATION_RUNNING = 'A data migration is running';
 const CRASH_RESTART_DELAY_MS = 5000;
 const CRASH_RESTARTS_MAX = 5;
 const CRASH_STABLE_UPTIME_MS = 10 * 60_000;
+// A bot process that lives this long after it opened its data files ends safe mode.
+const HEALTH_GRACE_MS = 60_000;
 // The child's own stop: its gateway closed (2 s), the posture relaxed (1.5 s)
 // and its accepted writes drained (30 s), with a margin.
 const CHILD_STOP_WAIT_MS = 40_000;
@@ -562,10 +565,19 @@ export class BotManager {
   private stageWaiters: Array<{ stage: 'shared' | 'guild'; child: ChildProcess; resolve: () => void; reject: (error: Error) => void }> = [];
   // The stop BotManager sent the current child: a stop, or the stop of a restart.
   private stopKind: 'stop' | 'restart' | null = null;
+  private stoppedBy: 'operator' | 'restore' | 'rollback' = 'operator';
   // Every child this web UI forked whose exit it has not seen.
   private unexitedChildren = new Map<number, ChildProcess>();
   // NB8 G1 and F2: every child this web UI forked until its exit and its channel's close; the value is its exit seen.
   private openChildren = new Map<ChildProcess, boolean>();
+  // What managerReport() reads: the current child's states, and how the last starts went.
+  private childStates = new ChildStates();
+  private firstStartAnswered: boolean;
+  private startError: string | null = null;
+  private automaticStartsUsedUp = false;
+  private customFiles: string | null | undefined;
+  // The cancel of each bot process's 60 s timer, which starts once the process opened its data files.
+  private healthTimers = new Map<ChildProcess, () => void>();
   // The local chain: the web UI's own changes while no child runs, one at a time under the writer lock.
   private chainQueue: LocalEntry[] = [];
   private chainCurrent: { entry: LocalEntry; done: Promise<void> } | null = null;
@@ -591,6 +603,8 @@ export class BotManager {
 
   constructor(safeMode: boolean = false) {
     this.safeMode = safeMode;
+    // In safe mode nothing starts the bot by itself.
+    this.firstStartAnswered = safeMode;
     onDeposed(holder => this.chainWasDeposed(holder));
     // NB6 decision 7: on a Postgres bot this process's row ops go out on short-lived sessions of its own.
     useWebuiSessions({
@@ -713,6 +727,16 @@ export class BotManager {
    * Start the bot process
    */
   async start(opts: { restoreOp?: RestoreOp; after?: 'crash' | 'restart' } = {}): Promise<BotStartResult> {
+    try {
+      const result = await this.startChild(opts);
+      if (result.reason !== 'already_running' && result.reason !== 'operation_in_progress') this.startError = result.success ? null : result.error ?? null;
+      return result;
+    } finally {
+      this.firstStartAnswered = true;
+    }
+  }
+
+  private async startChild(opts: { restoreOp?: RestoreOp; after?: 'crash' | 'restart' }): Promise<BotStartResult> {
     // The process is exiting: a child started now would outlive it.
     if (this.exiting) {
       return { success: false, reason: 'exiting', error: 'The process is exiting' };
@@ -845,6 +869,8 @@ export class BotManager {
     this.childLoggedIn = false;
     this.childEnterAnswer = null;
     this.childStage = 'none';
+    this.childStates = new ChildStates();
+    this.automaticStartsUsedUp = false;
     this.childWaitHolder = null;
     this.childWaitCause = null;
     this.childWaitReadCause = null;
@@ -887,6 +913,7 @@ export class BotManager {
     });
 
     child.on('exit', (code, signal) => {
+      this.endHealthTimer(child);
       if (this.openChildren.has(child)) this.openChildren.set(child, true);
       closeIfDone();
       if (this.lastChild === child) this.lastChildExited = true;
@@ -936,6 +963,19 @@ export class BotManager {
       if (this.botProcess === child) this.botProcessMessage(child, message);
       else if (this.standby?.child === child) this.standbyMessage(child, message);
     });
+  }
+
+  private startHealthTimer(child: ChildProcess): void {
+    if (this.healthTimers.has(child)) return;
+    this.healthTimers.set(child, this.safetyManager.validateHealth(HEALTH_GRACE_MS, () => {
+      this.clearBootSafeMode();
+      console.log(`[BotManager] The bot process has run for ${HEALTH_GRACE_MS / 1000} s with its data files open; it counts as stable`);
+    }));
+  }
+
+  private endHealthTimer(child: ChildProcess): void {
+    this.healthTimers.get(child)?.();
+    this.healthTimers.delete(child);
   }
 
   /** Today's tail of a current child's exit or give-up. */
@@ -988,6 +1028,7 @@ export class BotManager {
       } else if (this.isInSafeMode()) {
         console.error('[BotManager] Safe mode: the bot stays down after this crash');
       } else if (this.crashRestarts >= CRASH_RESTARTS_MAX) {
+        this.automaticStartsUsedUp = true;
         console.error(`[BotManager] The bot stays down: ${this.crashRestarts} automatic starts in a row ended in a crash before ${CRASH_STABLE_UPTIME_MS / 60_000} minutes of uptime; start it by hand`);
       } else {
         this.crashRestarts += 1;
@@ -1031,6 +1072,9 @@ export class BotManager {
       this.sendTo(child, { type: 'reshard:standby-stop-answer', data: { promoted: true } });
     } else if (message.type === 'data:writer') {
       this.noteWriterStage(child, message.data);
+    } else if (message.type === 'discord:state') {
+      const state = discordStateOf(message.data);
+      if (state) this.childStates.note(state, monoMs());
     } else if (message.type === 'panel:live_update') {
       this.emitPanelUpdate(message.data);
     } else if (message.type === 'metrics:snapshot') {
@@ -1686,14 +1730,16 @@ export class BotManager {
    * Shutdown the bot process
    * @param emergency If true, use SIGKILL, otherwise SIGTERM
    * @param kind A restart's stop, or a stop; a stop sent while a restart drains makes it a stop
+   * @param by Who asked for it; of two stops of one process the first is named, unless it was a restart's
    */
-  async shutdown(emergency: boolean = false, kind: 'stop' | 'restart' = 'stop'): Promise<{ killed: boolean }> {
+  async shutdown(emergency: boolean = false, kind: 'stop' | 'restart' = 'stop', by: 'operator' | 'restore' | 'rollback' = 'operator'): Promise<{ killed: boolean }> {
     // Check if another operation is in progress (unless emergency)
     if (!emergency && this.operationInProgress) {
       console.warn('[BotManager] Another operation is in progress, shutdown blocked');
       return { killed: false };
     }
 
+    if (!this.stopRequested || this.stopKind === 'restart') this.stoppedBy = by;
     this.cancelCrashRestart();
     this.stopsRequested += 1;
     // NB9 18: the standby stops with its bot process; during a retire promote() decides.
@@ -1732,6 +1778,7 @@ export class BotManager {
         gone = await this.within(exited, CHILD_KILL_WAIT_MS);
       }
 
+      if (!gone) this.endHealthTimer(child);
       if (!gone && this.retiring?.child === child) {
         // NB9 40: the retiring child outlived its kill; no promotion, a new child that waits for the old one.
         if (this.botProcess === child) this.currentChildGone('bot process was stopped before replying');
@@ -1946,6 +1993,70 @@ export class BotManager {
         : null,
       backups: backupsStatus(),
     };
+  }
+
+  /** How this bot is, for the manager. */
+  managerReport(): ManagerReport {
+    if (!this.isRunning()) return this.reportWithNoChild();
+    const waits = this.dataFilesWait();
+    if (waits) return { state: 'waiting', detail: waits };
+    const { state, detail, leftOut } = this.childStates.read(monoMs());
+    if (state !== 'online') return { state, ...(detail ? { detail } : {}) };
+    if (this.customFiles === undefined) this.customFiles = customFilesText();
+    const parts = [detail, leftOutText(leftOut), this.customFiles].filter(Boolean);
+    return { state, ...(parts.length > 0 ? { detail: parts.join('. ') } : {}) };
+  }
+
+  private reportWithNoChild(): ManagerReport {
+    const { crashHistory, crashWindowMs, safeModeTimestamp } = this.safetyManager.getStatus();
+    const last = crashHistory.at(-1);
+    const lastError = last
+      ? `Last error: ${lastErrorLine(last.logSnippet ?? []) ?? last.errorMessage ?? (last.signal ? `killed by signal ${last.signal}` : `exit code ${last.exitCode}`)}`
+      : null;
+    const held = (what: string, error: string | null): ManagerReport => ({ state: 'held', detail: [what, error].filter(Boolean).join('. ') });
+    if (this.isInSafeMode()) {
+      const until = safeModeTimestamp ?? Date.now();
+      const crashes = crashHistory.filter(crash => crash.timestamp >= until - crashWindowMs && crash.timestamp <= until).length;
+      return held(crashes > 0 ? `it crashed ${crashes} times in ${crashWindowMs / 60_000} minutes` : 'safe mode is on', lastError);
+    }
+    if (this.automaticStartsUsedUp) {
+      return held(`${CRASH_RESTARTS_MAX} automatic starts in a row ended in a crash within ${CRASH_STABLE_UPTIME_MS / 60_000} minutes`, lastError);
+    }
+
+    const { isValid, missing } = validateCredentials(loadCredentials({ quiet: true }));
+    if (!isValid) {
+      const list = missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing.at(-1)} are` : `${missing[0]} is`;
+      return { state: 'waiting', detail: `${list} not set. Press S Stop, then E Env, fill ${missing.length > 1 ? 'them' : 'it'} in, then S Start.` };
+    }
+    const gate = restoreGate();
+    if (gate.state !== 'clear') return { state: 'waiting', detail: gateStartText(gate) };
+    if (this.migrationBlocksStart()) return { state: 'waiting', detail: MIGRATION_RUNNING };
+    if (this.stopRequested && this.stopKind !== 'restart') {
+      if (this.stoppedBy === 'rollback') {
+        return { state: 'waiting', detail: 'it is stopped for a rollback of its files, and the rollback does not start it again. Once the rollback has ended, press R Restart to start it.' };
+      }
+      const why = this.stoppedBy === 'restore' ? 'a backup restore stopped it and it was not started again' : 'it was stopped from its own console or from Discord';
+      return { state: 'waiting', detail: `${why}. Press R Restart to start it.` };
+    }
+
+    // main() leaves out the first start when a restore latched.
+    const firstStartLeftOut = !this.firstStartAnswered && restoreLatch() !== null;
+    const starting = (!this.firstStartAnswered && !firstStartLeftOut) || this.operationInProgress || this.crashRestartTimer !== null || this.startingAfterCrash
+      || this.stoppingRestart !== null || this.queuedRestart !== null || this.retiring !== null;
+    if (starting) return { state: 'starting' };
+    if (firstStartLeftOut) return held("a backup restore could not finish when the bot's container started, so the bot was not started. Press R Restart to start it", null);
+    return held('it does not run and no start is due', this.startError ? `Last error: ${this.startError}` : lastError);
+  }
+
+  /** What keeps the running child from its data files; null once it opened them, and before it said anything. */
+  private dataFilesWait(): string | null {
+    if (this.childStage === 'deposed') return `another process (${deposedByWords(this.childDeposedHolder)}) took its data files`;
+    if (this.childStage !== 'waiting') return null;
+    if (this.childWaitCause) return `the data disk does not take writes (${this.childWaitCause})`;
+    if (this.childWaitReadCause) return `it cannot tell which process holds its data files (${this.childWaitReadCause})`;
+    return this.childWaitHolder
+      ? `${routeHolderWords(this.childWaitHolder)} (pid ${this.childWaitHolder.pid}) holds its data files`
+      : 'another process holds its data files';
   }
 
   /**
@@ -2621,6 +2732,7 @@ export class BotManager {
     }
     this.childStage = stage === 'opening' ? 'none' : stage;
     if (stage === 'guild' && child === this.botProcess) this.sendGuildWebUiSetting();
+    if (this.stageReached('shared')) this.startHealthTimer(child);
     for (const waiter of [...this.stageWaiters]) {
       if (waiter.child === child && this.stageReached(waiter.stage)) {
         this.stageWaiters.splice(this.stageWaiters.indexOf(waiter), 1);

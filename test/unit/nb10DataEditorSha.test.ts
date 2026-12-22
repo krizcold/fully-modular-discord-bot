@@ -5,7 +5,7 @@ vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => (await im
 // NB10 test 32, and the route case of test 5: the data editor's save carries the sha it loaded, and a write built on
 // a read never replaces a module write made after that read.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { fakeFork } = await import('../helpers/forkMock');

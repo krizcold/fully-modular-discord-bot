@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 // config.json that cannot be parsed is left as it is, and the populate logs that it skipped it, never 'saved'.
 
 const ctl = vi.hoisted(() => ({ order: [] as string[] }));
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: vi.fn(async () => undefined) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('tsconfig-paths', () => ({ register: () => undefined }));
 vi.mock('dotenv/config', () => ({}));
 vi.mock('../../src/webui/utils/logCapture', () => ({ initLogCapture: () => undefined }));

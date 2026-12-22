@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // NB10 tests 7, 21 and 47 (their local-chain parts): with no bot process, the web UI's changes run one at a time under
 // the writer lock, land or are cancelled before the lock is released, and stop at the web UI's exit.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 import { BotManager, inLocalOp, ROUTE_TEXT } from '../../src/webui/botManager';

@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => (await import('../helpers/p1Mocks')).bareRegistry(await orig<any>()));
 vi.mock('../../src/bot/internalSetup/utils/premiumNotifications', async () => (await import('../helpers/p1Mocks')).noticeModule());
-vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }) }));
+vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }) }));
 
 import { getPaymentRegistry } from '../../src/bot/internalSetup/utils/payment/paymentRegistry';
 import type { ProviderEvent } from '../../src/bot/internalSetup/utils/payment/paymentTypes';

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // stand-in whose naming records itself.
 
 const ctl = vi.hoisted(() => ({ order: [] as string[], sigterm: [] as Array<(...a: any[]) => unknown>, forced: null as null | (() => void) }));
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: async () => undefined }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const fork = () => { throw new Error('this test forks no bot process'); };

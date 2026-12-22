@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // `disk:folder-sync-failed` reaches noteReportedFolderSyncFailure from any child BotManager forked until its exit and
 // disconnect. The child side is nb8Ipc.test.ts. lastRefusal and the words are the scheduler's (part 10b).
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // writer lock and journal under the test's data folder, and a snapshot taken by the real local take. Folder syncs pass
 // through a folderChain mock that records them and can answer 'sync' or 'open'; renames are recorded by a spy.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({ crashHistory: [] }), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
@@ -830,6 +830,9 @@ describe('the latch (decisions 48, 54, 55, 62, 65, 73)', () => {
     expect(forks.children).toHaveLength(1);
     expect(m.isRunning()).toBe(false);
     expect(lines()).toContain(`[Backup] Restore of ${name} paused: syncing /data failed (EIO); nothing more is moved until the container restarts`);
+    expect(m.managerReport()).toEqual({ state: 'waiting', detail: expect.stringMatching(/^The last backup restore stopped part way, so the bot does not start;/) });
+    fs.rmSync(restoreJournalPath());
+    expect(m.managerReport()).toEqual({ state: 'waiting', detail: 'a backup restore stopped it and it was not started again. Press R Restart to start it.' });
   });
 
   it("step 8's sync error latches fsync at placed, writes nothing, and a fresh module's step 8 syncs then writes done", async () => {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // NB10 test 26 (the web UI's local chain): a deposition during an op answers by what landed, and once the other holder
 // released, the next local op takes the lock again, saves, and leaves no lock behind.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 const waits = vi.hoisted(() => ({ landOrCancel: 0 }));
 vi.mock('../../src/bot/internalSetup/utils/dataBackends/fileBackend', async orig => {

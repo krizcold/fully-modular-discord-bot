@@ -7,7 +7,7 @@ import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 // NB6 part 22, the guard of nb6PopulateMain.test.ts, through the real src/index.ts main(): a populate that adds the
 // schema keys config.json lacks still logs "saved".
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: vi.fn(async () => undefined) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('tsconfig-paths', () => ({ register: () => undefined }));
 vi.mock('dotenv/config', () => ({}));
 vi.mock('../../src/webui/utils/logCapture', () => ({ initLogCapture: () => undefined }));

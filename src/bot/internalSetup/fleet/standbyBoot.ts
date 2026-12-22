@@ -5,11 +5,12 @@
 
 import { Partials, type Client } from 'discord.js';
 import { getIngestService } from '../ingest/ingestService';
-import { addReleaseStep, addStopStep, beginStop, isStopping } from '../utils/dataManager';
+import { addReleaseStep, addStopStep, beginStop, isStopping, stopAfterFailedStart } from '../utils/dataManager';
 import { canRestart } from '../utils/maintenance';
 import { shardCapacity, takeoverSeconds } from '../../../utils/envLoader';
 import { claimTimings, type ClaimTimings, type Pair } from './claimRules';
 import { ClaimStore, type ClaimStoreApi } from './claimStore';
+import { endBootWait } from './discordState';
 import { slotThrottlerBuilder, parentSlotAsker } from './identifySlots';
 import { LeaseRuntime } from './leaseRuntime';
 import { getNodeId, getNodeName } from './nodeIdentity';
@@ -236,7 +237,7 @@ class Standby {
     preServe = claims;
     addReleaseStep(() => claimsStop('pre-serve'));
     claims.start();
-    if (!(await claims.firstRenewal())) return;
+    if (!(await claims.firstRenewal().finally(endBootWait))) return;
     const took = await claims.standbyTake();
     if (!took) return;
     this.pairs = took.pairs;
@@ -325,7 +326,7 @@ class Standby {
     this.done = true;
     this.doneAt = Date.now();
     if (this.promoted) {
-      void this.serve();
+      this.serve().catch(stopAfterFailedStart);
       return;
     }
     this.serveWaitTimer = setTimeout(() => {
@@ -412,7 +413,7 @@ class Standby {
     const { type, requestId, data } = message as { type?: unknown; requestId?: unknown; data?: any };
     if (type === 'reshard:promoted') {
       this.promoted = true;
-      if (this.json || this.done) void this.serve();
+      if (this.json || this.done) this.serve().catch(stopAfterFailedStart);
       return;
     }
     if (type === 'reshard:standby-stop-answer') {

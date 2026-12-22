@@ -53,6 +53,7 @@ vi.mock('../../src/bot/internalSetup/utils/sharedMirror', () => ({
   startSharedPass: () => { h.order.push('startSharedPass'); },
 }));
 vi.mock('../../src/bot/internalSetup/utils/sharedOps', () => ({ setupSharedOpsIPC: () => undefined }));
+vi.mock('../../src/bot/internalSetup/utils/moduleReloader', () => ({ leftOutModules: () => null }));
 vi.mock('../../src/bot/internalSetup/utils/moduleApply', () => ({
   recoverModuleApplies: () => { h.order.push('recovery'); },
   beginBootApplies: () => { h.order.push('bootApplies'); },

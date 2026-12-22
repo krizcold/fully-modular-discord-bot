@@ -13,7 +13,7 @@ vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig 
 vi.mock('../../src/bot/internalSetup/utils/premiumNotifications', () => ({
   dispatchPremiumNotification: async () => ({ delivered: true, via: 'dm' }),
 }));
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { fakeFork } = await import('../helpers/forkMock');

@@ -1,7 +1,6 @@
 // src/webui/index.ts
 
-import { createServer as createHTTPServer, request as httpRequest, Server } from 'http';
-import { request as httpsRequest } from 'https';
+import { createServer as createHTTPServer, Server } from 'http';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as path from 'path';
@@ -10,6 +9,7 @@ import { endGuildRequests } from './utils/guildRequests';
 import { createNetworkApp, createSocketApp } from './server';
 import { socketPath, SOCKET_PATH_MAX_BYTES } from './socketPath';
 import { WebSocketManager } from './websocketManager';
+import { postToManager, startManagerReport } from './managerReport';
 import { getInstallQueue } from './utils/installQueue';
 import { setNotificationIPCDispatcher } from '../bot/internalSetup/utils/premiumNotifications';
 import { ensureDurableSessionSecret } from '../utils/envLoader';
@@ -34,35 +34,9 @@ export async function flushBeforeExit(): Promise<void> {
  * skips it, and a lost ping just leaves Open gated until the next start (safe).
  */
 function reportWebUiReady(attempt = 1): void {
-  const base = (process.env.BOT_MANAGER_INTERNAL_URL || '').trim();
-  const botId = (process.env.BOT_ID || '').trim();
-  const token = (process.env.BOT_MANAGER_UPDATE_TOKEN || '').trim();
-  if (!base || !botId || !token) return; // standalone (no manager) - nothing to report
-  let url: URL;
-  try {
-    url = new URL(`${base.replace(/\/$/, '')}/api/bots/${botId}/webui-ready`);
-  } catch {
-    return;
-  }
-  const doRequest = url.protocol === 'https:' ? httpsRequest : httpRequest;
-  let settled = false;
-  const retry = () => {
-    if (settled) return;
-    settled = true;
-    if (attempt < 3) setTimeout(() => reportWebUiReady(attempt + 1), 3000);
-  };
-  const req = doRequest(
-    url,
-    { method: 'POST', headers: { 'X-Bot-Token': token, 'Content-Length': 0 }, timeout: 5000 },
-    res => {
-      res.resume();
-      if ((res.statusCode || 0) >= 500) retry();
-      else settled = true;
-    },
-  );
-  req.on('error', () => retry());
-  req.on('timeout', () => req.destroy());
-  req.end();
+  void postToManager('webui-ready')?.then(answer => {
+    if (('error' in answer || answer.status >= 500) && attempt < 3) setTimeout(() => reportWebUiReady(attempt + 1), 3000);
+  });
 }
 
 const SOCKET_NEXT_STEP = "smdb and the manager's Bot settings cannot reach this bot; set SMDB_SOCKET or stop the other copy";
@@ -273,6 +247,8 @@ export async function startWebUI(botManager: BotManager): Promise<WebUiListeners
   // Register shutdown handlers
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
+
+  startManagerReport(botManager);
 
   // The socket first, so smdb reaches the bot even when the network port cannot open.
   const file = socketPath();

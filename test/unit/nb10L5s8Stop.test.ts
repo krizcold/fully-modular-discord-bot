@@ -69,7 +69,7 @@ describe('the stop of a deposed process', () => {
   it('exits with EXIT_DEPOSED (75)', async () => {
     const dm = await fresh();
     dm.installStopHandler();
-    await dm.beginStop(true);
+    await dm.beginStop(dm.EXIT_DEPOSED);
     expect(exits).toEqual([75]);
   });
 });

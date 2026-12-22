@@ -21,7 +21,7 @@ if (process.env.NODE_ENV !== 'development') {
 // Load environment variables
 import 'dotenv/config';
 
-import { beginStop, exitProcess, installStopHandler } from './internalSetup/utils/dataManager';
+import { beginStop, EXIT_DEPOSED, exitProcess, installStopHandler, stopAfterFailedStart } from './internalSetup/utils/dataManager';
 import { setDiskRole } from './internalSetup/utils/folderChain';
 import { configureWriterLock, onDeposed, releaseWriterLockAtExit, reportWriterStage, takeWriterLockForBoot } from './internalSetup/utils/writerLock';
 import { setupAddressesIpc } from '../utils/databaseAddress';
@@ -31,7 +31,7 @@ function watchDeposition(): void {
   onDeposed(holder => {
     reportWriterStage('deposed', { holder: { role: holder.role ?? null, pid: holder.pid } });
     // After every deposition listener of this synchronous run.
-    void Promise.resolve().then(() => beginStop(true));
+    void Promise.resolve().then(() => beginStop(EXIT_DEPOSED));
   });
 }
 
@@ -63,7 +63,7 @@ async function boot(): Promise<void> {
   process.on('exit', () => releaseWriterLockAtExit());
   watchDeposition();
   const { main } = await import('./internalSetup/clientInitializer');
-  main().catch(console.error);
+  main().catch(stopAfterFailedStart);
 }
 
 boot().catch(error => {

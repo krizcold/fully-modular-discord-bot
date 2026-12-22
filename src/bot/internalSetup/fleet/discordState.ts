@@ -1,0 +1,214 @@
+// How this bot process is, worked out from the facts the boot, the maintenance layer and the Client give it, and sent to
+// the web UI process as discord:state on every pass and at once when a fact changes.
+
+import { GatewayCloseCodes, Status, type Client } from 'discord.js';
+import { stoppedServing } from '../utils/servingGate';
+import { isMaintenanceBoot, isMaintenanceGateClosed } from '../utils/maintenanceGate';
+
+export type DiscordStateName = 'starting' | 'online' | 'waiting' | 'held';
+
+/** Installed modules this process does not run, and registered ones with files that did not load. */
+export interface LeftOut {
+  modules: string[];
+  partOf: string[];
+}
+
+export interface DiscordState {
+  state: DiscordStateName;
+  detail?: string;
+  leftOut?: LeftOut;
+}
+
+const PASS_MS = 5_000;
+const BOOT_WAIT_MS = 30_000;
+
+export const TOKEN_REFUSED_DETAIL = 'Discord refused the bot token. Press S Stop, then E Env, correct DISCORD_TOKEN, then S Start.';
+export const STOPPED_SERVING_DETAIL = 'it stopped serving its shards and restarts once its unsaved changes are saved or reported in its log';
+export const LOGIN_REFUSED_DETAIL = 'the database refuses the login of the bot';
+export const MAINTENANCE_DETAIL = 'in maintenance';
+
+/** The counts of a boot plan that gave this process no shard. */
+export interface EmptyPlan {
+  heldElsewhere: number;
+  waitingForOwner: number;
+  leftToOthers: number;
+}
+
+interface Facts {
+  tokenRefused: boolean;
+  dataRefusal: string | null;
+  /** Why the shard boot ended with no shard because of the database. */
+  databaseStop: string | null;
+  emptyPlan: string | null;
+  bootEnded: boolean;
+  client: Client | null;
+  /** The close code of each shard Discord closed for good. */
+  closed: Map<number, number>;
+  bootWait: { since: number; cause: string } | null;
+  latchReason: () => string | null;
+  loginRefused: () => boolean;
+  leftOut: () => LeftOut | null;
+}
+
+const noFacts = (): Facts => ({
+  tokenRefused: false, dataRefusal: null, databaseStop: null, emptyPlan: null, bootEnded: false, client: null,
+  closed: new Map(), bootWait: null, latchReason: () => null, loginRefused: () => false, leftOut: () => null,
+});
+
+let facts = noFacts();
+let pass: NodeJS.Timeout | null = null;
+let failureLogged = false;
+
+function shardsOf(client: Client | null): Array<{ id: number; status: number }> {
+  return client?.ws?.shards ? [...client.ws.shards.values()] : [];
+}
+
+function closedForGood(): string | null {
+  const shards = shardsOf(facts.client);
+  if (shards.length === 0 || !shards.every(shard => facts.closed.has(shard.id))) return null;
+  const codes = [...new Set(shards.map(shard => facts.closed.get(shard.id)!))];
+  if (codes.includes(GatewayCloseCodes.AuthenticationFailed)) return TOKEN_REFUSED_DETAIL;
+  const named = codes.map(code => (GatewayCloseCodes[code] ? `${code} ${GatewayCloseCodes[code]}` : String(code)));
+  return `Discord closed the connection for good (code ${named.join(', ')})`;
+}
+
+/** The first rule that matches what this process holds now. */
+export function discordState(): DiscordState {
+  if (facts.tokenRefused) return { state: 'waiting', detail: TOKEN_REFUSED_DETAIL };
+  if (facts.dataRefusal !== null) return { state: 'held', detail: facts.dataRefusal };
+
+  const stopped = facts.latchReason() ?? facts.databaseStop ?? (stoppedServing() ? STOPPED_SERVING_DETAIL : null);
+  if (stopped !== null) return { state: 'waiting', detail: stopped };
+  if (facts.loginRefused()) return { state: 'waiting', detail: LOGIN_REFUSED_DETAIL };
+
+  if (isMaintenanceBoot() || isMaintenanceGateClosed()) return { state: 'waiting', detail: MAINTENANCE_DETAIL };
+
+  const ready = shardsOf(facts.client).some(shard => shard.status === Status.Ready);
+  if (ready || (facts.emptyPlan !== null && facts.bootEnded)) {
+    const leftOut = facts.leftOut();
+    return {
+      state: 'online',
+      ...(!ready ? { detail: facts.emptyPlan! } : {}),
+      ...(leftOut && leftOut.modules.length + leftOut.partOf.length > 0 ? { leftOut } : {}),
+    };
+  }
+
+  const closed = closedForGood();
+  if (closed !== null) return { state: 'waiting', detail: closed };
+  if (facts.bootWait && performance.now() - facts.bootWait.since > BOOT_WAIT_MS) return { state: 'waiting', detail: facts.bootWait.cause };
+  return { state: 'starting' };
+}
+
+function send(): void {
+  if (!pass || !process.send) return;
+  try {
+    // The callback takes the error of a closed channel, which would otherwise be an uncaught one.
+    process.send({ type: 'discord:state', data: discordState() }, undefined, undefined, () => undefined);
+  } catch (error) {
+    if (!failureLogged) console.error('[State] Could not tell the web UI how the bot process is:', error);
+    failureLogged = true;
+  }
+}
+
+/** The pass; before it starts, a changed fact is kept and not sent. */
+export function startDiscordState(): void {
+  if (pass || !process.send) return;
+  pass = setInterval(send, PASS_MS);
+  pass.unref?.();
+  send();
+}
+
+export function noteTokenRefused(refused: boolean): void {
+  if (facts.tokenRefused === refused) return;
+  facts.tokenRefused = refused;
+  send();
+}
+
+export function noteDataRefusal(reason: string): void {
+  facts.dataRefusal = reason;
+  send();
+}
+
+export function noteDatabaseStop(reason: string): void {
+  facts.databaseStop = reason;
+  send();
+}
+
+export function noteEmptyPlan(plan?: EmptyPlan): void {
+  const parts = plan ? [
+    plan.heldElsewhere > 0 ? `${plan.heldElsewhere} held by other machines` : '',
+    plan.waitingForOwner > 0 ? `${plan.waitingForOwner} waiting for their own machine to restart` : '',
+    plan.leftToOthers > 0 ? `${plan.leftToOthers} left to machines with room` : '',
+  ].filter(Boolean) : [];
+  facts.emptyPlan = parts.length > 0 ? `holds no shard: ${parts.join(', ')}` : 'holds no shard';
+  send();
+}
+
+/** `runBot` reached its end. */
+export function noteBootEnded(): void {
+  facts.bootEnded = true;
+  send();
+}
+
+export function noteClient(client: Client): void {
+  facts.client = client;
+  facts.closed.clear();
+  const connected = (shardId: number): void => {
+    facts.closed.delete(shardId);
+    facts.tokenRefused = false;
+    send();
+  };
+  client.on('shardReady', connected);
+  client.on('shardResume', connected);
+  client.on('shardReconnecting', () => send());
+  client.on('shardDisconnect', (event, shardId) => {
+    facts.closed.set(shardId, event.code);
+    send();
+  });
+  send();
+}
+
+/** A boot wait with no time limit failed a try; `since` stays at the first one. */
+export function noteBootWait(cause: string): void {
+  facts.bootWait = { since: facts.bootWait?.since ?? performance.now(), cause };
+  send();
+}
+
+export function endBootWait(): void {
+  if (facts.bootWait === null) return;
+  facts.bootWait = null;
+  send();
+}
+
+/** The database's side, read at each pass. */
+export function setDatabaseStateSource(source: { latchReason: () => string | null; loginRefused: () => boolean }): void {
+  facts.latchReason = source.latchReason;
+  facts.loginRefused = source.loginRefused;
+}
+
+export function setLeftOutSource(source: () => LeftOut | null): void {
+  let told = '';
+  facts.leftOut = () => {
+    try {
+      return source();
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      if (cause !== told) console.error(`[State] Can't confirm which modules are left out: ${cause}`);
+      told = cause;
+      return null;
+    }
+  };
+}
+
+/** A fact this module reads by itself (the maintenance gate, a latch, a stop of serving) changed. */
+export function discordFactChanged(): void {
+  send();
+}
+
+/** Tests start each case from a process that sent nothing. */
+export function _resetDiscordState(): void {
+  if (pass) clearInterval(pass);
+  pass = null;
+  facts = noFacts();
+  failureLogged = false;
+}

@@ -1,7 +1,7 @@
 // Maintenance in the bot process: the manager's hook (maintenance:enter over IPC), booting in maintenance mode, a
 // database login refused with SQLSTATE 28000, and the leave after the shard claims lapsed.
 
-import { ActivityType, Client, GatewayIntentBits, MessageFlags, type PresenceData } from 'discord.js';
+import { ActivityType, Client, DiscordjsErrorCodes, GatewayIntentBits, MessageFlags, type PresenceData } from 'discord.js';
 import {
   acceptedOpsRunning,
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -40,6 +40,7 @@ import { getMetricsCollector } from './metrics/metricsCollector';
 import { readShardRecord, type ShardRecord } from '../fleet/shardRecord';
 import { onIpcMessage } from '../../../utils/ipcRouter';
 import { watchShards as watchGatewayShards, writePresence } from './gatewayPresence';
+import { discordFactChanged, noteClient, noteTokenRefused, setDatabaseStateSource } from '../fleet/discordState';
 
 /** The web UI waits 20 seconds for the answer to maintenance:enter; both bounds together stay inside it. */
 export const ENTER_BOUNDS = { handlerWaitMs: 5_000, saveBoundMs: 13_000 };
@@ -259,6 +260,7 @@ function ownMode(): MaintenanceMode {
 export function closeMaintenanceGate(cause: MaintenanceCause, message: string): void {
   withdrawRestart();
   setMaintenanceGate({ cause, message });
+  discordFactChanged();
   installRefusalGuard();
   applyPresence();
   // A leave step held by changes it cannot save stays reported as held.
@@ -1054,6 +1056,7 @@ export function watchDataBackend(
   if (!backend) return null;
   watching = true;
   watchedBackend = backend;
+  setDatabaseStateSource({ latchReason: () => backend.latchReason?.() ?? null, loginRefused: () => loginState === 'refused' });
   setStepLayers({ startLeave });
   const bound = deps.probeTimeoutMs ?? WATCH_PROBE_BOUND_MS;
   let toldAnswers = false;
@@ -1170,6 +1173,8 @@ export async function runMaintenanceBoot(
     setOrderRefusal(true);
   }
   if (decision.cause === 'login-refused') loginState = 'refused';
+  setDatabaseStateSource({ latchReason: () => null, loginRefused: () => loginState === 'refused' });
+  discordFactChanged();
   installRefusalGuard();
   // NB4 decision 16: this boot's step of the one stop (dataManager.ts, which drains and exits) is added before anything
   // that can start a leave; it destroys only a Client that exists by then.
@@ -1216,13 +1221,22 @@ export async function runMaintenanceBoot(
   Object.assign(built.options, { shards: shardIds, shardCount });
   client = built;
   clientRef = built;
+  noteClient(built);
   watchShards(built);
   built.on('interactionCreate', interaction => void answerInMaintenance(interaction));
   built.once('clientReady', () => console.log(`Logged in as ${built.user?.tag}! (maintenance mode, ${shardIds.length} of ${shardCount} shard(s))`));
   attachPaymentBridge(built);
 
   const login = deps.login ?? (c => c.login(process.env.DISCORD_TOKEN));
-  await retry('The Discord login failed', () => login(built));
+  await retry('The Discord login failed', async () => {
+    try {
+      await login(built);
+    } catch (error) {
+      noteTokenRefused((error as { code?: unknown } | null)?.code === DiscordjsErrorCodes.TokenInvalid);
+      throw error;
+    }
+    noteTokenRefused(false);
+  });
   return built;
 }
 

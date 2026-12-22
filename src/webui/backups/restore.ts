@@ -798,7 +798,7 @@ async function stepFour(host: RestoreHost, op: RestoreOp): Promise<string | null
   if (host.isRunning()) {
     pid = host.getStatus().processId;
     op.stopped = true;
-    killed = (await host.shutdown(false)).killed;
+    killed = (await host.shutdown(false, 'stop', 'restore')).killed;
   }
   const children = await host.awaitNoChildren(deadline);
   if (children === 'running') return NOT_STOPPED;

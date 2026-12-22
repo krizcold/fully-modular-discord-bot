@@ -8,6 +8,7 @@ const safety = vi.hoisted(() => ({
   recordCrash: () => undefined,
   isInSafeMode(): boolean { return this.safe; },
   getStatus: () => ({}),
+  validateHealth: () => () => undefined,
 }));
 
 vi.mock('child_process', async orig => {

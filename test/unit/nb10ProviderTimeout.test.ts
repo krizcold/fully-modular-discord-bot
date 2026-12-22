@@ -6,7 +6,7 @@ import { WAIT_MS } from '../helpers/time.mjs';
 // NB10 test 28: every fetch of the built-in payment providers carries a 30 s abort signal, so a provider that never
 // answers fails the op, and the local chain then releases the writer lock.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => ({
   ...(await orig<any>()),

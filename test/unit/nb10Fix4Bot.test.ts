@@ -18,7 +18,7 @@ vi.mock('../../src/webui/auth/oauthMiddleware', () => ({
   requireOAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireGuildAccess: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('child_process', async orig => {
   const actual = await orig<typeof import('child_process')>();
   const { fakeFork } = await import('../helpers/forkMock');

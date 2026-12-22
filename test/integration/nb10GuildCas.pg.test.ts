@@ -18,7 +18,7 @@ import fs from 'fs';
 // sha answers changed and guild_data keeps the module's write; the current sha lands the operator's body; with no bot
 // process the route answers bot-down and no row changes.
 
-vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }) }));
+vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }) }));
 
 let container: StartedPostgreSqlContainer;
 let direct: Pool;

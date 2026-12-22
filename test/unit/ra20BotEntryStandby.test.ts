@@ -28,7 +28,7 @@ vi.mock('../../src/bot/internalSetup/utils/writerLock', async orig => ({
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => ({
   ...(await orig<any>()),
   installStopHandler: () => { ctl.calls.push('stopHandler'); },
-  beginStop: (force: unknown) => { ctl.stops.push(force); },
+  beginStop: (exitCode: unknown) => { ctl.stops.push(exitCode); },
 }));
 
 const saved = { role: process.env.BOT_PROCESS_ROLE, standby: process.env.SMDB_RESHARD_STANDBY, send: process.send };
@@ -103,7 +103,7 @@ describe('the standby entry', () => {
     ctl.deposed[0]({ role: 'bot', pid: 4242 });
     expect(ctl.stages).toEqual([['deposed', { holder: { role: 'bot', pid: 4242 } }]]);
     await until(() => ctl.stops.length > 0);
-    expect(ctl.stops).toEqual([true]);
+    expect(ctl.stops).toEqual([75]);
   });
 });
 

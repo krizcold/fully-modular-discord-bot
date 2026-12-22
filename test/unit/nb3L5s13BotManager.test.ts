@@ -8,6 +8,7 @@ const safety = vi.hoisted(() => ({
   recordCrash: () => undefined,
   isInSafeMode(): boolean { return this.safe; },
   getStatus: () => ({}),
+  validateHealth: () => () => undefined,
 }));
 // A hook run inside the next read of maintenance.json: models a migration that ends while a start is being refused.
 const readHook = vi.hoisted(() => ({ once: null as null | (() => void) }));

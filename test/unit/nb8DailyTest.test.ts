@@ -8,7 +8,7 @@ import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 // count-only mismatch of 2026-11-13): the daily test restore through runDailyTest() and through the tick, of a backup
 // taken by the real local take.
 
-const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/webui/utils/ownerNotify', async orig => ({
   ...(await orig<any>()),

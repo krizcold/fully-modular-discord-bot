@@ -2,7 +2,7 @@ import fs from 'fs';
 import { AsyncResource } from 'async_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
 import { childHeldOf, dropStagedFolder, inLocalOp, inStoreWrite, notAppliedText, unansweredApplyText } from '../../src/webui/botManager';

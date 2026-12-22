@@ -9,14 +9,14 @@ describe('start.sh rebuild completion', () => {
   it('drops the applied stamp before the rebuild touches dist', () => {
     const branch = startSh.indexOf('rebuilding /app/build and /app/dist');
     const drop = startSh.indexOf('rm -f /data/applied-version.json', branch);
-    const stage = startSh.indexOf('stage_sources', branch);
+    const stage = startSh.indexOf('stage_image', branch);
     expect(branch).toBeGreaterThan(0);
     expect(drop).toBeGreaterThan(branch);
     expect(drop).toBeLessThan(stage);
   });
 
   it('syncs dist, writes the stamp through a temp file, and writes the marker in dist last', () => {
-    const info = startSh.indexOf('build-info.js\',\'window.BOT_BUILD');
+    const info = startSh.lastIndexOf('stage_image');
     const sync = startSh.indexOf('\n    sync\n', info);
     const tmp = startSh.indexOf('/data/applied-version.json.tmp', info);
     const mv = startSh.indexOf('mv /data/applied-version.json.tmp /data/applied-version.json', info);

@@ -5,7 +5,7 @@ vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => (await im
 // NB10 mutation survivors (chunk 8, botManager.ts): the answers of a guild write and a shared op, by route: the child,
 // the local chain (its label at the web UI's exit, a deposition mid-op) and a refusal the op waits out or answers.
 
-const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}) }));
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 const hooks = vi.hoisted(() => ({
   guildWrite: null as null | ((payload: any) => Promise<any>),
   sharedOp: null as null | ((request: any) => Promise<any>),

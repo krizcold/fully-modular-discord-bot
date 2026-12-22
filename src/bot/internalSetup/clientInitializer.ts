@@ -52,6 +52,8 @@ import { PostgresBackend } from './utils/dataBackends/postgresBackend';
 import { noteShardReconnect, stopMainWatch } from './utils/dataBackends/mainDatabase';
 import { claimsStop, endStandbyMaintenanceAnswers, l20Line, type RunBotOptions } from './fleet/standbyBoot';
 import { setLoginIntents } from './fleet/state';
+import { noteBootEnded, noteClient, setLeftOutSource, startDiscordState } from './fleet/discordState';
+import { leftOutModules } from './utils/moduleReloader';
 
 // Load credentials from /data/.env (Web-UI managed) or environment variables
 const credentials = loadCredentials();
@@ -618,6 +620,7 @@ export async function main(): Promise<void> {
  */
 export async function runBot(opts: RunBotOptions): Promise<void> {
   const { taken, client: adopted, releaseInjected } = opts;
+  startDiscordState();
   // The saved maintenance state (and a refused database login) is read before the data backend opens.
   const boot = await decideBoot();
   if (boot.mode === 'maintenance') {
@@ -746,6 +749,8 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
       intents: finalIntents,
       partials: [Partials.Message, Partials.Reaction, Partials.User, Partials.GuildMember],
     }, installReplyGate);
+  setLeftOutSource(leftOutModules);
+  noteClient(client);
   installMaintenanceGate(client);
   installModulePresence(client);
   client.on('shardReady', () => noteShardReconnect());
@@ -976,4 +981,5 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
   }
   if (backend instanceof PostgresBackend && dataRefusal === undefined) await endUnservedBootStarts(getLeaseRuntime()?.getCurrent()?.leases.length ?? 0);
   fleet.startIngest(process.env.DISCORD_TOKEN);
+  noteBootEnded();
 }

@@ -4,6 +4,9 @@ import { DATA_ROOT, dataPath } from '../../../utils/dataRoot';
 import { recordLoadFailure } from './loadFailures';
 import { assertGuildId } from './dataKeys';
 
+export const IMAGE_CUSTOM_DIR = '/app/custom';
+export const IMAGE_CUSTOM_SEED_DIR = '/app/custom-seed';
+
 /**
  * Get the root directory of the bot.
  * __dirname is internalSetup/utils/ → go up 2 levels to reach the bot root (src/bot or dist/bot).
