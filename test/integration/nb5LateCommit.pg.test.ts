@@ -80,11 +80,14 @@ async function raiseAPastHold(generation: number): Promise<void> {
 const lines = async (pool: Pool, guildId: string) =>
   (await pool.query(`SELECT chunk FROM smdb_data.guild_append WHERE guild_id = $1 ORDER BY seq`, [guildId])).rows.map(r => r.chunk).join('');
 
+type SendOn = (lease: unknown, text: string, values: unknown[], boundMs: number | null, callerMs?: number, onPass?: () => void) => Promise<unknown>;
+
 /**
  * G hydrated on A, then a document and a line whose COMMIT A holds while the latch rises and the move runs. 'w' moves
  * to W (copied from A at generation 2, given A's rows again after the commit when `wGivenTail`); 'tie-a' ties A with W
- * at generation 1 and then resolves the tie for A by raising A to 2. The first flush must answer through the late
- * COMMIT (`landedOn`), not through its own 40 s bound.
+ * at generation 1 and then resolves the tie for A by raising A to 2. The bot's COMMITs go out with no client bound here,
+ * so a held one ends only when the helper releases it, after the move, and the first flush must answer through that
+ * late COMMIT (`landedOn`). The 40 s bound itself is tested in nb13PostgresBackend and nb12Flush.
  */
 async function heldFlush(mode: 'w' | 'tie-a', wGivenTail = false): Promise<void> {
   bot = await startBot([entryA], STORE);
@@ -96,6 +99,10 @@ async function heldFlush(mode: 'w' | 'tie-a', wGivenTail = false): Promise<void>
     await setGeneration(directW, 'node-w', 1);
   }
   const flushes = vi.spyOn(bot.backend, 'flushGuild');
+  const inner = bot.backend as unknown as { sendOn: SendOn };
+  const sendOn = inner.sendOn.bind(bot.backend);
+  const unbounded = vi.spyOn(inner, 'sendOn').mockImplementation((lease, text, values, boundMs, ...rest) =>
+    sendOn(lease, text, values, text === 'COMMIT' ? null : boundMs, ...rest));
   await holdCommits(true);
   bot.ws.save(G, 'm', 'doc.json', '"late"');
   expect(bot.ws.append(G, 'm', 'log.jsonl', 'line-1\n')).toBeTruthy();
@@ -110,10 +117,11 @@ async function heldFlush(mode: 'w' | 'tie-a', wGivenTail = false): Promise<void>
     return false;
   });
   if (mode === 'tie-a') await raiseAPastHold(2);
-  await waitFor(() => bot!.moved.length === 1);
+  await waitFor(() => bot!.moved.length === 1, PG_READY_MS);
   expect(bot.moved).toEqual([mode === 'w' ? entryW : entryA]);
   await holdCommits(false);
   await flushing;
+  unbounded.mockRestore();
   expect(await (flushes.mock.results[0].value as Promise<FlushOutcome>)).toMatchObject({ ok: false, reason: 'unavailable', commitUnanswered: true, landedOn: showEntry(entryA) });
   if (wGivenTail) {
     await copyStore(directA, directW);
