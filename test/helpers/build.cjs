@@ -61,9 +61,11 @@ function filesUnder(dir, seen) {
  */
 function hashOf(root, files, extra) {
   const hash = crypto.createHash('sha256').update(`${extra}\0`);
-  for (const file of files.map(f => path.relative(root, f).split(path.sep).join('/')).sort()) {
-    hash.update(`${file}\0`);
-    hash.update(fs.readFileSync(path.join(root, file)));
+  const labelled = files.map(file => ({ file, label: path.relative(root, file).split(path.sep).join('/') }));
+  labelled.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  for (const { file, label } of labelled) {
+    hash.update(`${label}\0`);
+    hash.update(fs.readFileSync(file));
     hash.update('\0');
   }
   return hash.digest('hex');
