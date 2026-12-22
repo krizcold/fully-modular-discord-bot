@@ -10,7 +10,8 @@ import { resolveDataBackend } from '../../utils/envLoader';
 import {
   checkForUpdates,
   triggerUpdate,
-  getUpdateStatus,
+  readUpdateProgress,
+  describeUpdateTrigger,
   getUpdaterType,
   checkForAllUpdates,
   triggerModuleUpdate,
@@ -18,6 +19,9 @@ import {
   describeBulkModuleUpdate,
   type BulkModuleUpdateResult
 } from '../../updater';
+
+/** The time a request takes to arrive makes the moment worked out from its `ago` too late by as much. */
+const AGO_SLACK_MS = 5_000;
 
 const COPY_OPTIONS = { recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true } as const;
 
@@ -131,17 +135,43 @@ export function createUpdateRouter(botManager: BotManager): Router {
     try {
       const result = await triggerUpdate();
 
-      if (result.success) {
-        res.json({
-          success: true,
-          message: result.message || 'Update triggered successfully.'
-        });
-      } else {
-        res.json({
-          success: false,
-          error: result.error || 'Failed to trigger update'
-        });
+      res.json({
+        success: result.success,
+        outcome: result.outcome,
+        updateId: result.updateId,
+        since: result.since,
+        ...(result.success ? { message: result.message } : { error: describeUpdateTrigger(result) })
+      });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      res.status(500).json({
+        success: false,
+        error: errorMessage
+      });
+    }
+  });
+
+  /**
+   * GET /api/update/progress?id=&since=&ago=
+   * Where an update stands, read from the manager at each call; without parameters, the last update
+   */
+  router.get('/progress', async (req: Request, res: Response) => {
+    try {
+      const { id, since, ago } = req.query;
+      if (ago !== undefined && !(typeof ago === 'string' && /^\d+$/.test(ago))) {
+        res.status(400).json({ success: false, error: 'ago must be the milliseconds since the update was requested' });
+        return;
       }
+      const requestedAt = ago !== undefined
+        ? Date.now() - Number(ago) - AGO_SLACK_MS
+        : typeof since === 'string' && since ? Number(since) : undefined;
+      res.json({
+        success: true,
+        ...(await readUpdateProgress({
+          id: typeof id === 'string' && id ? id : undefined,
+          since: Number.isFinite(requestedAt) ? requestedAt : undefined
+        }))
+      });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({

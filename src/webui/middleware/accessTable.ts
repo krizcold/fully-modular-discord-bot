@@ -141,7 +141,8 @@ export const ROUTE_ROWS: AccessRow[] = [
   ]),
   ...under('/api/commands', 'dev', [['POST', '/invoke']]),
   ...under('/api/update', 'dev', [
-    ['GET', '/status'], ['POST', '/check'], ['POST', '/trigger'], ['POST', '/check-all'], ['POST', '/modules/:name'], ['POST', '/modules'],
+    ['GET', '/status'], ['POST', '/check'], ['POST', '/trigger'], ['GET', '/progress'], ['POST', '/check-all'], ['POST', '/modules/:name'],
+    ['POST', '/modules'],
     ['POST', '/modules-and-reload'], ['POST', '/module-and-reload/:name'], ['POST', '/reload/:name'], ['POST', '/reload'],
     ['GET', '/loaded-modules'], ['GET', '/backups'], ['POST', '/backup'], ['POST', '/rollback/:timestamp'], ['DELETE', '/backup/:timestamp'],
     ['POST', '/clear-crash-history'],

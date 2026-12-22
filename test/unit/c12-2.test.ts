@@ -8,10 +8,9 @@ const babel = require('@babel/core');
 
 const SRC = path.join(__dirname, '../../src/webui/public/components/update/UpdateStatus.jsx');
 
-type Served = { down: boolean; buildId: string };
 type Node = { type: unknown; props: Record<string, unknown> | null; children: unknown[] };
 
-function load(served: Served, pageBuildId: string) {
+function load(api: Record<string, unknown>) {
   const code = babel.transformSync(fs.readFileSync(SRC, 'utf8'), {
     presets: [[require.resolve('@babel/preset-react'), { runtime: 'classic' }]],
     babelrc: false,
@@ -34,14 +33,10 @@ function load(served: Served, pageBuildId: string) {
     createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): Node => ({ type, props, children }),
   };
   const reload = vi.fn();
-  const fetch = vi.fn(async () => {
-    if (served.down) throw new Error('ECONNREFUSED');
-    return { ok: true, text: async () => `window.BOT_BUILD = {"buildId":"${served.buildId}","version":"1.0.0"};` };
-  });
   const ctx: Record<string, unknown> = {
-    React, fetch, setInterval, clearInterval, setTimeout, clearTimeout, Date, JSON,
+    React, api, setTimeout, clearTimeout, Date, JSON, URLSearchParams, Promise,
     confirm: () => true, disabledButtonStyle: () => ({}),
-    window: { location: { reload }, BOT_BUILD: { buildId: pageBuildId } },
+    window: { location: { reload } },
   };
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
@@ -54,7 +49,7 @@ function load(served: Served, pageBuildId: string) {
     effects = {};
     state = [];
   };
-  return { ctx, reload, fetch, get state() { return state; }, render, unmount };
+  return { ctx, reload, get state() { return state; }, render, unmount };
 }
 
 function findHandler(tree: unknown, name: string): (() => Promise<void>) | null {
@@ -71,130 +66,194 @@ function findHandler(tree: unknown, name: string): (() => Promise<void>) | null 
 
 afterEach(() => { vi.useRealTimers(); });
 
-describe('C12-2: the Update tab reload promise', () => {
-  it('a same-build return after the server went down says so instead of waiting silently', async () => {
-    vi.useFakeTimers();
-    const served = { down: false, buildId: 'A' };
-    const { ctx, reload } = load(served, 'A');
-    const onSameBuild = vi.fn();
-    const onTimeout = vi.fn();
-    (ctx.pollForNewBuild as (b: string, o: unknown) => void)('A', { onSameBuild, onTimeout });
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(onSameBuild).not.toHaveBeenCalled();
-    served.down = true;
-    await vi.advanceTimersByTimeAsync(9000);
-    served.down = false;
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(onSameBuild).toHaveBeenCalledTimes(1);
-    expect(reload).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
-    expect(onTimeout).not.toHaveBeenCalled();
-  });
+// NB100: the Update tab shows the manager's own text for the update it asked for, read through GET /update/progress.
+describe('C12-2: the Update tab follows an update it started', () => {
+  type Progress = { state: string; text?: string; result?: string; cause?: string; answered?: boolean } | 'down' | 'hangs';
+  const FAILED = 'The update to 3f2b8c1 failed while it was built, so nothing was changed. src/index.ts(12,5): error TS2322';
+  const BUILDING = { state: 'running', text: 'Building the new version. The bot stays online meanwhile.' };
+  const MINUTE = 60 * 1000;
 
-  it('the safety timeout reports that the outcome could not be confirmed', async () => {
+  function tab(trigger: Record<string, unknown> = { success: true, outcome: 'accepted', updateId: 'u1', since: 5, message: 'Bot Manager accepted the update.' }, onLoad: Progress = { state: 'none' }) {
     vi.useFakeTimers();
-    const served = { down: true, buildId: 'A' };
-    const { ctx, reload } = load(served, 'A');
-    const onTimeout = vi.fn();
-    (ctx.pollForNewBuild as (b: string, o: unknown) => void)('A', { onSameBuild: vi.fn(), onTimeout });
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-    expect(onTimeout).toHaveBeenCalledTimes(1);
-    expect(reload).not.toHaveBeenCalled();
-  });
-
-  it('a different build id reloads the page', async () => {
-    vi.useFakeTimers();
-    const served = { down: false, buildId: 'B' };
-    const { ctx, reload } = load(served, 'A');
-    (ctx.pollForNewBuild as (b: string, o: unknown) => void)('A', { onSameBuild: vi.fn(), onTimeout: vi.fn() });
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it('System Update baselines on the build serving when Update is requested, not at page load', async () => {
-    vi.useFakeTimers();
-    const served = { down: false, buildId: 'B' };
-    const rig = load(served, 'A');
-    rig.ctx.api = { post: vi.fn(async () => ({ success: true })) };
+    const server = { progress: onLoad, trigger: trigger as Record<string, unknown> | Error, gets: [] as string[] };
+    const rig = load({
+      post: vi.fn(async (url: string) => {
+        if (url === '/update/modules') return { success: true, message: 'Updated 1 module(s)' };
+        if (server.trigger instanceof Error) throw server.trigger;
+        return server.trigger;
+      }),
+      get: vi.fn((url: string) => {
+        server.gets.push(url);
+        if (server.progress === 'hangs') return new Promise(() => undefined);
+        return server.progress === 'down' ? Promise.reject(new Error('ECONNREFUSED')) : Promise.resolve({ success: true, ...server.progress });
+      }),
+    });
     rig.render();
+    const loadReads = server.gets.splice(0);
+    server.progress = BUILDING;
     rig.state[1] = { success: true, baseCode: { hasUpdates: true }, modules: { updatesAvailable: 1, updates: [] } };
-    const trigger = findHandler(rig.render(), 'triggerSystemUpdate');
-    expect(trigger).toBeTruthy();
-    await trigger!();
-    await vi.advanceTimersByTimeAsync(9000);
+    const press = (name = 'triggerSystemUpdate') => findHandler(rig.render(), name)!();
+    const message = () => rig.state.find(s => s && typeof s === 'object' && 'text' in (s as object)) as { type: string; text: string; reload?: boolean } | undefined;
+    return { server, rig, press, message, loadReads };
+  }
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  it('a failed build ends the watch with the text of the manager, and nothing is read afterwards', async () => {
+    const { server, rig, press, message } = tab();
+    await press();
+    expect(message()?.text).toBe('Bot Manager accepted the update.');
+    await pass(5000);
+    expect(message()).toMatchObject({ type: 'info', text: BUILDING.text });
+    server.progress = { state: 'ended', result: 'failed', text: FAILED };
+    await pass(5000);
+    expect(message()).toMatchObject({ type: 'error', text: FAILED });
+    expect(server.gets).toEqual(['/update/progress?id=u1&since=5', '/update/progress?id=u1&since=5']);
+    await pass(11 * MINUTE);
+    expect(server.gets).toHaveLength(2);
+    expect(message()?.text).toBe(FAILED);
     expect(rig.reload).not.toHaveBeenCalled();
-    const message = rig.state.find(s => s && typeof s === 'object' && 'text' in (s as object)) as { text: string };
-    expect(message.text).not.toMatch(/will reload/);
-    expect(message.text).toMatch(/requested/);
   });
 
-  it('the timeout message offers a Reload button', async () => {
-    vi.useFakeTimers();
-    const served = { down: true, buildId: 'A' };
-    const rig = load(served, 'A');
-    rig.ctx.api = { post: vi.fn(async () => ({ success: true })) };
-    rig.render();
-    rig.state[1] = { success: true, baseCode: { hasUpdates: true }, modules: { updatesAvailable: 1, updates: [] } };
-    const trigger = findHandler(rig.render(), 'triggerUpdateEverything');
-    await trigger!();
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-    const message = rig.state.find(s => s && typeof s === 'object' && 'text' in (s as object)) as { type: string; text: string; reload?: boolean };
-    expect(message.type).toBe('error');
-    expect(message.text).toMatch(/could not be confirmed/);
-    expect(JSON.stringify(rig.render())).toContain('Reload');
+  it('a swap takes the server down for a while, then the new process gives the updated text', async () => {
+    const { server, press, message } = tab();
+    await press();
+    await pass(5000);
+    server.progress = 'down';
+    await pass(5000);
+    expect(message()?.text).toBe('The bot does not answer right now. This page keeps asking how the update went.');
+    await pass(4 * MINUTE);
+    server.progress = { state: 'ended', result: 'updated', text: 'Updated to 3f2b8c1. Left out: poll.' };
+    await pass(5000);
+    expect(message()).toMatchObject({ type: 'success', text: 'Updated to 3f2b8c1. Left out: poll.' });
   });
 
-  const message = (rig: { state: unknown[] }) =>
-    rig.state.find(s => s && typeof s === 'object' && 'text' in (s as object)) as { type: string; text: string } | undefined;
-  const withUpdates = (rig: ReturnType<typeof load>) => {
-    rig.ctx.api = { post: vi.fn(async () => ({ success: true })) };
-    rig.render();
-    rig.state[1] = { success: true, baseCode: { hasUpdates: true }, modules: { updatesAvailable: 1, updates: [] } };
-    return rig.render();
-  };
-
-  it('fewer than 3 failed polls are a blip, and a same-build report keeps polling for a later new build', async () => {
-    vi.useFakeTimers();
-    const served = { down: false, buildId: 'A' };
-    const { ctx, reload } = load(served, 'A');
-    const onSameBuild = vi.fn();
-    (ctx.pollForNewBuild as (b: string, o: unknown) => void)('A', { onSameBuild, onTimeout: vi.fn() });
-    served.down = true;
-    await vi.advanceTimersByTimeAsync(6000);
-    served.down = false;
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(onSameBuild).not.toHaveBeenCalled();
-    served.down = true;
-    await vi.advanceTimersByTimeAsync(9000);
-    served.down = false;
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(onSameBuild).toHaveBeenCalledTimes(1);
-    served.buildId = 'B';
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(reload).toHaveBeenCalledTimes(1);
+  it.each([
+    ['the bot has not answered for 5 minutes.', 'down' as Progress, true],
+    ['the bot has not answered for 5 minutes.', 'hangs' as Progress, true],
+    ['the manager has not answered for 5 minutes.', { state: 'no-answer', cause: 'connect ECONNREFUSED', answered: false } as Progress, false],
+    ['the manager gave no usable answer for 5 minutes (Bot Manager returned 502).', { state: 'no-answer', cause: 'Bot Manager returned 502', answered: true } as Progress, false],
+  ])("can't confirm: %s (%#)", async (cause, progress, reload) => {
+    const { server, rig, press, message } = tab();
+    server.progress = progress;
+    await press();
+    await pass(4 * MINUTE);
+    expect(message()?.text).not.toContain("Can't confirm");
+    await pass(2 * MINUTE);
+    expect(message()?.text).toBe(`Can't confirm how the update ended: ${cause}`);
+    expect(JSON.stringify(rig.render()).includes('"Reload"')).toBe(reload);
+    const reads = server.gets.length;
+    await pass(5 * MINUTE);
+    expect(server.gets).toHaveLength(reads);
   });
 
-  it('the outcome survives a tab switch: a remounted Update tab shows the poll message', async () => {
-    vi.useFakeTimers();
-    const served = { down: true, buildId: 'A' };
-    const rig = load(served, 'A');
-    await findHandler(withUpdates(rig), 'triggerSystemUpdate')!();
+  it("an unknown answer is shown and the update is followed by the moment of the press; a refusal is only shown", async () => {
+    const unknown = "Can't confirm whether the update started: the manager did not answer.";
+    const { server, press, message } = tab({ success: false, outcome: 'unknown', since: 5, error: unknown });
+    await press();
+    expect(message()).toMatchObject({ type: 'error', text: unknown });
+    await pass(5000);
+    expect(server.gets).toEqual(['/update/progress?since=5']);
+    server.progress = { state: 'ended', result: 'failed', text: FAILED };
+    await pass(5000);
+    server.trigger = { success: false, outcome: 'refused', error: 'The update did not start: busy' };
+    await press();
+    await pass(MINUTE);
+    expect(message()?.text).toBe('The update did not start: busy');
+    expect(server.gets).toHaveLength(2);
+  });
+
+  it.each(['triggerSystemUpdate', 'triggerUpdateEverything'])("%s: a lost answer to the request says can't confirm and the update is followed", async name => {
+    const { server, rig, press, message } = tab();
+    server.trigger = new Error('Failed to fetch');
+    const since = Date.now();
+    await press(name);
+    expect(message()).toMatchObject({ type: 'error', text: "Can't confirm whether the update started: the bot did not answer." });
+    expect(JSON.stringify(rig.render()).includes('Updated 1 module(s)')).toBe(name === 'triggerUpdateEverything');
+    await pass(5000);
+    expect(server.gets).toEqual(['/update/progress?ago=5000']);
+    server.progress = { state: 'ended', result: 'updated', text: 'Updated to 3f2b8c1.' };
+    await pass(5000);
+    expect(server.gets).toEqual(['/update/progress?ago=5000', '/update/progress?ago=10000']);
+    expect(message()).toMatchObject({ type: 'success', text: 'Updated to 3f2b8c1.' });
+  });
+
+  it('an error the bot itself answered is shown as a failure and nothing is followed', async () => {
+    const { server, press, message } = tab();
+    server.trigger = Object.assign(new Error('boom'), { status: 500, body: { success: false, error: 'boom' } });
+    await press();
+    await pass(MINUTE);
+    expect(message()?.text).toBe('Failed to trigger system update: boom');
+    expect(server.gets).toEqual([]);
+  });
+
+  it('Update Everything keeps the answer of the module step beside the outcome', async () => {
+    const { server, rig, press, message } = tab();
+    await press('triggerUpdateEverything');
+    server.progress = { state: 'ended', result: 'failed', text: FAILED };
+    await pass(5000);
+    expect(message()?.text).toBe(FAILED);
+    expect(JSON.stringify(rig.render())).toContain('Updated 1 module(s)');
+  });
+
+  it('the outcome survives a tab switch', async () => {
+    const { server, rig, press, message } = tab();
+    await press();
     rig.unmount();
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    server.progress = { state: 'ended', result: 'failed', text: FAILED };
+    await pass(5000);
     rig.render();
-    expect(message(rig)?.text).toMatch(/could not be confirmed/);
+    expect(message()?.text).toBe(FAILED);
   });
 
-  it('a second System Update stops the first poll, whose timeout cannot overwrite the second message', async () => {
-    vi.useFakeTimers();
-    const served = { down: true, buildId: 'A' };
-    const rig = load(served, 'A');
-    await findHandler(withUpdates(rig), 'triggerSystemUpdate')!();
-    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
-    await findHandler(rig.render(), 'triggerSystemUpdate')!();
-    await vi.advanceTimersByTimeAsync(6 * 60 * 1000);
+  it('on load it reads the progress once, shows the phase of a running update and follows it to its end', async () => {
+    const { server, message, loadReads } = tab(undefined, BUILDING);
+    expect(loadReads).toEqual(['/update/progress']);
+    await pass(0);
+    expect(message()).toMatchObject({ type: 'info', text: BUILDING.text });
+    server.progress = { state: 'ended', result: 'updated', text: 'Updated to 3f2b8c1.' };
+    await pass(5000);
+    expect(message()).toMatchObject({ type: 'success', text: 'Updated to 3f2b8c1.' });
+    await pass(MINUTE);
+    expect(server.gets).toEqual(['/update/progress']);
+  });
+
+  it.each<[Progress]>([
+    [{ state: 'none' }],
+    [{ state: 'ended', result: 'updated', text: 'Updated to 9b62dca.' }],
+    [{ state: 'cant-confirm', text: "Can't confirm how the last update ended: x" }],
+    [{ state: 'no-answer', cause: 'x', answered: false }],
+    ['down'],
+  ])('on load it shows nothing and follows nothing when no update runs (%#)', async onLoad => {
+    const { server, message, loadReads } = tab(undefined, onLoad);
+    await pass(MINUTE);
+    expect(loadReads).toEqual(['/update/progress']);
+    expect(message()).toBeUndefined();
+    expect(server.gets).toEqual([]);
+  });
+
+  it('a tab opened again keeps the running watch, and after its end asks again', async () => {
+    const { server, rig, press, message } = tab();
+    await press();
+    rig.unmount();
     rig.render();
-    expect(message(rig)?.type).toBe('success');
-    expect(message(rig)?.text).toMatch(/requested/);
+    expect(server.gets).toEqual([]);
+    server.progress = { state: 'ended', result: 'failed', text: FAILED };
+    await pass(5000);
+    rig.unmount();
+    server.gets.length = 0;
+    server.progress = BUILDING;
+    rig.render();
+    await pass(0);
+    expect(server.gets).toEqual(['/update/progress']);
+    expect(message()).toMatchObject({ type: 'info', text: BUILDING.text });
+  });
+
+  it('a second accepted update stops the first watch', async () => {
+    const { server, press } = tab();
+    await press();
+    server.trigger = { success: true, outcome: 'accepted', updateId: 'u2', since: 9, message: 'Bot Manager accepted the update.' };
+    await press();
+    await pass(10_000);
+    expect(server.gets).toEqual(['/update/progress?id=u2&since=9', '/update/progress?id=u2&since=9']);
   });
 });

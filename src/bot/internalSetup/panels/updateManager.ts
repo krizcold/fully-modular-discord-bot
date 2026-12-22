@@ -10,17 +10,21 @@ import {
   SeparatorSpacingSize,
   Client,
 } from 'discord.js';
-import { PanelOptions, PanelContext, PanelResponse } from '../../types/panelTypes';
+import { PanelOptions, PanelContext, PanelResponse, PersistentPanelInstance } from '../../types/panelTypes';
 import {
   requestSystemUpdate,
   getBotUpdateStatus,
   checkForAllBotUpdates,
   triggerModuleUpdate,
   triggerAllModuleUpdates,
+  describeUpdateTrigger,
+  setUpdateListener,
+  refreshLastUpdate,
   CombinedUpdateCheckResult
 } from '../utils/botManagerAPI';
 import { updatePanelDynamic } from '../utils/panel/persistentPanelResponse';
-import { updatePersistentPanelState, removePersistentPanel } from '../utils/panel/persistentPanelStorage';
+import { updatePersistentPanelState, removePersistentPanel, getAllPersistentPanels } from '../utils/panel/persistentPanelStorage';
+import { stoppedServing } from '../utils/servingGate';
 import { DISCORD_EPHEMERAL_FLAG } from '../../constants';
 import { createV2Response, V2Colors } from '../utils/panel/v2';
 import { reloadModule, reloadModules } from '../utils/moduleReloader';
@@ -31,6 +35,71 @@ import { discordTimestamp } from '../utils/discordTimestamp';
 const panelOwners = new Map<string, string>(); // messageId -> userId
 
 let lastCheckResult: CombinedUpdateCheckResult | null = null;
+
+/** What the last press answered: the module step of Update Everything, and an update that did not start. */
+let notices: { modules?: string; start?: string } = {};
+let panelClient: Client | null = null;
+const webViews = new Map<string, PanelContext>();
+
+/** An answer to a press is shown after the press's own view, which Discord may still be applying. */
+const PRESS_VIEW_MS = 3_000;
+
+let drawing: Promise<unknown> = Promise.resolve();
+
+/** Draws one Update panel. Draws run one after the other and each view is built at its turn, so the last one is current. */
+export function drawUpdatePanel(context: PanelContext, build: () => PanelResponse, messageId?: string): Promise<boolean> {
+  const drawn = drawing.then(() => updatePanelDynamic(context, 'update_manager', build(), undefined, messageId));
+  drawing = drawn.catch(() => undefined);
+  return drawn;
+}
+
+export function storedPanelContext(client: Client, instance: PersistentPanelInstance, guildId?: string): PanelContext {
+  return {
+    client,
+    interaction: null,
+    panelId: 'update_manager',
+    userId: instance.userId || '',
+    guildId: guildId || '',
+    accessMethod: instance.accessMethod || 'direct_command',
+    navigationStack: [],
+    returnTo: instance.returnTo,
+  };
+}
+
+/** Draws every stored Update panel and every open web view again, and the pressed panel when it is neither. */
+async function redrawUpdatePanels(pressed?: PanelContext): Promise<void> {
+  const pressedId: string | undefined = (pressed?.interaction as any)?.message?.id;
+  let pressedDrawn = false;
+  const draw = async (context: PanelContext, messageId?: string) => {
+    try {
+      await drawUpdatePanel(context, () => buildPanelView(context, 'main'), messageId);
+    } catch (error) {
+      console.error('[UpdateManagerPanel] An Update panel could not be drawn again:', error);
+    }
+  };
+
+  const client = panelClient;
+  for (const guildId of client ? [undefined, ...(client.guilds?.cache?.keys() ?? [])] : []) {
+    if (stoppedServing()) break;
+    let stored: PersistentPanelInstance[] = [];
+    try {
+      stored = await getAllPersistentPanels('update_manager', guildId);
+    } catch (error) {
+      console.error('[UpdateManagerPanel] The stored Update panels of a server could not be read:', error);
+    }
+    for (const instance of stored) {
+      if (instance.messageId === pressedId) pressedDrawn = true;
+      await draw(storedPanelContext(client!, instance, guildId), instance.messageId);
+    }
+  }
+  for (const context of [...webViews.values()]) await draw(context);
+  if (pressed && !pressedDrawn && pressed.accessMethod !== 'web_ui') await draw(pressed);
+}
+
+setUpdateListener(ended => {
+  if (ended) notices.start = undefined;
+  void redrawUpdatePanels();
+});
 
 const updateManagerPanel: PanelOptions = {
   id: 'update_manager',
@@ -86,7 +155,7 @@ const updateManagerPanel: PanelOptions = {
           navigationStack: []
         };
 
-        const resultResponse = buildPanelView(updateContext, 'main', combinedCheck || {
+        const view = () => buildPanelView(updateContext, 'main', combinedCheck || {
           success: false,
           lastChecked: new Date().toISOString(),
           baseCode: { checked: false, hasUpdates: false, error: 'Failed to check for updates' },
@@ -95,7 +164,7 @@ const updateManagerPanel: PanelOptions = {
         });
 
         // Update the panel message with results
-        const shown = await updatePanelDynamic(updateContext, 'update_manager', resultResponse, undefined, messageId);
+        const shown = await drawUpdatePanel(updateContext, view, messageId);
 
         if (shown && combinedCheck) {
           await updatePersistentPanelState('update_manager', 'checked', messageId, guildId, undefined, {
@@ -131,6 +200,8 @@ const updateManagerPanel: PanelOptions = {
       }
     }
 
+    if (buttonId.startsWith('update_') || buttonId === 'check_updates') notices = {};
+
     switch (buttonId) {
       case 'update_system':
         return await handleSystemUpdate(context);
@@ -165,7 +236,7 @@ const updateManagerPanel: PanelOptions = {
 function getStatusDisplay(status: any, isChecking: boolean = false, isUpdating: boolean = false, combinedCheck?: CombinedUpdateCheckResult | null): string {
   if (isUpdating) return '🟡 Updating...';
   if (isChecking) return '🟡 Checking...';
-  if (status.inProgress) return '🟡 Update in progress';
+  if (status.inProgress) return `🟡 ${status.phaseText || 'Update in progress'}`;
 
   if (combinedCheck) {
     if (combinedCheck.summary.hasAnyUpdates) {
@@ -197,6 +268,19 @@ function getAccentColor(statusDisplay: string): number {
   if (statusDisplay.startsWith('🟠')) return 0xE67E22;
   if (statusDisplay.startsWith('🟢') && statusDisplay.includes('Up to Date')) return V2Colors.success;
   return V2Colors.primary;
+}
+
+/** Discord refuses a message whose text displays hold more than 4000 characters together. */
+const MESSAGE_TEXT_LIMIT = 4000;
+const NOTICE_LIMIT = 1000;
+
+function cut(text: string, limit: number): string {
+  return text.length <= limit ? text : `${text.slice(0, limit - 3).replace(/\p{Surrogate}$/u, '')}...`;
+}
+
+/** A text from the manager in a code block, so Discord shows its characters as they are. */
+function verbatim(text: string): string {
+  return `\`\`\`\n${cut(text.replace(/```/g, '`\u200b`\u200b`'), NOTICE_LIMIT)}\n\`\`\``;
 }
 
 // ─── Button Builders ───
@@ -256,18 +340,15 @@ function buildButtons(disabled: boolean = false, combinedCheck?: CombinedUpdateC
       new ButtonBuilder()
         .setCustomId('panel_update_manager_btn_check_updates')
         .setLabel('🔍 Check Updates')
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(disabled),
+        .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
         .setCustomId('panel_update_manager_btn_information')
         .setLabel('ℹ️ Information')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(disabled),
+        .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId('panel_update_manager_btn_close')
         .setLabel('❌ Close')
         .setStyle(ButtonStyle.Danger)
-        .setDisabled(disabled)
     );
   rows.push(row3);
 
@@ -296,6 +377,9 @@ export function buildPanelView(
   if (context.interaction && 'message' in context.interaction && context.interaction.message) {
     panelOwners.set(context.interaction.message.id, context.userId);
   }
+
+  if (context.client) panelClient = context.client;
+  if (context.accessMethod === 'web_ui') webViews.set(context.guildId || '', { ...context, interaction: null });
 
   const isChecking = view === 'checking';
   const isUpdating = view === 'updating_system' || view === 'updating_modules';
@@ -327,6 +411,18 @@ export function buildPanelView(
     new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small)
   );
 
+  if (status.lastUpdate) {
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`**Last Update:**\n${verbatim(status.lastUpdate)}`)
+    );
+  }
+  if (notices.start) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(verbatim(notices.start)));
+  }
+  if (notices.modules) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(cut(notices.modules, NOTICE_LIMIT)));
+  }
+
   // Details section
   let detailsContent = '';
 
@@ -334,7 +430,7 @@ export function buildPanelView(
     detailsContent = 'Connecting to update server...\nChecking base code updates...\nChecking module updates...';
   } else if (view === 'updating_system') {
     detailsContent = managed
-      ? 'Requesting system update from Bot Manager...\nThe bot will restart with updated code.'
+      ? 'Requesting system update from Bot Manager...'
       : 'This bot is self-hosted: the system update is applied by hand.';
   } else if (view === 'updating_modules') {
     detailsContent = 'Updating modules via hot-reload...\nNo restart required.';
@@ -381,17 +477,20 @@ export function buildPanelView(
     detailsContent = 'Not checked yet. Click "Check Updates" to scan.';
   }
 
+  const textSoFar = container.components.reduce((sum, c) => sum + (c instanceof TextDisplayBuilder ? c.data.content?.length ?? 0 : 0), 0);
+  const details = (text: string) => `**Details:**\n\`\`\`\n${text}\n\`\`\``;
   container.addTextDisplayComponents(
-    new TextDisplayBuilder().setContent(
-      `**Details:**\n\`\`\`\n${detailsContent || 'No details available. Click "Check Updates" to scan.'}\n\`\`\``
-    )
+    new TextDisplayBuilder().setContent(details(cut(
+      detailsContent || 'No details available. Click "Check Updates" to scan.',
+      MESSAGE_TEXT_LIMIT - textSoFar - details('').length
+    )))
   );
 
   container.addSeparatorComponents(
     new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small)
   );
 
-  // Buttons disabled during checking/updating
+  // Update buttons disabled during checking/updating
   const buttonsDisabled = isChecking || isUpdating || status.inProgress;
   const buttonRows = buildButtons(buttonsDisabled, combinedCheck);
   for (const row of buttonRows) {
@@ -489,8 +588,8 @@ async function handleCheckUpdates(context: PanelContext): Promise<PanelResponse>
 
   setImmediate(async () => {
     try {
-      const combinedCheck = await checkForAllBotUpdates();
-      const resultResponse = buildPanelView(context, 'main', combinedCheck || {
+      const [combinedCheck] = await Promise.all([checkForAllBotUpdates(), refreshLastUpdate()]);
+      const view = () => buildPanelView(context, 'main', combinedCheck || {
         success: false,
         lastChecked: new Date().toISOString(),
         baseCode: { checked: false, hasUpdates: false, error: 'Failed to check for updates' },
@@ -498,7 +597,7 @@ async function handleCheckUpdates(context: PanelContext): Promise<PanelResponse>
         summary: { totalUpdatesAvailable: 0, hasAnyUpdates: false }
       });
 
-      const shown = await updatePanelDynamic(context, 'update_manager', resultResponse);
+      const shown = await drawUpdatePanel(context, view);
 
       if (shown && combinedCheck) {
         await stampPanelState(context, 'checked', {
@@ -507,14 +606,13 @@ async function handleCheckUpdates(context: PanelContext): Promise<PanelResponse>
       }
     } catch (error) {
       console.error('[UpdateManagerPanel] Error checking updates:', error);
-      const errorResponse = buildPanelView(context, 'main', {
+      await drawUpdatePanel(context, () => buildPanelView(context, 'main', {
         success: false,
         lastChecked: new Date().toISOString(),
         baseCode: { checked: false, hasUpdates: false, error: 'An error occurred' },
         modules: { checked: false, hasUpdates: false, totalInstalled: 0, updatesAvailable: 0, updates: [], errors: [] },
         summary: { totalUpdatesAvailable: 0, hasAnyUpdates: false }
-      });
-      await updatePanelDynamic(context, 'update_manager', errorResponse);
+      }));
     }
   });
 
@@ -522,47 +620,35 @@ async function handleCheckUpdates(context: PanelContext): Promise<PanelResponse>
 }
 
 /**
- * Handle system update button: requests pull + rebuild from Bot Manager
+ * Asks Bot Manager for the system update and shows the answer. The updater follows an update that started or may have.
+ */
+async function requestAndShow(context: PanelContext, pressedAt: number): Promise<void> {
+  let state = 'update_error';
+  try {
+    const result = await requestSystemUpdate();
+    if (!result.success) notices.start = describeUpdateTrigger(result);
+    if (result.success) state = 'update_triggered';
+    else if (result.outcome === 'unknown') state = 'update_unconfirmed';
+  } catch (error) {
+    console.error('[UpdateManagerPanel] Error during system update:', error);
+    notices.start = `Can't confirm whether the update started: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  await stampPanelState(context, state);
+  const wait = pressedAt + PRESS_VIEW_MS - Date.now();
+  if (state !== 'update_triggered' && wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+  await redrawUpdatePanels(context);
+}
+
+/**
+ * Handle system update button
  */
 async function handleSystemUpdate(context: PanelContext): Promise<PanelResponse> {
+  const pressedAt = Date.now();
   await stampPanelState(context, 'updating');
   const updatingResponse = buildPanelView(context, 'updating_system');
 
-  setImmediate(async () => {
-    try {
-      const result = await requestSystemUpdate();
-      if (result.success) {
-        await stampPanelState(context, 'update_triggered');
-
-        const successContainer = new ContainerBuilder()
-          .setAccentColor(0x2ECC71)
-          .addTextDisplayComponents(
-            new TextDisplayBuilder().setContent('## Bot Update Manager')
-          )
-          .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small))
-          .addTextDisplayComponents(
-            new TextDisplayBuilder().setContent(
-              '**Status:** Update requested\n\n' +
-              'The Bot Manager is pulling the latest code and rebuilding.\n' +
-              'The bot will restart automatically when the new build is ready.\n' +
-              'This panel will refresh after restart.'
-            )
-          );
-        const successResponse = createV2Response([successContainer]);
-        await updatePanelDynamic(context, 'update_manager', successResponse);
-      } else {
-        await stampPanelState(context, 'update_error');
-        const newCheck = await checkForAllBotUpdates();
-        const errorResponse = buildPanelView(context, 'main', newCheck);
-        await updatePanelDynamic(context, 'update_manager', errorResponse);
-      }
-    } catch (error) {
-      console.error('[UpdateManagerPanel] Error during system update:', error);
-      await stampPanelState(context, 'update_error');
-      const newCheck = await checkForAllBotUpdates();
-      const errorResponse = buildPanelView(context, 'main', newCheck);
-      await updatePanelDynamic(context, 'update_manager', errorResponse);
-    }
+  setImmediate(() => {
+    requestAndShow(context, pressedAt).catch(error => console.error('[UpdateManagerPanel] Error during system update:', error));
   });
 
   return updatingResponse;
@@ -608,8 +694,7 @@ async function handleUpdateAllModules(context: PanelContext): Promise<PanelRespo
 
       // Re-check for updates after updating
       const newCheck = await checkForAllBotUpdates();
-      const resultResponse = buildPanelView(context, 'main', newCheck);
-      const shown = await updatePanelDynamic(context, 'update_manager', resultResponse);
+      const shown = await drawUpdatePanel(context, () => buildPanelView(context, 'main', newCheck));
 
       if (shown && newCheck) {
         await stampPanelState(context, 'modules_updated', {
@@ -620,8 +705,7 @@ async function handleUpdateAllModules(context: PanelContext): Promise<PanelRespo
     } catch (error) {
       console.error('[UpdateManagerPanel] Error updating modules:', error);
       const newCheck = await checkForAllBotUpdates();
-      const errorResponse = buildPanelView(context, 'main', newCheck);
-      await updatePanelDynamic(context, 'update_manager', errorResponse);
+      await drawUpdatePanel(context, () => buildPanelView(context, 'main', newCheck));
     }
   });
 
@@ -632,6 +716,7 @@ async function handleUpdateAllModules(context: PanelContext): Promise<PanelRespo
  * Handle update everything: system update first (modules sync on boot via "Update on Reboot")
  */
 async function handleUpdateEverything(context: PanelContext): Promise<PanelResponse> {
+  const pressedAt = Date.now();
   await stampPanelState(context, 'updating');
   const updatingResponse = buildPanelView(context, 'updating_system');
 
@@ -644,41 +729,17 @@ async function handleUpdateEverything(context: PanelContext): Promise<PanelRespo
       } else if (moduleResult.totalUpdated > 0) {
         console.log(`[UpdateManagerPanel] Updated ${moduleResult.totalUpdated} module(s) before system update`);
       }
+      if (listUnconfirmed) notices.modules = describeBulkModuleUpdate(moduleResult);
+      else if (moduleResult.totalUpdated > 0) notices.modules = `${moduleResult.totalUpdated} module(s) updated.`;
 
-      const result = await requestSystemUpdate();
-      if (result.success) {
-        await stampPanelState(context, 'update_triggered');
-
-        const successContainer = new ContainerBuilder()
-          .setAccentColor(0x2ECC71)
-          .addTextDisplayComponents(
-            new TextDisplayBuilder().setContent('## Bot Update Manager')
-          )
-          .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small))
-          .addTextDisplayComponents(
-            new TextDisplayBuilder().setContent(
-              `**Status:** Update requested\n\n` +
-              `${listUnconfirmed ? `${describeBulkModuleUpdate(moduleResult)} ` : moduleResult.totalUpdated > 0 ? `${moduleResult.totalUpdated} module(s) updated. ` : ''}` +
-              'The Bot Manager is pulling the latest code and rebuilding.\n' +
-              'The bot will restart automatically when the new build is ready.\n' +
-              'This panel will refresh after restart.'
-            )
-          );
-        const successResponse = createV2Response([successContainer]);
-        await updatePanelDynamic(context, 'update_manager', successResponse);
-      } else {
-        await stampPanelState(context, 'update_error');
-        const newCheck = await checkForAllBotUpdates();
-        const errorResponse = buildPanelView(context, 'main', newCheck);
-        await updatePanelDynamic(context, 'update_manager', errorResponse);
-      }
     } catch (error) {
       console.error('[UpdateManagerPanel] Error during combined update:', error);
+      notices.start = describeUpdateTrigger({ error: error instanceof Error ? error.message : String(error) });
       await stampPanelState(context, 'update_error');
-      const newCheck = await checkForAllBotUpdates();
-      const errorResponse = buildPanelView(context, 'main', newCheck);
-      await updatePanelDynamic(context, 'update_manager', errorResponse);
+      await redrawUpdatePanels(context);
+      return;
     }
+    requestAndShow(context, pressedAt).catch(error => console.error('[UpdateManagerPanel] Error during system update:', error));
   });
 
   return updatingResponse;
@@ -719,8 +780,7 @@ async function handleUpdateSingleModule(context: PanelContext, moduleName: strin
 
       // Re-check for updates
       const newCheck = await checkForAllBotUpdates();
-      const resultResponse = buildPanelView(context, 'main', newCheck);
-      const shown = await updatePanelDynamic(context, 'update_manager', resultResponse);
+      const shown = await drawUpdatePanel(context, () => buildPanelView(context, 'main', newCheck));
 
       if (shown && newCheck) {
         await stampPanelState(context, 'module_updated', {
@@ -731,8 +791,7 @@ async function handleUpdateSingleModule(context: PanelContext, moduleName: strin
     } catch (error) {
       console.error('[UpdateManagerPanel] Error updating module:', error);
       const newCheck = await checkForAllBotUpdates();
-      const errorResponse = buildPanelView(context, 'main', newCheck);
-      await updatePanelDynamic(context, 'update_manager', errorResponse);
+      await drawUpdatePanel(context, () => buildPanelView(context, 'main', newCheck));
     }
   });
 

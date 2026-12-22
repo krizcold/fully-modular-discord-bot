@@ -11,11 +11,9 @@ import {
   removePersistentPanel
 } from './persistentPanelStorage';
 import { updatePersistentPanel } from './persistentPanelResponse';
-import { updatePanelDynamic } from './persistentPanelResponse';
 import { storeNavigationContext } from './panelButtonHandler';
-import { PanelResponse, PanelContext } from '@bot/types/panelTypes';
-import { getBotUpdateStatus, checkForBotUpdates, checkForAllBotUpdates } from '../botManagerAPI';
-import { buildPanelView } from '../../panels/updateManager';
+import { checkForAllBotUpdates, followUpdate } from '../botManagerAPI';
+import { buildPanelView, drawUpdatePanel, storedPanelContext } from '../../panels/updateManager';
 import { stoppedServing } from '../servingGate';
 
 /**
@@ -33,6 +31,8 @@ export async function recoverPersistentPanels(client: Client): Promise<void> {
     }
 
     console.log('[PersistentPanelRecovery] Panel recovery complete');
+
+    if (!stoppedServing()) void followUpdate();
   } catch (error) {
     console.error('[PersistentPanelRecovery] Error during recovery:', error);
   }
@@ -102,23 +102,14 @@ async function recoverUpdatePanel(
   const accessMethod = instance.accessMethod || 'direct_command';
   storeNavigationContext(messageId, [], accessMethod, instance.returnTo);
 
-  const context: PanelContext = {
-    client,
-    interaction: null,
-    panelId: 'update_manager',
-    userId: instance.userId || '',
-    guildId: guildId || '',
-    accessMethod,
-    navigationStack: [],
-    returnTo: instance.returnTo,
-  };
+  const context = storedPanelContext(client, instance, guildId);
 
   console.log('[PersistentPanelRecovery] Recovered UPDATE panel, triggering auto-check...');
 
   setImmediate(async () => {
     try {
       const combinedCheck = await checkForAllBotUpdates();
-      const response = buildPanelView(context, 'main', combinedCheck || {
+      const build = () => buildPanelView(context, 'main', combinedCheck || {
         success: false,
         lastChecked: new Date().toISOString(),
         baseCode: { checked: false, hasUpdates: false, error: 'Failed to check for updates' },
@@ -127,7 +118,7 @@ async function recoverUpdatePanel(
       });
 
       if (stoppedServing()) return;
-      if (!(await updatePanelDynamic(context, 'update_manager', response, undefined, messageId))) return;
+      if (!(await drawUpdatePanel(context, build, messageId))) return;
 
       await updatePersistentPanelState('update_manager', 'recovered', messageId, guildId, undefined, {
         lastCheckResult: combinedCheck

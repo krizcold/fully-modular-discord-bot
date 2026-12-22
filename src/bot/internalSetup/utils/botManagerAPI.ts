@@ -12,11 +12,14 @@ import * as updater from '../../../updater';
 import type {
   CombinedUpdateCheckResult,
   ModuleUpdateResult,
-  BulkModuleUpdateResult
+  BulkModuleUpdateResult,
+  UpdateTriggerResult
 } from '../../../updater';
 
 // Re-export types for compatibility
 export type { CombinedUpdateCheckResult, ModuleUpdateResult, BulkModuleUpdateResult };
+
+export { followUpdate, refreshLastUpdate, setUpdateListener, describeUpdateTrigger } from '../../../updater';
 
 export interface UpdateCheckResponse {
   success: boolean;
@@ -52,9 +55,8 @@ export async function checkForBotUpdates(): Promise<UpdateCheckResponse | null> 
 
 /**
  * Request system update from Bot Manager.
- * Triggers pull + rebuild + restart via Bot Manager API.
  */
-export async function requestSystemUpdate(): Promise<{ success: boolean; error?: string; code?: string }> {
+export async function requestSystemUpdate(): Promise<UpdateTriggerResult> {
   return await updater.triggerUpdate();
 }
 
@@ -110,13 +112,17 @@ export function getBotUpdateStatus(): {
   lastCheck?: number;
   lastError?: string;
   lastErrorCode?: string;
+  phaseText?: string;
+  lastUpdate?: string;
 } {
   const status = updater.getUpdateStatus();
   return {
     inProgress: status.inProgress,
     lastCheck: status.lastCheck,
     lastError: status.lastError,
-    lastErrorCode: status.lastErrorCode
+    lastErrorCode: status.lastErrorCode,
+    phaseText: status.phaseText,
+    lastUpdate: status.lastUpdate
   };
 }
 

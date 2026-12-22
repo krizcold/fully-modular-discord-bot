@@ -224,7 +224,7 @@ describe('row 72 and case 40: update everything', () => {
     expect(T9_SHAPE().test(t9)).toBe(true);
     newVersionKept(t9);
     const shown = h.shown.flatMap(r => texts(r)).join('\n');
-    expect(shown).toContain(`Updated 1 module(s). ${t9} The Bot Manager is pulling`);
+    expect(shown).toContain(`Updated 1 module(s). ${t9}\n`);
     expect(shown).not.toContain('module(s) updated.');
     expect(logs.some(l => l.includes('before system update'))).toBe(false);
   });

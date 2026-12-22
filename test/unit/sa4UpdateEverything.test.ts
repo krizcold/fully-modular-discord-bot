@@ -34,10 +34,7 @@ const check = {
   summary: { totalUpdatesAvailable: 0, hasAnyUpdates: false },
 };
 
-const TAIL = 'The Bot Manager is pulling the latest code and rebuilding.\n'
-  + 'The bot will restart automatically when the new build is ready.\n'
-  + 'This panel will refresh after restart.';
-
+// NB100: the panel states the module step on a line of its own; what the system update does comes from the manager.
 let n = 0;
 const pressed = () => {
   n += 1;
@@ -62,14 +59,12 @@ function contents(value: unknown, out: string[] = []): string[] {
   return out;
 }
 
-async function pressEverything(moduleResult: BulkModuleUpdateResult): Promise<string> {
+async function pressEverything(moduleResult: BulkModuleUpdateResult): Promise<string[]> {
   api.all.mockResolvedValue(moduleResult);
   await updateManagerPanel.handleButton!(pressed(), 'update_everything');
   await vi.waitFor(() => expect(api.show).toHaveBeenCalled(), { interval: 5 });
   const shown = JSON.parse(JSON.stringify((api.show.mock.calls[0] as unknown[])[2]));
-  const status = contents(shown).filter(t => t.includes('**Status:**') || t.includes('Bot Manager is pulling'));
-  expect(status).toHaveLength(1);
-  return status[0];
+  return contents(shown).filter(t => t.includes('module(s)'));
 }
 
 const lines = (spy: unknown) => (spy as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c.map(String).join(' '));
@@ -86,9 +81,9 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('update everything: the module step before the system update, in the log and on the panel', () => {
-  it('no module updated: the panel says the update is requested with no module count, and nothing is logged about modules', async () => {
+  it('no module updated: the panel shows no module line, and nothing is logged about modules', async () => {
     const text = await pressEverything(bulk([]));
-    expect(text).toBe(`**Status:** Update requested\n\n${TAIL}`);
+    expect(text).toEqual([]);
     expect(lines(console.log).filter(l => l.includes('module(s)'))).toEqual([]);
     expect(lines(console.warn)).toEqual([]);
   });
@@ -99,7 +94,7 @@ describe('update everything: the module step before the system update, in the lo
       { moduleName: 'beta', oldVersion: '2.0.0', newVersion: '2.1.0' },
     ]);
     const text = await pressEverything(result);
-    expect(text).toBe(`**Status:** Update requested\n\n2 module(s) updated. ${TAIL}`);
+    expect(text).toEqual(['2 module(s) updated.']);
     expect(lines(console.log)).toContain('[UpdateManagerPanel] Updated 2 module(s) before system update');
     expect(lines(console.warn)).toEqual([]);
   });
@@ -113,7 +108,7 @@ describe('update everything: the module step before the system update, in the lo
     const described = describeBulkModuleUpdate(result);
     expect(described).toBe(`Updated 2 module(s). ${t9}`);
     const text = await pressEverything(result);
-    expect(text).toBe(`**Status:** Update requested\n\n${described} ${TAIL}`);
+    expect(text).toEqual([described]);
     expect(lines(console.warn)).toEqual([`[UpdateManagerPanel] ${described}`]);
     expect(lines(console.log).filter(l => l.includes('before system update'))).toEqual([]);
   });

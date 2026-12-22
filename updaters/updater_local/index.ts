@@ -115,15 +115,44 @@ export type { ModuleUpdateCheck, ModuleUpdatesResult };
 
 export interface UpdateTriggerResult {
   success: boolean;
+  outcome: 'accepted' | 'refused' | 'unknown';
+  /** The update's id, when the manager gave one. */
+  updateId?: string;
+  /** When the update was requested, in ms since the epoch. */
+  since?: number;
   message?: string;
+  /** The reason of a refusal; for `unknown` the whole "can't confirm" sentence. */
   error?: string;
 }
+
+/** Which update is asked about: its id, or the moment it was requested; neither asks for the last update. */
+export interface UpdateTarget {
+  id?: string;
+  since?: number;
+}
+
+export type UpdateProgress =
+  | { state: 'running'; phase: string; text: string }
+  | { state: 'ended'; result: string; text: string }
+  | { state: 'cant-confirm'; text: string; noRoute?: true }
+  | { state: 'no-answer'; cause: string; answered: boolean }
+  | { state: 'none' };
 
 export interface UpdateStatus {
   inProgress: boolean;
   lastCheck?: number;
   lastError?: string;
   lastErrorCode?: string;
+  /** What the running update does now, once the manager said so. */
+  phaseText?: string;
+  /** How the last update ended. */
+  lastUpdate?: string;
+}
+
+/** The sentence for an update request that was not accepted. */
+export function describeUpdateTrigger(result: { outcome?: UpdateTriggerResult['outcome']; error?: string }): string {
+  if (result.outcome === 'unknown' && result.error) return result.error;
+  return `The update did not start: ${result.error || 'no reason was given'}`;
 }
 
 const PACKAGE_JSON_PATH = '/app/package.json';
@@ -264,9 +293,21 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
 export async function triggerUpdate(): Promise<UpdateTriggerResult> {
   return {
     success: false,
+    outcome: 'refused',
     error: 'Self-hosted mode: update by hand. Remote stack: git pull, then sudo ./setup.sh. Standalone stack: git pull, then docker compose -f docker-compose.standalone.yml up -d --build. Published image: pull the new image and recreate the container.'
   };
 }
+
+/** No manager runs a self-hosted bot's updates, so there is no progress to read and nothing to follow. */
+export async function readUpdateProgress(_target: UpdateTarget = {}): Promise<UpdateProgress> {
+  return { state: 'none' };
+}
+
+export async function followUpdate(_target: UpdateTarget = {}): Promise<void> {}
+
+export async function refreshLastUpdate(): Promise<void> {}
+
+export function setUpdateListener(_fn: ((ended: boolean) => void) | null): void {}
 
 /**
  * Get current update status

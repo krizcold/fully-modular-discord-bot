@@ -13,36 +13,7 @@ async function readServedBuild() {
   }
 }
 
-// After an update request: a different build id reloads the page; the same id back after 3 failed polls in a row means
-// it restarted on the same build (polling goes on, a later new build still reloads); the safety timeout says so.
-function pollForNewBuild(baselineBuildId, { onSameBuild, onTimeout, intervalMs = 3000, timeoutMs = 10 * 60 * 1000 }) {
-  let failures = 0;
-  let wentDown = false;
-  let reportedSame = false;
-  const stop = () => { clearInterval(poll); clearTimeout(safety); };
-  const poll = setInterval(async () => {
-    let build;
-    try {
-      build = await readServedBuild();
-    } catch (_) {
-      if (++failures >= 3) wentDown = true;
-      return;
-    }
-    failures = 0;
-    if (!build) return;
-    if (build.buildId !== baselineBuildId) {
-      stop();
-      window.location.reload();
-    } else if (wentDown && !reportedSame) {
-      reportedSame = true;
-      onSameBuild();
-    }
-  }, intervalMs);
-  const safety = setTimeout(() => { clearInterval(poll); if (!reportedSame) onTimeout(); }, timeoutMs);
-  return stop;
-}
-
-// The Update tab's message and running poll live here, so a tab switch (unmount) does not lose the outcome.
+// The Update tab's message and running watch live here, so a tab switch (unmount) does not lose the outcome.
 const updateWatch = { message: null, stop: null, listeners: new Set() };
 
 function publishUpdateMessage(message) {
@@ -50,12 +21,59 @@ function publishUpdateMessage(message) {
   updateWatch.listeners.forEach(listener => listener(message));
 }
 
-function watchRebuild(baselineBuildId) {
+// After an update request: asks the bot every 5 s where the update stands, and shows the manager's text at its end.
+// A swap restarts the server this page talks to, so a failed call is not an end; 5 minutes without an answer are.
+function watchUpdate(api, { updateId, since, pressedAt }, note) {
   if (updateWatch.stop) updateWatch.stop();
-  updateWatch.stop = pollForNewBuild(baselineBuildId, {
-    onSameBuild: () => publishUpdateMessage({ type: 'info', text: 'The bot restarted on the same build: no new system code was applied.' }),
-    onTimeout: () => publishUpdateMessage({ type: 'error', reload: true, text: 'No new build was seen within 10 minutes, so the update outcome could not be confirmed. Reload to see the build now serving, or check the Bot Manager.' }),
-  });
+  const url = () => {
+    const query = new URLSearchParams({
+      ...(updateId ? { id: updateId } : {}),
+      ...(since ? { since: String(since) } : {}),
+      ...(pressedAt ? { ago: String(Date.now() - pressedAt) } : {}),
+    }).toString();
+    return '/update/progress' + (query ? '?' + query : '');
+  };
+  let answeredAt = Date.now();
+  let unusable = null;
+  let timer = null;
+  let stopped = false;
+  let shownText = null;
+  const show = (type, text, reload) => {
+    if (text === shownText) return;
+    shownText = text;
+    publishUpdateMessage({ type, text, note, ...(reload ? { reload } : {}) });
+  };
+  const read = async () => {
+    const progress = await Promise.race([
+      api.get(url()).catch(() => null),
+      new Promise(resolve => setTimeout(() => resolve(null), 20000)),
+    ]);
+    if (stopped) return;
+    if (progress && progress.answered) unusable = progress.cause;
+    if (progress && progress.success && progress.state !== 'no-answer') {
+      answeredAt = Date.now();
+      unusable = null;
+      if (progress.state === 'running') {
+        show('info', progress.text);
+      } else {
+        if (progress.text) show(progress.result === 'updated' ? 'success' : 'error', progress.text);
+        updateWatch.stop = null;
+        return;
+      }
+    } else if (Date.now() - answeredAt >= 5 * 60 * 1000) {
+      const cause = unusable
+        ? `the manager gave no usable answer for 5 minutes (${unusable}).`
+        : `${progress ? 'the manager' : 'the bot'} has not answered for 5 minutes.`;
+      show('error', `Can't confirm how the update ended: ${cause}`, !progress);
+      updateWatch.stop = null;
+      return;
+    } else if (!progress) {
+      show('info', 'The bot does not answer right now. This page keeps asking how the update went.');
+    }
+    timer = setTimeout(read, 5000);
+  };
+  timer = setTimeout(read, 5000);
+  updateWatch.stop = () => { stopped = true; clearTimeout(timer); };
 }
 
 // Update Status Component: Three-button layout (System / Modules / Everything)
@@ -68,6 +86,13 @@ function UpdateStatus({ api, status, onRefresh }) {
   React.useEffect(() => {
     updateWatch.listeners.add(setShownMessage);
     setShownMessage(updateWatch.message);
+    if (!updateWatch.stop) {
+      api.get('/update/progress').then(progress => {
+        if (!progress.success || progress.state !== 'running' || updateWatch.stop) return;
+        publishUpdateMessage({ type: 'info', text: progress.text });
+        watchUpdate(api, {});
+      }).catch(() => {});
+    }
     return () => { updateWatch.listeners.delete(setShownMessage); };
   }, []);
 
@@ -106,12 +131,19 @@ function UpdateStatus({ api, status, onRefresh }) {
     }
   };
 
-  const servedBuildId = async () => {
+  const requestSystemUpdate = async (note) => {
+    const pressedAt = Date.now();
+    let result;
     try {
-      const build = await readServedBuild();
-      if (build) return build.buildId;
-    } catch (_) { /* fall back to the build this page loaded */ }
-    return window.BOT_BUILD?.buildId;
+      result = await api.post('/update/trigger');
+    } catch (error) {
+      if (error.body !== undefined) throw error;
+      result = { outcome: 'unknown', pressedAt, error: "Can't confirm whether the update started: the bot did not answer." };
+    }
+    setActionMessage(result.success
+      ? { type: 'info', text: result.message, note }
+      : { type: 'error', text: result.error || 'Failed to trigger system update', note });
+    if (result.outcome === 'accepted' || result.outcome === 'unknown') watchUpdate(api, result, note);
   };
 
   const triggerSystemUpdate = async () => {
@@ -119,14 +151,7 @@ function UpdateStatus({ api, status, onRefresh }) {
     setLoading(true);
     setActionMessage(null);
     try {
-      const baseline = await servedBuildId();
-      const result = await api.post('/update/trigger');
-      if (result.success) {
-        setActionMessage({ type: 'success', text: 'System update requested from the Bot Manager. This page reloads if a new build starts serving.' });
-        watchRebuild(baseline);
-      } else {
-        setActionMessage({ type: 'error', text: result.error || 'Failed to trigger system update' });
-      }
+      await requestSystemUpdate();
     } catch (error) {
       setActionMessage({ type: 'error', text: 'Failed to trigger system update: ' + error.message });
     } finally {
@@ -164,16 +189,9 @@ function UpdateStatus({ api, status, onRefresh }) {
     setActionMessage(null);
     try {
       // Update modules first (download only; no hot-reload since we're restarting anyway)
-      await api.post('/update/modules');
+      const modules = await api.post('/update/modules');
       // Then trigger system update (restart; modules will load fresh on boot)
-      const baseline = await servedBuildId();
-      const result = await api.post('/update/trigger');
-      if (result.success) {
-        setActionMessage({ type: 'success', text: 'Modules updated. System update requested from the Bot Manager; this page reloads if a new build starts serving.' });
-        watchRebuild(baseline);
-      } else {
-        setActionMessage({ type: 'error', text: result.error || 'Module update succeeded but system update failed' });
-      }
+      await requestSystemUpdate(modules.message || modules.error);
     } catch (error) {
       setActionMessage({ type: 'error', text: 'Failed: ' + error.message });
     } finally {
@@ -211,10 +229,11 @@ function UpdateStatus({ api, status, onRefresh }) {
       {/* Action message */}
       {actionMessage && (
         <div className={`action-message action-message-${actionMessage.type}`}>
-          {actionMessage.text}
+          <span>{actionMessage.text}</span>
           {actionMessage.reload && (
             <button className="btn btn-secondary" style={{ marginLeft: '10px' }} onClick={() => window.location.reload()}>Reload</button>
           )}
+          {actionMessage.note && <div>{actionMessage.note}</div>}
         </div>
       )}
 
@@ -360,6 +379,11 @@ function UpdateStatus({ api, status, onRefresh }) {
           background: rgba(46, 204, 113, 0.15);
           border: 1px solid rgba(46, 204, 113, 0.3);
           color: #2ecc71;
+        }
+        .action-message-info {
+          background: rgba(52, 152, 219, 0.15);
+          border: 1px solid rgba(52, 152, 219, 0.3);
+          color: #3498db;
         }
         .action-message-error {
           background: rgba(231, 76, 60, 0.15);

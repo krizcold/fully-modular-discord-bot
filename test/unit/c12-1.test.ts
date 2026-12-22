@@ -67,7 +67,7 @@ beforeEach(() => {
   h.installed = [];
   h.moduleCheck = { updatesAvailable: 0, updates: [], errors: [] };
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('C12-1 the managed updater reports what the manager answered', () => {
   it('treats a body with success:false or checked:false as a failed check and passes its message on', async () => {
@@ -102,6 +102,7 @@ describe('C12-1 the managed updater reports what the manager answered', () => {
 
   it('clears the error slot when a trigger is accepted', async () => {
     const u = await loadManaged();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     fakeResponse(http, 500, JSON.stringify({ error: 'down' }));
     await u.triggerUpdate();
     expect(u.getUpdateStatus().lastError).toBeTruthy();

@@ -113,9 +113,28 @@ export type { ModuleUpdateCheck, ModuleUpdatesResult };
 
 export interface UpdateTriggerResult {
   success: boolean;
+  outcome: 'accepted' | 'refused' | 'unknown';
+  /** The update's id, when the manager gave one. */
+  updateId?: string;
+  /** When the update was requested, in ms since the epoch. */
+  since?: number;
   message?: string;
+  /** The reason of a refusal; for `unknown` the whole "can't confirm" sentence. */
   error?: string;
 }
+
+/** Which update is asked about: its id, or the moment it was requested; neither asks for the last update. */
+export interface UpdateTarget {
+  id?: string;
+  since?: number;
+}
+
+export type UpdateProgress =
+  | { state: 'running'; phase: string; text: string }
+  | { state: 'ended'; result: string; text: string }
+  | { state: 'cant-confirm'; text: string; noRoute?: true }
+  | { state: 'no-answer'; cause: string; answered: boolean }
+  | { state: 'none' };
 
 export interface UpdateStatus {
   inProgress: boolean;
@@ -123,6 +142,16 @@ export interface UpdateStatus {
   lastCheck?: number;
   lastError?: string;
   lastErrorCode?: string;
+  /** What the running update does now, once the manager said so. */
+  phaseText?: string;
+  /** How the last update ended. */
+  lastUpdate?: string;
+}
+
+/** The sentence for an update request that was not accepted. */
+export function describeUpdateTrigger(result: { outcome?: UpdateTriggerResult['outcome']; error?: string }): string {
+  if (result.outcome === 'unknown' && result.error) return result.error;
+  return `The update did not start: ${result.error || 'no reason was given'}`;
 }
 
 // Bot Manager API configuration
@@ -132,8 +161,12 @@ const BOT_MANAGER_URL = process.env.BOT_MANAGER_INTERNAL_URL || process.env.BOT_
 const BOT_ID = process.env.BOT_ID || '';
 const UPDATE_TOKEN = process.env.BOT_MANAGER_UPDATE_TOKEN || '';
 
-let updateStatus: UpdateStatus = {
-  inProgress: false,
+const REQUEST_TIMEOUT_MS = 120_000;
+const STATUS_TIMEOUT_MS = 15_000;
+const FOLLOW_INTERVAL_MS = 5_000;
+const NO_ANSWER_LIMIT_MS = 5 * 60_000;
+
+let updateStatus: Pick<UpdateStatus, 'mode' | 'lastCheck' | 'lastError' | 'lastErrorCode' | 'lastUpdate'> = {
   mode: 'none'
 };
 
@@ -142,13 +175,18 @@ let updateStatus: UpdateStatus = {
  */
 async function botManagerRequest(
   endpoint: string,
-  method: string = 'GET',
-  body?: unknown
+  method: string,
+  timeoutMs: number
 ): Promise<{ ok: boolean; status: number; data?: unknown; error?: string }> {
   const http = require('http');
   const https = require('https');
 
   return new Promise((resolve) => {
+    let timer: NodeJS.Timeout | undefined;
+    const finish = (answer: { ok: boolean; status: number; data?: unknown; error?: string }) => {
+      clearTimeout(timer);
+      resolve(answer);
+    };
     try {
       const url = new URL(`${BOT_MANAGER_URL}${endpoint}`);
       const client = url.protocol === 'https:' ? https : http;
@@ -166,17 +204,18 @@ async function botManagerRequest(
 
       const req = client.request(options, (res: any) => {
         let data = '';
+        res.on('error', (error: Error) => finish({ ok: false, status: 0, error: error.message }));
         res.on('data', (chunk: any) => data += chunk);
         res.on('end', () => {
           try {
             const parsed = JSON.parse(data);
-            resolve({
+            finish({
               ok: res.statusCode >= 200 && res.statusCode < 300,
               status: res.statusCode,
               data: parsed
             });
           } catch {
-            resolve({
+            finish({
               ok: res.statusCode >= 200 && res.statusCode < 300,
               status: res.statusCode,
               data
@@ -186,15 +225,16 @@ async function botManagerRequest(
       });
 
       req.on('error', (error: Error) => {
-        resolve({ ok: false, status: 0, error: error.message });
+        finish({ ok: false, status: 0, error: error.message });
       });
 
-      if (body) {
-        req.write(JSON.stringify(body));
-      }
+      timer = setTimeout(() => {
+        finish({ ok: false, status: 0, error: `Bot Manager did not answer within ${timeoutMs / 1000} seconds` });
+        req.destroy();
+      }, timeoutMs);
       req.end();
     } catch (error) {
-      resolve({ ok: false, status: 0, error: String(error) });
+      finish({ ok: false, status: 0, error: String(error) });
     }
   });
 }
@@ -220,7 +260,7 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
   }
 
   try {
-    const response = await botManagerRequest(`/api/bots/${BOT_ID}/updates`);
+    const response = await botManagerRequest(`/api/bots/${BOT_ID}/updates`, 'GET', REQUEST_TIMEOUT_MS);
 
     if (!response.ok) {
       updateStatus.lastError = response.error || `Bot Manager returned ${response.status}`;
@@ -231,12 +271,10 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
       };
     }
 
-    const data = response.data as { success?: boolean; checked?: boolean; hasUpdates?: boolean; behindBy?: number; message?: string; error?: string } | undefined;
-    if (!data || typeof data !== 'object' || data.success === false || data.checked === false) {
-      const detail = data && typeof data === 'object' ? (data.error || data.message) : undefined;
-      updateStatus.lastError = detail
-        ? `Bot Manager could not check for updates: ${detail}`
-        : 'Bot Manager gave no update check result';
+    const data = response.data as { success?: boolean; checked?: boolean; hasUpdates?: boolean; behindBy?: number; message?: string; cantConfirm?: string; error?: string } | undefined;
+    if (!data || typeof data !== 'object' || data.success === false || data.checked === false || data.cantConfirm) {
+      const detail = data && typeof data === 'object' ? (data.error || data.cantConfirm || data.message) : undefined;
+      updateStatus.lastError = detail || 'Bot Manager gave no update check result';
       return {
         success: false,
         hasUpdates: false,
@@ -263,13 +301,169 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
   }
 }
 
+const PHASE_TEXTS: Record<string, string> = {
+  building: 'Building the new version. The bot stays online meanwhile.',
+  starting: 'Starting the new version',
+  checking: 'Starting the new version',
+  'going-back': 'Going back to the version from before'
+};
+
+const describeNoAnswer = (unusable?: string) => `Can't confirm how the update ended: the manager ${unusable
+  ? `gave no usable answer for 5 minutes (${unusable}).`
+  : 'has not answered for 5 minutes.'}`;
+
+interface ManagerUpdate {
+  id?: string;
+  phase?: string;
+  result?: string;
+  startedAt?: string;
+  text?: string;
+}
+
+const asUpdate = (value: unknown): ManagerUpdate | null => (value && typeof value === 'object' ? value as ManagerUpdate : null);
+
 /**
- * Request update from Bot Manager
+ * Reads the manager's update-status once and says where the asked update stands.
+ */
+export async function readUpdateProgress(target: UpdateTarget = {}): Promise<UpdateProgress> {
+  if (!BOT_ID || !UPDATE_TOKEN) return { state: 'none' };
+
+  const response = await botManagerRequest(`/api/bots/${BOT_ID}/update-status`, 'GET', STATUS_TIMEOUT_MS);
+  const asksForLast = target.id === undefined && target.since === undefined;
+  const cantConfirm = (cause: string) => ({
+    state: 'cant-confirm' as const,
+    text: `Can't confirm how the ${asksForLast ? 'last update' : 'update'} ended: ${cause}`
+  });
+
+  if (response.status === 404) return { ...cantConfirm('this manager does not report how an update ends.'), noRoute: true };
+  const data = response.data as { success?: boolean; running?: unknown; last?: unknown } | undefined;
+  if (!response.ok || !data || typeof data !== 'object' || data.success !== true) {
+    return { state: 'no-answer', cause: response.error || `Bot Manager returned ${response.status}`, answered: response.status !== 0 };
+  }
+
+  const running = asUpdate(data.running);
+  const last = asUpdate(data.last);
+  const ended = (update: ManagerUpdate): UpdateProgress => (update.text
+    ? { state: 'ended', result: update.result || '', text: update.text }
+    : cantConfirm('the manager recorded no text for it.'));
+
+  if (target.id !== undefined && last?.id === target.id) return ended(last);
+  if (running && (target.id === undefined || running.id === target.id)) {
+    const phase = running.phase || '';
+    return { state: 'running', phase, text: PHASE_TEXTS[phase] || 'Update in progress' };
+  }
+  if (target.id !== undefined) return cantConfirm('the manager does not know this update.');
+  if (target.since !== undefined) {
+    return last && Date.parse(last.startedAt || '') >= target.since
+      ? ended(last)
+      : cantConfirm('the manager has recorded no update that began after this request.');
+  }
+  return last ? ended(last) : { state: 'none' };
+}
+
+/** Takes over how the manager says the last update ended; without a usable answer `lastUpdate` stays as it was. */
+export async function refreshLastUpdate(): Promise<void> {
+  if (!BOT_ID || !UPDATE_TOKEN) return;
+  const { ok, data } = await botManagerRequest(`/api/bots/${BOT_ID}/update-status`, 'GET', STATUS_TIMEOUT_MS);
+  const body = data as { success?: boolean; last?: unknown } | undefined;
+  const last = ok && body?.success === true ? asUpdate(body.last) : null;
+  if (last?.text) updateStatus.lastUpdate = last.text;
+}
+
+interface Follow {
+  target: UpdateTarget;
+  answeredAt: number;
+  /** What the manager returned since `answeredAt` that could not be used. */
+  unusable?: string;
+  locked: boolean;
+  phaseText?: string;
+  done: Promise<void>;
+}
+
+let requesting = 0;
+let follow: Follow | null = null;
+let listener: ((ended: boolean) => void) | null = null;
+
+/** The one function called when a followed update changes phase (false) or its follow ends (true). */
+export function setUpdateListener(fn: ((ended: boolean) => void) | null): void {
+  listener = fn;
+}
+
+function tell(ended: boolean): void {
+  try {
+    listener?.(ended);
+  } catch (error) {
+    console.error('[Updater] The update listener failed:', error);
+  }
+}
+
+const pause = () => new Promise<void>(resolve => { setTimeout(resolve, FOLLOW_INTERVAL_MS).unref(); });
+
+async function runFollow(f: Follow, readNow: boolean): Promise<void> {
+  if (!readNow) await pause();
+  for (;;) {
+    const target = f.target;
+    const progress = await readUpdateProgress(target);
+    if (f.target === target) {
+      if (progress.state === 'no-answer' && progress.answered) f.unusable = progress.cause;
+      if (progress.state === 'running') {
+        f.answeredAt = Date.now();
+        f.unusable = undefined;
+        const changed = !f.locked || f.phaseText !== progress.text;
+        f.locked = true;
+        f.phaseText = progress.text;
+        if (changed) tell(false);
+      } else if (progress.state !== 'no-answer' || Date.now() - f.answeredAt >= NO_ANSWER_LIMIT_MS) {
+        if (progress.state === 'no-answer') {
+          console.warn(`[Updater] The manager gave no update status for 5 minutes: ${progress.cause}`);
+          updateStatus.lastUpdate = describeNoAnswer(f.unusable);
+        } else if (progress.state === 'cant-confirm' && progress.noRoute && !f.locked) {
+          console.log('[Updater] This manager has no update status route, so the panels show no last update');
+        } else if (progress.state !== 'none') {
+          updateStatus.lastUpdate = progress.text;
+        }
+        follow = null;
+        tell(true);
+        return;
+      }
+    }
+    await pause();
+  }
+}
+
+/**
+ * Follows an update to its end. One follow runs per process: a call while one runs joins it, and gives it the new
+ * target unless it already follows a running update that no given id replaces. A target with neither id nor moment
+ * asks for the last update and locks nothing until the manager says that an update runs.
+ */
+export function followUpdate(target: UpdateTarget = {}): Promise<void> {
+  if (!BOT_ID || !UPDATE_TOKEN) return Promise.resolve();
+  const requested = target.id !== undefined || target.since !== undefined;
+  if (follow) {
+    if (requested && (target.id !== undefined || follow.phaseText === undefined)) {
+      follow.target = target;
+      follow.answeredAt = Date.now();
+      follow.unusable = undefined;
+      follow.locked = true;
+      follow.phaseText = undefined;
+    }
+    return follow.done;
+  }
+  const started: Follow = { target, answeredAt: Date.now(), locked: requested, done: Promise.resolve() };
+  follow = started;
+  // The first read of a requested update waits, so the panel's answer to the press is shown before the follow can end.
+  started.done = runFollow(started, !requested);
+  return started.done;
+}
+
+/**
+ * Request update from Bot Manager. An update that was accepted, or that may have been, is followed from here.
  */
 export async function triggerUpdate(): Promise<UpdateTriggerResult> {
   if (!BOT_ID) {
     return {
       success: false,
+      outcome: 'refused',
       error: 'BOT_ID not configured - updates managed by Bot Manager'
     };
   }
@@ -277,43 +471,40 @@ export async function triggerUpdate(): Promise<UpdateTriggerResult> {
   if (!UPDATE_TOKEN) {
     return {
       success: false,
+      outcome: 'refused',
       error: 'BOT_MANAGER_UPDATE_TOKEN not configured'
     };
   }
 
+  console.log('[Updater] Requesting update from Bot Manager...');
+  const since = Date.now();
+  requesting += 1;
   try {
-    console.log('[Updater] Requesting update from Bot Manager...');
-    updateStatus.inProgress = true;
+    const { ok, status, data } = await botManagerRequest(`/api/bots/${BOT_ID}/request-update`, 'POST', REQUEST_TIMEOUT_MS);
+    const body = data && typeof data === 'object' ? data as { success?: boolean; updateId?: string; error?: string } : undefined;
 
-    const response = await botManagerRequest(
-      `/api/bots/${BOT_ID}/request-update`,
-      'POST'
-    );
+    // A 500 is the manager failing on the way, before or after the update began.
+    if ((status >= 400 && status < 500) || (status !== 500 && body?.success === false)) {
+      updateStatus.lastError = body?.error || `Bot Manager returned ${status}`;
+      return { success: false, outcome: 'refused', error: updateStatus.lastError };
+    }
 
-    if (!response.ok) {
-      updateStatus.inProgress = false;
-      updateStatus.lastError = response.error || `Bot Manager returned ${response.status}`;
-      return {
-        success: false,
-        error: updateStatus.lastError
-      };
+    const updateId = ok && typeof body?.updateId === 'string' ? body.updateId : undefined;
+    void followUpdate({ id: updateId, since });
+
+    if (!ok || !body) {
+      const cause = status === 0
+        ? 'the manager did not answer.'
+        : `the manager returned ${status}${body?.error ? `: ${body.error}` : ' without an answer that can be read.'}`;
+      updateStatus.lastError = `Can't confirm whether the update started: ${cause}`;
+      return { success: false, outcome: 'unknown', since, error: updateStatus.lastError };
     }
 
     updateStatus.lastError = undefined;
     console.log('[Updater] Update request accepted by Bot Manager');
-    console.log('[Updater] Bot Manager will pull latest code and restart the container');
-
-    return {
-      success: true,
-      message: 'Update request sent to Bot Manager. Container will restart with new code.'
-    };
-  } catch (error) {
-    updateStatus.inProgress = false;
-    updateStatus.lastError = String(error);
-    return {
-      success: false,
-      error: String(error)
-    };
+    return { success: true, outcome: 'accepted', updateId, since, message: 'Bot Manager accepted the update.' };
+  } finally {
+    requesting -= 1;
   }
 }
 
@@ -321,7 +512,11 @@ export async function triggerUpdate(): Promise<UpdateTriggerResult> {
  * Get current update status
  */
 export function getUpdateStatus(): UpdateStatus {
-  return { ...updateStatus };
+  return {
+    ...updateStatus,
+    inProgress: requesting > 0 || follow?.locked === true,
+    phaseText: follow?.phaseText
+  };
 }
 
 /**
