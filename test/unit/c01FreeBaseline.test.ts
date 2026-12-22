@@ -15,7 +15,9 @@ vi.mock('child_process', async orig => {
   const real = await orig<any>();
   const { offlineExecSync } = await import('../helpers/offlineStore');
   const execSync = offlineExecSync(real.execSync);
-  return { ...real, execSync, default: { ...real, execSync } };
+  const { asExecFile } = await import('../helpers/gitMock');
+  const execFileSync = asExecFile(execSync);
+  return { ...real, execFileSync, default: { ...real, execFileSync } };
 });
 
 import { createAppStoreRoutes } from '../../src/webui/routes/appstore';

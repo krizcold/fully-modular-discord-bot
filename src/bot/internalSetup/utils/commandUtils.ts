@@ -16,7 +16,7 @@ import { Client } from 'discord.js';
 export async function reRegisterSlashCommands(
   client: Client,
   options: { runOrphanCleanup?: boolean; context?: 'reload' | 'plugin' } = {}
-): Promise<{ sweep: string; deleted: number; note?: string } | null> {
+): Promise<{ sweep: string; deleted: number; note?: string; serverUnread?: string } | null> {
   try {
     const isProd = process.env.NODE_ENV !== 'development';
     const registerPath = isProd
@@ -36,7 +36,7 @@ export async function reRegisterSlashCommands(
 
     if (typeof registerFn !== 'function') return null;
     const result = await registerFn(client, options);
-    if (result) console.log('[CommandUtils] Slash commands re-registered with Discord');
+    if (result) console.log(`[CommandUtils] ${result.serverUnread ? 'Global slash' : 'Slash'} commands re-registered with Discord`);
     return result ?? null;
   } catch (error) {
     console.error('[CommandUtils] Failed to re-register slash commands:', error);

@@ -35,7 +35,9 @@ vi.mock('child_process', async orig => {
     };
     h.started?.();
   };
-  return { ...real, execSync, exec, default: { ...real, execSync, exec } };
+  const { asExecFile } = await import('../helpers/gitMock');
+  const execFileSync = asExecFile(execSync);
+  return { ...real, execFileSync, exec, default: { ...real, execFileSync, exec } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => {} }));

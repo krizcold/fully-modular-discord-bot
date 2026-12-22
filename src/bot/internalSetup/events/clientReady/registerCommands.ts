@@ -255,12 +255,25 @@ const internalOrHandledKeys = [
   '_modToolsEntry',
 ];
 
+/** Says why the GUILD_ID server's own commands were not registered, and returns the note for the caller. */
+function serverUnreadNote(client: Client, error: any): string {
+  if (GUILD_GONE_CODES.has(error?.code) && !client.guilds.cache.has(guildId as string)) {
+    console.warn('[registerCommands] The bot is not in the server set as GUILD_ID yet, so that server\'s own commands (the System panels among them) were not registered. Invite the bot to that server and they are registered when it joins, without a restart. If GUILD_ID names the wrong server, correct it and restart the bot.');
+    return 'the bot is not in the server set as GUILD_ID yet, so that server\'s own commands were not registered; invite the bot to it';
+  }
+  const cause = error instanceof Error ? error.message : String(error);
+  console.error(`[registerCommands] The commands of the server set as GUILD_ID could not be read from Discord, so that server's own commands were not registered: ${cause}. Restart the bot to try again.`);
+  return `the commands of the server set as GUILD_ID could not be read, so that server's own commands were not registered: ${cause}; restart the bot to try again`;
+}
+
 /** What the orphan sweep did; registerCommands returns null when registration itself did not run to the end. */
 export interface OrphanSweepResult {
   sweep: 'done' | 'off' | 'skipped' | 'stopped';
   deleted: number;
   failed: number;
   note?: string;
+  /** The GUILD_ID server's command list could not be read, so only global commands were registered: why, and what to do. */
+  serverUnread?: string;
 }
 
 export default async function registerCommands(
@@ -319,9 +332,16 @@ export default async function registerCommands(
       edit: (id: string, data: any) => appCommands.edit(id, data, guildId),
       delete: (id: string) => appCommands.delete(id, guildId),
     };
-    const guildCommands = await guildCmds.fetch(); // Test commands!
+    let guildCommands: Awaited<ReturnType<typeof guildCmds.fetch>> | null = null; // Test commands!
+    let serverNote: string | undefined;
+    try {
+      guildCommands = await guildCmds.fetch();
+    } catch (error) {
+      serverNote = serverUnreadNote(client, error);
+    }
 
     const result: OrphanSweepResult = { sweep: 'off', deleted: 0, failed: 0 };
+    if (serverNote) result.serverUnread = serverNote;
     let disabledFailed = 0;
 
     // Process each local command
@@ -331,6 +351,7 @@ export default async function registerCommands(
       const { name, testOnly, type = typeChat } = localCommand;
 
       if (isStaffTool(localCommand)) continue;
+      if (testOnly && !guildCommands) continue;
 
       if (skipCommand(localCommand)) {
         continue;
@@ -509,7 +530,7 @@ export default async function registerCommands(
     }
 
     // Remove local (guild) commands that are no longer present locally or shouldn't be local
-    if (cleanupEnabled && !halted) {
+    if (cleanupEnabled && !halted && guildCommands) {
       for (const guildCommand of guildCommands.values()) {
         // Find local command matching name AND type
         const foundLocal = known.some(localCmd =>
@@ -549,7 +570,7 @@ export default async function registerCommands(
     const modToolsDeleteNote = modToolsDeleteFailed > 0
       ? `${modToolsDeleteFailed} stale Mod Tools entr(ies) could not be deleted (see the bot log)`
       : undefined;
-    const notes = [sweepNote, disabledNote, modToolsNote, modToolsDeleteNote].filter((n): n is string => !!n);
+    const notes = [serverNote, sweepNote, disabledNote, modToolsNote, modToolsDeleteNote].filter((n): n is string => !!n);
     if (notes.length > 0) result.note = notes.join('; ');
 
     // Save current test guild for future cleanup tracking; an unfinished
@@ -639,6 +660,7 @@ async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; createF
   }
   for (const entry of entries) {
     if (!inScope(entry.type) || (testMode && !entry.testOnly)) continue;
+    if (entry.testOnly && !s.guildCommands) continue;
     if (kept.has(`${!entry.testOnly}:${entry.type}`)) {
       console.log(`[ModTools] Did not register the ${entry.testOnly ? 'local' : 'global'} entry "${entry.name}" (Type: ${ApplicationCommandType[entry.type]}): the ${entry.testOnly ? 'global' : 'local'} one stays until the next full registration`);
       continue;
@@ -651,21 +673,23 @@ async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; createF
 
 /**
  * Applies the Mod Tools layout of one context type again after a staff tool was switched on or off, through the
- * same gates as a full registration. False when the lists could not be read.
+ * same gates as a full registration. Answers ok false when an entry it concerns was not brought up to date.
  */
-export async function syncModTools(client: Client, type: number, toggled: { name: string; enabled: boolean }): Promise<boolean> {
-  if (!guildId) return false;
+export async function syncModTools(client: Client, type: number, toggled: { name: string; enabled: boolean }): Promise<{ ok: boolean; error?: string }> {
+  if (!guildId) return { ok: false };
   const reloadAtRead = getReloadState();
   const noReloadSinceRead = (): boolean => {
     const now = getReloadState();
     return now.inFlight === 0 && now.started === reloadAtRead.started;
   };
   const read = getDisabledCommands();
-  if (!read) return false;
-  const disabledCommands = new Set(read);
-  if (toggled.enabled) disabledCommands.delete(toggled.name); else disabledCommands.add(toggled.name);
+  if (!read) return { ok: false };
+  const switchedOff = new Set(read).add(toggled.name);
+  const switchedOn = new Set(read);
+  switchedOn.delete(toggled.name);
+  const disabledCommands = toggled.enabled ? switchedOn : switchedOff;
   const application = await resolveClientApplication(client);
-  if (!application) return false;
+  if (!application) return { ok: false };
   const appCommands = application.commands;
   const guildCmds = {
     fetch: () => appCommands.fetch({ guildId }),
@@ -674,12 +698,25 @@ export async function syncModTools(client: Client, type: number, toggled: { name
     delete: (id: string) => appCommands.delete(id, guildId),
   };
   const globalCommands = await appCommands.fetch();
-  const guildCommands = await guildCmds.fetch();
+  let guildCommands: Awaited<ReturnType<typeof guildCmds.fetch>> | null = null;
+  let serverNote: string | undefined;
+  try {
+    guildCommands = await guildCmds.fetch();
+  } catch (error) {
+    serverNote = serverUnreadNote(client, error);
+  }
+  const localCommands = getLocalCommands();
   const layout = await layoutModTools({
-    client, localCommands: getLocalCommands(), disabledCommands, globalCommands, guildCommands, appCommands, guildCmds,
+    client, localCommands, disabledCommands, globalCommands, guildCommands, appCommands, guildCmds,
     noReloadSinceRead, partial: null, types: [type],
   });
-  return layout.createFailed === 0 && layout.deleteFailed === 0;
+  if (layout.createFailed > 0 || layout.deleteFailed > 0) return { ok: false };
+  const inServerOnly = (off: Set<string>): boolean =>
+    modToolsEntries(localCommands.filter((c: any) => !off.has(c.name))).some(e => e.type === type && e.testOnly);
+  if (serverNote && (inServerOnly(switchedOn) || inServerOnly(switchedOff))) {
+    return { ok: false, error: `The Mod Tools entry of the server set as GUILD_ID was not updated for "${toggled.name}": ${serverNote}` };
+  }
+  return { ok: true };
 }
 
 /** Registers one command that was switched back on, by the same rules and payload as a full registration. */

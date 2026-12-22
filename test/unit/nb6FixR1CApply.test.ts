@@ -20,7 +20,9 @@ vi.mock('child_process', async orig => {
     if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  return { ...real, fork, execSync, default: { ...real, fork, execSync } };
+  const { asExecFile } = await import('../helpers/gitMock');
+  const execFileSync = asExecFile(execSync);
+  return { ...real, fork, execFileSync, default: { ...real, fork, execFileSync } };
 });
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => undefined }));

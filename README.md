@@ -482,7 +482,7 @@ GUILD_ID=123456789012345678        # Test/development server
 MAIN_GUILD_ID=987654321098765432   # Production/main server (optional)
 ```
 
-- **GUILD_ID** - Test server where `testOnly: true` commands are registered
+- **GUILD_ID** - Test server where `testOnly: true` commands are registered, at start or when the bot joins that server
 - **MAIN_GUILD_ID** - Production server for the restricted admin panels (defaults to GUILD_ID)
 
 ### Per-Guild Configuration

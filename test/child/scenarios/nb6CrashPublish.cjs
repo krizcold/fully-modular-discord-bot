@@ -25,11 +25,12 @@ const [mode, arg] = process.argv.slice(2);
 const url = process.env.NB6_URL;
 
 // git: the clone is a plain folder; HEAD answers a fixed commit and a pull changes nothing.
-const realExecSync = childProcess.execSync;
-childProcess.execSync = (cmd, opts) => {
-  if (typeof cmd === 'string' && cmd.startsWith('git rev-parse HEAD')) return Buffer.from('a'.repeat(40));
-  if (typeof cmd === 'string' && (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch'))) return Buffer.from('');
-  return realExecSync(cmd, opts);
+const realExecFileSync = childProcess.execFileSync;
+childProcess.execFileSync = (file, args, opts) => {
+  const command = file === 'git' && Array.isArray(args) ? args.join(' ') : '';
+  if (command === 'rev-parse HEAD') return Buffer.from('a'.repeat(40));
+  if (/^(remote set-url|fetch|reset) /.test(command)) return Buffer.from('');
+  return realExecFileSync(file, args, opts);
 };
 
 const { PostgresBackend } = require(path.join(utils, 'dataBackends', 'postgresBackend.js'));

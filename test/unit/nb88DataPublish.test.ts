@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   test: [] as Held[],
   synced: { sweep: 'none', deleted: 0 } as object | null,
   deleteFails: false,
+  testRefused: false,
   deleted: [] as string[],
 }));
 
@@ -44,7 +45,10 @@ const listOf = (items: Held[]) => ({ values: () => items.values() });
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
   resolveClientApplication: async () => ({
     commands: {
-      fetch: async (opts?: { guildId?: string }) => listOf(opts?.guildId ? state.test : state.global),
+      fetch: async (opts?: { guildId?: string }) => {
+        if (opts?.guildId && state.testRefused) throw new Error('Missing Access');
+        return listOf(opts?.guildId ? state.test : state.global);
+      },
       delete: async (id: string) => {
         if (state.deleteFails) throw new Error('rate limited');
         state.deleted.push(id);
@@ -78,6 +82,7 @@ beforeEach(() => {
   state.test = [];
   state.synced = { sweep: 'none', deleted: 0 };
   state.deleteFails = false;
+  state.testRefused = false;
   state.deleted = [];
 });
 
@@ -133,6 +138,40 @@ describe('data-2: what Discord holds after the sync', () => {
     const result = await publishCommands({} as never);
     expect(result.ok).toBe(false);
     expect(state.saved).toBeNull();
+  });
+});
+
+describe('a publish while the test server\'s command list cannot be read', () => {
+  const reason = 'the bot is not in the server set as GUILD_ID yet; invite the bot to it';
+  beforeEach(() => {
+    state.testRefused = true;
+    state.synced = { sweep: 'off', deleted: 0, serverUnread: reason };
+  });
+
+  it('records the global commands Discord holds and says why the test-server one was not sent', async () => {
+    state.plugins = [plugin('p', [slash('everywhere', false), slash('here')])];
+    state.global = [held('everywhere', false)];
+    const result = await publishCommands({} as never);
+    expect(result.ok).toBe(true);
+    expect(result.registered).toEqual(['/everywhere']);
+    expect(result.skipped).toEqual([`/here was not sent to Discord: ${reason}. After that, publish again.`]);
+    expect(state.saved!.map(c => c.name)).toEqual(['everywhere']);
+    expect(unpublishedChanges()).toEqual(['/here is new']);
+  });
+
+  it('keeps the record of test-server commands published before, and of ones still to remove', async () => {
+    state.plugins = [plugin('p', [slash('here')])];
+    state.published = [
+      { name: 'here', testOnly: true, pluginId: 'p', signature: 'old' },
+      { name: 'gone', testOnly: true, pluginId: 'p', signature: 'x' },
+    ];
+    const result = await publishCommands({} as never);
+    expect(result.removed).toEqual([]);
+    expect(result.skipped).toContain(`/gone was not removed from Discord: ${reason}. After that, publish again.`);
+    expect(state.saved).toEqual([
+      { name: 'here', testOnly: true, pluginId: 'p', signature: 'old' },
+      { name: 'gone', testOnly: true, pluginId: 'p', signature: 'x', removing: true },
+    ]);
   });
 });
 

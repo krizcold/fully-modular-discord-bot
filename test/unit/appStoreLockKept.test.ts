@@ -48,7 +48,9 @@ vi.mock('child_process', async (orig) => {
     }
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  return { ...real, execSync, default: { ...real, execSync } };
+  const { asExecFile } = await import('../helpers/gitMock');
+  const execFileSync = asExecFile(execSync);
+  return { ...real, execFileSync, default: { ...real, execFileSync } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => {} }));

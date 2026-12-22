@@ -14,7 +14,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { ModuleManifest } from '../../types/moduleTypes';
 import { buildInfoPathOf, ensureDir, getModulesDir, getSourceModulesDir, getBuildModulesDir, getModulesDevDir } from './pathHelpers';
 import { dataPath } from '../../../utils/dataRoot';
@@ -31,6 +31,7 @@ import { readStoreRecord } from './sharedRecords';
 import { credentialsKeyOf, INSTALLED_KEY, moduleRelRefusal, publishModule, unpublishModule, type ModuleSaveAnswer } from './sharedModules';
 import type { ApplyLater, PublisherAnswer } from './moduleApply';
 import { distDropped } from './compileRecord';
+import { repoGit, RepoGitError } from './repoGit';
 import { FolderSyncError, logFolderSyncError, logSyncLine, syncFolderChainSync, syncFolderSync, syncStepError, writeErrorText } from './folderChain';
 
 /**
@@ -755,6 +756,10 @@ export function validateRepoUrl(url: string): { valid: boolean; error?: string }
     // Must be HTTPS
     if (parsed.protocol !== 'https:') {
       return { valid: false, error: 'Repository URL must use HTTPS protocol' };
+    }
+
+    if (parsed.username || parsed.password) {
+      return { valid: false, error: 'The repository address must not hold a user name or token: give the token in its own field' };
     }
 
     // Allowlist of known git hosting providers
@@ -1502,47 +1507,30 @@ export class AppStoreManager {
   }
 
   /**
-   * Build an authenticated URL for git operations.
-   * Supports both formats:
-   *   - GitHub PAT (ghp_/github_pat_): https://x-access-token:TOKEN@github.com/...
-   *   - Classic token / other providers: https://TOKEN@github.com/...
-   */
-  private buildAuthUrl(repo: AppStoreRepository): string {
-    if (!repo.githubToken) return repo.url;
-    const urlObj = new URL(repo.url);
-    const token = repo.githubToken;
-    if (token.startsWith('ghp_') || token.startsWith('github_pat_')) {
-      urlObj.username = 'x-access-token';
-      urlObj.password = token;
-    } else {
-      urlObj.username = token;
-    }
-    return urlObj.toString();
-  }
-
-  /**
-   * Test if a repo URL + token combination is reachable.
+   * Test that the repository answers with this token and has the branch.
    * Uses git ls-remote (fast, no data transfer).
    */
   testRepoAccess(repo: AppStoreRepository): { ok: boolean; error?: string } {
+    const validation = validateRepoConfig(repo);
+    if (!validation.valid) return { ok: false, error: validation.error };
     try {
-      const testUrl = this.buildAuthUrl(repo);
       console.log(`[AppStoreManager] Testing repo access: ${repo.url} (token: ${repo.githubToken ? 'yes' : 'no'})`);
-      execSync(`git ls-remote --exit-code "${testUrl}" HEAD`, {
-        stdio: 'pipe',
-        timeout: 15000
-      });
+      repoGit(repo, ['ls-remote', '--exit-code', repo.url, `refs/heads/${repo.branch}`], { timeout: 15000 });
       return { ok: true };
-    } catch (err: any) {
-      const stderr = err.stderr?.toString() || err.message || '';
-      console.error(`[AppStoreManager] Repo access test failed: ${stderr}`);
-      if (stderr.includes('Authentication failed') || stderr.includes('could not read Username') || stderr.includes('403')) {
+    } catch (err) {
+      if (!(err instanceof RepoGitError)) throw err;
+      console.error(`[AppStoreManager] Repo access test failed: ${err.message}`);
+      if (err.status === 2) {
+        return { ok: false, error: `The repository has no branch named "${repo.branch}": check the branch name` };
+      }
+      const cause = err.detail;
+      if (cause.includes('Authentication failed') || cause.includes('could not read Username') || cause.includes('403')) {
         return { ok: false, error: 'Authentication failed: check your GitHub token' };
       }
-      if (stderr.includes('not found') || stderr.includes('Repository not found') || stderr.includes('404')) {
+      if (cause.includes('not found') || cause.includes('404')) {
         return { ok: false, error: 'Repository not found: check the URL and token' };
       }
-      return { ok: false, error: stderr.split('\n')[0] || 'Could not reach repository' };
+      return { ok: false, error: `Could not reach the repository: ${cause.split('\n')[0]}` };
     }
   }
 
@@ -1554,12 +1542,7 @@ export class AppStoreManager {
     if (!validation.valid) {
       throw new Error(`Invalid repository configuration: ${validation.error}`);
     }
-
-    const cloneUrl = this.buildAuthUrl(repo);
-    execSync(`git clone --depth 1 --branch "${repo.branch}" "${cloneUrl}" "${targetDir}"`, {
-      stdio: 'pipe',
-      timeout: GIT_TIMEOUT_MS
-    });
+    repoGit(repo, ['clone', '--depth', '1', '--branch', repo.branch, repo.url, targetDir], { timeout: GIT_TIMEOUT_MS });
   }
 
   /**
@@ -1570,19 +1553,10 @@ export class AppStoreManager {
     if (!validation.valid) {
       throw new Error(`Invalid repository configuration: ${validation.error}`);
     }
-
-    const authUrl = this.buildAuthUrl(repo);
-    execSync(`git remote set-url origin "${authUrl}"`, {
-      cwd: repoDir,
-      stdio: 'pipe',
-      timeout: GIT_TIMEOUT_MS
-    });
-
-    execSync(`git fetch origin "${repo.branch}" && git reset --hard "origin/${repo.branch}"`, {
-      cwd: repoDir,
-      stdio: 'pipe',
-      timeout: GIT_TIMEOUT_MS
-    });
+    const options = { cwd: repoDir, timeout: GIT_TIMEOUT_MS };
+    repoGit(repo, ['remote', 'set-url', 'origin', repo.url], options);
+    repoGit(repo, ['fetch', 'origin', repo.branch], options);
+    repoGit(repo, ['reset', '--hard', 'FETCH_HEAD'], options);
   }
 
   /**
@@ -1592,7 +1566,7 @@ export class AppStoreManager {
     const cacheDir = path.join(CACHE_DIR, repoId);
     try {
       if (!fs.existsSync(path.join(cacheDir, '.git'))) return null;
-      const hash = execSync('git rev-parse HEAD', { cwd: cacheDir, stdio: 'pipe', timeout: GIT_TIMEOUT_MS }).toString().trim();
+      const hash = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: cacheDir, stdio: 'pipe', timeout: GIT_TIMEOUT_MS }).toString().trim();
       return hash || null;
     } catch {
       return null;
@@ -1821,6 +1795,11 @@ export class AppStoreManager {
     const cacheDir = path.join(CACHE_DIR, repoId);
     let moduleInfo: StoreModuleInfo | undefined;
     if (fs.existsSync(path.join(cacheDir, '.git'))) {
+      try {
+        repoGit(repo, ['remote', 'set-url', 'origin', repo.url], { cwd: cacheDir, timeout: GIT_TIMEOUT_MS });
+      } catch (error) {
+        console.error(`[AppStoreManager] Could not reset the address in the local copy of repository ${repoId}; the next refresh or install tries again:`, error);
+      }
       const scanned = this.scanForModules(cacheDir, repo);
       this.moduleCache.set(repoId, scanned);
       moduleInfo = scanned.find(m => m.manifest.name === moduleName);

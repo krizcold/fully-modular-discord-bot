@@ -212,16 +212,16 @@ export interface HeldCommand {
 /** The commands Discord holds for the application: in all servers, and in the test server when one is set. */
 interface HeldLists {
   global: HeldCommand[];
-  /** Null when no test server is set. */
+  /** Null when no test server is set, or its list could not be read during the sync. */
   test: HeldCommand[] | null;
 }
 
 type Application = NonNullable<Awaited<ReturnType<typeof resolveClientApplication>>>;
 
-async function readHeld(application: Application): Promise<HeldLists> {
+async function readHeld(application: Application, serverUnread: string | undefined): Promise<HeldLists> {
   const guildId = process.env.GUILD_ID;
   const global = [...(await application.commands.fetch()).values()] as unknown as HeldCommand[];
-  const test = guildId ? [...(await application.commands.fetch({ guildId })).values()] as unknown as HeldCommand[] : null;
+  const test = guildId && !serverUnread ? [...(await application.commands.fetch({ guildId })).values()] as unknown as HeldCommand[] : null;
   return { global, test };
 }
 
@@ -254,7 +254,7 @@ export function payloadOf(cmd: BuiltCommand): any {
  * Deletes commands that an earlier publish created and this one no longer has. Answers the ones removed, and the
  * ones still to remove: their delete failed or could not be tried, so they stay in the record for the next publish.
  */
-async function deleteStale(application: Application | null, held: HeldLists | null, before: PublishedCommand[], now: BuiltCommand[], skipped: string[]): Promise<{ removed: string[]; left: PublishedCommand[] }> {
+async function deleteStale(application: Application | null, held: HeldLists | null, before: PublishedCommand[], now: BuiltCommand[], skipped: string[], serverUnread: string | undefined): Promise<{ removed: string[]; left: PublishedCommand[] }> {
   const keep = new Set(now.map(c => publishedKey(c, kindOf(c))));
   const stale = before.filter(c => !keep.has(publishedKey(c, c.kind ?? 'slash')));
   const removed: string[] = [];
@@ -273,6 +273,11 @@ async function deleteStale(application: Application | null, held: HeldLists | nu
       continue;
     }
     const list = heldIn(held, cmd.testOnly);
+    if (!list && serverUnread) {
+      left.push({ ...cmd, removing: true });
+      skipped.push(`${commandLabel(cmd.name, kind)} was not removed from Discord: ${serverUnread}. After that, publish again.`);
+      continue;
+    }
     if (!list) {
       stay(cmd, 'it is in the test server and GUILD_ID is not set');
       continue;
@@ -315,7 +320,7 @@ export async function publishCommands(client: Client): Promise<PublishResult> {
   let readError = 'the bot could not reach its application on Discord';
   if (application) {
     try {
-      held = await readHeld(application);
+      held = await readHeld(application, synced.serverUnread);
     } catch (error) {
       readError = error instanceof Error ? error.message : String(error);
     }
@@ -329,7 +334,7 @@ export async function publishCommands(client: Client): Promise<PublishResult> {
       error: `The commands were sent to Discord, but the bot could not read back which ones Discord holds (${readError}), so it can't confirm the publish. Publish again to check.`,
     };
   }
-  const { removed, left } = await deleteStale(application, held, before, installed, skipped);
+  const { removed, left } = await deleteStale(application, held, before, installed, skipped, synced.serverUnread);
   const beforeByKey = new Map(before.map(c => [publishedKey(c, c.kind ?? 'slash'), c]));
   const published: PublishedCommand[] = [];
   const registered: string[] = [];
@@ -337,6 +342,12 @@ export async function publishCommands(client: Client): Promise<PublishResult> {
     const kind = kindOf(cmd);
     const list = heldIn(held, cmd.testOnly);
     const match = findHeld(list, cmd.name, kind);
+    if (!list && synced.serverUnread) {
+      const old = beforeByKey.get(publishedKey(cmd, kind));
+      if (old) published.push(old);
+      skipped.push(`${labelOf(cmd)} was not sent to Discord: ${synced.serverUnread}. After that, publish again.`);
+      continue;
+    }
     if (!list) {
       skipped.push(`${labelOf(cmd)} is not on Discord: it is for the test server and GUILD_ID is not set`);
       continue;

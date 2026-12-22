@@ -154,8 +154,9 @@ export async function toggleCommand(
 
     if (isStaffTool(commandDef)) {
       const { syncModTools } = await import('../events/clientReady/registerCommands');
-      if (!await syncModTools(client, commandDef.type, { name: commandName, enabled })) {
-        return { success: false, error: `The Mod Tools entry on Discord was not updated for "${commandName}" (see the bot log)` };
+      const synced = await syncModTools(client, commandDef.type, { name: commandName, enabled });
+      if (!synced.ok) {
+        return { success: false, error: synced.error ?? `The Mod Tools entry on Discord was not updated for "${commandName}" (see the bot log)` };
       }
       console.log(`[Toggle] Applied the Mod Tools layout for staff tool: ${commandName}`);
       return { success: true };

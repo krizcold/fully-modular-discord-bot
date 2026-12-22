@@ -27,7 +27,9 @@ vi.mock('child_process', async orig => {
     }
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  return { ...real, execSync, default: { ...real, execSync } };
+  const { asExecFile } = await import('../helpers/gitMock');
+  const execFileSync = asExecFile(execSync);
+  return { ...real, execFileSync, default: { ...real, execFileSync } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => undefined }));
@@ -108,7 +110,7 @@ describe('a module the clone already holds', () => {
     await expect(m.installModule('alpha', 'official-modules')).resolves.toBe(true);
     expect(installedEntry('alpha').version).toBe('1.0.0');
     expect(copiedManifest('alpha').name).toBe('alpha');
-    expect(h.commands.filter(c => c === 'git clone' || c === 'git fetch' || c === 'git remote')).toEqual([]);
+    expect(h.commands.filter(c => c === 'git clone' || c === 'git fetch' || c === 'git remote')).toEqual(['git remote']);
     expect(officialRepo().lastRefreshed).toBeNull();
     expect(logs.some(line => line.includes('not in cache'))).toBe(false);
   });

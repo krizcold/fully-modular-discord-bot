@@ -29,7 +29,9 @@ vi.mock('child_process', async orig => {
   const { offlineExecSync } = await import('../helpers/offlineStore');
   const fork = vi.fn(() => fakeFork());
   const execSync = offlineExecSync(real.execSync);
-  return { ...real, fork, execSync, default: { ...real, fork, execSync } };
+  const { asExecFile } = await import('../helpers/gitMock');
+  const execFileSync = asExecFile(execSync);
+  return { ...real, fork, execFileSync, default: { ...real, fork, execFileSync } };
 });
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 
