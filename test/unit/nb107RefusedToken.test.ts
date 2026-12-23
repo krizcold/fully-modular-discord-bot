@@ -23,6 +23,7 @@ const TOKEN = 'Discord refused the bot token. Press S Stop, then E Env, correct 
 const UNREAD = "can't confirm that a:5432/bot (generation 2) is still the main: the switch notices could not be read";
 const DM_TAIL = "; fix the bot's DMs with its owner, or set DATA_NOTICE_CHECK=off to rely on the databases alone";
 const REFUSED = `${UNREAD} (Discord refused the bot token); correct DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then restart the bot`;
+const NO_TOKEN = `${UNREAD} (DISCORD_TOKEN is not set); set DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then start the bot`;
 
 type Answer = (url: string) => Response;
 const json = (status: number, body: unknown, statusText = '') =>
@@ -171,15 +172,15 @@ describe('NB107: every other failure of that read keeps its text', () => {
     ['a timeout', fail(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })), 'not-a-token', `${UNREAD} (a timeout)`],
     ['a network error', fail(new TypeError('fetch failed')), 'not-a-token', `${UNREAD} (a network error (fetch failed))`],
     ['a refused DM channel', closedDms, 'not-a-token', `${UNREAD} (HTTP 403 (Cannot send messages to this user))${DM_TAIL}`],
-    ['a missing token no 401 came before', unauthorized, '', null],
-  ] as Array<[string, Answer, string, string | null]>)('%s', async (_what, answer, token, text) => {
+    ['a missing token no 401 came before', unauthorized, '', NO_TOKEN],
+  ] as Array<[string, Answer, string, string]>)('%s', async (_what, answer, token, reason) => {
     h.gateway = { info: { recommendedShards: 1, sessionStartLimit: null }, error: null };
+    process.env.DISCORD_TOKEN = token;
     const b = await boot(answer, token);
     await pass(25_000);
     expect(sent.every(s => s.state === 'starting')).toBe(true);
     await pass(12_000);
-    const reason = text ?? b.waitReason();
-    if (text === null) expect(reason?.startsWith(`${UNREAD} (a network error (`)).toBe(true);
+    expect(b.waitReason()).toBe(reason);
     expect(last()).toEqual({ state: 'waiting', detail: `it waits for its database: ${reason}` });
     expect(waitLines()).toEqual([`[Database] ${reason}; waiting`]);
     expect(b.waits()).toEqual(WAITS);
@@ -254,9 +255,8 @@ describe('NB107: a corrected token in a process that stays', () => {
   it('a token set where none was is used by the next read', async () => {
     process.env.DISCORD_TOKEN = '';
     const { messages } = await load(discord({ 'token-b': 'bot-b' }));
-    const unread = await messages.readNewestNotice();
-    expect(unread).toMatchObject({ kind: 'failed', cause: expect.stringMatching(/^a network error \(/) });
-    expect(unread).not.toHaveProperty('tokenRefused');
+    expect(await messages.readNewestNotice()).toEqual({ kind: 'failed', cause: 'DISCORD_TOKEN is not set', tokenMissing: true });
+    expect(requests).toEqual([]);
     process.env.DISCORD_TOKEN = 'token-b';
     expect(await messages.readNewestNotice()).toEqual(READ);
   });

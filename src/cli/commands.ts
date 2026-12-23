@@ -376,17 +376,20 @@ const HANDLERS: Record<string, Handler> = {
     if (replace) body.replace = true;
     // N, the guild's newest entry before the request: the cut answer names what a replace would add after it.
     let n: number | undefined;
+    let waitsForToken = false;
     try {
       const list = await c.client.request('GET', `/api/data/graveyard${qs({ guildId })}`, { timeoutMs: RESTORE_LIST_MS });
-      const listed = list.body as { success?: unknown; entries?: Array<{ guildId?: unknown; retiredAt?: unknown }>; error?: unknown } | null;
+      const listed = list.body as { success?: unknown; entries?: Array<{ guildId?: unknown; retiredAt?: unknown }>; error?: unknown; code?: unknown } | null;
       if (!list.ok || listed?.success !== true || !Array.isArray(listed.entries)) {
+        waitsForToken = listed?.code === 'no-token';
         throw new Error(typeof listed?.error === 'string' ? listed.error : `HTTP ${list.status}`);
       }
       for (const entry of listed.entries) {
         if (entry.guildId === guildId && typeof entry.retiredAt === 'number' && (n === undefined || entry.retiredAt > n)) n = entry.retiredAt;
       }
     } catch (error) {
-      fail(`the graveyard list could not be read (${error instanceof Error ? error.message : String(error)}); nothing was restored; try again in a moment`, EXIT_ERR);
+      const cause = error instanceof Error ? error.message : String(error);
+      fail(waitsForToken ? `Nothing was restored. ${cause}` : `the graveyard list could not be read (${cause}); nothing was restored; try again in a moment`, EXIT_ERR);
     }
     let res: CliResponse;
     try {

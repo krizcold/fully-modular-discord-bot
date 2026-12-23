@@ -17,7 +17,7 @@ import type { ConfigFileMetadata } from '../../bot/internalSetup/utils/configDis
 import type { DataFileMetadata } from '../../bot/types/moduleTypes';
 import { resolveDataBackend } from '../../utils/envLoader';
 import { recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
-import { getWebuiDataReader, isDataBackendUnreachable } from '../utils/webuiDataReader';
+import { getWebuiDataReader, isDataBackendUnreachable, unreachableText } from '../utils/webuiDataReader';
 import {
   configVersionOf,
   guildOverridesFrom,
@@ -384,7 +384,7 @@ export function createConfigRoutes(botManager: BotManager): Router {
           }
           res.status(503).json({
             success: false,
-            error: 'Data backend unreachable; retry shortly'
+            error: unreachableText(error, "this server's files")
           });
           return;
         }

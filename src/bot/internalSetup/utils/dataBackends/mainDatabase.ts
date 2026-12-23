@@ -117,9 +117,13 @@ function failedClause(failed: FailedProbe[], refused: RefusedProbe[]): string {
   return parts.join(', ');
 }
 
-/** The DM text names the notices; a refused token names its fix, any other 4xx than 429 the override (decision 9). */
-export function cantCheckText(address: string, generation: number, notice: { cause: string; status?: number; tokenRefused?: true }): string {
-  const tail = notice.tokenRefused ? '; correct DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then restart the bot'
+/** The way out of a choice that waits for a token; the web UI's answers know such a wait by it. */
+export const NO_TOKEN_STEP = '; set DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then start the bot';
+
+/** The DM text names the notices; a missing or refused token names its fix, any other 4xx than 429 the override (decision 9). */
+export function cantCheckText(address: string, generation: number, notice: { cause: string; status?: number; tokenRefused?: true; tokenMissing?: true }): string {
+  const tail = notice.tokenMissing ? NO_TOKEN_STEP
+    : notice.tokenRefused ? '; correct DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then restart the bot'
     : notice.status !== undefined && notice.status >= 400 && notice.status < 500 && notice.status !== 429
     ? "; fix the bot's DMs with its owner, or set DATA_NOTICE_CHECK=off to rely on the databases alone"
     : '';

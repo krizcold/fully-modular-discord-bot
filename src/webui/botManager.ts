@@ -21,7 +21,7 @@ import { applyOperatorDataWrite, type GuildDataWriteRequest } from '../bot/inter
 import { IPC_TIMEOUT_MS, IPC_TIMEOUT_MODULE_OP_MS } from './constants';
 import type { WebSocketManager, WSEvent, WSEventData } from './websocketManager';
 import { getSafetyManager } from '../utils/updateSafety';
-import { getWebuiDataReader, noteWebuiChild, resolveWebuiDatabase, setWebuiDataStoreUrl, webuiCommitCheck, webuiWriteTarget } from './utils/webuiDataReader';
+import { getWebuiDataReader, noteWebuiChild, noTokenText, resolveWebuiDatabase, setWebuiDataStoreUrl, webuiCommitCheck, webuiWriteTarget } from './utils/webuiDataReader';
 import { rowMirrorsWritten, rowOpenPaths, rowTicketState, sharedKeyOf, useOutsideChain, useWebuiSessions } from '../bot/internalSetup/utils/sharedStore';
 import { refreshShared, runStoreDocsPass, STORE_DOCS_TAG_CHANGED } from '../bot/internalSetup/utils/sharedMirror';
 import type { PublishedChange } from '../bot/internalSetup/utils/appStoreManager';
@@ -161,7 +161,7 @@ const refuseTake = (code: RouteCode, error: string, lockTake: NonNullable<RouteR
 /** Decision 16's 503: the chain's reconcile did not bring the mirrors up to the rows. */
 const unreconciledReply = (cause: string, local = false) => (local
   ? { ok: false, status: 500, code: 'io-error', error: `This machine could not write its copy of the shared files (${cause}), so nothing was saved. Check this machine's disk, then try again.` }
-  : { ok: false, status: 503, code: 'backend-unavailable', error: `Can't reach the database to read the shared files (${cause}); nothing was saved. Try again in a moment.` });
+  : { ok: false, status: 503, code: 'backend-unavailable', error: noTokenText(cause, 'the shared files', 'nothing was saved') ?? `Can't reach the database to read the shared files (${cause}); nothing was saved. Try again in a moment.` });
 
 /** Why the web UI's own take of the lock refused the populate, in the populate's skip line. */
 export function populateTakeCause(take: NonNullable<RouteRefusal['lockTake']>): string {
@@ -310,8 +310,8 @@ const ROW_NOT_SENT = "it was not sent before the web panel released the data fil
 const STORE_DOCS_PASS_MS = 10_000;
 
 /** Decision 31's 503 when the store docs' pass did not get the database's answer. */
-export const storeDocsUnreadText = (cause: string): string =>
-  `Can't reach the database to read the App Store's files (${cause}); nothing was changed. Try again in a moment.`;
+export const storeDocsUnreadText = (cause: string): string => noTokenText(cause, "the App Store's files", 'nothing was changed')
+  ?? `Can't reach the database to read the App Store's files (${cause}); nothing was changed. Try again in a moment.`;
 /** The store docs' pass could not write this machine's store record. */
 const storeDocsLocalText = (cause: string): string =>
   `This machine could not write its copy of the App Store's files (${cause}), so nothing was changed. Check this machine's disk, then try again.`;

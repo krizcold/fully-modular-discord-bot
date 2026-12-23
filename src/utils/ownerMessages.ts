@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { RateLimitError, REST } from 'discord.js';
-import { loadCredentials } from './envLoader';
+import { credentialsReadError, loadCredentials } from './envLoader';
 
 /**
  * NB5 decision 8: the switch notices and owner messages in the owner's Discord DM, through Discord's REST API with one
@@ -59,12 +59,12 @@ export function _resetOwnerMessages(): void {
 
 /**
  * `machines`: every machine the bot's notices name at that generation, sorted; absent reads as `[machine]`.
- * `tokenRefused`: the read failed because Discord refused the bot token.
+ * `tokenRefused`: the read failed because Discord refused the bot token. `tokenMissing`: because none is set.
  */
 export type NoticeRead =
   | { kind: 'none' }
   | { kind: 'notice'; generation: number; machine: string; date: string; machines?: string[] }
-  | { kind: 'failed'; cause: string; status?: number; retryAfterMs?: number; tokenRefused?: true };
+  | { kind: 'failed'; cause: string; status?: number; retryAfterMs?: number; tokenRefused?: true; tokenMissing?: true };
 
 export interface Notice {
   machine: string;
@@ -107,6 +107,8 @@ export interface RequestFailureInfo {
   unconfirmed?: true;
   /** No request was sent: the budget was gone when it was due. */
   lapsed?: true;
+  /** No request was sent: DISCORD_TOKEN is not set. */
+  tokenMissing?: true;
 }
 
 class RequestFailure extends Error {
@@ -136,7 +138,7 @@ function client(): OwnerRest {
 
 function failureOf(error: unknown): RequestFailure {
   if (error instanceof RequestFailure) return error;
-  const e = error as { name?: string; status?: number; message?: string; retryAfter?: number; code?: unknown; rawError?: { message?: unknown } } | null;
+  const e = error as { name?: string; status?: number; message?: string; retryAfter?: number; code?: unknown; cause?: unknown; rawError?: { message?: unknown } } | null;
   if (error instanceof RateLimitError || e?.status === 429) {
     const retryAfterMs = typeof e?.retryAfter === 'number' ? e.retryAfter : undefined;
     const seconds = retryAfterMs === undefined ? '' : `, retry after ${Math.ceil(retryAfterMs / 1000)} s`;
@@ -151,6 +153,10 @@ function failureOf(error: unknown): RequestFailure {
   }
   if (e?.name === 'AbortError' || e?.name === 'TimeoutError') return new RequestFailure({ cause: 'a timeout', timeout: true });
   const code = typeof e?.code === 'string' ? e.code : undefined;
+  // An error of the network carries a code or a cause; discord.js's own refusal to send without a token carries neither.
+  if (restToken === '' && code === undefined && e?.cause === undefined && credentialsReadError() === null) {
+    return new RequestFailure({ cause: 'DISCORD_TOKEN is not set', tokenMissing: true });
+  }
   return new RequestFailure({ cause: `a network error (${code ?? e?.message ?? String(error)})` });
 }
 
@@ -250,7 +256,7 @@ function readFailed(error: unknown): NoticeRead {
   const refused = failure.status === 401 || (tokenRefused && failure.status === undefined && !failure.info.timeout);
   return {
     kind: 'failed', cause: refused ? 'Discord refused the bot token' : failure.info.cause,
-    ...(refused ? { tokenRefused: true as const } : {}),
+    ...(refused ? { tokenRefused: true as const } : failure.info.tokenMissing ? { tokenMissing: true as const } : {}),
     ...(failure.status !== undefined ? { status: failure.status } : {}),
     ...(failure.retryAfterMs !== undefined ? { retryAfterMs: failure.retryAfterMs } : {}),
   };
@@ -390,8 +396,8 @@ export async function postInPlace(place: OwnerPlace, body: Record<string, unknow
     return botId === null ? posted : { ...posted, notice: noticeOf(answer, botId) };
   } catch (error) {
     const info = failureOf(error).info;
-    const unconfirmed = sent && !info.timeout && (info.status === undefined || info.status >= 500);
-    return { ok: false, failure: unconfirmed ? { ...info, unconfirmed: true } : info, sent };
+    const unconfirmed = sent && !info.timeout && !info.tokenMissing && (info.status === undefined || info.status >= 500);
+    return { ok: false, failure: unconfirmed ? { ...info, unconfirmed: true } : info, sent: sent && !info.tokenMissing };
   }
 }
 

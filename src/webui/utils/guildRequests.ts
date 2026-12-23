@@ -29,7 +29,7 @@ import { holderStateOf, type HolderCheck } from '../../bot/internalSetup/fleet/c
 import { getNodeName } from '../../bot/internalSetup/fleet/nodeName';
 import type { GuildDataWriteRequest } from '../../bot/internalSetup/utils/ipcDataHandler';
 import { guardPoolClients } from '../../bot/internalSetup/utils/pgClient';
-import { connectWithin, getWebuiDataReader, resolveWebuiDatabase } from './webuiDataReader';
+import { connectWithin, getWebuiDataReader, noTokenText, resolveWebuiDatabase } from './webuiDataReader';
 import { classifyPoolClients, pgConfig, transportClassOf, type TransportClass } from '../../utils/databaseAddress';
 import { readThisNodeId } from './nodeIdRead';
 import { ROUTE_TEXT, type BotManager } from '../botManager';
@@ -62,7 +62,8 @@ export const NB7_TEXTS = {
   kept: (shardId: number, shardCount: number, name: string, saved: string) => `This server's shard (${shardWords(shardId, shardCount)}) is kept for ${name} while its bot restarts; nothing was ${saved}. Try again once ${name} runs it.`,
   reserved: (shardId: number, shardCount: number, name: string, saved: string) => `${name} is restarting to take this server's shard (${shardWords(shardId, shardCount)}); nothing was ${saved}. Try again in a moment.`,
   lookupRefused: (code: string, message: string, saved: string) => `The database refused the lookup of the machine that runs this server (SQLSTATE ${code}: ${message}); nothing was ${saved}.`,
-  lookupUnreachable: (cause: string, saved: string) => `Can't get an answer from the database to find the machine that runs this server (${cause}); nothing was ${saved}. Try again in a moment.`,
+  lookupUnreachable: (cause: string, saved: string) => noTokenText(cause, 'which machine runs this server', `nothing was ${saved}`)
+    ?? `Can't get an answer from the database to find the machine that runs this server (${cause}); nothing was ${saved}. Try again in a moment.`,
   tooSlow: (name: string, saved: string) => `The database answered too slowly to send this change to ${name} in time; nothing was ${saved}. Try again in a moment.`,
   noTable: (saved: string) => `This database has no table for changes sent between machines: it was created by an older version of the bot. Nothing was ${saved}.`,
   insertRefused: (code: string, message: string, saved: string) => `The database refused the change (SQLSTATE ${code}: ${message}); nothing was ${saved}.`,

@@ -11,6 +11,7 @@ import { rowBackend, rowQueue, sharedKeyOf } from '../../bot/internalSetup/utils
 import { resolveDataBackend } from '../../utils/envLoader';
 import { failureOf } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { NB7_TEXTS, remoteReadDoc, runHolderCheck, switchOnNotHeld, type CheckAnswer, type Plan } from './guildRequests';
+import { noTokenText, unreachableText } from './webuiDataReader';
 import { hopFailure } from '../routes/hopFailure';
 import type { BotManager } from '../botManager';
 
@@ -128,7 +129,8 @@ async function readSharedDown(key: string): Promise<ServedRead> {
     const body = Buffer.isBuffer(row.body) ? row.body : Buffer.from(String(row.body ?? ''), 'utf8');
     return { ok: true, content: body.toString('utf8'), notice: BOT_DOWN_DATABASE_NOTICE };
   } catch (error) {
-    return { ok: false, status: 503, error: `Can't reach the database to read this file (${error instanceof Error ? error.message : String(error)})` };
+    const cause = error instanceof Error ? error.message : String(error);
+    return { ok: false, status: 503, error: noTokenText(cause, 'this file', 'nothing was changed') ?? `Can't reach the database to read this file (${cause})` };
   }
 }
 
@@ -175,14 +177,13 @@ export async function readServedGuild(botManager: BotManager, target: GuildReadT
 }
 
 const READ_BOUND_MS = 5000;
-const DATABASE_UNREACHABLE = 'Data backend unreachable; retry shortly';
 
 /** The database read of a guild document with its notice (NB7 decision 10); boundMs cuts it to a write's deadline. */
 async function databaseRead(target: GuildReadTarget, notice: string, boundMs = READ_BOUND_MS): Promise<ServedRead> {
   try {
     return { ok: true, content: await remoteReadDoc(target.guildId, target.module, target.filename, boundMs), notice };
-  } catch {
-    return { ok: false, status: 503, error: DATABASE_UNREACHABLE };
+  } catch (error) {
+    return { ok: false, status: 503, error: unreachableText(error, 'this file') };
   }
 }
 

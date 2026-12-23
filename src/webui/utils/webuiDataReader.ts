@@ -5,13 +5,13 @@
 import { Client as PgClient, Pool } from 'pg';
 import type { PoolClient, QueryConfig } from 'pg';
 import { guardPoolClients } from '../../bot/internalSetup/utils/pgClient';
-import { loadCredentials } from '../../utils/envLoader';
+import { loadCredentials, validateCredentials } from '../../utils/envLoader';
 import { canonicalGuildKey } from '../../bot/internalSetup/utils/dataKeys';
 import { HOLDER_CHECK_SQL, HOLDER_MAP_SQL } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { addressListInUse, parseAddressList, pgConfig, showEntry, type ListEntry } from '../../utils/databaseAddress';
-import { decideMain, mainTagOf, probePass, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { MarkerUnreadable, readMarkerStoreId } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
-import { readNewestNotice, type NoticeRead } from '../../utils/ownerMessages';
+import { machineList, readNewestNotice, type NoticeRead } from '../../utils/ownerMessages';
 
 const READER_ERROR = 'data backend unreachable';
 const READER_MAX = 2;
@@ -147,6 +147,14 @@ async function choose(ownRead: boolean): Promise<WebuiResolution> {
   return { refusal: decision.reason };
 }
 
+// The choice's last result is kept until the next one ends, so it can be older than a save of the token.
+const TOKEN_WAS_NOT_SET = 'DISCORD_TOKEN was not set at the last check of the main database';
+
+const missingValues = (): string[] => validateCredentials(loadCredentials({ quiet: true })).missing;
+
+const startStep = (missing: string[]): string => (missing.length === 0 ? 'start the bot'
+  : `set ${machineList(missing)} in the env editor of the bot manager (or /data/.env on a bot without a manager), then start the bot`);
+
 function ownChoice(): WebuiResolution {
   if (!ownRunning && Date.now() - ownStartedAt >= OWN_CHOICE_EVERY_MS) {
     ownStartedAt = Date.now();
@@ -156,6 +164,10 @@ function ownChoice(): WebuiResolution {
       .catch(error => { if (seq === ownSeq) ownLast = { refusal: error instanceof Error ? error.message : String(error) }; })
       .finally(() => { if (ownRunning === run) ownRunning = null; });
     ownRunning = run;
+  }
+  if (ownLast && 'refusal' in ownLast && ownLast.refusal.includes(NO_TOKEN_STEP)) {
+    const missing = missingValues();
+    if (!missing.includes('DISCORD_TOKEN')) return { refusal: `${TOKEN_WAS_NOT_SET}; ${startStep(missing)}` };
   }
   return ownLast ?? { refusal: CHOOSING_REFUSAL };
 }
@@ -260,6 +272,25 @@ export async function webuiWriteTarget(): Promise<{ entry: string; tag: string |
 export function unreachableReason(error: unknown): string | null {
   if (!(error instanceof Error) || !error.message.startsWith(`${READER_ERROR} (`)) return null;
   return error.message.slice(READER_ERROR.length + 2, -1);
+}
+
+/**
+ * The answer to a read or a save whose cause is a choice that waits for a token: no retry gets past it, so it ends with
+ * every value a start needs and the start. Null for any other cause.
+ */
+export function noTokenText(cause: string, what: string, nothing: string): string | null {
+  const end = cause.indexOf(NO_TOKEN_STEP);
+  if (end < 0 && !cause.includes(TOKEN_WAS_NOT_SET)) return null;
+  const missing = missingValues();
+  const why = end >= 0 && missing.includes('DISCORD_TOKEN') ? cause.slice(cause.startsWith(`${READER_ERROR} (`) ? READER_ERROR.length + 2 : 0, end)
+    : TOKEN_WAS_NOT_SET;
+  const step = startStep(missing);
+  return `Can't read ${what} from the database (${why}); ${nothing}. ${step[0].toUpperCase()}${step.slice(1)}.`;
+}
+
+/** The 503 of a route whose read found no database to use. */
+export function unreachableText(error: unknown, what: string): string {
+  return noTokenText(error instanceof Error ? error.message : String(error), what, 'nothing was changed') ?? 'Data backend unreachable; retry shortly';
 }
 
 /** Waits for a pooled connection at most boundMs; one handed out later goes back to the pool. */

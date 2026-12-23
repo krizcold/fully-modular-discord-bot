@@ -7,7 +7,7 @@ import { BotManager, ROUTE_TEXT } from '../botManager';
 import { resolveDataBackend } from '../../utils/envLoader';
 import { listGraveyardEntries, restoreNoAnswerEnding } from '../../bot/internalSetup/utils/dataManager';
 import { readFileMarker, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
-import { getWebuiDataReader, isDataBackendUnreachable } from '../utils/webuiDataReader';
+import { getWebuiDataReader, isDataBackendUnreachable, noTokenText, unreachableText } from '../utils/webuiDataReader';
 import { hopFailure } from './hopFailure';
 import { planGuildChange, remoteRestoreNoAnswerCause, sendGuildChange } from '../utils/guildRequests';
 
@@ -79,6 +79,13 @@ async function newestEntry(guildId: string): Promise<{ n: number | undefined } |
   }
 }
 
+/** `no-token`: the answer names its own way out, so `smdb graveyard restore` adds no retry to it. */
+function listUnread(error: unknown): { success: false; error: string; code?: 'no-token' } {
+  const what = 'the graveyard list';
+  const noToken = noTokenText(error instanceof Error ? error.message : String(error), what, 'nothing was changed');
+  return noToken === null ? { success: false, error: unreachableText(error, what) } : { success: false, error: noToken, code: 'no-token' };
+}
+
 export function createGraveyardRoutes(botManager: BotManager): Router {
   const router = Router();
 
@@ -106,7 +113,7 @@ export function createGraveyardRoutes(botManager: BotManager): Router {
           entries = await guildGraveyardEntries(guildId);
         } catch (error) {
           if (!isDataBackendUnreachable(error)) throw error;
-          res.status(503).json({ success: false, error: 'Data backend unreachable; retry shortly' });
+          res.status(503).json(listUnread(error));
           return;
         }
         res.json({ success: true, entries });
@@ -122,7 +129,7 @@ export function createGraveyardRoutes(botManager: BotManager): Router {
           }
         } catch (error) {
           if (!isDataBackendUnreachable(error)) throw error;
-          res.status(503).json({ success: false, error: 'Data backend unreachable; retry shortly' });
+          res.status(503).json(listUnread(error));
           return;
         }
       }
