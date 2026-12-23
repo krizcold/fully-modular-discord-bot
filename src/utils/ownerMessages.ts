@@ -109,6 +109,8 @@ export interface RequestFailureInfo {
   lapsed?: true;
   /** No request was sent: DISCORD_TOKEN is not set. */
   tokenMissing?: true;
+  /** No request was sent: discord.js dropped the configured token at an earlier 401. */
+  tokenRefused?: true;
 }
 
 class RequestFailure extends Error {
@@ -119,6 +121,8 @@ class RequestFailure extends Error {
     return this.info.status;
   }
 }
+
+const TOKEN_REFUSED = 'Discord refused the bot token';
 
 const configuredToken = (): string => loadCredentials({ quiet: true }).DISCORD_TOKEN ?? '';
 
@@ -136,7 +140,7 @@ function client(): OwnerRest {
   return rest;
 }
 
-function failureOf(error: unknown): RequestFailure {
+function failureOf(error: unknown, signal?: AbortSignal): RequestFailure {
   if (error instanceof RequestFailure) return error;
   const e = error as { name?: string; status?: number; message?: string; retryAfter?: number; code?: unknown; cause?: unknown; rawError?: { message?: unknown } } | null;
   if (error instanceof RateLimitError || e?.status === 429) {
@@ -153,9 +157,11 @@ function failureOf(error: unknown): RequestFailure {
   }
   if (e?.name === 'AbortError' || e?.name === 'TimeoutError') return new RequestFailure({ cause: 'a timeout', timeout: true });
   const code = typeof e?.code === 'string' ? e.code : undefined;
-  // An error of the network carries a code or a cause; discord.js's own refusal to send without a token carries neither.
-  if (restToken === '' && code === undefined && e?.cause === undefined && credentialsReadError() === null) {
-    return new RequestFailure({ cause: 'DISCORD_TOKEN is not set', tokenMissing: true });
+  // An error of the network carries a code or a cause, or is a TypeError or SyntaxError; a bare Error is discord.js's own: its queue's when the signal fired, else its refusal to send without a token.
+  if (e?.name === 'Error' && code === undefined && e.cause === undefined) {
+    if (signal?.aborted) return new RequestFailure({ cause: 'a timeout', timeout: true });
+    if (restToken !== '') return new RequestFailure({ cause: TOKEN_REFUSED, tokenRefused: true });
+    if (credentialsReadError() === null) return new RequestFailure({ cause: 'DISCORD_TOKEN is not set', tokenMissing: true });
   }
   return new RequestFailure({ cause: `a network error (${code ?? e?.message ?? String(error)})` });
 }
@@ -165,14 +171,15 @@ async function request<T>(deadline: number, send: (signal: AbortSignal) => Promi
   const left = deadline - Date.now();
   if (left <= 0) throw new RequestFailure({ cause: 'a timeout', timeout: true, lapsed: true });
   let asked = rest;
+  const signal = AbortSignal.timeout(Math.min(requestMs, left));
   try {
-    const answer = send(AbortSignal.timeout(Math.min(requestMs, left)));
+    const answer = send(signal);
     asked = rest;
     return (await answer) as T;
   } catch (error) {
-    const failure = failureOf(error);
+    const failure = failureOf(error, signal);
     if (failure.status === 404 || failure.status === 403) ids = null;
-    if (failure.status === 401 && asked === rest) tokenRefused = true;
+    if ((failure.status === 401 || failure.info.tokenRefused) && asked === rest) tokenRefused = true;
     throw failure;
   }
 }
@@ -253,9 +260,9 @@ async function noticesIn(channel: string, botId: string, deadline: number, withP
 
 function readFailed(error: unknown): NoticeRead {
   const failure = failureOf(error);
-  const refused = failure.status === 401 || (tokenRefused && failure.status === undefined && !failure.info.timeout);
+  const refused = failure.status === 401 || failure.info.tokenRefused || (tokenRefused && failure.status === undefined && !failure.info.timeout);
   return {
-    kind: 'failed', cause: refused ? 'Discord refused the bot token' : failure.info.cause,
+    kind: 'failed', cause: refused ? TOKEN_REFUSED : failure.info.cause,
     ...(refused ? { tokenRefused: true as const } : failure.info.tokenMissing ? { tokenMissing: true as const } : {}),
     ...(failure.status !== undefined ? { status: failure.status } : {}),
     ...(failure.retryAfterMs !== undefined ? { retryAfterMs: failure.retryAfterMs } : {}),
@@ -396,8 +403,9 @@ export async function postInPlace(place: OwnerPlace, body: Record<string, unknow
     return botId === null ? posted : { ...posted, notice: noticeOf(answer, botId) };
   } catch (error) {
     const info = failureOf(error).info;
-    const unconfirmed = sent && !info.timeout && !info.tokenMissing && (info.status === undefined || info.status >= 500);
-    return { ok: false, failure: unconfirmed ? { ...info, unconfirmed: true } : info, sent: sent && !info.tokenMissing };
+    if (info.tokenMissing || info.tokenRefused) sent = false;
+    const unconfirmed = sent && !info.timeout && (info.status === undefined || info.status >= 500);
+    return { ok: false, failure: unconfirmed ? { ...info, unconfirmed: true } : info, sent };
   }
 }
 

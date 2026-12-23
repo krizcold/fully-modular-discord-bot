@@ -311,6 +311,64 @@ describe('NB109: an owner message with no token set was not sent', () => {
   });
 });
 
+describe('NB112: an owner message the library refused unsent for the refused token was not sent', () => {
+  const REFUSED = 'Discord refused the bot token';
+  const clear = () => {
+    _resetOwnerChannel();
+    for (const at of [ownerChannelFile(), ownerMessagesFile()]) fs.rmSync(at, { force: true });
+  };
+  /** The owner's DM is known, then a 401 made discord.js drop the token. */
+  beforeEach(async () => {
+    setBackendKind('file');
+    clear();
+    credentials('token-a');
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    let accepted = true;
+    _setOwnerRestFactory(options => new REST({
+      ...options,
+      makeRequest: async (url: string) => {
+        requests.push(url);
+        if (!accepted) return json(401, { message: '401: Unauthorized', code: 0 }) as any;
+        if (url.endsWith('/applications/@me')) return json(200, { owner: { id: 'owner' }, bot: { id: 'bot' } }) as any;
+        return json(200, url.endsWith('/users/@me/channels') ? { id: 'dm' } : []) as any;
+      },
+    } as any).setToken('token-a') as any);
+    expect(await readNewestNotice()).toEqual({ kind: 'none' });
+    accepted = false;
+    expect(await readNewestNotice()).toMatchObject({ kind: 'failed', status: 401, tokenRefused: true });
+    requests = [];
+  });
+  afterEach(() => {
+    expect(requests).toEqual([]);
+    expect(ownerChannelState().lastRefusal).toBeNull();
+    clear();
+  });
+
+  it.each([['the DM', { kind: 'dm' }], ['a channel', { kind: 'channel', id: OWNER_CHANNEL }]] as Array<[string, Parameters<typeof postInPlace>[0]]>)('the post itself to %s', async (_what, place) => {
+    expect(await postInPlace(place, { content: 'hi' }, null, Date.now() + 5_000))
+      .toEqual({ ok: false, failure: { cause: REFUSED, tokenRefused: true }, sent: false });
+  });
+
+  it('the test post of the owner channel setting', async () => {
+    expect(await route(createSetupRoutes(manager), '/owner-channel', { body: { channelId: OWNER_CHANNEL } }, 'put'))
+      .toEqual({ status: 502, body: { success: false, error: `The test message was not sent (${REFUSED}); nothing was changed` } });
+    expect(fs.existsSync(ownerChannelFile())).toBe(false);
+  });
+
+  it.each([["the owner's DMs", null], ['the chosen channel', OWNER_CHANNEL]])('notify-owner to %s', async (_what, channelId) => {
+    if (channelId) fs.writeFileSync(ownerChannelFile(), JSON.stringify({ channelId }));
+    expect(await route(createManagedRoutes(manager), '/notify-owner', { body: { text: 'hi', key: 'nb112' } }, 'post'))
+      .toEqual({ status: 502, body: { success: false, error: `The message was not sent (${REFUSED}); nothing was posted` } });
+    expect(fs.existsSync(ownerMessagesFile())).toBe(false);
+  });
+
+  it('the switch notice, with the warning to keep the old main off', async () => {
+    setBackendKind('postgres');
+    expect(await route(createManagedRoutes(manager), '/switch-notice', { body: { machine: 'M', generation: 1, date: '2026-12-23T10:00:00.000Z' } }, 'post'))
+      .toEqual({ status: 502, body: { success: false, error: `The switch notice to the bot's owner was not sent (${REFUSED}); nothing was posted. A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.` } });
+  });
+});
+
 describe('NB109: every other cause keeps its answer', () => {
   it('with all three values set, a timeout is not answered as a token that was missing', async () => {
     credentials('token', '1', '2');

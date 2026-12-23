@@ -113,7 +113,7 @@ async function notifyOwner(text: string, key: string, deadline: number): Promise
     if (post.failure.unconfirmed) {
       return { status: 502, body: { success: false, unknown: true, error: `can't confirm whether the message was posted: ${post.failure.cause}` } };
     }
-    if (post.failure.tokenMissing) {
+    if (post.failure.tokenMissing || post.failure.tokenRefused) {
       return { status: 502, body: { success: false, error: `The message was not sent (${post.failure.cause}); nothing was posted` } };
     }
     if (place.kind === 'channel') {

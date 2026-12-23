@@ -29,6 +29,10 @@ type Answer = (url: string) => Response;
 const json = (status: number, body: unknown, statusText = '') =>
   new Response(JSON.stringify(body), { status, statusText, headers: { 'content-type': 'application/json' } });
 const unauthorized: Answer = () => json(401, { message: '401: Unauthorized', code: 0 });
+const reset = () => new TypeError('terminated', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
+/** A 401 whose connection is cut before its body arrives. */
+const cutUnauthorized: Answer = () =>
+  new Response(new ReadableStream({ pull: controller => controller.error(reset()) }), { status: 401, headers: { 'content-type': 'application/json' } });
 
 const savedSend = process.send;
 const savedToken = process.env.DISCORD_TOKEN;
@@ -131,6 +135,21 @@ describe('NB107: a token Discord refuses at the read of the switch notices', () 
     expect(b.waits()).toEqual(WAITS);
   });
 
+  it('NB112: a 401 whose body could not be read is reported as the refused token from the next read on', async () => {
+    const b = await boot(cutUnauthorized);
+    await pass(2_000);
+    const cut = `${UNREAD} (a network error (terminated))`;
+    expect(b.waitReason()).toBe(cut);
+    await pass(240_000);
+    expect(requests).toHaveLength(1);
+    expect(last()).toEqual({ state: 'waiting', detail: TOKEN });
+    expect(b.waitReason()).toBe(REFUSED);
+    expect(waitLines()).toEqual([`[Database] ${cut}; waiting`, `[Database] ${REFUSED}; waiting`]);
+    expect(lines.filter(line => line.includes('message to the owner'))).toEqual(['[Database] The message to the owner could not be sent (Discord refused the bot token)']);
+    expect(lines.join('\n')).not.toMatch(/Expected token|DATA_NOTICE_CHECK|DMs/);
+    expect(b.waits()).toEqual(WAITS);
+  });
+
   it('a wait for another cause after it is reported as that cause', async () => {
     const b = await boot(unauthorized);
     await pass(40_000);
@@ -200,11 +219,11 @@ describe('NB107: a corrected token in a process that stays', () => {
     return json(200, url.includes('/pins') ? { items: [] } : [NOTICE]);
   };
 
-  async function load(answer: (url: string, token: string) => Response | Promise<Response>) {
+  async function load(answer: (url: string, token: string, signal: AbortSignal) => Response | Promise<Response>) {
     const messages = await import('../../src/utils/ownerMessages');
     const env = await import('../../src/utils/envLoader');
     messages._setOwnerRestFactory(options => new REST({
-      ...options, makeRequest: async (url: string, init: any) => { requests.push(tokenOf(init)); return answer(url, tokenOf(init)) as any; },
+      ...options, makeRequest: async (url: string, init: any) => { requests.push(tokenOf(init)); return answer(url, tokenOf(init), init.signal) as any; },
     } as any).setToken(env.loadCredentials({ quiet: true }).DISCORD_TOKEN ?? '') as any);
     return { messages, env };
   }
@@ -225,6 +244,92 @@ describe('NB107: a corrected token in a process that stays', () => {
     } finally {
       fs.rmSync(dataPath('.env'), { force: true });
     }
+  });
+
+  it('NB112: a token corrected after a 401 whose body could not be read is used by the next read', async () => {
+    process.env.DISCORD_TOKEN = 'token-a';
+    const { messages } = await load((url, token) => (token === 'token-a' ? cutUnauthorized(url) : discord({ 'token-b': 'bot-b' })(url, token)));
+    expect(await messages.readNewestNotice()).toEqual({ kind: 'failed', cause: 'a network error (terminated)' });
+    expect(await messages.readNewestNotice()).toEqual(REFUSED_READ);
+    expect(await messages.readNewestNotice({ own: true })).toEqual(REFUSED_READ);
+    expect(await messages.readNewestNotice({ budgetMs: 0 })).toEqual({ kind: 'failed', cause: 'a timeout' });
+    expect(requests).toEqual(['token-a']);
+    process.env.DISCORD_TOKEN = 'token-b';
+    expect(await messages.readNewestNotice()).toEqual(READ);
+  });
+
+  it('NB112: with no token set nothing is sent and the token is reported as not set', async () => {
+    process.env.DISCORD_TOKEN = '';
+    const { messages } = await load(cutUnauthorized);
+    for (let i = 0; i < 2; i++) {
+      expect(await messages.readNewestNotice()).toEqual({ kind: 'failed', cause: 'DISCORD_TOKEN is not set', tokenMissing: true });
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it.each([
+    ['a code', () => { throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }); }],
+    ['a cause', () => { throw new Error('socket hang up', { cause: new Error('closed') }); }],
+    ['an answer cut inside its JSON', () => new Response('{"owner":', { status: 200, headers: { 'content-type': 'application/json' } })],
+  ] as Array<[string, () => Response]>)('NB112: a network failure with %s does not mark a configured token', async (_what, answer) => {
+    process.env.DISCORD_TOKEN = 'token-a';
+    const { messages } = await load(answer);
+    for (let i = 0; i < 2; i++) {
+      const read = await messages.readNewestNotice();
+      expect(read).toEqual({ kind: 'failed', cause: expect.stringMatching(/^a network error \(/) });
+    }
+    expect(requests).toEqual(['token-a', 'token-a']);
+  });
+
+  it.each(['read', 'post'])('NB112: a %s whose time ran out behind another request of its route is a timeout and does not mark the token', async what => {
+    process.env.DISCORD_TOKEN = 'token-b';
+    let release: ((r: Response) => void) | null = null;
+    let hold = false;
+    let down = false;
+    const { messages } = await load((url, token) => {
+      if (down) throw new TypeError('fetch failed');
+      if (hold) return new Promise<Response>(resolve => { release = resolve; });
+      return discord({ 'token-b': 'bot-b' })(url, token);
+    });
+    expect(await messages.readNewestNotice()).toEqual(READ);
+    const ask = (budgetMs: number): Promise<unknown> => (what === 'read'
+      ? messages.readNewestNotice({ own: true, budgetMs })
+      : messages.postInPlace({ kind: 'dm' }, {}, null, Date.now() + budgetMs));
+    hold = true;
+    const before = requests.length;
+    const first = ask(60_000);
+    await settle();
+    expect(release).not.toBeNull();
+    expect(await ask(50)).toEqual(what === 'read'
+      ? { kind: 'failed', cause: 'a timeout' }
+      : { ok: false, failure: { cause: 'a timeout', timeout: true }, sent: true });
+    expect(requests).toHaveLength(before + 1);
+    hold = false;
+    release!(json(200, []));
+    await first;
+    down = true;
+    expect(await messages.readNewestNotice()).toEqual({ kind: 'failed', cause: 'a network error (fetch failed)' });
+  });
+
+  it('NB112: a network failure with a code that arrives after the time ran out keeps its own cause', async () => {
+    process.env.DISCORD_TOKEN = 'token-a';
+    const { messages } = await load((_url, _token, signal) => new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })));
+    }));
+    expect(await messages.readNewestNotice({ budgetMs: 50 })).toEqual({ kind: 'failed', cause: 'a network error (ECONNRESET)' });
+    expect(requests).toEqual(['token-a']);
+  });
+
+  it('NB112: a read refused unsent while another read takes up the corrected token still carries the mark', async () => {
+    process.env.DISCORD_TOKEN = 'token-a';
+    const { messages } = await load(discord({ 'token-b': 'bot-b' }));
+    expect(await messages.readNewestNotice()).toEqual({ ...REFUSED_READ, status: 401 });
+    const old = messages.readNewestNotice();
+    process.env.DISCORD_TOKEN = 'token-b';
+    const next = messages.readNewestNotice({ own: true });
+    expect(await old).toEqual(REFUSED_READ);
+    expect(await next).toEqual(READ);
+    expect(requests.filter(token => token === 'token-a')).toHaveLength(1);
   });
 
   it('a first request that is a post to a server channel marks the token its 401 refused', async () => {

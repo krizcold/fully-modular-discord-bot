@@ -305,7 +305,7 @@ async function putOnce(host: OwnerChannelHost, value: unknown): Promise<RouteAns
       if (post.failure.unconfirmed) {
         return { status: 502, body: { success: false, unknown: true, error: `can't confirm whether the test message was posted: ${post.failure.cause}; nothing was changed` } };
       }
-      if (post.failure.tokenMissing) return refused(502, `The test message was not sent (${post.failure.cause}); nothing was changed`);
+      if (post.failure.tokenMissing || post.failure.tokenRefused) return refused(502, `The test message was not sent (${post.failure.cause}); nothing was changed`);
       const cause = channelCause(post.failure);
       noteChannelRefusal(channelId, cause);
       return refused(400, `The bot cannot post in channel ${channelId}: ${cause}; nothing was changed`);
