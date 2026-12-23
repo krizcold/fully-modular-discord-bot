@@ -37,6 +37,7 @@ import { getMetricsCollector } from './metrics/metricsCollector';
 import { resolveClientApplication } from './clientApplication';
 import { beginReload, endReload, recordHeldBack, recordLoadFailure } from './loadFailures';
 import { compileEnded, compileStarted } from './compileRecord';
+import { forgetIntentLeftOut, intentLeftOut, namesOf } from './privilegedIntents';
 import {
   applyOfStart, applyTails, closeWindow, endStart, INITIALIZER_LATE_MS, INITIALIZER_WAIT_MS, markLate, openWindow, startEndFailed, startModule,
   startShaOf, startStateOf, type ModuleStart, type StartResult, type StartState,
@@ -163,16 +164,26 @@ function isDisabled(module: string): boolean {
 }
 
 /**
- * The modules installed.json lists that are not registered, and the registered ones with files that did not load. A
- * disabled module and one being reloaded are in neither. Throws when installed.json cannot be read.
+ * The modules installed.json lists that are not registered, with those this start left out for an intent, and the
+ * registered ones with files that did not load. A disabled module and one being reloaded are in neither. Throws when
+ * installed.json cannot be read.
  */
 export function leftOutModules(): LeftOut {
   const registered = getModuleRegistry().getAllModules().map(m => m.manifest.name);
   const file = dataPath('global', 'appstore', 'installed.json');
   const installed = fs.existsSync(file) ? Object.keys(JSON.parse(fs.readFileSync(file, 'utf-8')).modules ?? {}) : [];
+  const forIntent = intentLeftOut();
+  const notInstalled = [...forIntent].filter(([name, { dir }]) => !installed.includes(name) && dir !== null && fs.existsSync(dir)).map(([name]) => name);
+  const modules = [...installed, ...notInstalled].filter(name => !registered.includes(name) && !isReloading(name) && !isDisabled(name)).sort();
+  const byReason = new Map<string, string[]>();
+  for (const name of modules) {
+    const reason = forIntent.get(name)?.reason.replace(/\.$/, '');
+    if (reason) byReason.set(reason, [...(byReason.get(reason) ?? []), name]);
+  }
   return {
-    modules: installed.filter(name => !registered.includes(name) && !isReloading(name) && !isDisabled(name)).sort(),
+    modules,
     partOf: registered.filter(name => !isReloading(name) && filesThatDidNotLoad(name).length > 0).sort(),
+    ...(byReason.size > 0 ? { reasons: [...byReason].map(([reason, names]) => `${namesOf(names)}: ${reason}`) } : {}),
   };
 }
 
@@ -320,6 +331,11 @@ export function recompileTypeScript(opts: { timeoutMs?: number } = {}): Promise<
   return next.result;
 }
 
+/** Files that do not compile are then what keeps the module from loading, whatever intent the version before them needed. */
+function dropIntentReason(moduleName: string, compile: CompileResult): void {
+  if (compile.diagnostics.some(diag => `/${diag.file}`.includes(`/bot/modules/${moduleName}/`))) forgetIntentLeftOut(moduleName);
+}
+
 /**
  * Find a module's manifest by name and pass it through the boot loader's gates.
  * Two manifests with one name are refused: boot would load only the first, and
@@ -346,6 +362,7 @@ function resolveHotLoad(
   }
   const refusal = hotLoadRefusal(matches[0].manifest, client);
   if (refusal) return { error: refusal, ...(waitsForRestart(refusal) ? { refused: 'intent' as const } : {}) };
+  forgetIntentLeftOut(moduleName);
   return { manifest: matches[0].manifest, modulePath: path.dirname(matches[0].manifestPath) };
 }
 
@@ -659,6 +676,7 @@ async function reloadModuleBody(client: Client, moduleName: string): Promise<Rel
     // failure leaves the old module registered.
     const compile = await recompileTypeScript();
     if (!compile.success) {
+      dropIntentReason(moduleName, compile);
       recordLoadFailure(moduleName);
       return { success: false, moduleName, error: `Compilation failed: ${compile.error}`, duration: Date.now() - start };
     }
@@ -718,6 +736,7 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
     if (!compile.success) {
       result.success = false;
       for (const name of available) {
+        dropIntentReason(name, compile);
         recordLoadFailure(name);
         result.failed.push({ moduleName: name, error: `Compilation failed: ${compile.error}` });
       }

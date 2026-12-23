@@ -21,12 +21,13 @@ import {
   openWindow, pruneCrashLines, startEndFailed, startFailureOf, startModule, startShaOf, startStateOf, type ModuleStart, type StartResult,
   type StartState,
 } from './moduleCrashes';
-import { ModuleLoader } from './moduleLoader';
+import { ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
   heldBackText, isReloading, loadModuleUnmarked, markReloading, recompileTypeScript, unloadModuleUnmarked, unmarkReloading, type CompileResult,
 } from './moduleReloader';
 import { distDropped } from './compileRecord';
+import { forgetIntentLeftOut, noteIntentLeftOut } from './privilegedIntents';
 import { findModuleManifests, getBuildModulesDir, getModulesDir, getSourceModulesDir } from './pathHelpers';
 import { stoppedServing } from './servingGate';
 import { setSharedModulePassStep } from './sharedMirror';
@@ -56,7 +57,7 @@ export interface ModuleChange {
   keep?: 'failed' | 'retry';
 }
 
-/** 'waiting': only an intent this session did not request keeps the version from loading, so the bot's next start loads it. */
+/** 'waiting': only an intent this process cannot have keeps the version from loading, so a later start of the bot loads it. */
 export type ApplyReason = 'stopped-serving' | 'maintenance' | 'main-changed' | 'starting' | 'reload' | 'changed' | 'fetch' | 'busy' | 'waiting';
 
 export interface ApplyResult {
@@ -369,6 +370,16 @@ function emptyEntry(): ModuleEntry {
   return { sha: 'absent', stamp: null, files: {}, main: null, built: null, failedSha: null, retryAt: null, heldSha: null, status: null, applying: null };
 }
 
+const bothFailed = (error: string, previous: string): string => `${error}; the previous version did not load either (${previous})`;
+
+/** The entry's fields once the previous version did not load either; one kept out by an intent alone is marked, so a later start of it corrects the row. */
+function previousFailed(record: StoreRecord, entry: ModuleEntry, sha: string, error: string, previous: string, forIntent: boolean): ModuleEntry {
+  return {
+    ...entry, built: null, status: nextStatus(record, 'failed', sha, bothFailed(error, previous)),
+    ...(forIntent ? { waiting: { sha: entry.sha, processId: processId() } } : {}),
+  };
+}
+
 function nextStatus(record: StoreRecord, state: PendingStatus['state'], sha: string, error: string | null): PendingStatus {
   const seq = (record.statusSeq ?? 0) + 1;
   record.statusSeq = seq;
@@ -535,6 +546,7 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
     let failedSha = entry.failedSha;
     let retryAt = entry.retryAt;
     let status: PendingStatus | null = entry.status ?? null;
+    let failure = entry.failure;
     let line: ReturnType<typeof crashLineOf> = null;
     if (why === 'failed') {
       failedSha = A.to;
@@ -556,6 +568,8 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
         status = nextStatus(record, 'failed', A.to, `the bot stopped twice while it was starting it (${line.error})`);
       }
     }
+    if (why === 'waiting' || version === 'absent') failure = undefined;
+    else if (status && status !== entry.status && status.error !== null) failure = { sha: A.to, error: status.error };
     const next: ModuleEntry = {
       sha: version,
       stamp: null,
@@ -568,6 +582,7 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
       status,
       applying: null,
       ...(why === 'waiting' ? { waiting: { sha: A.to, processId: processId() } } : {}),
+      ...(failure ? { failure } : {}),
     };
     if (next.sha === 'absent' && next.failedSha === null && next.retryAt === null && next.status === null) delete record.modules[module];
     else record.modules[module] = next;
@@ -660,8 +675,8 @@ const applyRuns = new Set<string>();
 let bootSwaps = false;
 /** The modules this boot swapped, with their swap for T11's tail. */
 const bootApplied = new Map<string, Swapped>();
-/** A reshard handed this process the session its predecessor's intents opened, so a version that waits for an intent waits on. */
-let adoptedSession = false;
+/** This boot applies the database's modules; a boot that does not writes nothing about a module it leaves out. */
+let bootAppliesBegan = false;
 
 /** The bot's Discord client, for the apply's loads; set once the bot has one. */
 export function setModuleApplyClient(client: Client | null): void {
@@ -768,6 +783,7 @@ async function run(change: ModuleChange): Promise<ApplyResult> {
       incoming = into;
     }
   }
+  const refusal = bootSwaps && incoming ? await refusalOf(module, incoming) : null;
 
   const swapped = withStoreLock((): Swapped => {
     const record = readRecord();
@@ -827,7 +843,10 @@ async function run(change: ModuleChange): Promise<ApplyResult> {
     return { intent, aside, live };
   });
 
+  // The reason was the version's that is now out of place.
+  if (!bootSwaps) forgetIntentLeftOut(module);
   if (change.to === 'absent') return removal(change, swapped);
+  if (refusal !== null) return waitForStart(module, swapped, refusal);
   if (bootSwaps) {
     // 45 step (3): swapped only; the boot compile and the load check take it from here.
     bootApplied.set(module, swapped);
@@ -941,14 +960,71 @@ export async function finishApply(module: string): Promise<void> {
   });
 }
 
+/** Why this start leaves the version in `folder` out for an intent; null when it may load. */
+async function refusalOf(module: string, folder: string): Promise<string | null> {
+  let manifest: ModuleManifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(folder, 'module.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+  const refusal = await startRefusal(manifest);
+  if (refusal !== null) noteIntentLeftOut(module, refusal, null);
+  return refusal;
+}
+
+/** The loader left out the version in place for an intent: this machine's row says why, beside the failure of an update it speaks of, unless another version waits. */
+export async function noteLeftOutInPlace(module: string, reason: string): Promise<void> {
+  if (!bootAppliesBegan) return;
+  try {
+    const written = withStoreLock(() => {
+      const record = readRecord();
+      const entry = record.modules[module];
+      if (!entry || entry.applying) return false;
+      if (entry.waiting && entry.waiting.sha !== entry.sha) return false;
+      const status = entry.failure
+        ? nextStatus(record, 'failed', entry.failure.sha, bothFailed(entry.failure.error, reason))
+        : nextStatus(record, 'failed', entry.sha, reason);
+      record.modules[module] = { ...entry, waiting: { sha: entry.sha, processId: processId() }, status };
+      writeStoreRecord(record);
+      return true;
+    });
+    if (written) await statusAfterWrite(module);
+  } catch (error) {
+    console.error(`[Shared] Could not record why ${module} is not loaded on this machine (${messageOf(error)}); smdb appstore installed does not show it`);
+  }
+}
+
+/** The end of a start of a version in place that an earlier start left out: its row says how it ended, or keeps only the failure of the update it speaks of. */
+async function onLeftOutStartEnded(start: ModuleStart, result: StartResult): Promise<void> {
+  if (result === 'replaced' || start.sha === null || entryOf(start.module)?.waiting?.sha !== start.sha) return;
+  const error = typeof result === 'object' ? messageOf('rejected' in result ? result.rejected : result.failed) : null;
+  const written = withStoreLock(() => {
+    const record = readRecord();
+    const entry = record.modules[start.module];
+    if (!entry || entry.applying || entry.sha !== start.sha || entry.waiting?.sha !== start.sha) return false;
+    const status = entry.failure
+      ? nextStatus(record, 'failed', entry.failure.sha, error === null ? entry.failure.error : bothFailed(entry.failure.error, error))
+      : nextStatus(record, error === null ? 'applied' : 'failed', entry.sha, error);
+    const next: ModuleEntry = { ...entry, status };
+    if (error === null) delete next.waiting;
+    record.modules[start.module] = next;
+    writeStoreRecord(record);
+    return true;
+  });
+  if (written) await statusAfterWrite(start.module);
+}
+
 /**
- * Only an intent this session did not request keeps the version from loading: its files go aside until the bot's next
- * start, which applies it with the previous version to go back to. The refusal came before the running copy was
- * unloaded, so that copy runs on, and only its compiled files are made again.
+ * Only an intent this process cannot have keeps the version from loading: its files go aside until the bot's next
+ * start, which applies it with the previous version to go back to. In a running bot the refusal came before the
+ * running copy was unloaded, so that copy runs on, and only its compiled files are made again; at a boot the boot
+ * compile makes them.
  */
 async function waitForStart(module: string, swapped: Swapped, error: string): Promise<ApplyResult> {
   const { intent, version } = restoreModule(module, 'waiting', error);
-  if (version !== 'absent') {
+  noteIntentLeftOut(module, error, null);
+  if (version !== 'absent' && !bootSwaps) {
     const compile = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
     if (compile.success || (compile.diagnostics.length > 0 && !compile.diagnostics.some(diag => ownFile(diag.file, module)))) setBuilt(module, version);
     else console.error(`[Shared] ${module}: the previous version could not be compiled again on this machine (${compile.error ?? 'the compile failed'})`);
@@ -989,6 +1065,7 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
     return read.ok && read.record.modules[module]?.heldSha === restored.version;
   })();
   let second: string | null = compiled ? null : own.length > 0 ? `${own[0].file}:${own[0].line} ${own[0].text}` : compile.error ?? 'the compile failed';
+  let forIntent = false;
   if (heldNow) {
     if (compiled) setBuilt(module, restored.version);
     recordHeldBack(module);
@@ -1004,6 +1081,7 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
       // C16: a load that fails while this process stopped serving is no load failure of the previous version.
       if (!loaded.success && stoppedServing()) return { kept: 'stopped' };
       if (!loaded.success) second = loaded.error ?? 'the load failed';
+      forIntent = loaded.refused === 'intent';
     }
   }
   if (second === null) {
@@ -1013,12 +1091,13 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
     return { kept: 'previous' };
   }
   if (applyClient) await unloadModuleUnmarked(applyClient, module);
-  const both = `${error}; the previous version did not load either (${second})`;
+  if (forIntent) noteIntentLeftOut(module, second, null);
+  const previous = second;
   withStoreLock(() => {
     const record = readRecord();
     const entry = record.modules[module];
     if (!entry) return;
-    record.modules[module] = { ...entry, built: null, status: nextStatus(record, 'failed', A.to, both) };
+    record.modules[module] = previousFailed(record, entry, A.to, error, previous, forIntent);
     writeStoreRecord(record);
   });
   if (why === 'failed') logBothFailed(module, A, error, second);
@@ -1079,7 +1158,9 @@ async function onApplyStartEnded(start: ModuleStart, result: StartResult): Promi
   }
 }
 
+// First of the two: the failure path takes the store mutex in the tick the start ends.
 onStartEnded(onApplyStartEnded);
+onStartEnded(onLeftOutStartEnded);
 
 // ============================================================================
 // THE PASS'S MODULE STEP (decision 49 for modules, with 58's step 0 and 80's step 7)
@@ -1131,12 +1212,12 @@ function sourceFolders(): string[] {
 
 const passStopped = (): boolean => isStopping();
 
-/** The row is the version this machine has in place, and the version that waited for the restart is no longer the row's. */
-const waitsForAnother = (entry: ModuleEntry, row: ModuleRowSeen | undefined): boolean =>
-  !!row && !!entry.waiting && entry.sha === row.sha && entry.waiting.sha !== row.sha;
+/** The row is the version this machine has in place, and the version that waited for the restart, or failed, is no longer the row's. */
+const marksAnother = (entry: ModuleEntry, row: ModuleRowSeen | undefined): boolean =>
+  !!row && entry.sha === row.sha && ((!!entry.waiting && entry.waiting.sha !== row.sha) || (!!entry.failure && entry.failure.sha !== row.sha));
 
-/** Drops a mark whose version is no longer the row's. The pass's listing can be older than the mark, so the row is read again. */
-async function dropOldWait(module: string): Promise<void> {
+/** Drops the marks whose version is no longer the row's. The pass's listing can be older than the mark, so the row is read again. */
+async function dropOldMarks(module: string): Promise<void> {
   let row: ModuleRowSeen | undefined;
   try {
     row = (await listModules())?.rows.get(module);
@@ -1146,10 +1227,29 @@ async function dropOldWait(module: string): Promise<void> {
   withStoreLock(() => {
     const record = readRecord();
     const now = record.modules[module];
-    if (!now || !waitsForAnother(now, row)) return;
-    delete now.waiting;
+    if (!now || !marksAnother(now, row)) return;
+    if (now.waiting?.sha !== now.sha) delete now.waiting;
+    delete now.failure;
     writeStoreRecord(record);
   });
+}
+
+/** At a boot: the row's version is still the one set aside, and this start cannot have its intent either, so nothing moves. */
+async function waitsOn(module: string, entry: ModuleEntry, row: ModuleRowSeen, tag0: string | null): Promise<boolean> {
+  if (!bootSwaps || entry.waiting?.sha !== row.sha || entry.sha === row.sha) return false;
+  const copy = newestCopy(module, row.sha, '-waiting');
+  const refusal = copy ? await refusalOf(module, copy) : null;
+  if (refusal === null) return false;
+  withStoreLock(() => {
+    const record = readRecord();
+    const now = record.modules[module];
+    if (!now) return;
+    record.modules[module] = { ...now, main: tag0, waiting: { sha: row.sha, processId: processId() }, status: nextStatus(record, 'failed', row.sha, refusal) };
+    writeStoreRecord(record);
+  });
+  console.warn(`[Shared] ${module} ${row.version ?? row.sha} from ${nodeOf(row.updatedBy ?? '')} ${waitingText(refusal, false)}`);
+  await statusAfterWrite(module);
+  return true;
 }
 
 /** One module of the pass: steps 1 to 5 of 49; the apply logs step 6's T11. */
@@ -1159,7 +1259,7 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
   const entry = read.record.modules[module];
   if (applyRuns.has(module) || entry?.applying) return;
   if (startStateOf(module)) return;
-  if (row && entry?.waiting?.sha === row.sha && (adoptedSession || entry.waiting.processId === processId())) return;
+  if (row && entry?.waiting?.sha === row.sha && entry.sha !== row.sha && entry.waiting.processId === processId()) return;
   const live = path.join(dirs().source, module);
   let c: string;
   try {
@@ -1168,6 +1268,7 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
     console.error(`[Shared] Could not read the module folder ${module} (${messageOf(error)}); the next pass tries again`);
     return;
   }
+  if (row && entry && c === entry.sha && await waitsOn(module, entry, row, tag0)) return;
   const rowSha = row?.sha ?? 'absent';
   let E: string;
   let aside = false;
@@ -1200,7 +1301,7 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
         }
       });
     }
-    if (waitsForAnother(entry, row)) await dropOldWait(module);
+    if (marksAnother(entry, row)) await dropOldMarks(module);
   }
   const keep: 'failed' | 'retry' | null = row && entry
     ? row.sha === entry.failedSha ? 'failed' : entry.retryAt !== null && entry.retryAt > Date.now() ? 'retry' : null
@@ -1382,9 +1483,9 @@ export const BOOT_COMPILE_MS = 600_000;
 const BOOT_BOUND_TEXT = 'it did not finish within 10 minutes';
 
 /** 45 step (3): from here until the boot compile, an apply of the pass stops after its swap (43 steps 1 to 3). */
-export function beginBootApplies(adopted = false): void {
+export function beginBootApplies(): void {
   bootSwaps = true;
-  adoptedSession = adopted;
+  bootAppliesBegan = true;
   bootApplied.clear();
 }
 
@@ -1453,6 +1554,12 @@ function doesNotCompile(module: string, own: CompileResult['diagnostics']): void
     writeStoreRecord(record);
   });
   logDoesNotCompile(module, version, error);
+}
+
+interface NotLoaded {
+  error: string;
+  /** Only an intent this start cannot have keeps it from loading. */
+  refused?: 'intent';
 }
 
 interface BootRestore {
@@ -1581,7 +1688,7 @@ function logHeldAtBoot(module: string, version: string): void {
  */
 async function restoredAtBoot(
   restores: BootRestore[],
-  load: ((module: string) => Promise<LoadedModule | { error: string }>) | null,
+  load: ((module: string) => Promise<LoadedModule | NotLoaded>) | null,
   given?: CompileResult | null,
 ): Promise<Map<string, LoadedModule>> {
   const loaded = new Map<string, LoadedModule>();
@@ -1600,7 +1707,7 @@ async function restoredAtBoot(
 async function restoredOne(
   r: BootRestore,
   compile: CompileResult | null,
-  load: ((module: string) => Promise<LoadedModule | { error: string }>) | null,
+  load: ((module: string) => Promise<LoadedModule | NotLoaded>) | null,
   loaded: Map<string, LoadedModule>,
 ): Promise<void> {
   const A = r.restored.intent;
@@ -1625,22 +1732,25 @@ async function restoredOne(
     return;
   }
   let second: string | null = compiled ? null : own.length > 0 ? diagnosticText(own[0]) : compile.error ?? 'the compile failed';
+  let forIntent = false;
   if (second === null && load) {
     const out = await load(module);
-    if ('error' in out) second = out.error;
-    else loaded.set(module, out);
+    if ('error' in out) {
+      second = out.error;
+      forIntent = out.refused === 'intent';
+    } else loaded.set(module, out);
   }
   if (second === null) {
     setBuilt(module, r.restored.version);
     keepLog('previous');
   } else {
-    const both = `${error}; the previous version did not load either (${second})`;
+    const previous = second;
     withStoreLock(() => {
       const record = readRecord();
       const entry = record.modules[module];
       if (!entry) return;
       clearCompiled(module);
-      record.modules[module] = { ...entry, built: null, status: nextStatus(record, 'failed', A.to, both) };
+      record.modules[module] = previousFailed(record, entry, A.to, error, previous, forIntent);
       writeStoreRecord(record);
     });
     if (why === 'failed') logBothFailed(module, A, error, second);
@@ -1650,7 +1760,7 @@ async function restoredOne(
 }
 
 /** 45 (6)'s f: the restored version loaded, registered and its hooks run in its boot start's window. */
-async function loadRestoredAtBoot(client: Client, module: string): Promise<{ module: LoadedModule; start: ModuleStart } | { error: string }> {
+async function loadRestoredAtBoot(client: Client, module: string): Promise<{ module: LoadedModule; start: ModuleStart } | NotLoaded> {
   let found: { manifest: ModuleManifest; dir: string } | null = null;
   for (const manifestPath of findModuleManifests()) {
     try {
@@ -1666,6 +1776,11 @@ async function loadRestoredAtBoot(client: Client, module: string): Promise<{ mod
   if (!found) {
     recordLoadFailure(module);
     return { error: 'Module manifest not found' };
+  }
+  const refusal = await refusalOf(module, found.dir);
+  if (refusal !== null) {
+    recordLoadFailure(module);
+    return { error: refusal, refused: 'intent' };
   }
   const opened = startModule(module, startShaOf(module), found.manifest.version, found.dir, { boot: true });
   if (typeof opened === 'string') return { error: `${module} was not loaded` };
@@ -1755,6 +1870,6 @@ export function _resetModuleApply(): void {
   prunedAt = -Infinity;
   applyClient = null;
   bootSwaps = false;
-  adoptedSession = false;
+  bootAppliesBegan = false;
   bootApplied.clear();
 }

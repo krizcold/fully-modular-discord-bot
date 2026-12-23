@@ -13,6 +13,7 @@ import { clearLoadFailures, recordHeldBack, recordLoadFailure } from './loadFail
 import {
   bootStartOf, closeWindow, endStart, handToBootTurn, isHeld, openStarts, openWindow, startShaOf, type ModuleStart,
 } from './moduleCrashes';
+import { adoptedSession, isPrivileged, namesOf, noteIntentLeftOut, switchedOff, switchOnStep } from './privilegedIntents';
 import {
   findModuleManifests,
   getModuleInfo,
@@ -26,6 +27,8 @@ import {
 export interface ModuleLoaderOptions {
   /** Opens each module's start before its code runs, or answers 'skip'; a loader without it counts nothing. */
   onModuleCode?: (m: { name: string; path: string; version: string }) => ModuleStart | 'skip';
+  /** Told of each module this start leaves out for an intent it cannot have. */
+  onLeftOut?: (name: string, reason: string) => Promise<void>;
 }
 
 const filesNotLoaded = new Map<string, string[]>();
@@ -42,11 +45,13 @@ export class ModuleLoader {
   private client: Client;
   private isProd: boolean;
   private onModuleCode: ModuleLoaderOptions['onModuleCode'];
+  private onLeftOut: ModuleLoaderOptions['onLeftOut'];
 
   constructor(client: Client, options: ModuleLoaderOptions = {}) {
     this.client = client;
     this.isProd = process.env.NODE_ENV !== 'development';
     this.onModuleCode = options.onModuleCode;
+    this.onLeftOut = options.onLeftOut;
   }
 
   /**
@@ -152,6 +157,15 @@ export class ModuleLoader {
       if (!manifestData) continue;
 
       const version = manifestData.manifest.version;
+      const inPlace = startShaOf(moduleName);
+      const refusal = inPlace !== null && isHeld(moduleName, inPlace) ? null : await startRefusal(manifestData.manifest);
+      if (refusal !== null) {
+        console.warn(`[ModuleLoader] ${moduleName} ${version} is not loaded on this machine yet: ${refusal}`);
+        recordLoadFailure(moduleName);
+        noteIntentLeftOut(moduleName, refusal, manifestData.path);
+        await this.onLeftOut?.(moduleName, refusal);
+        continue;
+      }
       const code = this.onModuleCode?.({ name: moduleName, path: manifestData.path, version });
       if (code === 'skip') {
         const sha = startShaOf(moduleName);
@@ -580,8 +594,6 @@ export class ModuleLoader {
   }
 }
 
-const PRIVILEGED_INTENTS = new Set(['GuildMembers', 'GuildPresences', 'MessageContent']);
-
 /**
  * The boot loader's gates for a module loaded into a running session: a valid
  * manifest, enabled, and every required intent already requested by this session.
@@ -590,23 +602,36 @@ export function hotLoadRefusal(manifest: ModuleManifest, client: Client): string
   const validation = new ModuleLoader(client).validateManifest(manifest);
   if (!validation.valid) return `Manifest is invalid: ${validation.errors.join('; ')}`;
   if (manifest.enabled === false) return 'Module is disabled in its manifest (enabled: false)';
-  const session = new IntentsBitField(client.options.intents);
+  return sessionLacks(manifest, new IntentsBitField(client.options.intents));
+}
+
+/**
+ * Why this start of the bot leaves the module out: an intent the adopted session was not opened with, or a privileged
+ * one that is switched off for the application. Null when it may load, also when the switches cannot be read.
+ */
+export async function startRefusal(manifest: ModuleManifest): Promise<string | null> {
+  if (manifest?.enabled === false || !Array.isArray(manifest?.requiredIntents)) return null;
+  const session = adoptedSession();
+  if (session) return sessionLacks(manifest, session);
+  const off = await switchedOff(manifest.requiredIntents);
+  if (off.length === 0) return null;
+  return `Needs the ${namesOf(off)} gateway intent${off.length > 1 ? 's' : ''}, which ${off.length > 1 ? 'are' : 'is'} switched off for the application in the Discord Developer Portal; ${switchOnStep(off)} to load the module.`;
+}
+
+function sessionLacks(manifest: ModuleManifest, session: IntentsBitField): string | null {
   const missing = [...new Set<string>(manifest.requiredIntents ?? [])].filter(name => {
     const value = GatewayIntentBits[name as keyof typeof GatewayIntentBits];
     return typeof value === 'number' && !session.has(value);
   });
   if (missing.length === 0) return null;
   const needs = `Needs the ${namesOf(missing)} gateway intent${missing.length > 1 ? 's' : ''} this session did not request; restart the bot to load it.`;
-  const privileged = missing.filter(name => PRIVILEGED_INTENTS.has(name));
+  const privileged = missing.filter(isPrivileged);
   if (privileged.length === 0) return needs;
   if (privileged.length > 1) return `${needs} ${namesOf(privileged)} are privileged intents, so they must also be enabled in the Discord Developer Portal.`;
   return `${needs} ${missing.length > 1 ? privileged[0] : 'It'} is a privileged intent, so it must also be enabled in the Discord Developer Portal.`;
 }
 
-const namesOf = (names: string[]): string =>
-  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-
-/** Whether a refusal, or a `shared_module_status` row's error, is hotLoadRefusal's for an intent: the bot's next start loads the module. */
+/** Whether a refusal, or a `shared_module_status` row's error, is hotLoadRefusal's or startRefusal's for an intent: a later start of the bot loads the module. */
 export function waitsForRestart(error: string): boolean {
-  return /^Needs the \w+(?:(?:, \w+)* and \w+)? gateway intents? this session did not request; restart the bot to load it\./.test(error);
+  return /^Needs the \w+(?:(?:, \w+)* and \w+)? gateway intents?(?: this session did not request; restart the bot to load it\.|, which (?:is|are) switched off for the application in the Discord Developer Portal; switch on [\w ,]+ there, then restart the bot to load the module\.)/.test(error);
 }

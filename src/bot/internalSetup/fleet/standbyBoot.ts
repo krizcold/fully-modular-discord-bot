@@ -102,9 +102,10 @@ export interface StandbyDeps {
   log?: Pick<Console, 'log' | 'warn' | 'error'>;
 }
 
-/** NB9 L20: the merged intents hold bits the adopted Client did not log in with (28, D1). */
-export function l20Line(names: string[]): string {
-  return `[Shards] The modules ask for gateway intents ${names.join(', ')} that this process did not log in with; they apply at its next restart`;
+/** NB9 L20: the merged intents hold bits the adopted Client did not log in with (28, D1); `unchecked` are the privileged ones whose switch could not be read. */
+export function l20Line(names: string[], unchecked: string[] = []): string {
+  const only = unchecked.length > 0 ? `, ${unchecked.join(', ')} only if switched on for the application in the Discord Developer Portal` : '';
+  return `[Shards] The modules ask for gateway intents ${names.join(', ')} that this process did not log in with; they apply at its next restart${only}`;
 }
 
 /** NB9 L29 (54), logged after the answer `promoted: false`. */

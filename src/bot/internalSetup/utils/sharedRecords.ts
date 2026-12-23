@@ -58,8 +58,10 @@ export interface ModuleEntry {
   retryAt: number | null;
   /** Decision 80: a version held back in place after it stopped the bot twice while it started. */
   heldSha?: string | null;
-  /** A version that process could not load only because its session did not request an intent; a later process that logs in its own session tries it. */
+  /** A version that process did not load only because of an intent it could not have; the next start tries it. The entry's own `sha` when that version is in place. */
   waiting?: { sha: string; processId: string };
+  /** The version whose failure this machine's row speaks of while another one is in place, and that failure without what the row says of the one in place. */
+  failure?: { sha: string; error: string };
   status?: PendingStatus | null;
   applying?: ApplyingIntent | null;
 }

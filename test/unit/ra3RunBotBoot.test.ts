@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { Partials } from 'discord.js';
+import { Partials, REST } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // clientInitializer.ts's real runBot() with every module it starts a stand-in that records: the intents line of a
@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
   reconnects: 0,
   sharedPass: [] as unknown[],
   applyClients: [] as unknown[],
-  bootApplies: [] as unknown[],
+  providers: [] as any[],
   handed: new Map<string, unknown>(),
   openStarts: new Map<string, unknown>(),
   requestPass: () => undefined,
@@ -48,7 +48,7 @@ vi.mock('../../src/bot/internalSetup/utils/ipcToggleHandler', () => ({ setupTogg
 vi.mock('../../src/bot/internalSetup/utils/ipcNotificationHandler', () => ({ setupIPCNotificationHandler: () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/subscriptionNotifier', () => ({ getSubscriptionNotifier: () => ({ setClient: () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', () => ({
-  getPaymentRegistry: () => ({ listAll: () => [], get: () => undefined, on: () => undefined, off: () => undefined }),
+  getPaymentRegistry: () => ({ listAll: () => h.providers, get: () => undefined, on: () => undefined, off: () => undefined }),
 }));
 vi.mock('../../src/bot/internalSetup/utils/premiumManager', async orig => ({ ...(await orig<any>()), startPremiumTickers: () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/moduleAutoUpdater', () => ({ startModuleAutoUpdater: () => undefined }));
@@ -74,16 +74,16 @@ vi.mock('../../src/bot/internalSetup/utils/writerLock', async orig => ({ ...(awa
 vi.mock('../../src/bot/internalSetup/utils/sharedMirror', async orig => ({
   ...(await orig<any>()),
   bootShared: async () => 'ok',
-  startSharedPass: (opts: unknown) => { h.sharedPass.push(opts); },
+  startSharedPass: (opts: unknown) => { h.order.push('sharedPass'); h.sharedPass.push(opts); },
   stopSharedPass: async () => undefined,
 }));
 vi.mock('../../src/bot/internalSetup/utils/moduleApply', async orig => ({
   ...(await orig<any>()),
   recoverModuleApplies: () => undefined,
-  beginBootApplies: (adopted: unknown) => { h.bootApplies.push(adopted); },
+  beginBootApplies: () => undefined,
   bootCompileModules: async () => undefined,
   bootLoadCheck: async (_client: unknown, loaded: unknown) => loaded,
-  setModuleApplyClient: (client: unknown) => { h.applyClients.push(client); },
+  setModuleApplyClient: (client: unknown) => { h.order.push('applyClient'); h.applyClients.push(client); },
 }));
 vi.mock('../../src/bot/internalSetup/utils/moduleCrashes', async orig => ({
   ...(await orig<any>()),
@@ -165,7 +165,7 @@ beforeEach(() => {
   h.reconnects = 0;
   h.sharedPass.length = 0;
   h.applyClients.length = 0;
-  h.bootApplies.length = 0;
+  h.providers = [];
   h.handed.clear();
   h.openStarts.clear();
   logs = [];
@@ -229,12 +229,117 @@ describe('the login of a normal boot', () => {
   });
 });
 
-describe('a promoted standby with its Client', () => {
-  it("NB110: the boot's applies are told whether the session was adopted", async () => {
-    await postgres();
+describe("NB111: an intent that no module's manifest asks for and that is switched off", () => {
+  const OFF = '[Intents] The bot does not ask Discord for the GuildMembers gateway intent: it is switched off for the application in the Discord Developer Portal. Boosts (premium) does not work without it. To use it, switch on Server Members Intent there, then restart the bot.';
+  const asks = () => h.buildOptions.intents.reduce((a: number, b: number) => a | b, 0);
+  const savedToken = process.env.DISCORD_TOKEN;
+  let get: any;
+  beforeEach(() => {
+    process.env.DISCORD_TOKEN = 'not-a-token';
+    get = vi.spyOn(REST.prototype, 'get').mockResolvedValue({ flags: 0 });
+    h.providers = [{ displayName: 'Boosts', getRequiredIntents: () => ['GuildMembers'] }, { displayName: 'Other', getRequiredIntents: () => ['Guilds'] }];
+  });
+  afterEach(() => {
+    if (savedToken === undefined) delete process.env.DISCORD_TOKEN;
+    else process.env.DISCORD_TOKEN = savedToken;
+  });
+
+  it('is not asked for, and the log names it and what needs it', async () => {
     await run();
-    await run({ client: fakeClient(1) });
-    expect(h.bootApplies).toEqual([false, true]);
+    expect(asks()).toBe(1);
+    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([OFF]);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked for when it is on, and when the switches cannot be read', async () => {
+    get.mockResolvedValue({ flags: 1 << 15 });
+    await run();
+    expect(asks()).toBe(1 | 2);
+    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([]);
+    get.mockRejectedValue(new Error('no route'));
+    await run();
+    expect(asks()).toBe(1 | 2);
+    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([expect.stringContaining('(no route)')]);
+  });
+
+  it('on Postgres, no pass runs while the switches are read: it starts once the module apply has the client', async () => {
+    await postgres();
+    let answer: (value: unknown) => void = () => undefined;
+    get.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const ran = run();
+    await vi.waitFor(() => expect(get).toHaveBeenCalled());
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(h.order).toEqual([]);
+    answer({ flags: 0 });
+    await ran;
+    expect(h.order).toEqual(['applyClient', 'sharedPass']);
+  });
+
+  it('is logged with every payment provider that needs it', async () => {
+    h.providers[1] = { displayName: 'Other', getRequiredIntents: () => ['GuildMembers'] };
+    await run();
+    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([OFF.replace('Boosts (premium)', 'Boosts, Other (premium)')]);
+  });
+
+  it("alone among what is asked for, the bot's default intents do not take its place", async () => {
+    h.providers.pop();
+    await run();
+    expect(asks()).toBe(0);
+  });
+
+  it('asked for by the start-up hook of a module: the module runs, and the login does not ask for it', async () => {
+    h.providers = [];
+    h.modules = [{ ...panelModule('delta', 'Delta', []), hooks: { requiredIntents: () => ['Guilds', 'MessageContent'] } }];
+    await run();
+    expect(asks()).toBe(1);
+    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([OFF.replace('GuildMembers', 'MessageContent').replace('Server Members', 'Message Content').replace('Boosts (premium) does not work without it. ', '')]);
+  });
+});
+
+describe('a promoted standby with its Client', () => {
+  const L20 = '[Shards] The modules ask for gateway intents ';
+  const TAIL = ' that this process did not log in with; they apply at its next restart';
+  const OFF = '[Intents] The bot does not ask Discord for the GuildMembers gateway intent: it is switched off for the application in the Discord Developer Portal. Boosts (premium) does not work without it. To use it, switch on Server Members Intent there, then restart the bot.';
+  it.each([
+    ['off', async () => ({ flags: 0 }), [OFF, `${L20}GuildVoiceStates${TAIL}`]],
+    ['on', async () => ({ flags: 1 << 15 }), [`${L20}GuildMembers, GuildVoiceStates${TAIL}`]],
+    ['unread', async () => { throw new Error('no route'); }, [expect.stringContaining('(no route)'), `${L20}GuildMembers, GuildVoiceStates${TAIL}, GuildMembers only if switched on for the application in the Discord Developer Portal`]],
+  ])("NB111: the start knows the adopted session's intents and says what an intent it lacks needs: switch %s", async (_what, flags, lines) => {
+    vi.spyOn(REST.prototype, 'get').mockImplementation(flags as any);
+    h.context = { keptSessions: true };
+    h.providers = [{ displayName: 'Boosts', getRequiredIntents: () => ['GuildMembers'] }, { displayName: 'Voice', getRequiredIntents: () => ['GuildVoiceStates'] }];
+    vi.stubEnv('DISCORD_TOKEN', 'not-a-token');
+    try {
+      const adopted = fakeClient(1 | 512);
+      await run({ client: adopted });
+      expect(adopted.emitted).toEqual(['clientReady']);
+      await vi.waitFor(() => expect(warns.filter(w => /^\[(Intents|Shards)\]/.test(w))).toEqual(lines));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const { adoptedSession } = await import('../../src/bot/internalSetup/utils/privilegedIntents');
+    expect(adoptedSession()!.bitfield).toBe(1 | 512);
+  });
+
+  it('NB111: the start does not wait for the switches of an intent the adopted session lacks', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const get = vi.spyOn(REST.prototype, 'get').mockReturnValue(new Promise(resolve => { answer = resolve; }) as any);
+    h.context = { keptSessions: true };
+    h.providers = [{ displayName: 'Boosts', getRequiredIntents: () => ['GuildMembers'] }];
+    vi.stubEnv('DISCORD_TOKEN', 'not-a-token');
+    try {
+      const adopted = fakeClient(1);
+      let ended = false;
+      const ran = run({ client: adopted }).then(() => { ended = true; });
+      await vi.waitFor(() => expect(get).toHaveBeenCalled());
+      await new Promise(resolve => setTimeout(resolve, 10));
+      const before = { ended, emitted: [...adopted.emitted] };
+      answer({ flags: 0 });
+      await ran;
+      expect(before).toEqual({ ended: true, emitted: ['clientReady'] });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('logs no intents line for the adopted client', async () => {

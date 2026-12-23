@@ -7,6 +7,8 @@ import { Status } from 'discord.js';
 import { getDataReadiness } from '../utils/dataBackends/dataReadiness';
 import { stoppedServing } from '../utils/servingGate';
 import { isStopping } from '../utils/dataManager';
+import { switchesUnread } from '../utils/privilegedIntents';
+import { noteIntentsRefused, refusedForIntents } from './discordState';
 import { getNodeId } from './nodeIdentity';
 import type { IngestService } from '../ingest/ingestService';
 
@@ -177,7 +179,24 @@ export class LeaseRuntime {
     if (stoppedServing() || isStopping()) return;
     // Login failures are deliberately NOT swallowed: an invalid token must
     // surface exactly like today's boot (unhandled rejection -> crash).
-    void this.ingest.start(this.token);
+    void this.login();
+  }
+
+  /**
+   * A login Discord refuses for an intent keeps the process: a restart would ask for the same intents. When the
+   * switches could not be read it ends the process with that cause, since the next start may read them.
+   */
+  private async login(): Promise<void> {
+    try {
+      await this.ingest.start(this.token);
+    } catch (error) {
+      const refused = refusedForIntents();
+      if (refused === null) throw error;
+      if (switchesUnread()) throw new Error(refused);
+      console.error(`[Shards] ${refused}`);
+      noteIntentsRefused(refused);
+      await this.ingest.stop('Discord refused the login');
+    }
   }
 }
 

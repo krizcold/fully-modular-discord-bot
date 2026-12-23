@@ -245,7 +245,7 @@ describe('test 19: runBot (C11, 28)', () => {
     await r.ran();
     expect(r.client.emitted).toEqual(['clientReady']);
     expect(logs.filter(l => l === 'Logged in as bot#0001!')).toHaveLength(1);
-    expect(warns).toContain('[Shards] The modules ask for gateway intents GuildMembers, GuildMessageReactions, MessageContent that this process did not log in with; they apply at its next restart');
+    expect(warns).toContain('[Shards] The modules ask for gateway intents GuildMembers, GuildMessageReactions, MessageContent that this process did not log in with; they apply at its next restart, GuildMembers, MessageContent only if switched on for the application in the Discord Developer Portal');
     expect(r.state.loginIntents()).toBe(1 | 512);
     expect(h.order).not.toContain('login');
   });

@@ -4,6 +4,7 @@
 import { GatewayCloseCodes, Status, type Client } from 'discord.js';
 import { stoppedServing } from '../utils/servingGate';
 import { isMaintenanceBoot, isMaintenanceGateClosed } from '../utils/maintenanceGate';
+import { intentsRefusedText } from '../utils/privilegedIntents';
 
 export type DiscordStateName = 'starting' | 'online' | 'waiting' | 'held';
 
@@ -11,6 +12,8 @@ export type DiscordStateName = 'starting' | 'online' | 'waiting' | 'held';
 export interface LeftOut {
   modules: string[];
   partOf: string[];
+  /** Why this start left modules out for a gateway intent, each reason with the modules it holds for. */
+  reasons?: string[];
 }
 
 export interface DiscordState {
@@ -44,6 +47,8 @@ interface Facts {
   client: Client | null;
   /** The close code of each shard Discord closed for good. */
   closed: Map<number, number>;
+  /** Discord refused the login for an intent, and this process does not try again. */
+  intentsRefused: string | null;
   bootWait: { since: number; cause: string } | null;
   latchReason: () => string | null;
   loginRefused: () => boolean;
@@ -52,7 +57,7 @@ interface Facts {
 
 const noFacts = (): Facts => ({
   tokenRefused: false, dataRefusal: null, databaseStop: null, emptyPlan: null, bootEnded: false, client: null,
-  closed: new Map(), bootWait: null, latchReason: () => null, loginRefused: () => false, leftOut: () => null,
+  closed: new Map(), intentsRefused: null, bootWait: null, latchReason: () => null, loginRefused: () => false, leftOut: () => null,
 });
 
 let facts = noFacts();
@@ -63,11 +68,19 @@ function shardsOf(client: Client | null): Array<{ id: number; status: number }> 
   return client?.ws?.shards ? [...client.ws.shards.values()] : [];
 }
 
+/** The cause and the step when Discord closed a shard for an intent it does not allow; null when it closed none for that. */
+export function refusedForIntents(): string | null {
+  if (![...facts.closed.values()].includes(GatewayCloseCodes.DisallowedIntents)) return null;
+  return intentsRefusedText(facts.client?.options.intents ?? 0);
+}
+
 function closedForGood(): string | null {
   const shards = shardsOf(facts.client);
   if (shards.length === 0 || !shards.every(shard => facts.closed.has(shard.id))) return null;
   const codes = [...new Set(shards.map(shard => facts.closed.get(shard.id)!))];
   if (codes.includes(GatewayCloseCodes.AuthenticationFailed)) return TOKEN_REFUSED_DETAIL;
+  const intents = refusedForIntents();
+  if (intents !== null) return intents;
   const named = codes.map(code => (GatewayCloseCodes[code] ? `${code} ${GatewayCloseCodes[code]}` : String(code)));
   return `Discord closed the connection for good (code ${named.join(', ')})`;
 }
@@ -93,7 +106,7 @@ export function discordState(): DiscordState {
     };
   }
 
-  const closed = closedForGood();
+  const closed = facts.intentsRefused ?? closedForGood();
   if (closed !== null) return { state: 'waiting', detail: closed };
   if (facts.bootWait && performance.now() - facts.bootWait.since > BOOT_WAIT_MS) return { state: 'waiting', detail: facts.bootWait.cause };
   return { state: 'starting' };
@@ -121,6 +134,11 @@ export function startDiscordState(): void {
 export function noteTokenRefused(refused: boolean): void {
   if (facts.tokenRefused === refused) return;
   facts.tokenRefused = refused;
+  send();
+}
+
+export function noteIntentsRefused(cause: string): void {
+  facts.intentsRefused = cause;
   send();
 }
 
@@ -153,6 +171,7 @@ export function noteBootEnded(): void {
 export function noteClient(client: Client): void {
   facts.client = client;
   facts.closed.clear();
+  let refusalLogged = false;
   const connected = (shardId: number): void => {
     facts.closed.delete(shardId);
     facts.tokenRefused = false;
@@ -163,6 +182,11 @@ export function noteClient(client: Client): void {
   client.on('shardReconnecting', () => send());
   client.on('shardDisconnect', (event, shardId) => {
     facts.closed.set(shardId, event.code);
+    // LeaseRuntime.login logs a refusal of the login itself.
+    if (event.code === GatewayCloseCodes.DisallowedIntents && client.isReady() && !refusalLogged) {
+      refusalLogged = true;
+      console.error(`[Shards] ${refusedForIntents()}`);
+    }
     send();
   });
   send();

@@ -135,6 +135,7 @@ vi.mock('../../src/bot/internalSetup/ingest/ingestService', () => {
 function fakeClient(): any {
   const client: any = new EventEmitter();
   client.options = { intents: 1 };
+  client.isReady = () => true;
   client.guilds = { cache: new Map() };
   client.ws = { shards: new Map() };
   client.shard = (id: number, status: number, event?: string, ...args: unknown[]) => {
@@ -395,7 +396,7 @@ describe('rule 4: online', () => {
 });
 
 describe('rule 5: shards Discord closed for good', () => {
-  it.each([[4004, TOKEN], [4014, 'Discord closed the connection for good (code 4014 DisallowedIntents)']])('close code %i', async (code, detail) => {
+  it.each([[4004, TOKEN], [4014, 'Discord refused the login (close code 4014): the bot asked for a privileged gateway intent that is not switched on, or not approved, for the application in the Discord Developer Portal. Switch it on there, then restart the bot.'], [4013, 'Discord closed the connection for good (code 4013 InvalidIntents)']])('close code %i', async (code, detail) => {
     await online();
     h.client.shard(0, Status.Disconnected, 'shardDisconnect', { code }, 0);
     expect(last()).toEqual({ state: 'waiting', detail });

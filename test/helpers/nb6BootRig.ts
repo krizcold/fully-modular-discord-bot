@@ -9,6 +9,7 @@ import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry, resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { _resetModuleApply, _setModuleDirs, beginBootApplies, bootCompileModules, recoverModuleApplies, setModuleApplyClient } from '../../src/bot/internalSetup/utils/moduleApply';
 import { _resetModuleCrashes } from '../../src/bot/internalSetup/utils/moduleCrashes';
+import { beginIntents } from '../../src/bot/internalSetup/utils/privilegedIntents';
 import { _resetSharedMirror, bootShared, setSharedModulePassStep } from '../../src/bot/internalSetup/utils/sharedMirror';
 import { modulePassStep } from '../../src/bot/internalSetup/utils/moduleApply';
 import { _resetBootModules, loadModules, registerModuleComponents, runInitializers } from '../../src/bot/internalSetup/clientInitializer';
@@ -127,8 +128,9 @@ export function bootRig() {
     async boot(adopted = false): Promise<void> {
       rig.newProcess();
       compiles.calls = [];
+      beginIntents(adopted ? client.options.intents : null);
       recoverModuleApplies();
-      beginBootApplies(adopted);
+      beginBootApplies();
       const shared = await bootShared();
       if (shared !== 'done') throw new Error(`bootShared answered ${shared}`);
       await bootCompileModules();

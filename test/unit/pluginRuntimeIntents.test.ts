@@ -1,6 +1,7 @@
-import { ApplicationFlagsBitField } from 'discord.js';
-import { describe, expect, it } from 'vitest';
+import { ApplicationFlagsBitField, REST } from 'discord.js';
+import { describe, expect, it, vi } from 'vitest';
 
+import { beginIntents, switchedOff, switchOnStep } from '../../src/bot/internalSetup/utils/privilegedIntents';
 import { PluginDef } from '../../src/bot/modules/plugin-runtime/engine/types';
 import { intentsForLogin, neededIntents } from '../../src/bot/modules/plugin-runtime/runtime/intents';
 
@@ -34,6 +35,36 @@ describe('plugin intents at login', () => {
     const plugins = [plugin('greeter', ['memberJoin'])];
     expect(await intentsForLogin(plugins, async () => null)).toEqual([]);
     expect(await intentsForLogin(plugins, async () => 0)).toEqual([]);
+  });
+
+  it('names an intent that is off as the Developer Portal does', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await intentsForLogin([plugin('greeter', ['memberJoin'])], async () => 0);
+    expect(warn.mock.calls).toEqual([['[PluginRuntime] greeter need the Server Members intent, but the Developer Portal has it off; not asking for it']]);
+    expect(switchOnStep(['GuildMembers'])).toBe('switch on Server Members Intent there, then restart the bot');
+    warn.mockRestore();
+  });
+
+  it('names Message Content as the Developer Portal does', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await intentsForLogin([plugin('echo', ['message'])], async () => 0);
+    expect(warn.mock.calls).toEqual([['[PluginRuntime] echo need the Message Content intent, but the Developer Portal has it off; not asking for it']]);
+    warn.mockRestore();
+  });
+
+  it("reads the application's flags once for the start, with the modules' read", async () => {
+    vi.stubEnv('DISCORD_TOKEN', 'not-a-token');
+    const get = vi.spyOn(REST.prototype, 'get').mockResolvedValue({ flags: F.GatewayGuildMembers });
+    beginIntents(null);
+    try {
+      expect(await switchedOff(['GuildMembers'])).toEqual([]);
+      expect(await intentsForLogin([plugin('greeter', ['memberJoin'])])).toEqual(['GuildMembers']);
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally {
+      beginIntents(null);
+      get.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('does not read the portal when no plugin needs a privileged intent', async () => {

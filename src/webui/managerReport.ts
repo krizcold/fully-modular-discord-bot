@@ -142,13 +142,13 @@ export function discordStateOf(data: any): DiscordState | null {
   return {
     state: data.state,
     ...(typeof data.detail === 'string' && data.detail ? { detail: data.detail } : {}),
-    ...(data.leftOut ? { leftOut: { modules: names(data.leftOut.modules), partOf: names(data.leftOut.partOf) } } : {}),
+    ...(data.leftOut ? { leftOut: { modules: names(data.leftOut.modules), partOf: names(data.leftOut.partOf), ...(data.leftOut.reasons ? { reasons: names(data.leftOut.reasons) } : {}) } } : {}),
   };
 }
 
 export function leftOutText(leftOut: LeftOut | undefined): string | null {
   const parts = [...(leftOut?.modules ?? []), ...(leftOut?.partOf ?? []).map(name => `part of ${name}`)];
-  return parts.length > 0 ? `Left out: ${parts.join(', ')}` : null;
+  return parts.length > 0 ? [`Left out: ${parts.join(', ')}`, ...(leftOut?.reasons ?? [])].join('. ') : null;
 }
 
 /** Whether /app/custom holds a file the image's seed does not, outside bot/internalSetup, which start.sh never merges. */

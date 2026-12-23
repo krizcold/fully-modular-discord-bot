@@ -35,7 +35,8 @@ import {
   startEndFailed, type ModuleStart,
 } from './utils/moduleCrashes';
 import { stoppedServing } from './utils/servingGate';
-import { beginBootApplies, bootCompileModules, bootLoadCheck, recoverModuleApplies, setModuleApplyClient } from './utils/moduleApply';
+import { beginBootApplies, bootCompileModules, bootLoadCheck, noteLeftOutInPlace, recoverModuleApplies, setModuleApplyClient } from './utils/moduleApply';
+import { beginIntents, isPrivileged, switchedOff, switchesUnread, switchOnStep } from './utils/privilegedIntents';
 import { getIngestService } from './ingest/ingestService';
 import { installReplyGate } from './utils/dataBackends/replyGate';
 import { ModuleLoader } from './utils/moduleLoader';
@@ -132,7 +133,7 @@ export async function loadModules(client: Client): Promise<number[]> {
   // started after the client is ready. No one-shot sync on boot.
 
   try {
-    const moduleLoader = new ModuleLoader(client, { onModuleCode });
+    const moduleLoader = new ModuleLoader(client, { onModuleCode, onLeftOut: (name, reason) => noteLeftOutInPlace(name, reason) });
     const loaded = await moduleLoader.loadAllModules();
     // NB6 45 (6): on Postgres each module this boot applied is checked before its intents are read.
     loadedModules = getGuildDataBackend() instanceof PostgresBackend ? await bootLoadCheck(client, loaded) : loaded;
@@ -676,6 +677,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
 
   // NB6 decision 14, C25 and D4: the populate builds on the root config's row, so the shared files come first.
   if (backend instanceof PostgresBackend) addStopStep(stopSharedPass);
+  beginIntents(adopted ? adopted.options.intents : null);
   // NB35: bootShards returns once the data verdict is in; a refused data layer gets no shared file, module or config write.
   const dataRefusal = fleet.dataRefusal;
   if (dataRefusal !== undefined) {
@@ -684,7 +686,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
     // NB6 45 (1) and (3): the applies a stop cut off are put back first; the boot pass's applies stop after their swap.
     if (backend instanceof PostgresBackend) {
       recoverModuleApplies();
-      beginBootApplies(adopted !== undefined);
+      beginBootApplies();
     }
     if ((await bootShared()) === 'stopped') return new Promise<never>(() => undefined);
     if (backend instanceof PostgresBackend) await bootCompileModules();
@@ -699,7 +701,6 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
 
   // PHASE 1: Load modules and extract intents
   const moduleIntents = await loadModules(tempClient);
-  if (backend instanceof PostgresBackend && dataRefusal === undefined) startSharedPass({ guildRequests: requestGuildRequestPass });
 
   // PHASE 2: Collect intents from internal framework events
   const internalEventsDirRelative = path.join(scanRoot, 'bot', 'internalSetup', 'events');
@@ -712,6 +713,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
   // bot would log in without those bits and the provider's tick would
   // silently grant nothing.
   const providerIntents: number[] = [];
+  const providersOf = new Map<string, string[]>();
   try {
     const registry = getPaymentRegistry();
     for (const provider of registry.listAll()) {
@@ -719,6 +721,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
       for (const name of provider.getRequiredIntents()) {
         const value = GatewayIntentBits[name as keyof typeof GatewayIntentBits];
         if (typeof value === 'number') providerIntents.push(value);
+        providersOf.set(name, [...(providersOf.get(name) ?? []), provider.displayName]);
       }
     }
   } catch (err) {
@@ -726,9 +729,17 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
   }
 
   // PHASE 3: Merge all intents (modules + internal events + providers)
-  const requiredIntents = mergeIntents(moduleIntents, internalEventIntents, providerIntents);
+  const askedIntents = mergeIntents(moduleIntents, internalEventIntents, providerIntents);
+  // Discord refuses the whole login for one privileged intent that is switched off.
+  const offIntents = adopted ? [] : await switchedOff(askedIntents.map(bit => GatewayIntentBits[bit]));
+  const logSwitchedOff = (name: string): void => {
+    const users = providersOf.get(name);
+    console.warn(`[Intents] The bot does not ask Discord for the ${name} gateway intent: it is switched off for the application in the Discord Developer Portal. ${users ? `${users.join(', ')} (premium) does not work without it. ` : ''}To use it, ${switchOnStep([name])}.`);
+  };
+  offIntents.forEach(logSwitchedOff);
+  const requiredIntents = askedIntents.filter(bit => !offIntents.includes(GatewayIntentBits[bit]));
   const defaultIntents = [ GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildMessageReactions ];
-  const intents = requiredIntents.length > 0 ? requiredIntents : defaultIntents;
+  const intents = askedIntents.length > 0 ? requiredIntents : defaultIntents;
   const finalIntents = intents.map(intent => typeof intent === 'string' ? GatewayIntentBits[intent as keyof typeof GatewayIntentBits] : intent).filter(i => typeof i === 'number');
   const intentsList = finalIntents.map((i) => { const n = Object.entries(GatewayIntentBits).find(([_,v])=>v===i)?.[0]; return n||i; });
   if (!adopted) console.log('Logging in with intents:', intentsList);
@@ -764,7 +775,11 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
 
   // Set client on registry for unload context
   getModuleRegistry().setClient(client);
-  if (backend instanceof PostgresBackend) setModuleApplyClient(client);
+  if (backend instanceof PostgresBackend) {
+    setModuleApplyClient(client);
+    // An apply of the pass with no client to load the module with marks the version as failed for good.
+    if (dataRefusal === undefined) startSharedPass({ guildRequests: requestGuildRequestPass });
+  }
 
   // PHASE 5: Register module components
   registerModuleComponents(client);
@@ -976,8 +991,13 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
     const missing = Object.entries(GatewayIntentBits)
       .filter(([, bit]) => typeof bit === 'number' && (wanted & bit) !== 0 && (loggedInBits & bit) === 0)
       .map(([name]) => name);
-    if (missing.length > 0) console.warn(l20Line(missing));
     client.emit('clientReady', client as Client<true>);
+    // Not awaited: Discord may take 8 s to answer.
+    void switchedOff(missing).then(off => {
+      off.forEach(logSwitchedOff);
+      const rest = missing.filter(name => !off.includes(name));
+      if (rest.length > 0) console.warn(l20Line(rest, switchesUnread() ? rest.filter(isPrivileged) : []));
+    });
   }
   if (backend instanceof PostgresBackend && dataRefusal === undefined) await endUnservedBootStarts(getLeaseRuntime()?.getCurrent()?.leases.length ?? 0);
   fleet.startIngest(process.env.DISCORD_TOKEN);
