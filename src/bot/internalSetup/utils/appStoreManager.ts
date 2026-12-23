@@ -2683,7 +2683,8 @@ export class AppStoreManager {
         started = { version: installed.version, sha: record.ok ? record.record.modules[moduleName]?.sha ?? null : null };
         const repo = this.getRepository(installed.installedFrom);
         if (!repo) return { success: false, error: `Repository ${installed.installedFrom} not found` };
-        if (!fs.existsSync(path.join(getSourceModulesDir(), moduleName))) {
+        const waits = record.ok && !!record.record.modules[moduleName]?.waiting;
+        if (!waits && !fs.existsSync(path.join(getSourceModulesDir(), moduleName))) {
           return { success: false, error: `Module ${moduleName} has no files where it was installed, so it was not updated. Reinstall it from the App Store.` };
         }
         const moduleInfo = this.refreshRepositoryLocked(repo.id).find(m => m.manifest.name === moduleName);

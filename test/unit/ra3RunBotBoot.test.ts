@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   reconnects: 0,
   sharedPass: [] as unknown[],
   applyClients: [] as unknown[],
+  bootApplies: [] as unknown[],
   handed: new Map<string, unknown>(),
   openStarts: new Map<string, unknown>(),
   requestPass: () => undefined,
@@ -79,7 +80,7 @@ vi.mock('../../src/bot/internalSetup/utils/sharedMirror', async orig => ({
 vi.mock('../../src/bot/internalSetup/utils/moduleApply', async orig => ({
   ...(await orig<any>()),
   recoverModuleApplies: () => undefined,
-  beginBootApplies: () => undefined,
+  beginBootApplies: (adopted: unknown) => { h.bootApplies.push(adopted); },
   bootCompileModules: async () => undefined,
   bootLoadCheck: async (_client: unknown, loaded: unknown) => loaded,
   setModuleApplyClient: (client: unknown) => { h.applyClients.push(client); },
@@ -164,6 +165,7 @@ beforeEach(() => {
   h.reconnects = 0;
   h.sharedPass.length = 0;
   h.applyClients.length = 0;
+  h.bootApplies.length = 0;
   h.handed.clear();
   h.openStarts.clear();
   logs = [];
@@ -228,6 +230,13 @@ describe('the login of a normal boot', () => {
 });
 
 describe('a promoted standby with its Client', () => {
+  it("NB110: the boot's applies are told whether the session was adopted", async () => {
+    await postgres();
+    await run();
+    await run({ client: fakeClient(1) });
+    expect(h.bootApplies).toEqual([false, true]);
+  });
+
   it('logs no intents line for the adopted client', async () => {
     const adopted = fakeClient(DEFAULT_BITS);
     await run({ client: adopted });

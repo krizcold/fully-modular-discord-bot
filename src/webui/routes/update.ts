@@ -54,6 +54,11 @@ type Published = { published?: PublishedChange; applied?: unknown };
 /** NB6 decisions 44 and 61: the change a stored update in the web UI hands to the bot's `module:apply`; none in the bot or on a JSON bot. */
 const toApply = (result: Published): PublishedChange | null => (result.published && !result.applied ? result.published : null);
 
+/** On a Postgres bot, a successful update that stored no version: the installed one is the repository's already. */
+const nothingStored = (result: Published): boolean => resolveDataBackend() === 'postgres' && !result.published && !result.applied;
+
+const nothingStoredText = (name: string, version: string | undefined): string => `${name} is already installed at version ${version}, so nothing was updated.`;
+
 /** An update result as the route answers it: the staged folder and the writer stay inside the process. */
 function shown<T extends Published>(result: T): Omit<T, 'published'> {
   const { published: _published, ...rest } = result;
@@ -246,7 +251,9 @@ export function createUpdateRouter(botManager: BotManager): Router {
           moduleName: result.moduleName,
           oldVersion: result.oldVersion,
           newVersion: result.newVersion,
-          message: `Module ${name} updated successfully from ${result.oldVersion} to ${result.newVersion}`
+          message: nothingStored(result)
+            ? nothingStoredText(name, result.newVersion)
+            : `Module ${name} updated successfully from ${result.oldVersion} to ${result.newVersion}`
         });
       } else {
         res.json({
@@ -395,6 +402,11 @@ export function createUpdateRouter(botManager: BotManager): Router {
           message: applied ? `Updated and reloaded ${name}` : answer.text,
           ...(answer.outcome === 'failed' ? { error: answer.text } : {})
         });
+        return;
+      }
+
+      if (nothingStored(updateResult)) {
+        res.json({ success: true, download, reload: null, message: nothingStoredText(name, updateResult.newVersion) });
         return;
       }
 

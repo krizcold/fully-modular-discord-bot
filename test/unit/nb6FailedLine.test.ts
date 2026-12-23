@@ -161,6 +161,22 @@ describe("row 63: a version that failed to load on a machine (test 10)", () => {
     ]);
   });
 
+  it('NB110: a version that waits for the restart is listed as waiting, and its line does not say it failed', async () => {
+    const needs = 'Needs the MessageContent gateway intent this session did not request; restart the bot to load it. It is a privileged intent, so it must also be enabled in the Discord Developer Portal.';
+    await committed(moduleRow('m', SHA_2, '2.0.0'));
+    await committed(status('m', 'BRAVO', SHA_2, 'failed', needs, 1));
+    await committed(status('m', 'CHARLIE', SHA_2, 'failed', `boom: ${needs}`, 1));
+    const { moduleFailures } = (await route('/bundle')).body;
+    expect(moduleFailures).toEqual([
+      { module: 'm', version: '2.0.0', machine: 'BRAVO', error: needs, waiting: true },
+      { module: 'm', version: '2.0.0', machine: 'CHARLIE', error: `boom: ${needs}` },
+    ]);
+    expect(panel().appStoreFailureLines(moduleFailures)).toEqual([
+      `m 2.0.0 is not loaded on BRAVO yet: ${needs}`,
+      `m 2.0.0 failed to load on CHARLIE: boom: ${needs}`,
+    ]);
+  });
+
   it('no failure, no line (guard)', () => {
     expect(panel().appStoreFailureLines(undefined)).toEqual([]);
     expect(panel().appStoreFailureLines([])).toEqual([]);

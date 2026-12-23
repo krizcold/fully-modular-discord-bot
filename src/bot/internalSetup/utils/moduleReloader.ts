@@ -15,7 +15,7 @@ import path from 'path';
 import fs from 'fs';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
-import { filesThatDidNotLoad, ModuleLoader, hotLoadRefusal } from './moduleLoader';
+import { filesThatDidNotLoad, ModuleLoader, hotLoadRefusal, waitsForRestart } from './moduleLoader';
 import type { LeftOut } from '../fleet/discordState';
 import { dataPath } from '../../../utils/dataRoot';
 import { LoadedModule, ModuleManifest } from '../../types/moduleTypes';
@@ -328,7 +328,7 @@ export function recompileTypeScript(opts: { timeoutMs?: number } = {}): Promise<
 function resolveHotLoad(
   client: Client,
   moduleName: string
-): { manifest: ModuleManifest; modulePath: string } | { error: string } {
+): { manifest: ModuleManifest; modulePath: string } | { error: string; refused?: 'intent' } {
   const matches: Array<{ manifest: ModuleManifest; manifestPath: string }> = [];
   for (const manifestPath of findModuleManifests()) {
     try {
@@ -345,7 +345,7 @@ function resolveHotLoad(
     };
   }
   const refusal = hotLoadRefusal(matches[0].manifest, client);
-  if (refusal) return { error: refusal };
+  if (refusal) return { error: refusal, ...(waitsForRestart(refusal) ? { refused: 'intent' as const } : {}) };
   return { manifest: matches[0].manifest, modulePath: path.dirname(matches[0].manifestPath) };
 }
 
@@ -543,8 +543,8 @@ async function initializerTurn(name: string, start: ModuleStart, settled: Promis
 export interface UnmarkedLoad extends ReloadResult {
   start?: ModuleStart;
   late?: boolean;
-  /** startModule refused it: a version held back in place, or an open start of the module. */
-  refused?: 'held' | 'starting';
+  /** startModule refused it: a version held back in place, or an open start of the module. 'intent': only this session's intents keep it from loading. */
+  refused?: 'held' | 'starting' | 'intent';
 }
 
 /**
@@ -563,7 +563,7 @@ export async function loadModuleUnmarked(client: Client, moduleName: string): Pr
     const target = resolveHotLoad(client, moduleName);
     if ('error' in target) {
       recordLoadFailure(moduleName);
-      return { success: false, moduleName, error: target.error, duration: Date.now() - t0 };
+      return { success: false, moduleName, error: target.error, duration: Date.now() - t0, ...(target.refused ? { refused: target.refused } : {}) };
     }
     const { manifest, modulePath } = target;
     const opened = startModule(moduleName, startShaOf(moduleName), manifest.version, modulePath);

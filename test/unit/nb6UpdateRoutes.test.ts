@@ -164,6 +164,9 @@ async function post(route: string, params: Record<string, string> = {}): Promise
 
 const reloads = (child: any) => sentTo(child).filter(m => m.type === 'module:reload' || m.type === 'module:reload-all');
 const APPLIED = { outcome: 'applied', reason: null, error: null, loaded: true };
+const NEEDS = 'Needs the GuildVoiceStates gateway intent this session did not request; restart the bot to load it.';
+const WAITING = { outcome: 'deferred', reason: 'waiting', error: NEEDS, loaded: false, kept: 'previous' };
+const WAITS = `m 2.0.0 was updated. It is not loaded on this machine yet: ${NEEDS} Until that restart this machine runs the previous version.`;
 const T9 = 'm 2.0.0 was updated, but it failed to load on this machine (boom at load), so this machine keeps the previous version. The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
 const T7_STOPPED = "m was updated to 2.0.0. This machine's bot is not running, so it applies the module when it next starts normally.";
 const T7_MAINTENANCE = "m was updated to 2.0.0. This machine's bot is in maintenance, so it applies the module when maintenance ends.";
@@ -224,6 +227,33 @@ describe('row 146: POST /module-and-reload/:name on a Postgres bot', () => {
   it('T37: the bot process stopped serving its shards', async () => {
     await childAnswering(() => ({ success: false, error: STOPPED_SERVING_TEXT }));
     expect(await post('/module-and-reload/:name', { name: 'm' })).toMatchObject({ success: false, message: T37, apply: { outcome: 'stopped-serving' } });
+  });
+});
+
+describe("NB110: an update that waits for the bot's restart", () => {
+  it('/module-and-reload/:name: not a success, the text; asked again it reloads nothing and does not say it updated', async () => {
+    const { child, applies } = await childAnswering(() => WAITING);
+    const body = await post('/module-and-reload/:name', { name: 'm' });
+    expect(body).toMatchObject({ success: false, message: WAITS, download: { success: true, newVersion: '2.0.0' }, apply: { outcome: 'deferred', loaded: false } });
+    expect(body.error).toBeUndefined();
+    const again = await post('/module-and-reload/:name', { name: 'm' });
+    expect(again).toMatchObject({ success: true, reload: null, message: 'm is already installed at version 2.0.0, so nothing was updated.' });
+    expect(applies).toHaveLength(1);
+    expect(reloads(child)).toEqual([]);
+  });
+
+  it('/modules/:name: stored, the text; asked again it does not say it updated', async () => {
+    const { applies } = await childAnswering(() => WAITING);
+    expect(await post('/modules/:name', { name: 'm' })).toMatchObject({ success: true, newVersion: '2.0.0', message: WAITS });
+    expect(await post('/modules/:name', { name: 'm' })).toMatchObject({ success: true, message: 'm is already installed at version 2.0.0, so nothing was updated.' });
+    expect(applies).toHaveLength(1);
+  });
+
+  it('/modules-and-reload: not reloaded, the text in the message', async () => {
+    const { child } = await childAnswering(() => WAITING);
+    const body = await post('/modules-and-reload');
+    expect(body).toMatchObject({ success: false, reload: { reloaded: [], failed: [{ moduleName: 'm', error: WAITS }] }, message: `Updated 1 module(s). ${WAITS}` });
+    expect(reloads(child)).toEqual([]);
   });
 });
 

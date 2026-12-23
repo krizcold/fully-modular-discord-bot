@@ -221,6 +221,15 @@ describe('the answers of module:apply (rows 145, 217, 222, 223; cell 438)', () =
     });
   });
 
+  it("NB110: a version that waits for the bot's restart: not loaded, no loadError, the reason as the job's text", async () => {
+    const error = 'Needs the GuildVoiceStates gateway intent this session did not request; restart the bot to load it.';
+    await childAnswering(() => ({ outcome: 'deferred', reason: 'waiting', error, loaded: false }));
+    clone(V1);
+    const job = await runJob('install');
+    expect(job).toMatchObject({ status: 'completed', loaded: false, message: `m 1.0.0 was installed. It is not loaded on this machine yet: ${error}` });
+    expect(job.loadError).toBeUndefined();
+  });
+
   it("217: the gate closed in a running bot refuses it with the maintenance flag: T7's in-maintenance form", async () => {
     await childAnswering(() => ({ success: false, maintenance: true, error: 'maintenance text' }));
     const answer = await manager.applyModule(await published());

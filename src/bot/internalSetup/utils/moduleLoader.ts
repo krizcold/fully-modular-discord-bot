@@ -591,13 +591,22 @@ export function hotLoadRefusal(manifest: ModuleManifest, client: Client): string
   if (!validation.valid) return `Manifest is invalid: ${validation.errors.join('; ')}`;
   if (manifest.enabled === false) return 'Module is disabled in its manifest (enabled: false)';
   const session = new IntentsBitField(client.options.intents);
-  for (const intentName of manifest.requiredIntents ?? []) {
-    const value = GatewayIntentBits[intentName as keyof typeof GatewayIntentBits];
-    if (typeof value !== 'number' || session.has(value)) continue;
-    const privileged = PRIVILEGED_INTENTS.has(intentName)
-      ? ' It is a privileged intent, so it must also be enabled in the Discord Developer Portal.'
-      : '';
-    return `Needs the ${intentName} gateway intent this session did not request; restart the bot to load it.${privileged}`;
-  }
-  return null;
+  const missing = [...new Set<string>(manifest.requiredIntents ?? [])].filter(name => {
+    const value = GatewayIntentBits[name as keyof typeof GatewayIntentBits];
+    return typeof value === 'number' && !session.has(value);
+  });
+  if (missing.length === 0) return null;
+  const needs = `Needs the ${namesOf(missing)} gateway intent${missing.length > 1 ? 's' : ''} this session did not request; restart the bot to load it.`;
+  const privileged = missing.filter(name => PRIVILEGED_INTENTS.has(name));
+  if (privileged.length === 0) return needs;
+  if (privileged.length > 1) return `${needs} ${namesOf(privileged)} are privileged intents, so they must also be enabled in the Discord Developer Portal.`;
+  return `${needs} ${missing.length > 1 ? privileged[0] : 'It'} is a privileged intent, so it must also be enabled in the Discord Developer Portal.`;
+}
+
+const namesOf = (names: string[]): string =>
+  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+
+/** Whether a refusal, or a `shared_module_status` row's error, is hotLoadRefusal's for an intent: the bot's next start loads the module. */
+export function waitsForRestart(error: string): boolean {
+  return /^Needs the \w+(?:(?:, \w+)* and \w+)? gateway intents? this session did not request; restart the bot to load it\./.test(error);
 }

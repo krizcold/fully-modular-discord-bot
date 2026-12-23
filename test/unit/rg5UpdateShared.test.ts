@@ -41,8 +41,9 @@ import fs from 'fs';
 import { dataPath } from '../../src/utils/dataRoot';
 import { AppStoreManager, storeMutex } from '../../src/bot/internalSetup/utils/appStoreManager';
 import { setStoppedServingHook } from '../../src/bot/internalSetup/utils/servingGate';
+import { storeRecordPath } from '../../src/bot/internalSetup/utils/sharedRecords';
 import { useWebuiSessions } from '../../src/bot/internalSetup/utils/sharedStore';
-import { applyRig, moduleShaOfFiles } from '../helpers/nb6ApplyRig';
+import { applyRig, moduleShaOfFiles, reloaderFakes } from '../helpers/nb6ApplyRig';
 import { pgError } from '../helpers/sharedRows';
 
 const rig = applyRig();
@@ -118,6 +119,26 @@ describe('the checks at the start of an update read the files as they are now', 
     clone({ m: V2 });
     const result = await m.updateModule('m');
     expect(result).toEqual({ success: false, error: `Repository ${REPO} not found` });
+    expect(rig.state.rows.modules.get('m')?.sha).toBe(sha);
+  });
+
+  it('NB110: a first install that waits for the restart has no folder in place, and an update of it goes through', async () => {
+    vi.spyOn(reloaderFakes, 'loadModuleUnmarked').mockResolvedValueOnce({ success: false, moduleName: 'm', error: 'Needs the MessageContent gateway intent this session did not request; restart the bot to load it. It is a privileged intent, so it must also be enabled in the Discord Developer Portal.', refused: 'intent' });
+    const { m } = await installed();
+    expect(rig.live('m')).toBeNull();
+    clone({ m: V2 });
+    expect(await m.updateModule('m')).toMatchObject({ success: true, newVersion: '2.0.0', applied: { outcome: 'applied' } });
+    expect(rig.live('m')).toEqual(V2);
+    expect(rig.entry('m')).toMatchObject({ sha: moduleShaOfFiles(V2) });
+    expect(rig.entry('m')).not.toHaveProperty('waiting');
+  });
+
+  it('NB110: the module folder is gone and the store record cannot be read: not updated, with the reinstall text', async () => {
+    const { m, sha } = await installed();
+    fs.rmSync(path.join(rig.state.source, 'm'), { recursive: true, force: true });
+    fs.writeFileSync(storeRecordPath(), '{ not json');
+    clone({ m: V2 });
+    expect(await m.updateModule('m')).toEqual({ success: false, error: 'Module m has no files where it was installed, so it was not updated. Reinstall it from the App Store.' });
     expect(rig.state.rows.modules.get('m')?.sha).toBe(sha);
   });
 

@@ -56,7 +56,8 @@ export interface ModuleChange {
   keep?: 'failed' | 'retry';
 }
 
-export type ApplyReason = 'stopped-serving' | 'maintenance' | 'main-changed' | 'starting' | 'reload' | 'changed' | 'fetch' | 'busy';
+/** 'waiting': only an intent this session did not request keeps the version from loading, so the bot's next start loads it. */
+export type ApplyReason = 'stopped-serving' | 'maintenance' | 'main-changed' | 'starting' | 'reload' | 'changed' | 'fetch' | 'busy' | 'waiting';
 
 export interface ApplyResult {
   outcome: 'applied' | 'failed' | 'deferred' | 'busy' | 'loaded';
@@ -65,7 +66,7 @@ export interface ApplyResult {
   loaded: boolean;
   /** 'starting': the start's state, for T18. */
   state?: StartState;
-  /** A failed apply: whether the previous version is back and loaded ('previous'), there was none ('none'), or it failed too. */
+  /** A failed apply: whether the previous version is back and loaded ('previous'), there was none ('none'), or it failed too. 'waiting': 'previous' while it runs. */
   kept?: 'previous' | 'none' | 'failed-too';
   /** 'failed-too': why the previous version did not load either. */
   previousError?: string;
@@ -104,6 +105,9 @@ export function applyLaterOf(module: string): ApplyLater {
   return retryAt !== null && retryAt > Date.now() ? { kind: 'after', at: retryAt } : { kind: 'pass' };
 }
 
+const waitingText = (error: string | null, previousRuns: boolean): string =>
+  `is not loaded on this machine yet: ${error}${previousRuns ? ' Until that restart this machine runs the previous version.' : ''}`;
+
 /**
  * T18 (61, 65, 77, 104, 109): the publishing caller's answer for an apply that ended 'deferred' or 'busy'. Null for
  * the reasons other texts answer: 'stopped-serving' (T37) and 'maintenance' (T7's in-maintenance form).
@@ -130,6 +134,8 @@ export function deferredText(operation: Operation, module: string, version: stri
     case 'fetch':
       if (result.restart) return `${done} This machine can't apply it until the machine is restarted (${result.error}). Check the disk, then restart the machine.`;
       return at(result.error ?? 'the database did not answer');
+    case 'waiting':
+      return `${done} It ${waitingText(result.error, result.kept === 'previous')}`;
     case 'starting': {
       const state = result.state ?? 'd';
       if (operation === 'uninstall') {
@@ -448,6 +454,7 @@ function logRetry(module: string, intent: ApplyingIntent, error: string, kept: '
 const T11_WRITTEN = "the database's version is back in its place";
 const T11_NO_ROW = 'the database holds no such file, so nothing was put back';
 const T11_APPLY_FAILED = 'the database\'s version failed to load on this machine (see the line above)';
+const T11_WAITING = 'the database\'s version is not loaded on this machine yet (see the line above)';
 
 function t11Head(file: string, dest: string, head: 'a' | 'b'): string {
   if (head === 'a') {
@@ -468,8 +475,11 @@ function t11KeepTail(module: string, keep: 'failed' | 'retry', version: string, 
 // restoreModule, THE ONE WAY BACK (decisions 58, 66, 80)
 // ============================================================================
 
-/** 'swap': the apply's own swap threw; a change to a version waits 10 minutes (`retryAt`), no status or hold is written and nothing is logged (its caller answers). */
-export type RestoreWhy = 'failed' | 'retry' | 'interrupted' | 'swap';
+/**
+ * 'swap': the apply's own swap threw; a change to a version waits 10 minutes (`retryAt`), no status or hold is written and nothing is logged (its caller answers).
+ * 'waiting': this process does not try the version again, and nothing in the entry keeps the bot's next start from it.
+ */
+export type RestoreWhy = 'failed' | 'retry' | 'interrupted' | 'swap' | 'waiting';
 
 export interface Restored {
   intent: ApplyingIntent;
@@ -502,7 +512,7 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
     let from: string | null = null;
     if (exists(live)) {
       if (A.from !== 'absent' && folderSha(live) === A.from) how = 'kept';
-      else moveFolder(live, freePath(path.join(d.backups, `${module}-${at}-${why === 'interrupted' ? 'interrupted' : 'failed'}`)));
+      else moveFolder(live, freePath(path.join(d.backups, `${module}-${at}-${why === 'interrupted' || why === 'waiting' ? why : 'failed'}`)));
     }
     if (A.from !== 'absent' && how === 'none') {
       if (A.displaced === 'backups' && A.backup && exists(A.backup) && folderSha(A.backup) === A.from) {
@@ -534,6 +544,10 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
       status = nextStatus(record, 'failed', A.to, error);
     } else if (why === 'swap') {
       if (A.to !== 'absent') retryAt = at + RETRY_MS;
+    } else if (why === 'waiting') {
+      failedSha = null;
+      retryAt = null;
+      status = nextStatus(record, 'failed', A.to, error);
     } else if (why === 'interrupted') {
       line = crashLineOf(module);
       if (line && line.sha !== A.to) line = null;
@@ -553,6 +567,7 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
       heldSha: entry.heldSha ?? null,
       status,
       applying: null,
+      ...(why === 'waiting' ? { waiting: { sha: A.to, processId: processId() } } : {}),
     };
     if (next.sha === 'absent' && next.failedSha === null && next.retryAt === null && next.status === null) delete record.modules[module];
     else record.modules[module] = next;
@@ -562,12 +577,12 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
   });
 }
 
-/** The newest backup of the module, not an orphan, whose content hashes to sha (58 c (ii)). */
-function newestCopy(module: string, sha: string): string | null {
+/** The newest backup of the module, not an orphan, whose content hashes to sha (58 c (ii)); of one kind of folder when `kind` is given. */
+function newestCopy(module: string, sha: string, kind?: '-waiting'): string | null {
   const root = dirs().backups;
   if (!exists(root)) return null;
   const candidates = fs.readdirSync(root, { withFileTypes: true })
-    .filter(e => e.isDirectory() && e.name.startsWith(`${module}-`) && !e.name.endsWith('-orphan'))
+    .filter(e => e.isDirectory() && e.name.startsWith(`${module}-`) && !e.name.endsWith('-orphan') && (!kind || BACKUP_NAME.exec(e.name)?.[3] === kind))
     .map(e => path.join(root, e.name))
     .map(p => ({ p, at: fs.statSync(p).mtimeMs }))
     .sort((a, b) => b.at - a.at);
@@ -645,6 +660,8 @@ const applyRuns = new Set<string>();
 let bootSwaps = false;
 /** The modules this boot swapped, with their swap for T11's tail. */
 const bootApplied = new Map<string, Swapped>();
+/** A reshard handed this process the session its predecessor's intents opened, so a version that waits for an intent waits on. */
+let adoptedSession = false;
 
 /** The bot's Discord client, for the apply's loads; set once the bot has one. */
 export function setModuleApplyClient(client: Client | null): void {
@@ -867,6 +884,7 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
   const before = new Set(getLoadFailures());
   const loaded = await loadModuleUnmarked(applyClient, module);
   if (!loaded.success && stoppedServing()) return deferred('stopped-serving');
+  if (loaded.refused === 'intent') return waitForStart(module, swapped, loaded.error!);
   const distDir = path.resolve(dirs().dist, module);
   const fresh = getLoadFailures().filter(f => !before.has(f) && (f === module || path.resolve(f).startsWith(distDir + path.sep)));
   const turnFailure = loaded.success && loaded.start && !loaded.late ? startFailureOf(loaded.start) : undefined;
@@ -921,6 +939,25 @@ export async function finishApply(module: string): Promise<void> {
       fs.rmSync(intent.backup, { recursive: true, force: true });
     }
   });
+}
+
+/**
+ * Only an intent this session did not request keeps the version from loading: its files go aside until the bot's next
+ * start, which applies it with the previous version to go back to. The refusal came before the running copy was
+ * unloaded, so that copy runs on, and only its compiled files are made again.
+ */
+async function waitForStart(module: string, swapped: Swapped, error: string): Promise<ApplyResult> {
+  const { intent, version } = restoreModule(module, 'waiting', error);
+  if (version !== 'absent') {
+    const compile = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
+    if (compile.success || (compile.diagnostics.length > 0 && !compile.diagnostics.some(diag => ownFile(diag.file, module)))) setBuilt(module, version);
+    else console.error(`[Shared] ${module}: the previous version could not be compiled again on this machine (${compile.error ?? 'the compile failed'})`);
+  }
+  const previousRuns = !!getModuleRegistry().getModule(module);
+  console.warn(`[Shared] ${module} ${versionOf(intent)} from ${machineOf(intent)} ${waitingText(error, previousRuns)}`);
+  logAside(swapped, T11_WAITING);
+  await statusAfterWrite(module);
+  return { ...deferred('waiting', error), ...(previousRuns ? { kept: 'previous' as const } : {}) };
 }
 
 /**
@@ -1072,6 +1109,20 @@ function listedIn(body: Buffer | null): Set<string> {
   }
 }
 
+/** LIST_SQL's answer; null when this process has no connection to the database, and a read that fails throws. */
+async function listModules(): Promise<{ rows: Map<string, ModuleRowSeen>; installed: Set<string> } | null> {
+  const backend = rowBackend();
+  if (!backend?.sharedSelect) return null;
+  const rows = new Map<string, ModuleRowSeen>();
+  let installed = new Set<string>();
+  const res = await backend.sharedSelect(LIST_SQL, [INSTALLED_KEY], READ_BOUND_MS);
+  for (const r of res.rows) {
+    if (r.module === null) installed = listedIn(r.installed);
+    else rows.set(String(r.module), { sha: String(r.sha), version: r.version ?? null, updatedBy: r.updated_by ?? null });
+  }
+  return { rows, installed };
+}
+
 function sourceFolders(): string[] {
   const root = dirs().source;
   if (!exists(root)) return [];
@@ -1080,6 +1131,27 @@ function sourceFolders(): string[] {
 
 const passStopped = (): boolean => isStopping();
 
+/** The row is the version this machine has in place, and the version that waited for the restart is no longer the row's. */
+const waitsForAnother = (entry: ModuleEntry, row: ModuleRowSeen | undefined): boolean =>
+  !!row && !!entry.waiting && entry.sha === row.sha && entry.waiting.sha !== row.sha;
+
+/** Drops a mark whose version is no longer the row's. The pass's listing can be older than the mark, so the row is read again. */
+async function dropOldWait(module: string): Promise<void> {
+  let row: ModuleRowSeen | undefined;
+  try {
+    row = (await listModules())?.rows.get(module);
+  } catch {
+    return;
+  }
+  withStoreLock(() => {
+    const record = readRecord();
+    const now = record.modules[module];
+    if (!now || !waitsForAnother(now, row)) return;
+    delete now.waiting;
+    writeStoreRecord(record);
+  });
+}
+
 /** One module of the pass: steps 1 to 5 of 49; the apply logs step 6's T11. */
 async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: string | null, listedInstalled: Set<string>): Promise<void> {
   const read = readStoreRecord();
@@ -1087,6 +1159,7 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
   const entry = read.record.modules[module];
   if (applyRuns.has(module) || entry?.applying) return;
   if (startStateOf(module)) return;
+  if (row && entry?.waiting?.sha === row.sha && (adoptedSession || entry.waiting.processId === processId())) return;
   const live = path.join(dirs().source, module);
   let c: string;
   try {
@@ -1116,15 +1189,18 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
   if (entry && entry.main !== tag0 && rowSha !== E) {
     aside = c !== 'absent';
     E = 'absent';
-  } else if (entry && entry.main !== tag0 && rowSha === E) {
-    withStoreLock(() => {
-      const record = readRecord();
-      const now = record.modules[module];
-      if (now) {
-        record.modules[module] = { ...now, main: tag0 };
-        writeStoreRecord(record);
-      }
-    });
+  } else if (entry && rowSha === E) {
+    if (entry.main !== tag0) {
+      withStoreLock(() => {
+        const record = readRecord();
+        const now = record.modules[module];
+        if (now) {
+          record.modules[module] = { ...now, main: tag0 };
+          writeStoreRecord(record);
+        }
+      });
+    }
+    if (waitsForAnother(entry, row)) await dropOldWait(module);
   }
   const keep: 'failed' | 'retry' | null = row && entry
     ? row.sha === entry.failedSha ? 'failed' : entry.retryAt !== null && entry.retryAt > Date.now() ? 'retry' : null
@@ -1149,7 +1225,7 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
   }
   if (row) {
     await applyModuleChange({
-      module, to: row.sha, source: 'rows', displaced: aside ? 'superseded' : 'backups', reason: 'pass', tag: tag0,
+      module, to: row.sha, source: newestCopy(module, row.sha, '-waiting') ?? 'rows', displaced: aside ? 'superseded' : 'backups', reason: 'pass', tag: tag0,
       version: row.version, updatedBy: row.updatedBy,
     });
     return;
@@ -1191,7 +1267,7 @@ function dropStaleStaged(): void {
 
 /** How long every folder in cache/backups is kept, by the time in its name. */
 export const BACKUP_KEEP_MS = 30 * 86_400_000;
-const BACKUP_NAME = /^(.+)-(\d{13})(-orphan|-failed|-interrupted)?(?:-\d+)?$/;
+const BACKUP_NAME = /^(.+)-(\d{13})(-orphan|-failed|-interrupted|-waiting)?(?:-\d+)?$/;
 const PRUNE_EVERY_MS = 60 * 60_000;
 let prunedAt = -Infinity;
 
@@ -1233,19 +1309,14 @@ export function pruneBackups(now = Date.now()): void {
 
 /** The pass's module step: the listing, step 0 for each pending status, each module, then step 7. */
 export async function modulePassStep(pass: { tag0: string | null; modules?: string[] }): Promise<boolean | { cause: string }> {
-  const backend = rowBackend();
-  if (!backend?.sharedSelect) return false;
-  const rows = new Map<string, ModuleRowSeen>();
-  let installed = new Set<string>();
+  let listing: Awaited<ReturnType<typeof listModules>>;
   try {
-    const res = await backend.sharedSelect(LIST_SQL, [INSTALLED_KEY], READ_BOUND_MS);
-    for (const r of res.rows) {
-      if (r.module === null) installed = listedIn(r.installed);
-      else rows.set(String(r.module), { sha: String(r.sha), version: r.version ?? null, updatedBy: r.updated_by ?? null });
-    }
+    listing = await listModules();
   } catch (error) {
     return { cause: messageOf(error) };
   }
+  if (!listing) return false;
+  const { rows, installed } = listing;
   dropStaleStaged();
   if (Date.now() - prunedAt >= PRUNE_EVERY_MS) {
     prunedAt = Date.now();
@@ -1311,8 +1382,9 @@ export const BOOT_COMPILE_MS = 600_000;
 const BOOT_BOUND_TEXT = 'it did not finish within 10 minutes';
 
 /** 45 step (3): from here until the boot compile, an apply of the pass stops after its swap (43 steps 1 to 3). */
-export function beginBootApplies(): void {
+export function beginBootApplies(adopted = false): void {
   bootSwaps = true;
+  adoptedSession = adopted;
   bootApplied.clear();
 }
 
@@ -1683,5 +1755,6 @@ export function _resetModuleApply(): void {
   prunedAt = -Infinity;
   applyClient = null;
   bootSwaps = false;
+  adoptedSession = false;
   bootApplied.clear();
 }

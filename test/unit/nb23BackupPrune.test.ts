@@ -62,6 +62,13 @@ describe('what the prune keeps', () => {
     expect(rig.backupsOf('my-mod')).toEqual([`my-mod-${OLDER}`]);
   });
 
+  it('NB110: deletes an old -waiting copy and keeps a recent one', () => {
+    folder(`m-${OLD}-waiting`);
+    folder(`m-${RECENT}-waiting`);
+    pruneBackups(NOW);
+    expect(rig.backupsOf('m')).toEqual([`m-${RECENT}-waiting`]);
+  });
+
   it('the newest backup of a module is kept however old, and a recent one makes an older one deletable', () => {
     folder(`m-${OLDER}`);
     pruneBackups(NOW);

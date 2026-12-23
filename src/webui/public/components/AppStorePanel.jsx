@@ -37,6 +37,7 @@ function AppStorePanel() {
   const [modules, setModules] = useState([]);
   const [installed, setInstalled] = useState({});
   const [moduleFailures, setModuleFailures] = useState([]);
+  const [restartWaits, setRestartWaits] = useState(false);
   const [repositories, setRepositories] = useState([]);
   const [tiers, setTiers] = useState({});
   const [subscriptions, setSubscriptions] = useState({});
@@ -115,19 +116,36 @@ function AppStorePanel() {
     return () => unsubs.forEach(u => u && u());
   }, []);
 
+  // A waiting version's row changes when the restarted bot has started it, minutes after 'bot:startup'.
+  useEffect(() => {
+    if (!restartWaits) return;
+    const t = setInterval(async () => {
+      try {
+        const res = await api.get('/appstore/installed');
+        showInstalled(res.modules, res);
+      } catch { /* keep polling */ }
+    }, 10000);
+    return () => clearInterval(t);
+  }, [restartWaits]);
+
+  function showInstalled(list, res) {
+    const installedArr = list || [];
+    // Convert installed array to object keyed by module name
+    const installedMap = Array.isArray(installedArr)
+      ? installedArr.reduce((acc, m) => { acc[m.name] = m; return acc; }, {})
+      : installedArr;
+    setInstalled(installedMap);
+    setModuleFailures(appStoreFailureLines(res.moduleFailures, res.moduleFailuresUnread));
+    setRestartWaits(before => (typeof res.moduleFailuresUnread === 'string' ? before : (res.moduleFailures || []).some(f => f.waiting)));
+  }
+
   async function loadData() {
     try {
       if (!hasLoadedOnce.current) setLoading(true);
       const res = await api.get('/appstore/bundle');
 
       setModules(res.modules || []);
-      // Convert installed array to object keyed by module name
-      const installedArr = res.installed || [];
-      const installedMap = Array.isArray(installedArr)
-        ? installedArr.reduce((acc, m) => { acc[m.name] = m; return acc; }, {})
-        : installedArr;
-      setInstalled(installedMap);
-      setModuleFailures(appStoreFailureLines(res.moduleFailures, res.moduleFailuresUnread));
+      showInstalled(res.installed, res);
       setRepositories(res.repositories || []);
       setTiers(res.tiers || {});
       setSubscriptions(res.subscriptions || {});
@@ -401,7 +419,7 @@ function ModulesView({ modules, installed, installJobs, ownJobIds, onJobQueued, 
     setUpdating(true);
     try {
       const res = await api.post(`/update/module-and-reload/${moduleName}`);
-      if (res.success) {
+      if (res.success || res.download?.success) {
         setModuleUpdates(prev => {
           if (!prev) return prev;
           const next = { ...prev };
@@ -409,6 +427,9 @@ function ModulesView({ modules, installed, installJobs, ownJobIds, onJobQueued, 
           return next;
         });
         onModuleChanged();
+      }
+      if (!res.success) {
+        showToast(res.message || res.error || 'Module update failed', 'warning', { sticky: true });
       }
     } catch (err) {
       console.error(`Failed to update ${moduleName}:`, err);
@@ -730,12 +751,12 @@ function appStoreInstallToast(job) {
   return { text: `${job.moduleName} installed, but the bot could not confirm it loaded. Check the bot is running, or restart it to load the module.`, kind: 'warning' };
 }
 
-// On a database bot: one line per machine where a module's version failed to load, until a version loads there, or
-// the cause when the machines' statuses could not be read.
+// On a database bot: one line per machine where a module's version failed to load or waits for the bot's restart, until
+// a version loads there, or the cause when the machines' statuses could not be read.
 function appStoreFailureLines(failures, unread) {
   if (typeof unread === 'string') return [`Can't read which machines failed to load a module (${unread}).`];
   if (!Array.isArray(failures)) return [];
-  return failures.map(f => `${f.module} ${f.version} failed to load on ${f.machine}: ${f.error}`);
+  return failures.map(f => `${f.module} ${f.version} ${f.waiting ? `is not loaded on ${f.machine} yet` : `failed to load on ${f.machine}`}: ${f.error}`);
 }
 
 function appStoreApplyJobEvent(jobs, event, job) {

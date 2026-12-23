@@ -179,11 +179,11 @@ async function simple(ctx: Ctx, method: string, path: string, body?: unknown, hu
 
 interface InstalledAnswer {
   modules?: Array<Record<string, unknown>>;
-  moduleFailures?: Array<{ module: string; version: string; machine: string; error: string }>;
+  moduleFailures?: Array<{ module: string; version: string; machine: string; error: string; waiting?: boolean }>;
   moduleFailuresUnread?: string;
 }
 
-/** The installed table, then each machine where a module failed to load, as the App Store list names them. */
+/** The installed table, then each machine where a module failed to load or waits for a restart, as the App Store list names them. */
 function installedHuman(b: unknown): void {
   const answer = b as InstalledAnswer;
   const rows = (answer.modules || []).map(m => ({ ...m, loaded: typeof m.loaded === 'boolean' ? m.loaded : "can't confirm" }));
@@ -192,7 +192,8 @@ function installedHuman(b: unknown): void {
     process.stdout.write(`Can't read which machines failed to load a module (${answer.moduleFailuresUnread}).\n`);
   }
   for (const f of answer.moduleFailures || []) {
-    process.stdout.write(`${f.module} ${f.version} failed to load on ${f.machine}${f.error ? `: ${f.error}` : ''}\n`);
+    const how = f.waiting ? `is not loaded on ${f.machine} yet` : `failed to load on ${f.machine}`;
+    process.stdout.write(`${f.module} ${f.version} ${how}${f.error ? `: ${f.error}` : ''}\n`);
   }
 }
 

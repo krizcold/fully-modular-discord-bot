@@ -684,7 +684,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
     // NB6 45 (1) and (3): the applies a stop cut off are put back first; the boot pass's applies stop after their swap.
     if (backend instanceof PostgresBackend) {
       recoverModuleApplies();
-      beginBootApplies();
+      beginBootApplies(adopted !== undefined);
     }
     if ((await bootShared()) === 'stopped') return new Promise<never>(() => undefined);
     if (backend instanceof PostgresBackend) await bootCompileModules();

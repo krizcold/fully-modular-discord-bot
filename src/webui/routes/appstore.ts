@@ -7,6 +7,7 @@
 import { Router, Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
+import { waitsForRestart } from '../../bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry } from '../../bot/internalSetup/utils/moduleRegistry';
 import {
   getAppStoreManager,
@@ -46,6 +47,7 @@ import { childQueuedError, readServedGlobal, withTargetLock } from '../utils/ser
 import { SharedOpAnswered, sharedOpFailure, sharedOpRunner } from './hopFailure';
 import { shaOfRaw } from '../../bot/internalSetup/utils/ipcDataHandler';
 import { rowBackend } from '../../bot/internalSetup/utils/sharedStore';
+import { readStoreRecord } from '../../bot/internalSetup/utils/sharedRecords';
 import { containerSetChanges, readStoredEnv } from '../utils/storedEnv';
 
 /**
@@ -311,6 +313,17 @@ export interface ModuleFailure {
   version: string;
   machine: string;
   error: string;
+  /** It did not fail: the next start of that machine's bot loads it. */
+  waiting?: true;
+}
+
+/** On a Postgres bot, whether this machine's installed version of a module waits for the bot's restart: a loaded copy is then the previous one. */
+function waitsHere(): (module: string) => boolean {
+  const read = resolveDataBackend() === 'postgres' ? readStoreRecord() : null;
+  return module => {
+    const entry = read?.ok ? read.record.modules[module] : undefined;
+    return !!entry?.waiting && entry.waiting.sha !== entry.sha;
+  };
 }
 
 /** On a Postgres bot, the machines whose status row says 'failed', read on the reader pool, or the read's cause; null on a JSON bot. */
@@ -326,6 +339,7 @@ async function moduleFailures(): Promise<{ moduleFailures: ModuleFailure[] } | {
         version: row.version ? String(row.version) : String(row.sha),
         machine: String(row.node_name),
         error: row.error === null || row.error === undefined ? '' : String(row.error),
+        ...(waitsForRestart(String(row.error)) ? { waiting: true as const } : {}),
       })),
     };
   } catch (error) {
@@ -349,12 +363,13 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     return false;
   };
 
-  /** Each installed module with whether this machine's bot has it loaded; loaded is null when the bot does not answer. */
+  /** Each installed module with whether this machine's bot has that version loaded, or for a failed update the previous one; loaded is null when the bot does not answer. */
   const withLoaded = async <T extends { name: string }>(installed: T[]): Promise<Array<T & { loaded: boolean | null }>> => {
     if (installed.length === 0) return [];
     const loadedNames = await botManager.listLoadedModules();
     const loadedSet = loadedNames ? new Set(loadedNames) : null;
-    return installed.map(m => ({ ...m, loaded: loadedSet ? loadedSet.has(m.name) : null }));
+    const waits = waitsHere();
+    return installed.map(m => ({ ...m, loaded: loadedSet ? loadedSet.has(m.name) && !waits(m.name) : null }));
   };
 
   // ============================================================================

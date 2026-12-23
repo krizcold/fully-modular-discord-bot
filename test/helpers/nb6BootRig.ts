@@ -85,9 +85,12 @@ export function bootRig() {
     manifests,
     compiles,
     emit,
+    /** The intents the last boot's modules asked for. */
+    requested: [] as number[],
     async setup(): Promise<void> {
       await apply.setup();
       code.clear();
+      rig.requested = [];
       compiles.calls = [];
       compiles.results = [];
       compiles.delayMs = 0;
@@ -120,16 +123,16 @@ export function bootRig() {
       resetModuleRegistry();
       _resetBootModules();
     },
-    /** runBot's boot from the recovery through the components, on a Postgres bot. */
-    async boot(): Promise<void> {
+    /** runBot's boot from the recovery through the components, on a Postgres bot; `adopted` when a reshard handed it its session. */
+    async boot(adopted = false): Promise<void> {
       rig.newProcess();
       compiles.calls = [];
       recoverModuleApplies();
-      beginBootApplies();
+      beginBootApplies(adopted);
       const shared = await bootShared();
       if (shared !== 'done') throw new Error(`bootShared answered ${shared}`);
       await bootCompileModules();
-      await loadModules(client);
+      rig.requested = await loadModules(client);
       registerModuleComponents(client);
       setModuleApplyClient(client);
     },
