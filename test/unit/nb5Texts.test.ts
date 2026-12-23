@@ -109,6 +109,8 @@ describe("decision 9's wait reasons and decision 6's lines", () => {
       .toBe("can't confirm that a:5432/bot (generation 2) is still the main: the switch notices could not be read (HTTP 429 (rate limited, retry after 8 s))");
     expect(seen(cantCheckText('a:5432/bot', 2, { cause: 'a timeout' })))
       .toBe("can't confirm that a:5432/bot (generation 2) is still the main: the switch notices could not be read (a timeout)");
+    expect(seen(cantCheckText('a:5432/bot', 2, { cause: 'Discord refused the bot token', status: 401, tokenRefused: true })))
+      .toBe("can't confirm that a:5432/bot (generation 2) is still the main: the switch notices could not be read (Discord refused the bot token); correct DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then restart the bot");
   });
 
   it('mixed-stores', () => {

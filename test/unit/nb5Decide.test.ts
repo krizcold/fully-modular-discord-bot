@@ -142,6 +142,7 @@ describe('decideMain', () => {
     ['a 429', { kind: 'failed', cause: 'HTTP 429 You are being rate limited', status: 429 }, false],
     ['a 403', { kind: 'failed', cause: 'HTTP 403 50007 Cannot send messages to this user', status: 403 }, true],
     ['a 404', { kind: 'failed', cause: 'HTTP 404 10003 Unknown Channel', status: 404 }, true],
+    ['a refused token', { kind: 'failed', cause: 'Discord refused the bot token', status: 401, tokenRefused: true }, false],
   ] as Array<[string, NoticeRead & { kind: 'failed' }, boolean]>)('answers cant-check for %s, with one and with every address answering', (_n, read, override) => {
     for (const probes of [[db('a:5432/bot')], [db('a:5432/bot'), copy('b:5432/bot')]]) {
       const d = decideMain(probes, read, opts);

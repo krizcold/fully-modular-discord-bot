@@ -117,9 +117,10 @@ function failedClause(failed: FailedProbe[], refused: RefusedProbe[]): string {
   return parts.join(', ');
 }
 
-/** The DM text names the notices; a 4xx other than 429 also names the override (decision 9). */
-export function cantCheckText(address: string, generation: number, notice: { cause: string; status?: number }): string {
-  const tail = notice.status !== undefined && notice.status >= 400 && notice.status < 500 && notice.status !== 429
+/** The DM text names the notices; a refused token names its fix, any other 4xx than 429 the override (decision 9). */
+export function cantCheckText(address: string, generation: number, notice: { cause: string; status?: number; tokenRefused?: true }): string {
+  const tail = notice.tokenRefused ? '; correct DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then restart the bot'
+    : notice.status !== undefined && notice.status >= 400 && notice.status < 500 && notice.status !== 429
     ? "; fix the bot's DMs with its owner, or set DATA_NOTICE_CHECK=off to rely on the databases alone"
     : '';
   return `can't confirm that ${address} (generation ${generation}) is still the main: the switch notices could not be read (${notice.cause})${tail}`;
@@ -517,8 +518,8 @@ export interface ChooserDeps {
   markerStoreId(): string | null;
   noticeCheckOff(): boolean;
   nodeName(): string;
-  /** The boot wait's reason while the data layer waits, null once it has a database. */
-  onWait(reason: string | null): void;
+  /** The boot wait's reason while the data layer waits, null once it has a database; `tokenRefused` when that is why. */
+  onWait(reason: string | null, tokenRefused?: boolean): void;
 }
 
 /** Decision 11's step, past the latch: the layers it stops and tells. */
@@ -739,8 +740,10 @@ export class MainChooser implements DatabaseChooser {
       }
       const options = { ...this.options(marker.id), follow: true };
       let decision = decideMain(answers, undefined, options);
+      let tokenRefused = false;
       if (decision.outcome === 'needs-notice') {
         const read = await this.readNotice('boot');
+        tokenRefused = read.kind === 'failed' && read.tokenRefused === true;
         decision = decideMain(answers, read.kind === 'failed' ? read : this.noticeHeld(), options);
       }
       if (this.stopped) break;
@@ -753,8 +756,8 @@ export class MainChooser implements DatabaseChooser {
       if (decision.outcome !== 'needs-notice') {
         this.noteLogin(answers);
         this.lastWait = { outcome: decision.outcome, reason: decision.reason };
-        this.wait(decision.reason);
-        if (decision.outcome === 'cant-check' && !dmSent) {
+        this.wait(decision.reason, tokenRefused);
+        if (decision.outcome === 'cant-check' && !tokenRefused && !dmSent) {
           dmSent = true;
           const text = `The bot on ${this.deps.nodeName()} cannot confirm which database is its main: ${decision.reason}. It stays stopped and checks the databases and the switch notices again every 10 seconds.`;
           void this.deps.sendWaitDm(text).then(sent => {
@@ -768,8 +771,8 @@ export class MainChooser implements DatabaseChooser {
   }
 
   /** The wait's reason: logged at the first pass, on a change, and every 5 minutes otherwise. */
-  private wait(reason: string): void {
-    this.deps.onWait(reason);
+  private wait(reason: string, tokenRefused = false): void {
+    this.deps.onWait(reason, tokenRefused);
     const now = Date.now();
     if (reason === this.waitText && now - this.waitLoggedAt < WAIT_LOG_MS) return;
     this.waitText = reason;

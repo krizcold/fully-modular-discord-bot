@@ -36,12 +36,14 @@ export interface DataBootStatus {
   refusalReason: string | null;
   /** While 'starting': why the data layer waits for its database (NB5 decision 9). */
   waitReason: string | null;
+  /** While 'starting': the wait is for a token Discord accepts, since it refused the read of the switch notices. */
+  tokenRefused?: true;
 }
 
 let bootStatus: DataBootStatus = { mode: 'file', state: 'file', refusalReason: null, waitReason: null };
 
 export function getDataBootStatus(): DataBootStatus {
-  const status = bootStatus.state === 'starting' ? bootStatus : { ...bootStatus, waitReason: null };
+  const status = bootStatus.state === 'starting' ? bootStatus : { ...bootStatus, waitReason: null, tokenRefused: undefined };
   return status.state === 'refused' ? status : { ...status, refusalReason: null };
 }
 
@@ -169,8 +171,8 @@ export function mainChooserDeps(): ChooserDeps {
     markerStoreId: readMarkerStoreId,
     noticeCheckOff: () => (loadCredentials().DATA_NOTICE_CHECK || '').trim().toLowerCase() === 'off',
     nodeName: () => getNodeName(),
-    onWait: reason => {
-      if (bootStatus.state === 'starting') bootStatus = { ...bootStatus, waitReason: reason };
+    onWait: (reason, tokenRefused) => {
+      if (bootStatus.state === 'starting') bootStatus = { ...bootStatus, waitReason: reason, tokenRefused: tokenRefused ? true : undefined };
     },
   };
 }
@@ -181,7 +183,7 @@ function startPostgresRuntime(chooser: MainChooser = new MainChooser(mainChooser
   tagChooser = chooser;
   lastReport = null;
   reportStore({ url: null, choosing: true });
-  bootStatus = { ...bootStatus, mode: 'postgres', state: 'starting', waitReason: null };
+  bootStatus = { ...bootStatus, mode: 'postgres', state: 'starting', waitReason: null, tokenRefused: undefined };
   const ws = initWorkingSet(backend);
   setGuildDataBackend(backend);
   wireDatabaseSteps(backend, chooser, ws);

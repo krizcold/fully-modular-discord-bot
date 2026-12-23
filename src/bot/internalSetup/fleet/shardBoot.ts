@@ -192,17 +192,19 @@ async function awaitDataVerdict(standby = false): Promise<'serving' | 'refused' 
   try {
     for (;;) {
       if (standby && isStopping()) return 'stopping';
-      const { state, waitReason } = getDataBootStatus();
+      const { state, waitReason, tokenRefused } = getDataBootStatus();
       if (state === 'serving' || state === 'refused') return state;
       if (standby && performance.now() - start >= RESHARD_SERVE_WAIT_MS) return 'timeout';
       if (Date.now() - lastWaitLog >= WAIT_LOG_MS) {
         console.log(`[Shards] Waiting for the database to verify before taking shards (state: ${state})`);
         lastWaitLog = Date.now();
       }
+      noteTokenRefused(tokenRefused === true);
       noteBootWait(waitReason ? `it waits for its database: ${waitReason}` : 'the database does not answer');
       await sleep(VERIFY_POLL_MS);
     }
   } finally {
+    noteTokenRefused(false);
     endBootWait();
   }
 }

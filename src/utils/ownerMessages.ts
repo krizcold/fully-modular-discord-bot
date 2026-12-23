@@ -32,6 +32,10 @@ type RestFactory = (options: OwnerRestOptions) => OwnerRest;
 const realRest: RestFactory = options => new REST(options).setToken(loadCredentials().DISCORD_TOKEN ?? '') as unknown as OwnerRest;
 let restFactory: RestFactory = realRest;
 let rest: OwnerRest | null = null;
+/** Discord answered `rest` with a 401: discord.js then drops the token, so every later request of it fails unsent. */
+let tokenRefused = false;
+/** The token `rest` was built with. */
+let restToken = '';
 
 /** Tests give a fake REST; null restores Discord's. */
 export function _setOwnerRestFactory(factory: RestFactory | null): void {
@@ -53,11 +57,14 @@ export function _resetOwnerMessages(): void {
   rest = null;
 }
 
-/** `machines`: every machine the bot's notices name at that generation, sorted; absent reads as `[machine]`. */
+/**
+ * `machines`: every machine the bot's notices name at that generation, sorted; absent reads as `[machine]`.
+ * `tokenRefused`: the read failed because Discord refused the bot token.
+ */
 export type NoticeRead =
   | { kind: 'none' }
   | { kind: 'notice'; generation: number; machine: string; date: string; machines?: string[] }
-  | { kind: 'failed'; cause: string; status?: number; retryAfterMs?: number };
+  | { kind: 'failed'; cause: string; status?: number; retryAfterMs?: number; tokenRefused?: true };
 
 export interface Notice {
   machine: string;
@@ -111,8 +118,19 @@ class RequestFailure extends Error {
   }
 }
 
+const configuredToken = (): string => loadCredentials({ quiet: true }).DISCORD_TOKEN ?? '';
+
+/** The web UI process outlives a correction of the token, so a client with a refused or missing one gives way to it. */
 function client(): OwnerRest {
-  if (!rest) rest = restFactory({ version: '10', retries: 0, timeout: DEFAULT_REQUEST_MS, rejectOnRateLimit: () => true });
+  if (rest && (tokenRefused || restToken === '') && configuredToken() !== restToken) {
+    rest = null;
+    ids = null;
+  }
+  if (!rest) {
+    restToken = configuredToken();
+    rest = restFactory({ version: '10', retries: 0, timeout: DEFAULT_REQUEST_MS, rejectOnRateLimit: () => true });
+    tokenRefused = false;
+  }
   return rest;
 }
 
@@ -140,16 +158,21 @@ function failureOf(error: unknown): RequestFailure {
 async function request<T>(deadline: number, send: (signal: AbortSignal) => Promise<unknown>): Promise<T> {
   const left = deadline - Date.now();
   if (left <= 0) throw new RequestFailure({ cause: 'a timeout', timeout: true, lapsed: true });
+  let asked = rest;
   try {
-    return (await send(AbortSignal.timeout(Math.min(requestMs, left)))) as T;
+    const answer = send(AbortSignal.timeout(Math.min(requestMs, left)));
+    asked = rest;
+    return (await answer) as T;
   } catch (error) {
     const failure = failureOf(error);
     if (failure.status === 404 || failure.status === 403) ids = null;
+    if (failure.status === 401 && asked === rest) tokenRefused = true;
     throw failure;
   }
 }
 
 async function ownerIds(deadline: number): Promise<{ botId: string; dmChannel: string }> {
+  const asked = client();
   if (ids) return ids;
   const app = await request<{ owner?: { id?: string }; team?: { owner_user_id?: string } | null; bot?: { id?: string } }>(
     deadline, signal => client().get('/applications/@me', { signal }));
@@ -158,6 +181,7 @@ async function ownerIds(deadline: number): Promise<{ botId: string; dmChannel: s
   if (!owner || !botId) throw new RequestFailure({ cause: 'the application has no owner or bot user' });
   const channel = await request<{ id?: string }>(deadline, signal => client().post('/users/@me/channels', { signal, body: { recipient_id: owner } }));
   if (!channel.id) throw new RequestFailure({ cause: 'the DM channel has no id' });
+  if (asked !== rest) throw new RequestFailure({ cause: "the bot token was changed while the bot's owner was looked up" });
   ids = { botId, dmChannel: channel.id };
   return ids;
 }
@@ -223,8 +247,10 @@ async function noticesIn(channel: string, botId: string, deadline: number, withP
 
 function readFailed(error: unknown): NoticeRead {
   const failure = failureOf(error);
+  const refused = failure.status === 401 || (tokenRefused && failure.status === undefined && !failure.info.timeout);
   return {
-    kind: 'failed', cause: failure.info.cause,
+    kind: 'failed', cause: refused ? 'Discord refused the bot token' : failure.info.cause,
+    ...(refused ? { tokenRefused: true as const } : {}),
     ...(failure.status !== undefined ? { status: failure.status } : {}),
     ...(failure.retryAfterMs !== undefined ? { retryAfterMs: failure.retryAfterMs } : {}),
   };
