@@ -33,6 +33,7 @@ import { unsavedFilePaths } from './dataBackends/fileBackend';
 import { isLoginRefused } from './dataBackends/postgresBackend';
 import { guardRefusal } from './dataBackends/recognitionGuard';
 import { shortLivedClient } from './pgClient';
+import { discordAgent, logUnopenedConnection } from './discordAgent';
 import { attachEntitlementBridge } from './entitlementBridge';
 import { getPremiumManager } from './premiumManager';
 import { getSubscriptionNotifier } from './subscriptionNotifier';
@@ -527,7 +528,7 @@ export async function answerInMaintenance(interaction: any): Promise<void> {
       return;
     }
     if (typeof interaction?.isRepliable === 'function' && interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
-      await interaction.reply({ content: maintenanceText(), flags: MessageFlags.Ephemeral }).catch(() => { /* expired or already answered */ });
+      await interaction.reply({ content: maintenanceText(), flags: MessageFlags.Ephemeral }).catch((error: unknown) => logUnopenedConnection(error)); // otherwise expired or already answered
     }
   } catch { /* the gate never throws into the gateway */ }
 }
@@ -1214,7 +1215,7 @@ export async function runMaintenanceBoot(
     shardCount = await retry('Could not fetch the shard count from Discord', deps.shards ?? defaultShardCount);
     shardIds = Array.from({ length: shardCount }, (_, i) => i);
   }
-  const options: ConstructorParameters<typeof Client>[0] = { intents: [GatewayIntentBits.Guilds], presence: MAINTENANCE_PRESENCE };
+  const options: ConstructorParameters<typeof Client>[0] = { intents: [GatewayIntentBits.Guilds], presence: MAINTENANCE_PRESENCE, rest: { agent: discordAgent() } };
   Object.assign(options, { shards: shardIds, shardCount });
   const built = new Client(options);
   // The constructor copies SHARD_COUNT: a valid one is overwritten here, an invalid one throws before this.

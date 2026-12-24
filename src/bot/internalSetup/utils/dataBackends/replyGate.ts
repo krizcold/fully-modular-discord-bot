@@ -18,6 +18,7 @@ import { getNodeName } from '../../fleet/nodeName';
 import { getConfigProperty } from '../configManager';
 import { commitOwed, confirmWrite, isStopping } from '../dataManager';
 import { parseButtonCustomId, parseDropdownCustomId, parseModalCustomId } from '../panel/panelCustomIds';
+import { logUnopenedConnection } from '../discordAgent';
 import { declaresOwnOutcomes } from './dataContract';
 import { droppedByDeposition, fileTicketState } from './fileBackend';
 import { currentLedger, currentModule, installInteractionLedgers, landed, ledgerKeyOf, ledgerOf, openLedger, runInLedger, type LedgerCause, type LedgerTicket, type WriteLedger } from './writeLedger';
@@ -471,6 +472,8 @@ const SETS: Record<string, 'deferred' | 'replied' | null> = {
   deferReply: 'deferred', deferUpdate: 'deferred', deleteReply: null,
 };
 const GATED = new Set(['reply', 'update', 'editReply', 'followUp']);
+/** The calls discord.js sends to the interaction's callback; the others go to its webhook, after an answer. */
+const FIRST_ANSWERS = new Set(['reply', 'update', 'showModal', 'deferReply', 'deferUpdate']);
 
 /** Installs the gate on one interaction, before any listener sees it. */
 export function installReplyGate(interaction: object, ledger: WriteLedger): void {
@@ -526,7 +529,17 @@ export function installReplyGate(interaction: object, ledger: WriteLedger): void
     } finally {
       hidden -= 1;
     }
-    const result = await call;
+    let result: unknown;
+    try {
+      result = await call;
+    } catch (error) {
+      // With fetchReply the call also reads the message back, after Discord took the answer.
+      if (FIRST_ANSWERS.has(name) && !real.deferred && !real.replied) {
+        const { kind, name: site } = siteOf(target);
+        logUnopenedConnection(error, `${kind} ${site}`);
+      }
+      throw error;
+    }
     const options = optionsOf(args[0]);
     const isV2 = flagsOf(options.flags).has(MessageFlags.IsComponentsV2);
     // A reply or a deferral makes a new original message; an update or an edit can only turn the current one V2.

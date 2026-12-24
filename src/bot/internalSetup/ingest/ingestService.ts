@@ -7,6 +7,7 @@
 
 import { Client, ClientOptions, Status } from 'discord.js';
 import { installInteractionLedgers, type InteractionHookHolder, type WriteLedger } from '../utils/dataBackends/writeLedger';
+import { discordAgent } from '../utils/discordAgent';
 
 /** @discordjs/ws's `buildIdentifyThrottler` option, given the gateway manager (NB9 16). */
 export type IdentifyThrottlerBuilder = (manager: any) => Promise<unknown>;
@@ -33,7 +34,7 @@ export class IngestService {
   /** onInteraction: given each interaction and its ledger before any listener (the bot passes BT-3's reply gate). */
   buildClient(options: ClientOptions, onInteraction?: (interaction: object, ledger: WriteLedger) => void): Client {
     if (this.client) throw new Error('[Ingest] buildClient() called twice');
-    const opts: ClientOptions = { ...options };
+    const opts: ClientOptions = { ...options, rest: { ...options.rest, agent: discordAgent() } };
     if (this.identifyThrottler) opts.ws = { ...opts.ws, buildIdentifyThrottler: this.identifyThrottler } as ClientOptions['ws'];
     const plan = this.shardPlan;
     // discord.js refuses shards: [], so an empty plan writes nothing and the process never logs in.
