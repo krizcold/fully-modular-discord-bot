@@ -31,11 +31,11 @@ export async function recoverPersistentPanels(client: Client): Promise<void> {
     }
 
     console.log('[PersistentPanelRecovery] Panel recovery complete');
-
-    if (!stoppedServing()) void followUpdate();
   } catch (error) {
     console.error('[PersistentPanelRecovery] Error during recovery:', error);
   }
+
+  if (!stoppedServing()) void followUpdate();
 }
 
 /**

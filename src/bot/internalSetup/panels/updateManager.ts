@@ -120,6 +120,8 @@ const updateManagerPanel: PanelOptions = {
   requiredPermissions: [PermissionFlagsBits.Administrator],
   requiredIntents: [GatewayIntentBits.Guilds],
 
+  initialize: (client) => { panelClient = client; },
+
   callback: async (context: PanelContext): Promise<PanelResponse> => {
     // The web UI never calls onPersistentCreated, so it checks here
     if (context.accessMethod === 'web_ui') {

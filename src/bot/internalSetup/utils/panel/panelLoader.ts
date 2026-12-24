@@ -88,7 +88,7 @@ export class PanelLoader {
       if (file.split(path.sep).includes('disabled')) continue;
 
       try {
-        delete require.cache[require.resolve(file)];
+        // Never dropped from require.cache first: the panel recovery imports updateManager, and a second copy splits its state.
         const panelModule = require(file);
         const panel: PanelOptions = panelModule.default || panelModule;
 
