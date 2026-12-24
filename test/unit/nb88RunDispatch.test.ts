@@ -224,22 +224,22 @@ describe('a regex message trigger', () => {
   it('counts a timeout as no match, logs it and skips the trigger for a while', () => {
     const p = plugin('re', [{ id: 'm', type: 'message', mode: 'regex', text: '(a+)+$', actions: [{ type: 'reply', content: 'x' }] }]);
     const t = p.triggers[0] as MessageTrigger;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const now = 1_000_000;
     expect(patternMatches(p, t, 'a'.repeat(27) + '!', GUILD, now)).toBe(false);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[PluginRuntime] re/m: the message pattern ran out of time'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('[PluginRuntime] re/m: the message pattern ran out of time'));
     expect(state.runs).toHaveLength(1);
     expect(state.runs[0]).toMatchObject({ pluginId: 're', triggerId: 'm', ok: false, guildId: GUILD });
     expect(patternMatches(p, t, 'aaa', GUILD, now + 60_000)).toBe(false);
     expect(patternMatches(p, t, 'aaa', GUILD, now + 11 * 60_000)).toBe(true);
     expect(state.runs).toHaveLength(1);
-    warn.mockRestore();
+    error.mockRestore();
   });
 
   it('a pattern whose first run times out gives the answer of its second run, with no skip', () => {
     const p = plugin('re2', [{ id: 'm', type: 'message', mode: 'regex', text: '^\\d+$', actions: [{ type: 'reply', content: 'x' }] }]);
     const t = p.triggers[0] as MessageTrigger;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const now = 2_000_000;
     try {
       regexTimeoutSeam.forced = 1;
@@ -249,27 +249,27 @@ describe('a regex message trigger', () => {
       regexTimeoutSeam.forced = 1;
       expect(patternMatches(p, t, '42', GUILD, now)).toBe(true);
       expect(regexTimeoutSeam.forced).toBe(0);
-      expect(warn).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
       expect(state.runs).toHaveLength(0);
       expect(patternMatches(p, t, '7', GUILD, now + 1)).toBe(true);
-    } finally { regexTimeoutSeam.forced = 0; warn.mockRestore(); }
+    } finally { regexTimeoutSeam.forced = 0; error.mockRestore(); }
   });
 
   it('two timeouts in a row are a timeout, logged and skipped as before', () => {
     const p = plugin('re3', [{ id: 'm', type: 'message', mode: 'regex', text: '^\\d+$', actions: [{ type: 'reply', content: 'x' }] }]);
     const t = p.triggers[0] as MessageTrigger;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const now = 3_000_000;
     try {
       regexTimeoutSeam.forced = 2;
       expect(() => messageMatches(t, '42')).toThrow(PatternTimeout);
       regexTimeoutSeam.forced = 2;
       expect(patternMatches(p, t, '42', GUILD, now)).toBe(false);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[PluginRuntime] re3/m: the message pattern ran out of time'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('[PluginRuntime] re3/m: the message pattern ran out of time'));
       expect(state.runs).toHaveLength(1);
       expect(patternMatches(p, t, '42', GUILD, now + 60_000)).toBe(false);
       expect(patternMatches(p, t, '42', GUILD, now + 11 * 60_000)).toBe(true);
-    } finally { regexTimeoutSeam.forced = 0; warn.mockRestore(); }
+    } finally { regexTimeoutSeam.forced = 0; error.mockRestore(); }
   });
 });
 

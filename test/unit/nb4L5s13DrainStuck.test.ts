@@ -32,8 +32,8 @@ describe('an exit drain whose writes never land', () => {
       expect(ws.save(g, 'm', 'a.json', '1')).toBe('accepted');
     }
     h.files = 2;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     let done = false;
     const drain = drainForExit(10_000).then(() => { done = true; });
@@ -45,7 +45,7 @@ describe('an exit drain whose writes never land', () => {
     await vi.advanceTimersByTimeAsync(1_100);
     expect(done).toBe(true);
     await drain;
-    expect(warn.mock.calls).toEqual([
+    expect(error.mock.calls).toEqual([
       ['[Data] Shutdown drain left 2 guild(s) with unflushed writes: 91002, 91001'],
       ['[Data] Shutdown drain left 2 file(s) with queued writes'],
     ]);

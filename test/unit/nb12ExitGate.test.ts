@@ -14,13 +14,13 @@ const token: FenceToken = { nodeId: 'node-a', claim: 3, processId: 'process-a', 
 const H = '9700000000';
 const smalls = Array.from({ length: 50 }, (_, i) => String(9_700_000_001 + i));
 
-let warnings: string[];
+let errors: string[];
 beforeEach(() => {
-  warnings = [];
+  errors = [];
   vi.useFakeTimers();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warnings.push(args.map(String).join(' ')); });
+  vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -71,14 +71,14 @@ describe('P2 x lease removal', () => {
 });
 
 describe('P2 x operator stop', () => {
-  it('drainForExit(30000) with H on the wire and 50 small dirty guilds leaves only H dirty, and its warning names H alone', async () => {
+  it('drainForExit(30000) with H on the wire and 50 small dirty guilds leaves only H dirty, and its error line names H alone', async () => {
     const { ws, committed } = await rig();
     const drain = dm.drainForExit(30_000);
     await vi.advanceTimersByTimeAsync(30_000);
     await drain;
     expect(ws.dirtyGuildIds()).toEqual([H]);
     for (const id of smalls) expect(committed(id)).toBe(true);
-    const left = warnings.filter(w => w.startsWith('[Data] Shutdown drain left'));
+    const left = errors.filter(w => w.startsWith('[Data] Shutdown drain left'));
     expect(left).toEqual([`[Data] Shutdown drain left 1 guild(s) with unflushed writes: ${H}`]);
   }, 30_000);
 });

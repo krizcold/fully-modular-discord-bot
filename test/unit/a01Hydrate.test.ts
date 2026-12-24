@@ -289,7 +289,7 @@ describe('the readiness driver runs one retry loop per guild', () => {
 
   it('with the guild no longer leased here, the held event is dropped with the warning and the interaction is refused', async () => {
     fakeClock();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const r = readinessRig();
     const g = r.guild();
     r.store.hydrateMode = 'held';
@@ -304,7 +304,7 @@ describe('the readiness driver runs one retry loop per guild', () => {
     expect(await admitted).toBe(false);
     expect(seen).toEqual([]);
     expect(r.store.hydrationsSent).toBe(1);
-    expect(warn).toHaveBeenCalledWith(`[Data] Dropping 1 buffered event(s) for guild ${g} (working set never became ready)`);
+    expect(error).toHaveBeenCalledWith(`[Data] Dropping 1 buffered event(s) for guild ${g} (working set never became ready)`);
   });
 
   it('with the guild moved to the file route, the held event dispatches and the interaction is admitted', async () => {
@@ -329,7 +329,7 @@ describe('the readiness driver runs one retry loop per guild', () => {
   it('an event for a set evicted during the backoff after an unavailable answer is held for the set read again, not dropped', async () => {
     fakeClock();
     vi.spyOn(Math, 'random').mockReturnValue(0);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const r = readinessRig();
     const g = r.guild();
     r.store.docs.set(row(g), '{"v":1}');
@@ -343,7 +343,7 @@ describe('the readiness driver runs one retry loop per guild', () => {
     expect(r.driver.admitEvent(g, () => { seen.push(value(r, g)); })).toBe(false);
     await vi.advanceTimersByTimeAsync(0);
     expect(r.store.hydrationsSent).toBe(2);
-    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('buffered event'));
+    expect(error).not.toHaveBeenCalledWith(expect.stringContaining('buffered event'));
     r.store.releaseHydrations();
     await vi.advanceTimersByTimeAsync(5_000);
     expect(seen).toEqual([{ v: 1 }]);
@@ -431,8 +431,8 @@ describe('the readiness driver runs one retry loop per guild', () => {
 
   it('with a deposed read declined, the held event is dropped with the warning and the interaction refused at once, and a later event is held for the set read again', async () => {
     fakeClock();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const r = readinessRig();
     const g = r.guild();
     r.store.docs.set(row(g), '{"v":1}');
@@ -446,7 +446,7 @@ describe('the readiness driver runs one retry loop per guild', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(r.ws.stateOf(g)).toBeNull();
     expect(admitted.value()).toBe(false);
-    expect(warn).toHaveBeenCalledWith(`[Data] Dropping 1 buffered event(s) for guild ${g} (working set never became ready)`);
+    expect(error).toHaveBeenCalledWith(`[Data] Dropping 1 buffered event(s) for guild ${g} (working set never became ready)`);
     // The lease is unchanged, which stands in for a re-grant.
     expect(r.driver.admitEvent(g, () => { seen.push(2); })).toBe(false);
     await vi.advanceTimersByTimeAsync(0);
@@ -479,8 +479,8 @@ describe('the readiness driver runs one retry loop per guild', () => {
 
   it('those re-gated onto the set read again after a deposed read with none in its place are dropped or refused when that claim is declined', async () => {
     fakeClock();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const r = readinessRig();
     const g = r.guild();
     r.store.hydrateMode = 'held';
@@ -495,7 +495,7 @@ describe('the readiness driver runs one retry loop per guild', () => {
     expect(r.ws.stateOf(g)).toBeNull();
     expect(admitted.value()).toBe(false);
     expect(seen).toEqual([]);
-    expect(warn).toHaveBeenCalledWith(`[Data] Dropping 1 buffered event(s) for guild ${g} (working set never became ready)`);
+    expect(error).toHaveBeenCalledWith(`[Data] Dropping 1 buffered event(s) for guild ${g} (working set never became ready)`);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(r.store.hydrationsSent).toBe(2);
   });

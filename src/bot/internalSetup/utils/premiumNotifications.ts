@@ -47,10 +47,10 @@ export async function dispatchPremiumNotification(
     if (ipcDispatcher) {
       return await ipcDispatcher(holder, kind, payload);
     }
-    console.warn(`[PremiumNotifications] ${kind} for ${holderWords(holder)} dropped: no bot process to deliver it`);
+    console.error(`[PremiumNotifications] ${kind} for ${holderWords(holder)} dropped: no bot process to deliver it`);
     return { delivered: false, cause: 'no bot process to deliver it' };
   } catch (err) {
-    console.warn(`[PremiumNotifications] dispatch failed for ${kind}:`, err);
+    console.error(`[PremiumNotifications] dispatch failed for ${kind}:`, err);
     return { delivered: false, cause: err instanceof Error ? err.message : String(err) };
   }
 }

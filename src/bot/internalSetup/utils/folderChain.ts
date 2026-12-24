@@ -114,14 +114,14 @@ const RESTART_CLEARS = "; a restart of the bot's container would clear it";
 function logFirstSet(flag: FolderSyncFlag, write: Omit<FlagWrite, 'flag'>): void {
   const head = `[Data] Syncing the folder ${containerPath(flag.dir)} failed (${flag.errno})`;
   if (write.recorded) {
-    console.warn(`${head}; no backup is taken and no restore starts ${untilRecordedClears(write.tried)}`);
+    console.error(`${head}; no backup is taken and no restore starts ${untilRecordedClears(write.tried)}`);
   } else if (diskRole === 'web panel') {
-    console.warn(`${head}; no backup is taken and no restore starts until the bot's container restarts`);
-    console.warn(`[Backup] The disk error could not be recorded in ${containerPath(write.tried)} (${write.writeErrno})${RESTART_CLEARS}`);
+    console.error(`${head}; no backup is taken and no restore starts until the bot's container restarts`);
+    console.error(`[Backup] The disk error could not be recorded in ${containerPath(write.tried)} (${write.writeErrno})${RESTART_CLEARS}`);
   } else {
-    console.warn(head);
+    console.error(head);
     const tail = diskRole === 'a data bundle import' ? '; the web panel does not see this error' : '';
-    console.warn(`[Data] The disk error could not be recorded in ${containerPath(write.tried)} (${write.writeErrno})${tail}`);
+    console.error(`[Data] The disk error could not be recorded in ${containerPath(write.tried)} (${write.writeErrno})${tail}`);
   }
 }
 
@@ -154,10 +154,10 @@ export function noteReportedFolderSyncFailure(report: { dir: string; errno: stri
   const write = writeRecord({ folder: containerPath(report.dir), errno: report.errno, at: report.at, by: 'bot' });
   if (write.recorded) {
     flag.file = write.tried;
-    console.warn(`[Backup] The bot reported a disk error when ${containerPath(report.dir)} was synced (${report.errno}); no backup is taken and no restore starts ${untilRecordedClears(write.tried)}`);
+    console.error(`[Backup] The bot reported a disk error when ${containerPath(report.dir)} was synced (${report.errno}); no backup is taken and no restore starts ${untilRecordedClears(write.tried)}`);
   } else {
     failedWrite = { tried: write.tried, errno: write.writeErrno ?? 'EIO' };
-    console.warn(`[Backup] The disk error could not be recorded in ${containerPath(write.tried)} (${write.writeErrno})${RESTART_CLEARS}`);
+    console.error(`[Backup] The disk error could not be recorded in ${containerPath(write.tried)} (${write.writeErrno})${RESTART_CLEARS}`);
   }
 }
 

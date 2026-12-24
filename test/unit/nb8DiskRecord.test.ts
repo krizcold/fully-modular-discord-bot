@@ -29,10 +29,10 @@ const when = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace(
 const MACHINE = "no backup is taken and no restore starts until the machine the bot runs on is restarted (a restart of the bot's container is not enough after a disk error)";
 const errno = (code: string) => Object.assign(new Error(`stubbed ${code}`), { code });
 
-let warns: string[];
+let warns: string[], errors: string[];
 beforeEach(() => {
-  warns = [];
-  vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => { warns.push(a.map(String).join(' ')); });
+  [warns, errors] = [[], []];
+  for (const [level, lines] of [['warn', warns], ['error', errors]] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { lines.push(a.map(String).join(' ')); });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -57,7 +57,7 @@ describe('the record writer', () => {
     expect(flag).toMatchObject({ dir: GUILD, errno: 'EIO', by: null, source: 'own', file: null });
     expect(flag!.at).toBeGreaterThanOrEqual(before);
     expect(fs.existsSync(SNAP)).toBe(false);
-    expect(warns).toEqual([]);
+    expect([...warns, ...errors]).toEqual([]);
   });
 
   it('row 2: the first note of a web panel creates _snapshots and its boot\'s record, and logs the recorded line once', () => {
@@ -68,7 +68,7 @@ describe('the record writer', () => {
     const record = JSON.parse(fs.readFileSync(recordAt('b1'), 'utf-8'));
     expect(record).toEqual({ format: 1, bootId: 'b1', folder: '/data/guilds/g1', errno: 'EIO', at: flag.at, by: 'web panel' });
     expect(flag).toMatchObject({ dir: GUILD, errno: 'EIO', by: 'web panel', source: 'own', file: recordAt('b1') });
-    expect(warns).toEqual([`[Data] Syncing the folder /data/guilds/g1 failed (EIO); ${MACHINE}`]);
+    expect(errors).toEqual([`[Data] Syncing the folder /data/guilds/g1 failed (EIO); ${MACHINE}`]);
   });
 
   it('row 3: a second note keeps the first flag and the record\'s bytes', () => {
@@ -80,7 +80,7 @@ describe('the record writer', () => {
     chain.noteFolderSyncFailure(dataPath('guilds', 'g2'), 'ENOSPC');
     expect(chain.folderSyncFlag()).toEqual(first);
     expect(fs.readFileSync(recordAt('b1'), 'utf-8')).toBe(bytes);
-    expect(warns).toHaveLength(1);
+    expect(errors).toHaveLength(1);
   });
 
   it('O2: two processes of one boot first-set: one record, both lines recorded, both listeners told recorded', async () => {
@@ -99,7 +99,7 @@ describe('the record writer', () => {
       chain.noteFolderSyncFailure(dataPath('guilds', 'g2'), 'EIO');
       expect(fs.readdirSync(SNAP)).toEqual(['disk-error-b1.json']);
       expect(fs.readFileSync(recordAt('b1'), 'utf-8')).toBe(bytes);
-      expect(warns).toEqual([
+      expect(errors).toEqual([
         `[Data] Syncing the folder /data/guilds/g1 failed (EIO); ${MACHINE}`,
         `[Data] Syncing the folder /data/guilds/g2 failed (EIO); ${MACHINE}`,
       ]);
@@ -118,7 +118,7 @@ describe('the record writer', () => {
     chain.setDiskRole('web panel');
     chain.noteFolderSyncFailure(GUILD, 'EIO');
     expect(JSON.parse(fs.readFileSync(recordAt('unknown'), 'utf-8'))).toMatchObject({ bootId: null, folder: '/data/guilds/g1' });
-    expect(warns).toEqual([
+    expect(errors).toEqual([
       "[Data] Syncing the folder /data/guilds/g1 failed (EIO); no backup is taken and no restore starts until /data/_snapshots/disk-error-unknown.json is deleted and the bot's container is restarted (this process cannot read the machine's boot id)",
     ]);
   });
@@ -139,7 +139,7 @@ describe('the record writer', () => {
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]).toMatchObject({ recorded: false, tried: recordAt('b1'), writeErrno: 'EROFS' });
     expect(fs.existsSync(recordAt('b1'))).toBe(false);
-    expect(warns).toEqual([
+    expect(errors).toEqual([
       "[Data] Syncing the folder /data/guilds/g1 failed (EIO); no backup is taken and no restore starts until the bot's container restarts",
       "[Backup] The disk error could not be recorded in /data/_snapshots/disk-error-b1.json (EROFS); a restart of the bot's container would clear it",
     ]);
@@ -177,7 +177,7 @@ describe('the record writer', () => {
     expect(flag).toEqual({ dir: '/data/guilds/g1', errno: 'EIO', at, by: 'web panel', source: 'record', file: recordAt('b1') });
     expect(fs.readFileSync(recordAt('b1'), 'utf-8')).toBe(bytes);
     expect(fs.statSync(recordAt('b1')).mtimeMs).toBe(mtime);
-    expect(warns).toEqual([`[Data] Syncing the folder /data/guilds/g1 failed (EIO); ${MACHINE}`]);
+    expect(errors).toEqual([`[Data] Syncing the folder /data/guilds/g1 failed (EIO); ${MACHINE}`]);
     expect(answer).toMatchObject({ failed: true, kind: 'earlier', dir: '/data/guilds/g1', errno: 'EIO' });
     expect(chain.syncWords('earlier', '/data/guilds/g1', 'EIO').why).toBe(
       `no folder sync is trusted since the disk did not confirm the sync of /data/guilds/g1 (EIO) at ${when(at)}, as /data/_snapshots/disk-error-b1.json records`,
@@ -195,7 +195,7 @@ describe('the record writer', () => {
     vi.mocked(fs.writeSync).mockRestore();
     syncBuiltinESMExports();
     expect(outcomes.map(o => o.recorded)).toEqual([true]);
-    expect(warns).toEqual([`[Data] Syncing the folder /data/guilds/g1 failed (EIO); ${MACHINE}`]);
+    expect(errors).toEqual([`[Data] Syncing the folder /data/guilds/g1 failed (EIO); ${MACHINE}`]);
     expect(fs.readFileSync(recordAt('b1'), 'utf-8')).toBe('');
 
     chain.resetFolderSyncFailureForTests();
@@ -219,7 +219,7 @@ describe('the record writer', () => {
     chain.noteFolderSyncFailure(GUILD, 'EIO');
     open.mockRestore();
     syncBuiltinESMExports();
-    expect(warns).toEqual([
+    expect(errors).toEqual([
       '[Data] Syncing the folder /data/guilds/g1 failed (EIO)',
       '[Data] The disk error could not be recorded in /data/_snapshots/disk-error-b1.json (EROFS); the web panel does not see this error',
     ]);
@@ -237,7 +237,7 @@ describe('the record writer', () => {
     vi.spyOn(fs, 'mkdirSync').mockImplementation((() => { throw errno('EROFS'); }) as any);
     syncBuiltinESMExports();
     chain.noteFolderSyncFailure(GUILD, 'EIO');
-    expect(warns).toEqual([
+    expect(errors).toEqual([
       '[Data] Syncing the folder /data/guilds/g1 failed (EIO)',
       '[Data] The disk error could not be recorded in /data/_snapshots/disk-error-b1.json (EROFS)',
     ]);
@@ -250,7 +250,7 @@ describe('the record writer', () => {
     chain.noteFolderSyncFailure(GUILD, 'EIO');
     expect(chain.folderSyncFlag()).toMatchObject({ by: null, file: null });
     expect(fs.existsSync(SNAP)).toBe(false);
-    expect(warns).toEqual([]);
+    expect([...warns, ...errors]).toEqual([]);
   });
 });
 
@@ -314,7 +314,7 @@ describe('the record readers', () => {
       expect(chain.diskError()).toMatchObject({ dir: '/data/_snapshots', errno: 'ENOTDIR', files: [], unreadable: false });
       expect(chain.syncWords('earlier', '/data/_snapshots', 'ENOTDIR')).toEqual({ why: FOLDER_WHY('ENOTDIR'), next: 'Check the disk, then restart the machine.' });
     }
-    expect(warns).toEqual([]);
+    expect([...warns, ...errors]).toEqual([]);
   });
 
   it('fix 1: a listing of _snapshots that fails names the folder and its errno, with no record file', () => {
@@ -345,7 +345,7 @@ describe('the record readers', () => {
     chain.noteReportedFolderSyncFailure({ dir: GUILD, errno: 'EIO', at });
     expect(JSON.parse(fs.readFileSync(recordAt('b1'), 'utf-8'))).toEqual({ format: 1, bootId: 'b1', folder: '/data/guilds/g1', errno: 'EIO', at, by: 'bot' });
     expect(chain.folderSyncFlag()).toEqual({ dir: GUILD, errno: 'EIO', at, by: 'bot', source: 'report', file: recordAt('b1') });
-    expect(warns).toEqual([`[Backup] The bot reported a disk error when /data/guilds/g1 was synced (EIO); ${MACHINE}`]);
+    expect(errors).toEqual([`[Backup] The bot reported a disk error when /data/guilds/g1 was synced (EIO); ${MACHINE}`]);
     expect(outcomes).toEqual([]);
     expect(chain.syncWords('earlier', GUILD, 'EIO').why).toBe(
       'no folder sync is trusted since the disk did not confirm the sync of /data/guilds/g1 (EIO) in the bot process at 2026-11-12 21:05 UTC',
@@ -353,7 +353,7 @@ describe('the record readers', () => {
 
     chain.noteReportedFolderSyncFailure({ dir: dataPath('guilds', 'g2'), errno: 'EIO', at: at + 1 });
     expect(chain.folderSyncFlag()!.dir).toBe(GUILD);
-    expect(warns).toHaveLength(1);
+    expect(errors).toHaveLength(1);
   });
 
   it('row 12: removeOtherBootRecords() removes other boots\' records only, logs a failed unlink, and removes none with no boot id', async () => {
@@ -457,7 +457,7 @@ describe('fix 6: a regular file at _snapshots', () => {
       expect(outcomes).toHaveLength(1);
       expect(outcomes[0]).toMatchObject({ recorded: false, tried: recordAt('b1'), writeErrno: 'EEXIST' });
       expect(chain.folderSyncFlag()).toMatchObject({ dir: GUILD, errno: 'EIO', source: 'own', file: null });
-      expect(warns).toEqual([
+      expect(errors).toEqual([
         '[Data] Syncing the folder /data/guilds/g1 failed (EIO)',
         '[Data] The disk error could not be recorded in /data/_snapshots/disk-error-b1.json (EEXIST)',
       ]);

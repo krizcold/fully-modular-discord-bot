@@ -230,7 +230,7 @@ export class ServerBoostingProvider implements PaymentProvider {
 
     const targetGuild = await this.client.guilds.fetch(targetId).catch(() => null);
     if (!targetGuild) {
-      console.warn(`[ServerBoostingProvider] target guild ${targetId} unreachable - bot is not a member?`);
+      console.error(`[ServerBoostingProvider] target guild ${targetId} unreachable - bot is not a member?`);
       return;
     }
 
@@ -296,7 +296,7 @@ export class ServerBoostingProvider implements PaymentProvider {
   private async fetchBoosters(targetGuild: any, targetId: string): Promise<Set<string> | null> {
     try { await targetGuild.members.fetch(); }
     catch (err: any) {
-      console.warn(`[ServerBoostingProvider] members.fetch failed on target guild ${targetId} (need GuildMembers intent):`, err?.message || err);
+      console.error(`[ServerBoostingProvider] members.fetch failed on target guild ${targetId} (need GuildMembers intent):`, err?.message || err);
       return null;
     }
     const memberCount = targetGuild.members.cache.size;

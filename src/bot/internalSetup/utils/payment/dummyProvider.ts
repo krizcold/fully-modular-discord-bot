@@ -376,7 +376,7 @@ export class DummyProvider implements PaymentProvider {
     this.lastSha = raw === null ? 'absent' : shaOf(Buffer.from(raw, 'utf8'));
     if (leftOut > 0 && !this.loggedLeftOut.has(this.lastSha)) {
       this.loggedLeftOut.add(this.lastSha);
-      console.warn(`[DummyProvider] ${STATE_FILE} holds ${leftOut} subscription record(s) this version does not read (its holder, buyer, id or status is not one this version writes). They are not loaded, and the next Dummy save writes the file without them. The bot may still hold a subscription for one of them: "Cancel & remove now" on a server's subscription page or smdb api POST /api/appstore/premium/users/<user id>/paid/expire-now for a user removes an active one from the bot, and "Cancel & remove" on a server's subscription page or smdb api DELETE /api/appstore/premium/users/<user id>/paused/<subscription id> for a user removes a queued one.`);
+      console.error(`[DummyProvider] ${STATE_FILE} holds ${leftOut} subscription record(s) this version does not read (its holder, buyer, id or status is not one this version writes). They are not loaded, and the next Dummy save writes the file without them. The bot may still hold a subscription for one of them: "Cancel & remove now" on a server's subscription page or smdb api POST /api/appstore/premium/users/<user id>/paid/expire-now for a user removes an active one from the bot, and "Cancel & remove" on a server's subscription page or smdb api DELETE /api/appstore/premium/users/<user id>/paused/<subscription id> for a user removes a queued one.`);
     }
     this.loaded = true;
     if (this.unreadable) console.log(`[DummyProvider] ${STATE_FILE} can be read again`);
@@ -1025,7 +1025,7 @@ export class DummyProvider implements PaymentProvider {
     this.ensureLoaded();
     if (this.unreadable !== null) {
       this.seen.clear();
-      console.warn(`[DummyProvider] Skipped the tick: ${STATE_FILE} cannot be read (${this.unreadable})`);
+      console.error(`[DummyProvider] Skipped the tick: ${STATE_FILE} cannot be read (${this.unreadable})`);
       return;
     }
     if (this.stopped) return;

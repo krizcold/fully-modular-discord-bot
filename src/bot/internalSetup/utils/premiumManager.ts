@@ -1197,7 +1197,7 @@ export class PremiumManager {
   private handleEvent(event: ProviderEvent): SaveOp | null | Promise<InstallOutcome> {
     const holder = eventHolder(event);
     if (!holder) {
-      console.warn(`[PremiumManager] A ${event.type} event from ${event.providerId} (subscription ${event.providerSubId}) names no holder; it was not applied: ${JSON.stringify(event)}`);
+      console.error(`[PremiumManager] A ${event.type} event from ${event.providerId} (subscription ${event.providerSubId}) names no holder; it was not applied: ${JSON.stringify(event)}`);
       return null;
     }
     if (event.type === 'subscription.created') {
@@ -1524,7 +1524,7 @@ export class PremiumManager {
         const why = found.length === 0
           ? `no ${kindWord(this.kindOf(holder))} tier has an offering that sells '${event.variantId}' through ${name}`
           : `'${event.variantId}' is sold by more than one offering (${found.map(f => `${f.tier.displayName}/${f.offering.label}`).join(', ')})`;
-        if (!opts.carry) console.warn(`[PremiumManager] subscription.created from ${name} (subscription ${event.providerSubId}, ${holderWords(holder)}) was not installed: ${why}. Wire it to one offering; the bot tries again at its next check.`);
+        if (!opts.carry) console.error(`[PremiumManager] subscription.created from ${name} (subscription ${event.providerSubId}, ${holderWords(holder)}) was not installed: ${why}. Wire it to one offering; the bot tries again at its next check.`);
         return { skipped: 'tier', why };
       }
       event = { ...event, tierId: found[0].tierId, offeringId: found[0].offering.id };
@@ -1533,12 +1533,12 @@ export class PremiumManager {
 
     const tier = this.config.tiers[event.tierId];
     if (!tier) {
-      console.warn(`[PremiumManager] subscription.created for unknown tier '${event.tierId}' (provider=${event.providerId}, sub=${event.providerSubId})`);
+      console.error(`[PremiumManager] subscription.created for unknown tier '${event.tierId}' (provider=${event.providerId}, sub=${event.providerSubId})`);
       return { skipped: 'tier' };
     }
     const offering = tier.offerings.find(o => o.id === event.offeringId);
     if (!offering) {
-      console.warn(`[PremiumManager] subscription.created for unknown offering '${event.offeringId}' on tier '${event.tierId}'`);
+      console.error(`[PremiumManager] subscription.created for unknown offering '${event.offeringId}' on tier '${event.tierId}'`);
       return { skipped: 'offering' };
     }
     const kind = this.kindOf(holder);
@@ -1561,12 +1561,12 @@ export class PremiumManager {
       const next = endedByProvider
         ? own ? `${own} The bot tries again at its next check.` : `The member cancels it in ${name}; the bot tries again at its next check.`
         : `If ${name} keeps billing it, cancel it there; refund it at ${name} if it was paid.`;
-      if (!opts.carry) console.warn(`[PremiumManager] subscription.created from ${name} (subscription ${event.providerSubId}, ${holderWords(holder)}) was not installed: offering '${offering.label}' does not sell variant '${event.variantId}' through ${name}. ${next}`);
+      if (!opts.carry) console.error(`[PremiumManager] subscription.created from ${name} (subscription ${event.providerSubId}, ${holderWords(holder)}) was not installed: offering '${offering.label}' does not sell variant '${event.variantId}' through ${name}. ${next}`);
       return { skipped: 'variant', why: `offering '${offering.label}' does not sell variant '${event.variantId}'` };
     }
     if (notInstalled) {
       // An adoption (it brings its carry) answers with these words itself; no created event came from the provider.
-      if (!opts.carry) console.warn(`[PremiumManager] subscription.created from ${event.providerId} (subscription ${event.providerSubId}, ${holderWords(holder)}) was not installed: ${notInstalled.why}`);
+      if (!opts.carry) console.error(`[PremiumManager] subscription.created from ${event.providerId} (subscription ${event.providerSubId}, ${holderWords(holder)}) was not installed: ${notInstalled.why}`);
       return notInstalled;
     }
     if (event.soldVariantOnly) {
@@ -1587,7 +1587,7 @@ export class PremiumManager {
         const next = !endedByProvider
           ? `If ${name} keeps billing it, cancel it there; refund it at ${name} if it was paid.`
           : own ? `${lead}. ${own}` : `${lead}; otherwise the member cancels it in ${name}.`;
-        if (!opts.carry) console.warn(`[PremiumManager] subscription.created from ${name} (subscription ${event.providerSubId}, ${holderWords(holder)}) was not installed: ${holderWords(holder)} already holds '${heldName}' at that priority. ${next}`);
+        if (!opts.carry) console.error(`[PremiumManager] subscription.created from ${name} (subscription ${event.providerSubId}, ${holderWords(holder)}) was not installed: ${holderWords(holder)} already holds '${heldName}' at that priority. ${next}`);
         return { skipped: 'priority', why: `${holderWords(holder)} already holds '${heldName}' at that priority` };
       }
     }
@@ -1804,7 +1804,7 @@ export class PremiumManager {
     this.cacheSha = raw === null ? 'absent' : shaOf(Buffer.from(raw, 'utf8'));
     if (leftOutTotal(leftOut) > 0 && !this.loggedLeftOut.has(this.cacheSha)) {
       this.loggedLeftOut.add(this.cacheSha);
-      console.warn(`[PremiumManager] premium-tiers.json holds entries this version does not read: ${leftOutCounts(leftOut)}. They are not loaded, and the next premium save writes the file without them.`);
+      console.error(`[PremiumManager] premium-tiers.json holds entries this version does not read: ${leftOutCounts(leftOut)}. They are not loaded, and the next premium save writes the file without them.`);
     }
     this.configLoaded = true;
     if (this.unreadable) console.log(`[PremiumManager] ${this.unreadable.file} can be read again`);
@@ -2643,7 +2643,7 @@ export class PremiumManager {
     const raw = readRawStrict(JOURNAL_PATH);
     if (raw === null) return [];
     const { lines, bad } = parseJournal(raw);
-    for (const text of bad) console.warn(`[PremiumManager] Skipped a line of premium-tiers.events.jsonl that cannot be read (cut short or damaged): ${text}`);
+    for (const text of bad) console.error(`[PremiumManager] Skipped a line of premium-tiers.events.jsonl that cannot be read (cut short or damaged): ${text}`);
     const seen = new Set<string>();
     const out: JournalLine[] = [];
     for (const line of lines) {
@@ -2825,7 +2825,7 @@ export class PremiumManager {
             ? `the change it announces was not saved (${how.words})`
             : how.kind === 'unconfirmed' ? "can't confirm that the change it announces was saved" : how.words;
           const told = how.kind === 'unconfirmed' ? `${cause} (the database's answer was lost)` : cause;
-          console.warn(`[PremiumManager] The ${kind} notice for ${holderWords(holder)} was not sent: ${told}`);
+          console.error(`[PremiumManager] The ${kind} notice for ${holderWords(holder)} was not sent: ${told}`);
           resolve({ delivered: false, cause });
         },
         forget: () => resolve({ delivered: false, cause: 'the change it announces was not saved' }),
@@ -2836,7 +2836,7 @@ export class PremiumManager {
 
   private sendNotice(holder: HolderKey, kind: NotificationType, payload: NotificationPayload): Promise<NotifyOutcome> {
     if (this.stopped) {
-      console.warn(`[PremiumManager] The ${kind} notice for ${holderWords(holder)} was not sent: ${stopWords(this.stopped)}`);
+      console.error(`[PremiumManager] The ${kind} notice for ${holderWords(holder)} was not sent: ${stopWords(this.stopped)}`);
       return Promise.resolve({ delivered: false, cause: stopWords(this.stopped) });
     }
     return dispatchPremiumNotification(holder, kind, payload);
@@ -3485,7 +3485,7 @@ export class PremiumManager {
       if (provider?.pauseSubscription && provider.capabilities.supportsPause) {
         try { await provider.pauseSubscription(paused.providerSubId, active!.endDate, paused.remainingDaysAtPause ?? null); }
         catch (err: any) {
-          console.warn(pauseWarning(paused, err));
+          console.error(pauseWarning(paused, err));
         }
       }
     }
@@ -3599,7 +3599,7 @@ export class PremiumManager {
       if (provider?.pauseSubscription && provider.capabilities.supportsPause) {
         try { await provider.pauseSubscription(paused.providerSubId, null, remaining); }
         catch (err: any) {
-          console.warn(pauseWarning(paused, err));
+          console.error(pauseWarning(paused, err));
         }
       }
     }
@@ -3694,7 +3694,7 @@ export class PremiumManager {
         const provider = getPaymentRegistry().get(resumed.providerId);
         if (provider?.resumeSubscription && provider.capabilities.supportsPause) {
           void this.work.track(RESUME_WORK, provider.resumeSubscription(resumed.providerSubId, newEndDate)).catch((err: any) => {
-            console.warn(err?.code === 'unconfirmed'
+            console.error(err?.code === 'unconfirmed'
               ? `[PremiumManager] Can't confirm that the Dummy provider saved the resume of subscription ${resumed.providerSubId} (${err.reason}); the bot's copy holds it active. If the provider's record stays paused, the Dummy provider resumes it within about 2 minutes.`
               : `[PremiumManager] provider resumeSubscription failed for '${resumed.providerId}': ${err?.message || err}`);
           });
@@ -4421,7 +4421,7 @@ export class PremiumManager {
           }
         }
       } catch (err: any) {
-        console.warn(`[PremiumManager] '${provider.id}' could not list its subscriptions for ${holderWords(holder)}: ${err?.message || err}`);
+        console.error(`[PremiumManager] '${provider.id}' could not list its subscriptions for ${holderWords(holder)}: ${err?.message || err}`);
       }
     }
     return out;
@@ -5355,7 +5355,7 @@ export class PremiumManager {
     for (const d of migration.decisions) {
       void this.notify(d.holder, 'migration.scheduled', notice, { carry }, (outcome) => {
         if (outcome.delivered) this.markMigrationNotified(migration.id, d.subscriptionId, new Date().toISOString());
-        else console.warn(`[PremiumManager] Migration ${migration.id} request not delivered to ${holderWords(d.holder)}: ${outcome.cause}`);
+        else console.error(`[PremiumManager] Migration ${migration.id} request not delivered to ${holderWords(d.holder)}: ${outcome.cause}`);
       });
     }
     if (this.save({ carry }) === null) throw new Error('Failed to persist migration.');
@@ -5370,7 +5370,7 @@ export class PremiumManager {
     const entry = migration?.decisions.find(d => d.subscriptionId === subscriptionId);
     if (!entry || entry.notifiedAt) return;
     entry.notifiedAt = stamp;
-    if (this.save() === null) console.warn(`[PremiumManager] Migration ${migrationId}: delivery to ${holderWords(entry.holder)} not recorded (save failed)`);
+    if (this.save() === null) console.error(`[PremiumManager] Migration ${migrationId}: delivery to ${holderWords(entry.holder)} not recorded (save failed)`);
   }
 
   /**
@@ -5611,7 +5611,7 @@ export class PremiumManager {
       }
       decision.appliedAt = stamp;
       if (decision.outcome === 'failed') {
-        console.warn(`[PremiumManager] The price change ${migration.id} was not applied for ${holderWords(decision.holder)}: ${decision.outcomeNote}`);
+        console.error(`[PremiumManager] The price change ${migration.id} was not applied for ${holderWords(decision.holder)}: ${decision.outcomeNote}`);
       }
 
       // Per-decision notification.
@@ -5684,7 +5684,7 @@ export class PremiumManager {
     const { eventsApplied: _given, ...kept } = normalizeConfig(config, leftOut);
     this.config = { ...kept, ...(this.config.eventsApplied ? { eventsApplied: this.config.eventsApplied } : {}) };
     if (leftOutTotal(leftOut) > 0) {
-      console.warn(`[PremiumManager] The configuration given to setFullConfig holds entries this version does not read: ${leftOutCounts(leftOut)}. They are left out of what is saved.`);
+      console.error(`[PremiumManager] The configuration given to setFullConfig holds entries this version does not read: ${leftOutCounts(leftOut)}. They are left out of what is saved.`);
     }
     return this.save() !== null;
   }

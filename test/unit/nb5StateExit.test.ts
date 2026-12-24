@@ -141,7 +141,7 @@ interface World {
   setNotice(read: () => NoticeRead | Promise<NoticeRead>): void;
   list: string[];
   guilds: string[];
-  warn: { mock: { calls: unknown[][] } };
+  error: { mock: { calls: unknown[][] } };
 }
 
 const shownOf = (m: Mods, entry: string) => m.address.parseAddressList(entry)[0].shown;
@@ -200,12 +200,12 @@ async function world(opts: { dirty?: number; notice?: NoticeRead } = {}): Promis
   }
   probes.length = 0;
   reads.length = 0;
-  const warn = vi.spyOn(console, 'warn');
-  return Object.assign(w, { m, store, chooser, hooks, answers, probes, reads, setNotice: (n: () => NoticeRead | Promise<NoticeRead>) => { notice = n; }, guilds, warn });
+  const error = vi.spyOn(console, 'error');
+  return Object.assign(w, { m, store, chooser, hooks, answers, probes, reads, setNotice: (n: () => NoticeRead | Promise<NoticeRead>) => { notice = n; }, guilds, error });
 }
 
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-const warned = (w: World): string[] => w.warn.mock.calls.map((c: unknown[]) => c.map(String).join(' '));
+const errored = (w: World): string[] => w.error.mock.calls.map((c: unknown[]) => c.map(String).join(' '));
 const landed = (w: World) => w.guilds.filter((g, i) => w.store.doc(g, 'a.json') === `"held-${i}"`);
 /** No two of the times closer than ms (a cadence check). */
 function spacedBy(times: number[], ms: number): boolean {
@@ -358,7 +358,7 @@ describe('section 5, the chooser and the watch cells', () => {
     expect(w.store.moveAttempts).toBe(1);
     expect(w.store.latchReason()).not.toBeNull();
     expect(w.m.ws.getWorkingSet()!.resaveGuilds().sort()).toEqual([...w.guilds].sort());
-    expect(warned(w).filter(l => /dropped|could not be saved/.test(l))).toEqual([]);
+    expect(errored(w).filter(l => /dropped|could not be saved/.test(l))).toEqual([]);
     await tick(6 * SECOND);
     expect(w.store.moveAttempts).toBe(2);
     expect(w.store.chosenEntry()).toBe(W);
@@ -380,7 +380,7 @@ describe('section 5, the chooser and the watch cells', () => {
     await tick(31 * SECOND);
     await drain;
     expect(w.guilds.map(g => w.store.doc(g, 'b.json'))).toEqual([undefined, undefined]);
-    const lines = warned(w);
+    const lines = errored(w);
     expect(lines).toContain(`[Data] Shutdown drain left 2 guild(s) with unflushed writes: ${w.m.ws.getWorkingSet()!.dirtyGuildIds().join(', ')}`);
     expect(lines.some(l => l.startsWith('[Data] Shutdown drain left 2 guild(s) not re-saved on '))).toBe(true);
     await stopWorld(w);
@@ -407,7 +407,7 @@ describe("section 5's R2 operator stop: the exit drain in the hold (rounds 4 to 
     await drain;
     expect(done).toBe(true);
     expect(landed(w)).toEqual(w.guilds);
-    expect(warned(w).filter(l => l.includes('Shutdown drain left'))).toEqual([]);
+    expect(errored(w).filter(l => l.includes('Shutdown drain left'))).toEqual([]);
     await stopWorld(w);
   });
 
@@ -422,9 +422,9 @@ describe("section 5's R2 operator stop: the exit drain in the hold (rounds 4 to 
     await drain;
     expect(w.store.flushesSent).toBe(sentBefore);
     const confirming = `the database answers again, but this process can't confirm yet that a:5432/bot is still the main (${MISSING})`;
-    const left = warned(w).filter(l => l.includes('Shutdown drain left'));
+    const left = errored(w).filter(l => l.includes('Shutdown drain left'));
     expect(left).toEqual([`[Data] Shutdown drain left 30 guild(s) with unflushed writes (${confirming}): ${w.m.ws.getWorkingSet()!.dirtyGuildIds().join(', ')}`]);
-    expect(warned(w).some(l => l.includes('the database did not answer') || l.includes('57P01'))).toBe(false);
+    expect(errored(w).some(l => l.includes('the database did not answer') || l.includes('57P01'))).toBe(false);
     expect(new Set(w.m.ws.getWorkingSet()!.heldGuilds().map(h => h.reason))).toEqual(new Set([confirming]));
     await stopWorld(w);
   });
@@ -440,8 +440,8 @@ describe("section 5's R2 operator stop: the exit drain in the hold (rounds 4 to 
     await drain;
     expect(w.store.latchReason()).toBe('a:5432/bot was replaced by node-b (generation 2)');
     expect(landed(w)).toEqual([]);
-    expect(warned(w).some(l => l.startsWith('[Data] Shutdown drain left 3 guild(s) with unflushed writes: '))).toBe(true);
-    expect(warned(w).some(l => l.startsWith('[Data] Shutdown drain left 3 guild(s) not re-saved on '))).toBe(true);
+    expect(errored(w).some(l => l.startsWith('[Data] Shutdown drain left 3 guild(s) with unflushed writes: '))).toBe(true);
+    expect(errored(w).some(l => l.startsWith('[Data] Shutdown drain left 3 guild(s) not re-saved on '))).toBe(true);
     await stopWorld(w);
   });
 
@@ -479,7 +479,7 @@ describe("section 5's R2 operator stop: the exit drain in the hold (rounds 4 to 
     await drain;
     expect(spacedBy(w.probes.slice(0, 3), 5 * SECOND)).toBe(true);
     expect(landed(w)).toEqual(w.guilds);
-    expect(warned(w).filter(l => l.includes('Shutdown drain left'))).toEqual([]);
+    expect(errored(w).filter(l => l.includes('Shutdown drain left'))).toEqual([]);
     await stopWorld(w);
   });
 
@@ -498,7 +498,7 @@ describe("section 5's R2 operator stop: the exit drain in the hold (rounds 4 to 
     expect(spacedBy(w.reads, 5 * SECOND)).toBe(true);
     expect(w.probes.length).toBeLessThanOrEqual(7);
     expect(spacedBy(w.probes, 5 * SECOND)).toBe(true);
-    expect(warned(w).some(l => l.startsWith('[Data] Shutdown drain left 4 guild(s) with unflushed writes ('))).toBe(true);
+    expect(errored(w).some(l => l.startsWith('[Data] Shutdown drain left 4 guild(s) with unflushed writes ('))).toBe(true);
     await stopWorld(w);
   });
 
@@ -543,7 +543,7 @@ describe("section 5's R2 operator stop: the exit drain in the hold (rounds 4 to 
     await drain;
     expect(w.store.confirmedAt).not.toBeNull();
     expect(landed(w)).toEqual(w.guilds);
-    expect(warned(w).filter(l => l.includes('Shutdown drain left'))).toEqual([]);
+    expect(errored(w).filter(l => l.includes('Shutdown drain left'))).toEqual([]);
     await stopWorld(w);
   });
 
@@ -562,7 +562,7 @@ describe("section 5's R2 operator stop: the exit drain in the hold (rounds 4 to 
     expect(landed(w)).toEqual(w.guilds);
     await tick(30 * SECOND);
     await drain;
-    expect(warned(w).filter(l => l.includes('Shutdown drain left'))).toEqual([]);
+    expect(errored(w).filter(l => l.includes('Shutdown drain left'))).toEqual([]);
     await stopWorld(w);
   });
 
@@ -583,7 +583,7 @@ describe("section 5's R2 operator stop: the exit drain in the hold (rounds 4 to 
     expect(confirmedAt).not.toBeNull();
     expect(doneAt! - confirmedAt).toBeGreaterThanOrEqual(3 * SECOND);
     expect(doneAt! - confirmedAt).toBeLessThan(4 * SECOND);
-    expect(warned(w).some(l => l.startsWith('[Data] Shutdown drain left 3 guild(s) with unflushed writes: '))).toBe(true);
+    expect(errored(w).some(l => l.startsWith('[Data] Shutdown drain left 3 guild(s) with unflushed writes: '))).toBe(true);
     await stopWorld(w);
   });
 });

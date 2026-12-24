@@ -332,8 +332,8 @@ describe('a member notice whose save was refused', () => {
     expect(h.saves).toHaveLength(1);
     settle(h.saves[0].ticket, { refused: { cause: 'io' } });
     const want = '[PremiumManager] The paid.sub.expired notice for guild 70000000000000002 was not sent: the change it announces was not saved (io)';
-    await until(() => logged(spies.warn).some(l => l.includes('notice for guild 70000000000000002')));
-    expect(logged(spies.warn).filter(l => l.includes('notice for guild 70000000000000002'))).toEqual([want]);
+    await until(() => logged(spies.error).some(l => l.includes('notice for guild 70000000000000002')));
+    expect(logged(spies.error).filter(l => l.includes('notice for guild 70000000000000002'))).toEqual([want]);
     expect(notices.sent).toEqual([]);
   });
 });

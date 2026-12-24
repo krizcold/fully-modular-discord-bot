@@ -434,7 +434,7 @@ describe('the copy', () => {
     await reached.promise;
     const ran: number[] = [];
     for (let i = 0; i < 300; i++) expect(await gateEventDispatch('messageCreate', [{ guildId: g }], () => { ran.push(i); })).toBe(false);
-    expect(lines(warn).some(l => l.includes(`Event buffer overflow for guild ${g}`))).toBe(true);
+    expect(lines(error).some(l => l.includes(`Event buffer overflow for guild ${g}`))).toBe(true);
     held.resolve();
     expect(await running).toMatchObject({ ok: true });
     expect(ran).toEqual(Array.from({ length: 256 }, (_v, i) => i + 44));
@@ -674,7 +674,7 @@ describe('the renames', () => {
     expect(await replace(g, X)).toMatchObject({ ok: true });
     gate.resolve();
     expect(await run).toEqual({ save: { outcome: 'refused', cause: 'not-ready' }, append: { outcome: 'refused', cause: 'not-ready' } });
-    expect(lines(warn)).toContain(`[Data] Append for guild ${g} refused: ${BARRIER_LINE}`);
+    expect(lines(error)).toContain(`[Data] Append for guild ${g} refused: ${BARRIER_LINE}`);
     expect(tree(dataPath(g))).toEqual(XFILES);
   });
   it.skipIf(process.platform === 'win32')('the fsyncs come in order', async () => {

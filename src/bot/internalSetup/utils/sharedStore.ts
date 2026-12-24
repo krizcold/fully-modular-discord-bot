@@ -787,7 +787,7 @@ function settle(op: RowOp, attempt: Attempt, outcome: SharedTxOutcome<RowStop>):
         console.error(unconfirmedLog(op.key, stop.cause));
         return end(op, 'unconfirmed');
       }
-      if (stop.log) console.warn(stop.log);
+      if (stop.log) console.error(stop.log);
       refuse(op, stop.refusal);
       if (stop.checked !== undefined) checkedApplier?.(stop.checked);
       return;

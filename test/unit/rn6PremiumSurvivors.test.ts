@@ -204,7 +204,7 @@ describe('scheduling a migration', () => {
     await m().scheduleMigration(opts);
     await until(() => noticesOf('migration.scheduled').length === 1);
     await until(() => !!m().listMigrations()[0]?.decisions[0]?.notifiedAt);
-    expect(logged(spies.warn).filter(l => l.includes('not recorded'))).toEqual([]);
+    expect(logged(spies.error).filter(l => l.includes('not recorded'))).toEqual([]);
   });
 
   it('a delivered request whose stamp is refused warns that the delivery was not recorded', async () => {
@@ -212,8 +212,8 @@ describe('scheduling a migration', () => {
     const run = m().scheduleMigration(opts);
     inject.refuse.add('premium-tiers.json');
     const scheduled = await run;
-    await until(() => logged(spies.warn).some(l => l.includes('not recorded')));
-    expect(logged(spies.warn).filter(l => l.includes('not recorded'))).toEqual([
+    await until(() => logged(spies.error).some(l => l.includes('not recorded')));
+    expect(logged(spies.error).filter(l => l.includes('not recorded'))).toEqual([
       `[PremiumManager] Migration ${scheduled.id}: delivery to guild ${G} not recorded (save failed)`,
     ]);
   });

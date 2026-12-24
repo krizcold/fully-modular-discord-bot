@@ -147,7 +147,7 @@ describe('P1 claim 14: a provider that sells servers only', () => {
     getPaymentRegistry().register(plain.provider);
     expect(await w.purchase(SERVER, 'mid')).toMatchObject({ ok: true });
     const before = state();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     allowDropLines('L3');
     const term = { status: 'active', startDate: new Date().toISOString(), endDate: new Date(Date.now() + 30 * 86_400_000).toISOString(), autoRenew: true };
 
@@ -159,7 +159,7 @@ describe('P1 claim 14: a provider that sells servers only', () => {
     expect(reply).toMatchObject({ ok: true });
     expect(state()).toEqual(before);
     expect(w.recordOf(USER)).toBeNull();
-    expect(warn.mock.calls.map(c => c.map(String).join(' ')).filter(l => l.includes('was not installed'))).toEqual([
+    expect(error.mock.calls.map(c => c.map(String).join(' ')).filter(l => l.includes('was not installed'))).toEqual([
       `[PremiumManager] subscription.created from ${PLAIN} (subscription plain_u1, user ${USERS[0]}) was not installed: P1 Plain does not sell user subscriptions`,
     ]);
   });

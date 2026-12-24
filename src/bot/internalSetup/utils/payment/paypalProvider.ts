@@ -594,7 +594,7 @@ export class PayPalProvider implements PaymentProvider {
     // TODO: surface approve URL to subscriber via notifier + record on the
     // Migration record so the UI can show it. For now, log so the operator
     // can hand-deliver during testing.
-    console.warn(`[PayPalProvider] revise needs approval: ${approveLink.href}`);
+    console.error(`[PayPalProvider] revise needs approval: ${approveLink.href}`);
   }
 
   async getSubscriptionState(providerSubId: string): Promise<ProviderSubscriptionState | null> {
@@ -644,7 +644,7 @@ export class PayPalProvider implements PaymentProvider {
       await this.handleEvent(event.event_type, event.resource && typeof event.resource === 'object' ? event.resource : {});
     } catch (error) {
       if (!(error instanceof PayPalObjectMissing)) throw error;
-      console.warn(`[PayPalProvider] A ${event.event_type} event was not applied: PayPal has no ${error.object} ${error.objectId} (404).`);
+      console.error(`[PayPalProvider] A ${event.event_type} event was not applied: PayPal has no ${error.object} ${error.objectId} (404).`);
     }
   }
 
@@ -675,10 +675,10 @@ export class PayPalProvider implements PaymentProvider {
     }
   }
 
-  private logOnce(key: string, line: string): void {
+  private logOnce(level: 'error' | 'warn', key: string, line: string): void {
     if (this.logged.has(key)) return;
     this.logged.add(key);
-    console.warn(line);
+    console[level](line);
   }
 
   private async handleEvent(type: string, resource: any): Promise<void> {
@@ -718,13 +718,13 @@ export class PayPalProvider implements PaymentProvider {
   private ownerOf(type: string, id: string, sub: any): NonNullable<ReturnType<typeof customFrom>> | null {
     const who = customFrom(sub.custom_id);
     if (!who) {
-      this.logOnce(`PL1:${id}`, `[PayPalProvider] A ${type} event for subscription ${id} was not applied: its custom_id is not one this version of the bot writes. It was made before this version or not by this bot; the bot does not manage it.`);
+      this.logOnce('warn', `PL1:${id}`, `[PayPalProvider] A ${type} event for subscription ${id} was not applied: its custom_id is not one this version of the bot writes. It was made before this version or not by this bot; the bot does not manage it.`);
     }
     return who;
   }
 
   private notSigned(type: string, id: string): void {
-    this.logOnce(`PL2:${id}`, `[PayPalProvider] A ${type} event for subscription ${id} was not applied: its custom_id's signature does not match and the bot holds no such subscription. It was not made by this bot's checkout, was made by another bot on the same PayPal app, or was signed with an earlier PAYPAL_CLIENT_SECRET.`);
+    this.logOnce('error', `PL2:${id}`, `[PayPalProvider] A ${type} event for subscription ${id} was not applied: its custom_id's signature does not match and the bot holds no such subscription. It was not made by this bot's checkout, was made by another bot on the same PayPal app, or was signed with an earlier PAYPAL_CLIENT_SECRET.`);
   }
 
   /** Z4 to Z6 for one subscription, inside its chain: read it and its plan, then read premium's view, decide and emit. */
@@ -765,7 +765,7 @@ export class PayPalProvider implements PaymentProvider {
     } catch (error) {
       outcome = `the bot's suspend failed again: ${paypalFailureText(error)}, so PayPal keeps billing it`;
     }
-    console.warn(`[PayPalProvider] PayPal reported queued subscription ${id} (${holderWords(who.holder)}) active; ${outcome}; payments taken while it was queued are not added to its days: refund them in PayPal's dashboard if needed.`);
+    console.error(`[PayPalProvider] PayPal reported queued subscription ${id} (${holderWords(who.holder)}) active; ${outcome}; payments taken while it was queued are not added to its days: refund them in PayPal's dashboard if needed.`);
   }
 
   /** The transactions of a subscription since its creation (Z7 step 3), each read's failure as `readAt`'s. */
@@ -821,12 +821,12 @@ export class PayPalProvider implements PaymentProvider {
     }
     if (proof.proof !== 'paid') return null;
     for (const later of proof.later) {
-      this.logOnce(`PL17:${later.id}`, `[PayPalProvider] PayPal took another payment (sale ${later.id}, ${isoOf(later.time)}) for subscription ${id} (${holderWords(who.holder)}), which was sold as one payment; the tier covers only its earliest payment not refunded, so refund this one in PayPal's dashboard. Refunding it changes nothing in the bot.`);
+      this.logOnce('error', `PL17:${later.id}`, `[PayPalProvider] PayPal took another payment (sale ${later.id}, ${isoOf(later.time)}) for subscription ${id} (${holderWords(who.holder)}), which was sold as one payment; the tier covers only its earliest payment not refunded, so refund this one in PayPal's dashboard. Refunding it changes nothing in the bot.`);
     }
     const computed = onceEndOf(proof.T, plan);
     if (!Number.isFinite(computed)) {
       if (!view && who.signed && !this.removedHere.has(id)) {
-        console.warn(`[PayPalProvider] PayPal took the payment of subscription ${id} (${holderWords(who.holder)}) at ${isoOf(proof.T)}, which was sold as one payment, but its plan ${String(sub.plan_id)} has a billing cycle the bot cannot count, so the bot installed no tier. Refund the payment in PayPal's dashboard.`);
+        console.error(`[PayPalProvider] PayPal took the payment of subscription ${id} (${holderWords(who.holder)}) at ${isoOf(proof.T)}, which was sold as one payment, but its plan ${String(sub.plan_id)} has a billing cycle the bot cannot count, so the bot installed no tier. Refund the payment in PayPal's dashboard.`);
       }
       return null;
     }
@@ -836,7 +836,7 @@ export class PayPalProvider implements PaymentProvider {
     if (!view) {
       if (!who.signed || end <= Date.now() || this.removedHere.has(id)) return null;
       if (sub.quantity !== undefined && sub.quantity !== null && String(sub.quantity) !== '1') {
-        console.warn(`[PayPalProvider] Subscription ${id} (${holderWords(who.holder)}) is for quantity ${String(sub.quantity)}; the bot sells quantity 1 only, so nothing was installed. Cancel and refund it in PayPal's dashboard if it was paid.`);
+        console.error(`[PayPalProvider] Subscription ${id} (${holderWords(who.holder)}) is for quantity ${String(sub.quantity)}; the bot sells quantity 1 only, so nothing was installed. Cancel and refund it in PayPal's dashboard if it was paid.`);
         return null;
       }
       registry.emitEvent({
@@ -873,9 +873,9 @@ export class PayPalProvider implements PaymentProvider {
   private async cancelOnce(id: string, who: Owner, texts: 'own' | 'premium'): Promise<void> {
     const outcome = await this.cancelAt(id, 'sold as one payment', 'override', texts);
     if (outcome === 'cancelled') {
-      this.logOnce(`PL16:${id}`, `[PayPalProvider] Subscription ${id} (${holderWords(who.holder)}) was sold as one payment and its payment is recorded, so the bot cancelled it at PayPal to stop any further charge.`);
+      this.logOnce('warn', `PL16:${id}`, `[PayPalProvider] Subscription ${id} (${holderWords(who.holder)}) was sold as one payment and its payment is recorded, so the bot cancelled it at PayPal to stop any further charge.`);
     } else if (outcome === 'CANCELLED' || outcome === 'EXPIRED') {
-      this.logOnce(`PL16:${id}`, `[PayPalProvider] Subscription ${id} (${holderWords(who.holder)}) was sold as one payment; it was already ${outcome === 'CANCELLED' ? 'cancelled' : 'expired'} at PayPal, so the bot cancelled nothing.`);
+      this.logOnce('warn', `PL16:${id}`, `[PayPalProvider] Subscription ${id} (${holderWords(who.holder)}) was sold as one payment; it was already ${outcome === 'CANCELLED' ? 'cancelled' : 'expired'} at PayPal, so the bot cancelled nothing.`);
     }
   }
 
@@ -886,12 +886,12 @@ export class PayPalProvider implements PaymentProvider {
       const paid = Number.isFinite(Date.parse(sub.billing_info?.last_payment?.time ?? ''));
       if (paid && (sub.status === 'CANCELLED' || sub.status === 'SUSPENDED') && end.side > Date.now() && !this.removedHere.has(id)) {
         const word = sub.status === 'CANCELLED' ? 'cancelled' : 'suspended';
-        console.warn(`[PayPalProvider] PayPal took a payment for subscription ${id} (${holderWords(who.holder)}), which is ${word} at PayPal and not held by the bot, so the bot installs nothing. If it was ${word} before the bot installed it, the buyer paid and did not get the tier: refund it in PayPal's dashboard.`);
+        console.error(`[PayPalProvider] PayPal took a payment for subscription ${id} (${holderWords(who.holder)}), which is ${word} at PayPal and not held by the bot, so the bot installs nothing. If it was ${word} before the bot installed it, the buyer paid and did not get the tier: refund it in PayPal's dashboard.`);
       }
       return;
     }
     if (sub.quantity !== undefined && sub.quantity !== null && String(sub.quantity) !== '1') {
-      console.warn(`[PayPalProvider] Subscription ${id} (${holderWords(who.holder)}) is for quantity ${String(sub.quantity)}; the bot sells quantity 1 only, so nothing was installed. Cancel and refund it in PayPal's dashboard if it was paid.`);
+      console.error(`[PayPalProvider] Subscription ${id} (${holderWords(who.holder)}) is for quantity ${String(sub.quantity)}; the bot sells quantity 1 only, so nothing was installed. Cancel and refund it in PayPal's dashboard if it was paid.`);
       return;
     }
     getPaymentRegistry().emitEvent({
@@ -932,7 +932,7 @@ export class PayPalProvider implements PaymentProvider {
     if (live) {
       registry.emitEvent({ type: type === 'PAYMENT.SALE.COMPLETED' ? 'subscription.renewed' : 'subscription.updated', ...base, state: this.liveState(sub, end, view, true) });
       if (view.variantId !== sub.plan_id) {
-        this.logOnce(`PL3:${id}:${String(sub.plan_id)}`, `[PayPalProvider] Subscription ${id} now bills plan ${String(sub.plan_id)}, not ${String(view.variantId)} that the bot recorded; the bot keeps giving tier '${who.tierId}'.`);
+        this.logOnce('error', `PL3:${id}:${String(sub.plan_id)}`, `[PayPalProvider] Subscription ${id} now bills plan ${String(sub.plan_id)}, not ${String(view.variantId)} that the bot recorded; the bot keeps giving tier '${who.tierId}'.`);
       }
       return false;
     }
@@ -950,7 +950,7 @@ export class PayPalProvider implements PaymentProvider {
       if (end.failing) {
         console.warn(`[PayPalProvider] PayPal suspended subscription ${id} (${holderWords(who.holder)}) after ${Number(sub.billing_info?.failed_payments_count ?? 0)} failed payments (${note}); the bot gives its tier only until ${state.endDate}${paidEnd}.`);
       } else {
-        this.logOnce(`PL12:${id}`, `[PayPalProvider] PayPal reports subscription ${id} (${holderWords(who.holder)}) suspended with no failed payment (${note}); the bot gives its tier only until ${state.endDate}${paidEnd}.`);
+        this.logOnce('warn', `PL12:${id}`, `[PayPalProvider] PayPal reports subscription ${id} (${holderWords(who.holder)}) suspended with no failed payment (${note}); the bot gives its tier only until ${state.endDate}${paidEnd}.`);
       }
       return false;
     }
@@ -1009,7 +1009,7 @@ export class PayPalProvider implements PaymentProvider {
         sale = await this.api<any>('GET', `/v1/payments/sale/${encodeURIComponent(saleId)}`);
       } catch (error) {
         if (error instanceof PayPalApiError && error.status !== null && error.status < 500) {
-          console.warn(`[PayPalProvider] A ${type} event was not applied: the bot could not find the subscription of sale ${saleId} (PayPal answered ${error.status}).`);
+          console.error(`[PayPalProvider] A ${type} event was not applied: the bot could not find the subscription of sale ${saleId} (PayPal answered ${error.status}).`);
           return;
         }
         throw new Error(`PayPal webhook not applied: the bot could not read sale ${saleId} at PayPal (${paypalFailureText(error)}); PayPal sends the event again.`);
@@ -1040,7 +1040,7 @@ export class PayPalProvider implements PaymentProvider {
       const payments: any[] = (await this.readTransactions(subId, sub)).filter((t: any) => PAYMENT_STATUSES.includes(t?.status));
       const refunded = payments.find(t => t.id === saleId);
       if (!refunded) {
-        console.warn(`[PayPalProvider] Sale ${saleId} was refunded, and the bot did not find it among the payments PayPal lists for subscription ${subId}; nothing was ended. Use "Cancel & remove now" on its subscription page if the refund should end it.`);
+        console.error(`[PayPalProvider] Sale ${saleId} was refunded, and the bot did not find it among the payments PayPal lists for subscription ${subId}; nothing was ended. Use "Cancel & remove now" on its subscription page if the refund should end it.`);
         return;
       }
       const latest = payments.reduce((a, b) => (Date.parse(b.time) > Date.parse(a.time) ? b : a));
@@ -1142,7 +1142,7 @@ export class PayPalProvider implements PaymentProvider {
             if (readError instanceof PayPalApiError && readError.status === 404) {
               const missing = `PayPal has no subscription ${id} for this bot's PayPal keys (PAYPAL_ENV ${providerCredentials('paypal').PAYPAL_ENV || 'sandbox'}); nothing was cancelled there. If it was made with other PayPal keys, it may still bill there.`;
               if (caller !== 'premium-remove') throw new Error(missing);
-              console.warn(`[PayPalProvider] ${missing}`);
+              console.error(`[PayPalProvider] ${missing}`);
               return 'missing';
             }
             throw new Error(`Can't confirm whether PayPal cancelled subscription ${id} (${paypalFailureText(readError)}). Reload in a minute; the page shows the change once PayPal reports it.`);

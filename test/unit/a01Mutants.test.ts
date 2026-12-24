@@ -72,13 +72,13 @@ describe('the event gate', () => {
 
   it('replays a held event on ready with no drop warning', async () => {
     fakeClock();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const r = readinessRig();
     const g = r.hydrating();
     expect(r.driver.admitEvent(g, () => undefined)).toBe(false);
     r.store.releaseHydrations();
     await vi.advanceTimersByTimeAsync(0);
-    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('Dropping'));
+    expect(error).not.toHaveBeenCalledWith(expect.stringContaining('Dropping'));
   });
 
   it('logs a held event whose replay throws', async () => {

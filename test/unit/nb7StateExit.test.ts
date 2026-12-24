@@ -731,7 +731,7 @@ describe('H3: the answer\'s write on the wire', () => {
     const sent = await answerOnWire(w);
     w.failover();
     await run(w, 3000);
-    expect(loggedWith(logs.warn, /^\[GuildRequests\] The write of server \d+ sent from ALPHA was applied \(saved\), but its row holds another answer \(none\) or none/)).toBe(true);
+    expect(loggedWith(logs.error, /^\[GuildRequests\] The write of server \d+ sent from ALPHA was applied \(saved\), but its row holds another answer \(none\) or none/)).toBe(true);
     await run(w, T, { until: sent });
     cantConfirm(sent);
   });

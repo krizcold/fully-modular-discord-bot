@@ -219,6 +219,6 @@ export async function tellPress(press: any, content: string): Promise<void> {
     if (press.replied || press.deferred) await press.followUp({ content, flags: MessageFlags.Ephemeral });
     else await press.reply({ content, flags: MessageFlags.Ephemeral });
   } catch (error) {
-    console.warn('[ModTools] Could not answer the press:', error);
+    console.error('[ModTools] Could not answer the press:', error);
   }
 }

@@ -260,7 +260,7 @@ export async function runPanelAction(type: string, data: any, panelManager: any)
     const { liveUpdate, ...answer } = response;
     const verdict = await verdictOf([ledger]);
     if (!verdict.ok) {
-      if (answer.success === false) console.warn(`[IPCPanelHandler] ${type} failed with its writes not confirmed: ${answer.error}`);
+      if (answer.success === false) console.error(`[IPCPanelHandler] ${type} failed with its writes not confirmed: ${answer.error}`);
       const failed: Record<string, unknown> = { success: false, ran: true, truth: verdict.answer, partial: verdict.partial, error: ranTruthText(verdict) };
       if (verdict.answer === 'pending' || verdict.answer === 'held') failed.pending = true;
       return failed;
@@ -536,7 +536,7 @@ async function handleIPCMessage(type: string, data: any, panelManager: any, from
       }
 
     default:
-      console.warn(`[IPCPanelHandler] Unknown IPC message type: ${type}`);
+      console.error(`[IPCPanelHandler] Unknown IPC message type: ${type}`);
       return {
         success: false,
         error: `Unknown IPC message type: ${type}`

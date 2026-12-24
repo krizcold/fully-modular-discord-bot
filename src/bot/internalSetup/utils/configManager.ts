@@ -101,7 +101,7 @@ export function ensureConfigPopulated(): 'written' | 'unchanged' | 'left' | 'ref
   );
 
   if (orphanedKeys.length > 0) {
-    console.warn(`[ConfigManager] Removing orphaned properties from config.json: ${orphanedKeys.join(', ')}`);
+    console.error(`[ConfigManager] Removing orphaned properties from config.json: ${orphanedKeys.join(', ')}`);
   }
 
   // Write fully populated config
@@ -312,11 +312,11 @@ export function saveGuildConfigTracked(filename: string, guildId: string, data: 
   // For module config files, use metadata to get correct path
   const metadata = getConfigFileMetadata(filename);
   if (!metadata || !metadata.schema) {
-    console.warn(`[ConfigManager] saveGuildConfig called for "${filename}", which has no config schema; skipping`);
+    console.error(`[ConfigManager] saveGuildConfig called for "${filename}", which has no config schema; skipping`);
     return { outcome: 'no-schema' };
   }
   if (!metadata.moduleName) {
-    console.warn(`[ConfigManager] saveGuildConfig called with undiscovered filename "${filename}"; skipping`);
+    console.error(`[ConfigManager] saveGuildConfig called with undiscovered filename "${filename}"; skipping`);
     return { outcome: 'undiscovered' };
   }
 
@@ -387,7 +387,7 @@ export function saveGlobalConfig(filename: string, data: any, options: { baseSha
     return;
   }
 
-  console.warn(`[ConfigManager] saveGlobalConfig called with undiscovered filename "${filename}"; skipping`);
+  console.error(`[ConfigManager] saveGlobalConfig called with undiscovered filename "${filename}"; skipping`);
 }
 
 /**

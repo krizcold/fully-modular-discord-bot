@@ -43,7 +43,7 @@ describe('the working set', () => {
   });
 
   it('an update read of a hydrating set counts no bypass read and warns nothing', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const spies = (['warn', 'error'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => {}));
     const store = new FakeStore();
     store.hydrateMode = 'held';
     const ws = new WorkingSetManager(store);
@@ -51,7 +51,7 @@ describe('the working set', () => {
     const pending = ws.hydrate(g, tokenFor());
     expect(ws.readForUpdate(g, 'm', 'doc.json')).toEqual({ status: 'not-ready' });
     expect(ws.getCounters().wsBypassReads).toBe(0);
-    expect(warn).not.toHaveBeenCalled();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     store.releaseHydrations();
     await pending;
   });

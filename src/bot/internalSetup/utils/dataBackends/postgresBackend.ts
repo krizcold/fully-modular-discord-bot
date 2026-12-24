@@ -1986,7 +1986,7 @@ export class PostgresBackend implements DataBackend {
     }
     if (marked) return { fate: 'landed' };
     if (claim > sentClaim) {
-      console.warn(`[Data] Guild ${guildId}: a save sent under claim ${sentClaim} got no answer, and the guild's ownership row now holds claim ${claim}; can't confirm whether it landed, so it is sent again, and lines it appended may be stored twice`);
+      console.error(`[Data] Guild ${guildId}: a save sent under claim ${sentClaim} got no answer, and the guild's ownership row now holds claim ${claim}; can't confirm whether it landed, so it is sent again, and lines it appended may be stored twice`);
     }
     return { fate: 'not-landed' };
   }

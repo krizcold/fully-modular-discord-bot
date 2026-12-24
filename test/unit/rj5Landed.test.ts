@@ -10,7 +10,7 @@ import { FakeStore } from '../helpers/fakeStore';
 // drain names the guilds whose set is pending a re-save.
 
 let ws: WorkingSetManager;
-let warns: string[];
+let errors: string[];
 
 beforeAll(() => {
   ws = initWorkingSet(new FakeStore());
@@ -19,8 +19,8 @@ beforeAll(() => {
 beforeEach(() => {
   _resetRowQueue();
   setGuildDataBackend(null);
-  warns = [];
-  vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warns.push(args.map(String).join(' ')); });
+  errors = [];
+  vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });
@@ -66,6 +66,6 @@ describe('the guilds pending a re-save', () => {
     vi.spyOn(ws, 'resaveGuilds').mockReturnValue(['5200000000000000001']);
     vi.spyOn(ws, 'flushAllDirty').mockResolvedValue([]);
     await flushAll();
-    expect(warns.filter(w => w.includes('not re-saved'))).toEqual([]);
+    expect(errors.filter(w => w.includes('not re-saved'))).toEqual([]);
   });
 });

@@ -156,7 +156,7 @@ describe('the journal and its replay', () => {
     const pm = newProcess();
     startPremiumTickers();
     await replayed(pm);
-    expect(logged(spies.warn).filter(l => l.startsWith('[PremiumManager] Skipped a line of premium-tiers.events.jsonl that cannot be read'))).toHaveLength(1);
+    expect(logged(spies.error).filter(l => l.startsWith('[PremiumManager] Skipped a line of premium-tiers.events.jsonl that cannot be read'))).toHaveLength(1);
     expect(notices.sent).toEqual(['paid.sub.expired:guild:70000000000000001']);
     const saved = jsonOf(PREMIUM);
     expect(saved.eventsApplied).toEqual({ w1: 1, w2: 1 });

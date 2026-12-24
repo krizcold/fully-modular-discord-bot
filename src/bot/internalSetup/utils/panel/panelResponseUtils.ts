@@ -192,7 +192,7 @@ export function countV2Components(components: any[]): number {
 }
 
 function overBudgetNotice(total: number, context: PanelContext, original: PanelResponse): PanelResponse {
-  console.warn(`[PanelResponseUtils] Panel not shown: ${total} components, Discord allows ${DISCORD_MAX_V2_COMPONENTS}`);
+  console.error(`[PanelResponseUtils] Panel not shown: ${total} components, Discord allows ${DISCORD_MAX_V2_COMPONENTS}`);
   const container = createTitledContainer('Panel too large', undefined, V2Colors.danger);
   container.addTextDisplayComponents(createText(
     `This panel has too many components to show (${total} of ${DISCORD_MAX_V2_COMPONENTS}). Any action you took still stands. Report this to the module's author.`

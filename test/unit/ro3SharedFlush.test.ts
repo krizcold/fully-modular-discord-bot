@@ -320,7 +320,7 @@ describe('how a try that ends without an outcome leaves the op', () => {
     await flushRows();
     expect(t.op.state).toBe('refused');
     expect(t.op.refusal).toEqual({ cause: 'changed-elsewhere' });
-    expect(warn).not.toHaveBeenCalled();
+    expect([...warn.mock.calls, ...error.mock.calls]).toEqual([]);
   });
 });
 

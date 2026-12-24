@@ -149,7 +149,8 @@ describe('F2: the panel logs T9 for a single update whatever the reload did', ()
     h.reload = { success: false, moduleName: 'alpha', duration: 1, error: 'boom' };
     await press({});
     await settled();
-    expect(panel(warns)).toEqual(['[UpdateManagerPanel] Hot-reload failed for alpha: boom', `[UpdateManagerPanel] ${T9}`]);
+    expect(panel(errors)).toEqual(['[UpdateManagerPanel] Hot-reload failed for alpha: boom']);
+    expect(panel(warns)).toEqual([`[UpdateManagerPanel] ${T9}`]);
   });
 
   it('no client: T9', async () => {
@@ -159,11 +160,11 @@ describe('F2: the panel logs T9 for a single update whatever the reload did', ()
     expect(panel(warns)).toEqual([`[UpdateManagerPanel] ${T9}`]);
   });
 
-  it('no listUnconfirmed: the Hot-reloaded line and no warning', async () => {
+  it('no listUnconfirmed: the Hot-reloaded line and no warning or error', async () => {
     h.update = { success: true, moduleName: 'alpha', oldVersion: '1.0.0', newVersion: '2.0.0' };
     await press({});
     await settled();
-    expect(panel(warns)).toEqual([]);
+    expect(panel([...warns, ...errors])).toEqual([]);
     expect(panel(logs).some(l => l.startsWith('[UpdateManagerPanel] Hot-reloaded alpha'))).toBe(true);
   });
 });

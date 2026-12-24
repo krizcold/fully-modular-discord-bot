@@ -162,7 +162,7 @@ const DEFAULT_BITS = 1 | 2 | 512 | 32768 | 1024;
 const DEFAULT_NAMES = ['Guilds', 'GuildMembers', 'GuildMessages', 'MessageContent', 'GuildMessageReactions'];
 
 let logs: unknown[][];
-let warns: string[];
+let warns: string[], faults: string[];
 beforeEach(() => {
   vi.resetModules();
   h.order.length = 0;
@@ -179,9 +179,9 @@ beforeEach(() => {
   h.handed.clear();
   h.openStarts.clear();
   logs = [];
-  warns = [];
+  [warns, faults] = [[], []];
   vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { logs.push(a); });
-  vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => { warns.push(a.map(String).join(' ')); });
+  for (const [level, lines] of [['warn', warns], ['error', faults]] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { lines.push(a.map(String).join(' ')); });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -240,7 +240,7 @@ describe('the login of a normal boot', () => {
 });
 
 describe('NB119: the handlers a module registers while it loads', () => {
-  it.each([['a login', false], ['a promoted standby', true]])('are on the client that serves after %s, and no line is tagged as an error', async (_what, promoted) => {
+  it.each([['a login', false], ['a promoted standby', true]])('are on the client that serves after %s, and the only error line is the one for the event files this rig hides', async (_what, promoted) => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { registerButtonHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/buttonHandler');
     const { registerModalHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/modalSubmitHandler');
@@ -262,7 +262,7 @@ describe('NB119: the handlers a module registers while it loads', () => {
     expect([...h.client.dropdownHandlers.keys()]).toEqual(['nb119_menu']);
     expect([...h.client.reactionHandlers.keys()]).toEqual(['nb119_x']);
     expect([...h.client.reactionRemoveHandlers.keys()]).toEqual(['nb119_removed']);
-    expect(errors.mock.calls).toEqual([]);
+    expect(errors.mock.calls).toEqual([["[Event Loader] registerCommands file not found and no other 'clientReady' events found."]]);
     expect(warns.filter(w => w.startsWith('[!] '))).toEqual([]);
   });
 
@@ -294,7 +294,7 @@ describe("NB111: an intent that no module's manifest asks for and that is switch
   it('is not asked for, and the log names it and what needs it', async () => {
     await run();
     expect(asks()).toBe(1);
-    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([OFF]);
+    expect(faults.filter(w => w.startsWith('[Intents]'))).toEqual([OFF]);
     expect(get).toHaveBeenCalledTimes(1);
   });
 
@@ -302,7 +302,7 @@ describe("NB111: an intent that no module's manifest asks for and that is switch
     get.mockResolvedValue({ flags: 1 << 15 });
     await run();
     expect(asks()).toBe(1 | 2);
-    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([]);
+    expect([...warns, ...faults].filter(w => w.startsWith('[Intents]'))).toEqual([]);
     get.mockRejectedValue(new Error('no route'));
     await run();
     expect(asks()).toBe(1 | 2);
@@ -325,7 +325,7 @@ describe("NB111: an intent that no module's manifest asks for and that is switch
   it('is logged with every payment provider that needs it', async () => {
     h.providers[1] = { displayName: 'Other', getRequiredIntents: () => ['GuildMembers'] };
     await run();
-    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([OFF.replace('Boosts (premium)', 'Boosts, Other (premium)')]);
+    expect(faults.filter(w => w.startsWith('[Intents]'))).toEqual([OFF.replace('Boosts (premium)', 'Boosts, Other (premium)')]);
   });
 
   it("alone among what is asked for, the bot's default intents do not take its place", async () => {
@@ -339,7 +339,7 @@ describe("NB111: an intent that no module's manifest asks for and that is switch
     h.modules = [{ ...panelModule('delta', 'Delta', []), hooks: { requiredIntents: () => ['Guilds', 'MessageContent'] } }];
     await run();
     expect(asks()).toBe(1);
-    expect(warns.filter(w => w.startsWith('[Intents]'))).toEqual([OFF.replace('GuildMembers', 'MessageContent').replace('Server Members', 'Message Content').replace('Boosts (premium) does not work without it. ', '')]);
+    expect(faults.filter(w => w.startsWith('[Intents]'))).toEqual([OFF.replace('GuildMembers', 'MessageContent').replace('Server Members', 'Message Content').replace('Boosts (premium) does not work without it. ', '')]);
   });
 });
 
@@ -348,10 +348,10 @@ describe('a promoted standby with its Client', () => {
   const TAIL = ' that this process did not log in with; they apply at its next restart';
   const OFF = '[Intents] The bot does not ask Discord for the GuildMembers gateway intent: it is switched off for the application in the Discord Developer Portal. Boosts (premium) does not work without it. To use it, switch on Server Members Intent there, then restart the bot.';
   it.each([
-    ['off', async () => ({ flags: 0 }), [OFF, `${L20}GuildVoiceStates${TAIL}`]],
-    ['on', async () => ({ flags: 1 << 15 }), [`${L20}GuildMembers, GuildVoiceStates${TAIL}`]],
-    ['unread', async () => { throw new Error('no route'); }, [expect.stringContaining('(no route)'), `${L20}GuildMembers, GuildVoiceStates${TAIL}, GuildMembers only if switched on for the application in the Discord Developer Portal`]],
-  ])("NB111: the start knows the adopted session's intents and says what an intent it lacks needs: switch %s", async (_what, flags, lines) => {
+    ['off', async () => ({ flags: 0 }), [OFF, `${L20}GuildVoiceStates${TAIL}`], []],
+    ['on', async () => ({ flags: 1 << 15 }), [`${L20}GuildMembers, GuildVoiceStates${TAIL}`], []],
+    ['unread', async () => { throw new Error('no route'); }, [`${L20}GuildMembers, GuildVoiceStates${TAIL}, GuildMembers only if switched on for the application in the Discord Developer Portal`], [expect.stringContaining('(no route)')]],
+  ])("NB111: the start knows the adopted session's intents and says what an intent it lacks needs: switch %s", async (_what, flags, faultLines, warnLines) => {
     vi.spyOn(REST.prototype, 'get').mockImplementation(flags as any);
     h.context = { keptSessions: true };
     h.providers = [{ displayName: 'Boosts', getRequiredIntents: () => ['GuildMembers'] }, { displayName: 'Voice', getRequiredIntents: () => ['GuildVoiceStates'] }];
@@ -360,7 +360,7 @@ describe('a promoted standby with its Client', () => {
       const adopted = fakeClient(1 | 512);
       await run({ client: adopted });
       expect(adopted.emitted).toEqual(['clientReady']);
-      await vi.waitFor(() => expect(warns.filter(w => /^\[(Intents|Shards)\]/.test(w))).toEqual(lines));
+      await vi.waitFor(() => expect([faults, warns].map(l => l.filter(w => /^\[(Intents|Shards)\]/.test(w)))).toEqual([faultLines, warnLines]));
     } finally {
       vi.unstubAllEnvs();
     }
@@ -401,7 +401,7 @@ describe('a promoted standby with its Client', () => {
     const adopted = fakeClient(DEFAULT_BITS);
     await run({ client: adopted });
     expect(adopted.emitted).toEqual(['clientReady']);
-    expect(warns.filter(w => w.startsWith('[Shards] The modules ask for gateway intents'))).toEqual([]);
+    expect(faults.filter(w => w.startsWith('[Shards] The modules ask for gateway intents'))).toEqual([]);
   });
 });
 

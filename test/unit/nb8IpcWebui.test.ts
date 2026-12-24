@@ -22,7 +22,7 @@ import { forks, forkStage } from '../helpers/forkMock';
 import { answering, exitChild, freshWriterLock, logged, resetForks, sentTo, startedWith, tick } from '../helpers/nb10Rig';
 
 const NAME = 'hourly-2026-11-13T04-00-00-000Z';
-let warn: ReturnType<typeof vi.spyOn>;
+let error: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   resetForks();
@@ -30,8 +30,8 @@ beforeEach(() => {
   freshWriterLock('webui');
   fs.rmSync(dataPath('_snapshots'), { recursive: true, force: true });
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 });
@@ -99,7 +99,7 @@ describe("a child's disk error report (G1, F1, I3, J4)", () => {
     report(child, 1_700_000_000_000);
     expect(folderSyncFlag()).toEqual({ dir: '/data/123', errno: 'EIO', at: 1_700_000_000_000, by: 'bot', source: 'report', file: dataPath('_snapshots', 'disk-error-b1.json') });
     expect(JSON.parse(fs.readFileSync(dataPath('_snapshots', 'disk-error-b1.json'), 'utf8'))).toEqual({ format: 1, bootId: 'b1', folder: '/data/123', errno: 'EIO', at: 1_700_000_000_000, by: 'bot' });
-    expect(logged(warn)).toEqual([
+    expect(logged(error)).toEqual([
       "[Backup] The bot reported a disk error when /data/123 was synced (EIO); no backup is taken and no restore starts until the machine the bot runs on is restarted (a restart of the bot's container is not enough after a disk error)",
     ]);
   });

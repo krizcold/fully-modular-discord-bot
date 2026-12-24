@@ -130,7 +130,6 @@ const msLeft = (deadline: bigint) => Number(deadline - process.hrtime.bigint()) 
 const flushMicro = async (n = 20) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
 
 let drivers: DataReadinessDriver[] = [];
-let warn: ReturnType<typeof vi.spyOn>;
 let error: ReturnType<typeof vi.spyOn>;
 
 function setup(): { store: ScriptedStore; ws: WorkingSetManager; driver: DataReadinessDriver } {
@@ -164,7 +163,7 @@ const setOf = (ws: WorkingSetManager, guildId: string) => (ws as unknown as { se
 const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(c => c.map(String).join(' '));
 
 beforeEach(() => {
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   error = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
@@ -201,7 +200,7 @@ describe('writes while the restore runs', () => {
     store.restoreImpl = () => hold.promise;
     const restoring = restoreGuildFromGraveyard(g, 5);
     await vi.waitFor(() => expect(store.restoreCalls).toHaveLength(1));
-    warn.mockClear();
+    error.mockClear();
     const fn = vi.fn((v: unknown) => v);
     const ledger = openLedger('panel');
     const results = runInLedger(ledger, 'm', () => ({
@@ -212,7 +211,7 @@ describe('writes while the restore runs', () => {
     }));
     for (const result of Object.values(results)) expect(result).toEqual({ outcome: 'refused', cause: 'not-ready' });
     expect(fn).not.toHaveBeenCalled();
-    expect(lines(warn)).toEqual([
+    expect(lines(error)).toEqual([
       `[Data] Write for guild ${g} refused: its data is being restored from the graveyard`,
       `[Data] Append for guild ${g} refused: its data is being restored from the graveyard`,
       `[Data] Delete for guild ${g} refused: its data is being restored from the graveyard`,
@@ -243,7 +242,7 @@ describe('writes while the restore runs', () => {
     const reply = await applyOperatorDataWrite(restoreRequest(g, 5));
     expect(reply).toMatchObject({ ok: true, retiredAt: 5 });
     await vi.waitFor(() => expect(ws.stateOf(g)).toBe('ready'));
-    warn.mockClear();
+    error.mockClear();
     gate.resolve();
     const r = await oldRun;
     expect(r.before).toEqual({ v: 'default' });
@@ -251,8 +250,8 @@ describe('writes while the restore runs', () => {
     expect(r.update).toEqual({ outcome: 'refused', cause: 'not-ready' });
     expect(r.del).toEqual({ outcome: 'refused', cause: 'not-ready' });
     expect(r.append).toEqual({ outcome: 'refused', cause: 'not-ready' });
-    expect(lines(warn)).toContain(`[Data] Write for guild ${g} refused: it comes from a command that started before the server's data was restored from the graveyard`);
-    expect(lines(warn)).toContain(`[Data] Append for guild ${g} refused: it comes from a command that started before the server's data was restored from the graveyard`);
+    expect(lines(error)).toContain(`[Data] Write for guild ${g} refused: it comes from a command that started before the server's data was restored from the graveyard`);
+    expect(lines(error)).toContain(`[Data] Append for guild ${g} refused: it comes from a command that started before the server's data was restored from the graveyard`);
     expect(loadData('a.json', opts(g), null)).toEqual({ v: 'restored' });
     const later = runInLedger(openLedger('interaction'), 'm', () => saveDataTracked('a.json', opts(g), { v: 'new' }));
     expect(later.outcome).toBe('saved');
@@ -382,7 +381,7 @@ describe('a deposed flush or restore', () => {
     expect(() => saveDataTracked('a.json', opts(g), { v: 2 })).toThrow(expect.objectContaining({ causeKey: 'guild-fenced' }));
     await flushMicro();
     expect(replay).not.toHaveBeenCalled();
-    expect(lines(warn).some(l => l.includes(`Dropping 1 buffered event(s) for guild ${g}`))).toBe(true);
+    expect(lines(error).some(l => l.includes(`Dropping 1 buffered event(s) for guild ${g}`))).toBe(true);
     expect(lines(error).filter(l => l.includes('Deposed writer'))).toHaveLength(1);
     expect(ws.getCounters().fencedFlushRejections).toBe(1);
   });
@@ -402,7 +401,7 @@ describe('a deposed flush or restore', () => {
     expect(await waiting).toBe('not-ready');
     await flushMicro();
     expect(replay).not.toHaveBeenCalled();
-    expect(lines(warn).some(l => l.includes(`Dropping 1 buffered event(s) for guild ${g}`))).toBe(true);
+    expect(lines(error).some(l => l.includes(`Dropping 1 buffered event(s) for guild ${g}`))).toBe(true);
     expect(() => saveDataTracked('a.json', opts(g), { v: 2 })).toThrow(expect.objectContaining({ causeKey: 'guild-fenced' }));
     expect(store.doc(g, 'a.json')).toBeUndefined();
     expect(ws.stateOf(g)).toBe('fenced');
@@ -761,9 +760,9 @@ describe('a throw leaves nothing behind', () => {
     expect(ws.stateOf(g)).toBe('ready');
     expect(loadData('a.json', opts(g), null)).toEqual({ v: 'committed' });
     expect(gateCauseNow(g, performance.now())).toBe('admit');
-    warn.mockClear();
+    error.mockClear();
     expect(await older.release()).toEqual({ outcome: 'refused', cause: 'not-ready' });
-    expect(lines(warn)).toContain(`[Data] Write for guild ${g} refused: it comes from a command that started before the server's data was restored from the graveyard`);
+    expect(lines(error)).toContain(`[Data] Write for guild ${g} refused: it comes from a command that started before the server's data was restored from the graveyard`);
     expect(await ws.flushGuildNow(g, SECOND)).toBe('ok');
     expect(store.docs.get(`${g}|m/a.json`)).toBe(committed);
   });
@@ -842,7 +841,7 @@ describe('the delete', () => {
     const evict = vi.spyOn(ws, 'evict');
     const deleting = deleteGuildNamespace(g, 'webui-operator-delete', 5 * SECOND);
     await vi.waitFor(() => expect(store.retireCalls).toHaveLength(1));
-    warn.mockClear();
+    error.mockClear();
     const during = [
       saveDataTracked('b.json', opts(g), { v: 2 }),
       appendDataTracked('l.jsonl', opts(g), 'x\n'),
@@ -850,7 +849,7 @@ describe('the delete', () => {
       updateData('c.json', opts(g), {}, v => v),
     ];
     for (const result of during) expect(result).toEqual({ outcome: 'refused', cause: 'not-ready' });
-    expect(lines(warn)).toEqual([
+    expect(lines(error)).toEqual([
       `[Data] Write for guild ${g} refused: its data is being deleted`,
       `[Data] Append for guild ${g} refused: its data is being deleted`,
       `[Data] Delete for guild ${g} refused: its data is being deleted`,

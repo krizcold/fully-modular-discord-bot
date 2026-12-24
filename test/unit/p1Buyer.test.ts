@@ -26,7 +26,7 @@ const USER = uh(USERS[0]);
 const state = () => ({ premium: w.storedText(), audit: w.auditText(), calls: JSON.stringify(w.calls()), seller: w.bytes(), notices: JSON.stringify(notices.sent) });
 const stored = () => ({ premium: w.storedText(), audit: w.auditText(), notices: JSON.stringify(notices.sent) });
 
-let warned: string[] = [];
+let errorLines: string[] = [];
 /** The world of the rows that follow, on this driver's seller. */
 function useWorld(driver: SellerDriver): void {
   const world = p1World('json', driver);
@@ -34,8 +34,8 @@ function useWorld(driver: SellerDriver): void {
     w = world;
     await w.setup();
     await w.addSoldUserTiers();
-    warned = [];
-    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warned.push(args.map(String).join(' ')); });
+    errorLines = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errorLines.push(args.map(String).join(' ')); });
   });
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -100,7 +100,7 @@ describe('P1 claim 6: a created event without its buyer installs nothing', () =>
     await w.created(holder, tierId, buyerId);
 
     expect(stored()).toEqual(before);
-    const lines = warned.filter(l => l.includes('was not installed'));
+    const lines = errorLines.filter(l => l.includes('was not installed'));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(new RegExp(`^\\[PremiumManager\\] subscription\\.created from ${SELLER_ID} \\(subscription p1s_\\d+, ${words}\\) was not installed: ${why}$`));
   });
@@ -113,7 +113,7 @@ describe('P1 claim 6: a created event without its buyer installs nothing', () =>
     await w.deliver(w.createdEvent(record));
 
     expect(stored()).toEqual(before);
-    expect(warned.filter(l => l.includes('was not installed'))).toEqual([
+    expect(errorLines.filter(l => l.includes('was not installed'))).toEqual([
       `[PremiumManager] subscription.created from ${SELLER_ID} (subscription ${record.providerSubId}, guild ${SERVERS[0]}) was not installed: it names no buyer`,
     ]);
   });
@@ -144,7 +144,7 @@ describe('P1 claim 6: what is stored', () => eachSeller(['p1seller'], make => {
     await w.reload();
     expect(await w.op('setMessages', { moduleBlocked: 'blocked' })).toMatchObject({ ok: true });
     expect(buyers()).toEqual(expected);
-    expect(warned.filter(l => l.includes('does not read'))).toEqual([]);
+    expect(errorLines.filter(l => l.includes('does not read'))).toEqual([]);
 
     const installs = w.auditLines().filter(l => l.action === 'subscription.install.paid');
     expect(installs.map(l => [l.holder, l.metadata.buyerId])).toEqual([
@@ -254,7 +254,7 @@ describe('P2 claim 12: what a server purchase stores', () => eachSeller(['p1sell
     await w.reload();
     expect(await w.op('setMessages', { moduleBlocked: 'blocked' })).toMatchObject({ ok: true });
     expect(buyers()).toEqual(expected);
-    expect(warned.filter(l => l.includes('does not read'))).toEqual([]);
+    expect(errorLines.filter(l => l.includes('does not read'))).toEqual([]);
 
     const installs = w.auditLines().filter(l => l.action === 'subscription.install.paid');
     expect(installs.map(l => [l.holder, l.metadata.buyerId])).toEqual([[SERVER, BUYER], [other, '80000000000000042']]);
@@ -276,7 +276,7 @@ describe('P2 claim 12: what a user purchase stores', () => eachSeller(['p1seller
     await w.reload();
     expect(await w.op('setMessages', { moduleBlocked: 'blocked' })).toMatchObject({ ok: true });
     expect(buyers()).toEqual(expected);
-    expect(warned.filter(l => l.includes('does not read'))).toEqual([]);
+    expect(errorLines.filter(l => l.includes('does not read'))).toEqual([]);
 
     const installs = w.auditLines().filter(l => l.action === 'subscription.install.paid');
     expect(installs.map(l => [l.holder, l.metadata.buyerId])).toEqual([[USER, USERS[0]], [uh(USERS[1]), USERS[1]]]);

@@ -1616,7 +1616,7 @@ export class AppStoreManager {
     }
 
     if (!modulesDir || !fs.existsSync(modulesDir)) {
-      console.warn(`[AppStoreManager] No Modules/ directory found in ${repo.name}`);
+      console.error(`[AppStoreManager] No Modules/ directory found in ${repo.name}`);
       return modules;
     }
 
@@ -2342,7 +2342,7 @@ export class AppStoreManager {
 
     const repo = this.getRepository(installed.installedFrom);
     if (!repo) {
-      console.warn(`[AppStoreManager] Repository ${installed.installedFrom} not found for module ${moduleName}`);
+      console.error(`[AppStoreManager] Repository ${installed.installedFrom} not found for module ${moduleName}`);
       return null;
     }
 
@@ -2355,7 +2355,7 @@ export class AppStoreManager {
       const moduleInfo = modules?.find(m => m.manifest.name === moduleName);
 
       if (!moduleInfo) {
-        console.warn(`[AppStoreManager] Module ${moduleName} no longer exists in repository ${repo.name}`);
+        console.error(`[AppStoreManager] Module ${moduleName} no longer exists in repository ${repo.name}`);
         return null;
       }
 

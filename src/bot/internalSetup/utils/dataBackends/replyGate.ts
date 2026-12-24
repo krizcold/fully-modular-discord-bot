@@ -647,7 +647,7 @@ export function installReplyGate(interaction: object, ledger: WriteLedger): void
       if (deletedOriginal && standIn === undefined && isUnknownMessage(error)) {
         verdict.failed.forEach(markTold);
         const { kind, name: site } = siteOf(target);
-        console.warn(`[Truth] Discord refused the truth's followUp after its deferral was deleted (${kind} ${site})`);
+        console.error(`[Truth] Discord refused the truth's followUp after its deferral was deleted (${kind} ${site})`);
       }
       throw error;
     }

@@ -45,12 +45,12 @@ async function latchedWorld() {
   return { ws, dm, set, g };
 }
 
-let warn: ReturnType<typeof vi.spyOn>;
+let error: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   Object.assign(h, { files: 1, flushes: 0, landed: 0 });
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => {
   h.files = 0;
@@ -64,7 +64,7 @@ describe('C3: a latched drain still writes the queued files', () => {
     await w.dm.drainForExit(2_000);
     expect(h.flushes).toBeGreaterThan(0);
     expect(h.files).toBe(0);
-    const lines: string[] = warn.mock.calls.map((c: unknown[]) => c.map(String).join(' '));
+    const lines: string[] = error.mock.calls.map((c: unknown[]) => c.map(String).join(' '));
     expect(lines.some(l => l.includes('file(s) with queued writes'))).toBe(false);
     expect(lines).toContain(`[Data] Shutdown drain left 1 guild(s) with unflushed writes: ${w.g}`);
     expect(lines).toContain(`[Data] Shutdown drain left 1 guild(s) not re-saved on the main, once one is found: ${w.g}`);

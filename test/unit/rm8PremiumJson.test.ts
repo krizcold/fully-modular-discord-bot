@@ -97,7 +97,7 @@ describe('a provider pause that fails with no error value', () => {
     provider.pause = () => Promise.reject(undefined);
     emit({ type: 'subscription.created', buyerId: '80000000000000001', providerId: 'fake', providerSubId: 'c1', holder: 'guild:70000000000000001', tierId: 'low', offeringId: 'o1', state: state() });
     await pm.settled(undefined);
-    expect(logged(spies.warn)).toContain("[PremiumManager] provider pauseSubscription failed for 'fake': undefined");
+    expect(logged(spies.error)).toContain("[PremiumManager] provider pauseSubscription failed for 'fake': undefined");
     expect(logged(spies.error).filter(l => l.includes('installAsyncSubscription failed'))).toEqual([]);
   });
 });

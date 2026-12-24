@@ -402,7 +402,7 @@ describe('a truth whose send failed', () => {
 
   it('a followUp answered Unknown Message with no deferral deleted is told again on the next call, and not logged', async () => {
     const { wire, control, emit } = rig();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let before = 0;
     await emit(rawCommand('f4'), async i => {
       await i.reply({ content: 'Poll', components: [row] });
@@ -418,8 +418,8 @@ describe('a truth whose send failed', () => {
       await i.followUp({ content: 'S' }).catch(() => undefined);
       await i.followUp({ content: 'S' });
     });
-    const logged = warn.mock.calls.some(([line]) => String(line).startsWith("[Truth] Discord refused the truth's followUp"));
-    warn.mockRestore();
+    const logged = error.mock.calls.some(([line]) => String(line).startsWith("[Truth] Discord refused the truth's followUp"));
+    error.mockRestore();
     expect(logged).toBe(false);
     expect(wire.slice(before).filter(isTruthPost)).toHaveLength(1);
   });
@@ -427,7 +427,7 @@ describe('a truth whose send failed', () => {
   it('a followUp answered Unknown Message while a stand-in holds is told again on the next call, and not logged', async () => {
     const { wire, client, control, emit } = rig();
     followUpIds(client);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let before = 0;
     await emit(rawCommand('f5'), async i => {
       await i.deferReply();
@@ -445,8 +445,8 @@ describe('a truth whose send failed', () => {
       await i.followUp({ content: 'S' }).catch(() => undefined);
       await i.followUp({ content: 'S' });
     });
-    const logged = warn.mock.calls.some(([line]) => String(line).startsWith("[Truth] Discord refused the truth's followUp"));
-    warn.mockRestore();
+    const logged = error.mock.calls.some(([line]) => String(line).startsWith("[Truth] Discord refused the truth's followUp"));
+    error.mockRestore();
     expect(logged).toBe(false);
     expect(wire.slice(before).filter(isTruthPost)).toHaveLength(1);
   });

@@ -173,7 +173,7 @@ describe('row 9: a plain op meets another machine\'s change', () => {
     expect(statements().some(sql => UPSERT.test(sql))).toBe(false);
     expect(statements()[statements().length - 1]).toBe('ROLLBACK');
     expect(rows.docs.get(keyOf('r9.json'))!.body.toString('utf8')).toBe(text({ v: 'bravo' }));
-    expect(warns).toContain(`[Shared] Not saved: ${keyOf('r9.json')}: BRAVO changed it at 2026-11-07T11:30:00.000Z after this machine read it; this machine now holds that version`);
+    expect(errors).toContain(`[Shared] Not saved: ${keyOf('r9.json')}: BRAVO changed it at 2026-11-07T11:30:00.000Z after this machine read it; this machine now holds that version`);
     expect(rowQueue.ops(keyOf('r9.json'))).toEqual([]);
   });
 });
@@ -453,7 +453,7 @@ describe('rows 379 and 380: an op that checks another key (decisions 102 and 109
     await dm.flushAll();
     expect(rowTicketState(ticket)).toBe('refused');
     expect(ticket.op.refusal?.cause).toBe('changed-elsewhere');
-    expect(warns).toContain(`[Shared] Not saved: ${keyOf('b380.json')}: it was built on ${PREMIUM}, which is no longer in the database`);
+    expect(errors).toContain(`[Shared] Not saved: ${keyOf('b380.json')}: it was built on ${PREMIUM}, which is no longer in the database`);
     expect(rows.docs.has(keyOf('b380.json'))).toBe(false);
   });
 
@@ -463,7 +463,7 @@ describe('rows 379 and 380: an op that checks another key (decisions 102 and 109
     const ticket = checked('c380.json', { [PREMIUM]: sha('{"tiers":1}') }, { v: 1 });
     await dm.flushAll();
     expect(rowTicketState(ticket)).toBe('refused');
-    expect(warns).toContain(`[Shared] Not saved: ${keyOf('c380.json')}: it was built on ${PREMIUM}, which BRAVO changed at 2026-11-07T12:00:00.000Z after this machine read it; this machine now holds that version`);
+    expect(errors).toContain(`[Shared] Not saved: ${keyOf('c380.json')}: it was built on ${PREMIUM}, which BRAVO changed at 2026-11-07T12:00:00.000Z after this machine read it; this machine now holds that version`);
   });
 
   it('T32 says this machine now holds that version: the applier writes the checked key\'s stored version into its mirror (part 8)', async () => {
@@ -477,7 +477,7 @@ describe('rows 379 and 380: an op that checks another key (decisions 102 and 109
       const ticket = checked('d380.json', { [PREMIUM]: sha('{"tiers":1}') }, { v: 1 });
       await dm.flushAll();
       expect(rowTicketState(ticket)).toBe('refused');
-      expect(warns.some(l => l.startsWith(`[Shared] Not saved: ${keyOf('d380.json')}: it was built on ${PREMIUM}, which BRAVO changed`) && l.endsWith('this machine now holds that version'))).toBe(true);
+      expect(errors.some(l => l.startsWith(`[Shared] Not saved: ${keyOf('d380.json')}: it was built on ${PREMIUM}, which BRAVO changed`) && l.endsWith('this machine now holds that version'))).toBe(true);
       await vi.waitFor(() => expect(fs.readFileSync(dataPath('global', 'premium-tiers.json'), 'utf8')).toBe('{"tiers":"bravo"}'));
     } finally {
       mirror._resetSharedMirror();
@@ -500,7 +500,7 @@ describe('decision 6 says this machine now holds that version (part 8)', () => {
       const ticket = save('d6.json', { v: 'mine' });
       await dm.flushAll();
       expect(rowTicketState(ticket)).toBe('refused');
-      expect(warns.some(l => l.startsWith(`[Shared] Not saved: ${keyOf('d6.json')}: BRAVO changed it at`) && l.endsWith('this machine now holds that version'))).toBe(true);
+      expect(errors.some(l => l.startsWith(`[Shared] Not saved: ${keyOf('d6.json')}: BRAVO changed it at`) && l.endsWith('this machine now holds that version'))).toBe(true);
       await vi.waitFor(() => {
         expect(fs.readFileSync(file('d6.json'), 'utf8')).toBe(text({ v: 'bravo' }));
         expect(readDocRecord().ok && (readDocRecord() as any).record.docs[keyOf('d6.json')].sha).toBe(sha(text({ v: 'bravo' })));
@@ -765,7 +765,7 @@ describe('rows 74 and 83: the exit drain and the row ops (C6, decision 24; part 
     await fresh.drainForExit(5000);
     expect(rowTicketState(ticket)).toBe('landed');
     expect(fs.readFileSync(file('r74.json'), 'utf8')).toBe(text({ v: 1 }));
-    expect(warns.filter(line => line.startsWith('[Data] Shutdown drain left'))).toEqual([]);
+    expect(errors.filter(line => line.startsWith('[Data] Shutdown drain left'))).toEqual([]);
   });
 
   it('row 74: an op the database does not take is counted in the drain\'s log', async () => {
@@ -774,7 +774,7 @@ describe('rows 74 and 83: the exit drain and the row ops (C6, decision 24; part 
     const ticket = saveFresh('r74b.json', { v: 1 });
     await fresh.drainForExit(1500);
     expect(rowTicketState(ticket)).toBe('open');
-    expect(warns).toContain('[Data] Shutdown drain left 1 file(s) with queued writes');
+    expect(errors).toContain('[Data] Shutdown drain left 1 file(s) with queued writes');
   }, 10_000);
 
   it('row 83: an op holding an unknown id that no check could reach before the bound ends unconfirmed', async () => {
@@ -794,6 +794,6 @@ describe('rows 74 and 83: the exit drain and the row ops (C6, decision 24; part 
     expect(rowTicketState(ticket)).toBe('unconfirmed');
     expect(await fresh.confirmWrite(ticket, 50)).toBe('unavailable');
     expect(errors).toContain(`[Shared] Can't confirm whether ${keyOf('r83.json')} was saved: the database's answer to the save was lost and could not be checked (the bot process stopped before the database answered a check)`);
-    expect(warns.filter(line => line.startsWith('[Data] Shutdown drain left'))).toEqual([]);
+    expect(errors.filter(line => line.startsWith('[Data] Shutdown drain left'))).toEqual([]);
   });
 });

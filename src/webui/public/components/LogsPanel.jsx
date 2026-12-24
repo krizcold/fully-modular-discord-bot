@@ -159,8 +159,9 @@ function LogsPanel({ api, wsClient }) {
         ) : (
           currentLogs.map((log, i) => {
             const sanitized = sanitizeLog(log);
-            const isError = log.includes('[ERROR]') || log.includes('Error');
-            const isWarning = log.includes('[WARN]') || log.includes('Warning');
+            const level = /^(?:\[[^\]]*\] )?\[(ERROR|WARN)\] /.exec(log)?.[1];
+            const isError = level ? level === 'ERROR' : log.includes('Error');
+            const isWarning = level ? level === 'WARN' : log.includes('Warning');
 
             return (
               <div

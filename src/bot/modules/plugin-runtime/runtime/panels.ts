@@ -147,7 +147,7 @@ async function runOnPanel(client: Client, plugin: PluginDef, panel: PanelDef, gu
   if (ask.trigger.type === 'panelButton') data['button.value'] = ask.value ?? '';
   const started = Date.now();
   const result = await runTrigger({ plugin, trigger: ask.trigger, data, userId: context.userId, redraw: ask.redraw, form: ask.form }, host);
-  if (!result.ok) console.warn(`[PluginRuntime] Panel ${key} trigger ${ask.trigger.id} failed: ${result.error}`);
+  if (!result.ok) console.error(`[PluginRuntime] Panel ${key} trigger ${ask.trigger.id} failed: ${result.error}`);
   if (!ask.redraw || !result.ok) {
     recordRun(plugin.id, {
       at: new Date(started).toISOString(),

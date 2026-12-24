@@ -36,11 +36,11 @@ export async function postAccessLog(client: Client, info: AccessLogInfo): Promis
   try {
     channel = await client.channels.fetch(channelId, { allowUnknownGuild: true });
   } catch (err) {
-    console.warn(`[AccessLog] Access-log message not posted: channel ${channelId} could not be fetched:`, err instanceof Error ? err.message : err);
+    console.error(`[AccessLog] Access-log message not posted: channel ${channelId} could not be fetched:`, err instanceof Error ? err.message : err);
     return;
   }
   if (!channel || !channel.isTextBased() || !('send' in channel)) {
-    console.warn(`[AccessLog] Access-log message not posted: channel ${channelId} is not a text channel the bot can send to`);
+    console.error(`[AccessLog] Access-log message not posted: channel ${channelId} is not a text channel the bot can send to`);
     return;
   }
 
@@ -60,7 +60,7 @@ export async function postAccessLog(client: Client, info: AccessLogInfo): Promis
   );
 
   await (channel as { send: (opts: unknown) => Promise<unknown> }).send({ embeds: [embed], components: [row] }).catch((err: unknown) => {
-    console.warn(`[AccessLog] Access-log message not posted in channel ${channelId}:`, err instanceof Error ? err.message : err);
+    console.error(`[AccessLog] Access-log message not posted in channel ${channelId}:`, err instanceof Error ? err.message : err);
   });
 }
 

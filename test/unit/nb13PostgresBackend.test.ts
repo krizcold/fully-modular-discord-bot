@@ -212,10 +212,10 @@ describe('2.4 resolveFlush', () => {
   });
 
   it("answers not-landed with the can't-confirm line for a claim above the sent one and not above the token's", async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { backend } = scripted(reading(row(6, OTHER_ID)));
     expect(await backend.resolveFlush('g1', FLUSH_ID, 5, token)).toEqual({ fate: 'not-landed' });
-    expect(warn.mock.calls.map(c => String(c[0]))).toContain(
+    expect(error.mock.calls.map(c => String(c[0]))).toContain(
       "[Data] Guild g1: a save sent under claim 5 got no answer, and the guild's ownership row now holds claim 6; can't confirm whether it landed, so it is sent again, and lines it appended may be stored twice");
   });
 

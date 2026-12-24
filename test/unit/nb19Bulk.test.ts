@@ -238,14 +238,14 @@ describe('row 72: the auto-updater\'s tick', () => {
     startModuleAutoUpdater({} as never);
     expect(run).not.toBeNull();
     run!();
-    await vi.waitFor(() => { if (!warns.some(l => l.startsWith('[ModuleAutoUpdater] Module alpha'))) throw new Error('no T9 yet'); }, { timeout: 20_000, interval: 10 });
+    await vi.waitFor(() => { if (!errors.some(l => l.startsWith('[ModuleAutoUpdater] Module alpha'))) throw new Error('no T9 yet'); }, { timeout: 20_000, interval: 10 });
   }
 
   it('reloads the module, then logs T9 with its backup path', async () => {
     await tick();
     expect(h.reloads).toEqual([['alpha']]);
-    const t9 = warns.filter(l => l.startsWith('[ModuleAutoUpdater] ')).map(l => l.slice('[ModuleAutoUpdater] '.length)).filter(l => T9_SHAPE().test(l));
-    expect(t9, warns.join('\n')).toHaveLength(1);
+    const t9 = errors.filter(l => l.startsWith('[ModuleAutoUpdater] ')).map(l => l.slice('[ModuleAutoUpdater] '.length)).filter(l => T9_SHAPE().test(l));
+    expect(t9, errors.join('\n')).toHaveLength(1);
     newVersionKept(t9[0]);
     expect(errors.some(l => l.includes('Error during auto-update check'))).toBe(false);
   });

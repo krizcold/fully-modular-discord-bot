@@ -161,7 +161,7 @@ export class ModuleLoader {
       const inPlace = startShaOf(moduleName);
       const refusal = inPlace !== null && isHeld(moduleName, inPlace) ? null : await startRefusal(manifestData.manifest);
       if (refusal !== null) {
-        console.warn(`[ModuleLoader] ${moduleName} ${version} is not loaded on this machine yet: ${refusal}`);
+        console.error(`[ModuleLoader] ${moduleName} ${version} is not loaded on this machine yet: ${refusal}`);
         recordLoadFailure(moduleName);
         noteIntentLeftOut(moduleName, refusal, manifestData.path);
         await this.onLeftOut?.(moduleName, refusal);

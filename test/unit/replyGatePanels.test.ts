@@ -444,18 +444,18 @@ describe('a new persistent panel', () => {
   });
 
   it('is not posted while a write is refused, sends nothing itself, and logs the skip', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { wire, sent, message } = await created(true);
     expect(sent).toEqual([]);
     expect(message).toBeNull();
     expect(wire).toEqual([]);
-    expect(warn.mock.calls.some(call => String(call[0]).includes('was not posted'))).toBe(true);
-    warn.mockRestore();
+    expect(error.mock.calls.some(call => String(call[0]).includes('was not posted'))).toBe(true);
+    error.mockRestore();
   });
 
   it('is not posted when the ack deadline passes unconfirmed, and logs the skip', async () => {
     vi.useFakeTimers({ toFake: ['performance'] });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { emit } = rig();
     const { guildId, store, options } = await storeGuild();
     store.holding = true;
@@ -471,7 +471,7 @@ describe('a new persistent panel', () => {
     store.release();
     expect(sent).toEqual([]);
     expect(message).toBeNull();
-    expect(warn.mock.calls.some(call => String(call[0]).includes('was not posted'))).toBe(true);
-    warn.mockRestore();
+    expect(error.mock.calls.some(call => String(call[0]).includes('was not posted'))).toBe(true);
+    error.mockRestore();
   });
 });

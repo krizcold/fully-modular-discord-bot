@@ -149,7 +149,7 @@ vi.mock('../../src/bot/internalSetup/ingest/ingestService', () => {
 const DEFAULT_BITS = 1 | 2 | 512 | 32768 | 1024;
 
 let logs: string[];
-let warns: string[];
+let errors: string[];
 beforeEach(() => {
   vi.resetModules();
   h.order.length = 0;
@@ -164,9 +164,9 @@ beforeEach(() => {
   h.built = 0;
   h.adopted.length = 0;
   logs = [];
-  warns = [];
+  errors = [];
   vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { logs.push(a.map(String).join(' ')); });
-  vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => { warns.push(a.map(String).join(' ')); });
+  vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { errors.push(a.map(String).join(' ')); });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -245,7 +245,7 @@ describe('test 19: runBot (C11, 28)', () => {
     await r.ran();
     expect(r.client.emitted).toEqual(['clientReady']);
     expect(logs.filter(l => l === 'Logged in as bot#0001!')).toHaveLength(1);
-    expect(warns).toContain('[Shards] The modules ask for gateway intents GuildMembers, GuildMessageReactions, MessageContent that this process did not log in with; they apply at its next restart, GuildMembers, MessageContent only if switched on for the application in the Discord Developer Portal');
+    expect(errors).toContain('[Shards] The modules ask for gateway intents GuildMembers, GuildMessageReactions, MessageContent that this process did not log in with; they apply at its next restart, GuildMembers, MessageContent only if switched on for the application in the Discord Developer Portal');
     expect(r.state.loginIntents()).toBe(1 | 512);
     expect(h.order).not.toContain('login');
   });

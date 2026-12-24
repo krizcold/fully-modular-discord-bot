@@ -134,13 +134,13 @@ describe('the claim', () => {
   });
 
   it('the places-full line at most every 30 s while 8 run', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     hooks.answerPanel = vi.fn(() => new Promise(() => undefined));
     script = claimOnce(Array.from({ length: 8 }, () => row()));
     const s = sweep();
     await s.pass();
     await flush();
-    const full = () => warn.mock.calls.filter(c => String(c[0]).startsWith('[GuildRequests] 8 panel actions or commands sent from other machines still run')).length;
+    const full = () => error.mock.calls.filter(c => String(c[0]).startsWith('[GuildRequests] 8 panel actions or commands sent from other machines still run')).length;
     await s.pass();
     expect(full()).toBe(1);
     await vi.advanceTimersByTimeAsync(10_000);

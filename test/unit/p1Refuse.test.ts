@@ -95,17 +95,17 @@ describe('P1 claim 5: a tier of the wrong kind never reaches the store', () => e
     expect(await w.grant(gh(SERVERS[0]), 'mid', 30)).toMatchObject({ ok: true });
     expect(await w.grant(uh(USERS[0]), 'umid', 30)).toMatchObject({ ok: true });
     const before = { premium: w.storedText(), audit: w.auditText(), notices: JSON.stringify(notices.sent) };
-    const warned: string[] = [];
-    const warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warned.push(args.map(String).join(' ')); });
+    const errorLines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errorLines.push(args.map(String).join(' ')); });
     allowDropLines('L3');
 
     const reply = await w.created(holder, tierId);
-    warn.mockRestore();
+    error.mockRestore();
 
     expect(reply).toMatchObject({ ok: true });
     expect({ premium: w.storedText(), audit: w.auditText(), notices: JSON.stringify(notices.sent) }).toEqual(before);
     expect(w.calls()).toEqual([]);
-    const lines = warned.filter(l => l.includes('was not installed'));
+    const lines = errorLines.filter(l => l.includes('was not installed'));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(new RegExp(`^\\[PremiumManager\\] subscription\\.created from ${SELLER_ID} \\(subscription p1s_\\d+, ${words}\\) was not installed: ${why}$`));
   });
@@ -195,13 +195,13 @@ describe('P1 claim 5: a tier of the wrong kind never reaches the store', () => e
     const callsBefore = w.calls().length;
     await new Promise(resolve => setTimeout(resolve, 450));
 
-    const warned: string[] = [];
-    const warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warned.push(args.map(String).join(' ')); });
+    const errorLines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errorLines.push(args.map(String).join(' ')); });
     await getPremiumManager().processDueMigrations();
     await w.settle();
-    warn.mockRestore();
+    error.mockRestore();
 
-    expect(warned.filter(l => l.includes('price change'))).toEqual([`[PremiumManager] The price change ${id} was not applied for guild ${SERVERS[0]}: the target tier no longer exists`]);
+    expect(errorLines.filter(l => l.includes('price change'))).toEqual([`[PremiumManager] The price change ${id} was not applied for guild ${SERVERS[0]}: the target tier no longer exists`]);
     const stored = w.stored().migrations.find((m: any) => m.id === id);
     expect(stored.status).toBe('applied');
     expect(stored.decisions).toHaveLength(1);

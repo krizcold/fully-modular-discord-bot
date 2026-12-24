@@ -931,7 +931,7 @@ describe('what the answer says about the partial copy and the placed folder', ()
     }) as any);
     syncBuiltinESMExports();
     const answer = await m.take.takeSnapshot({ name, kind: 'hourly' });
-    const lines = vi.mocked(console.warn).mock.calls.map(c => String(c[0])).filter(l => l.includes('Could not take back'));
+    const lines = vi.mocked(console.error).mock.calls.map(c => String(c[0])).filter(l => l.includes('Could not take back'));
     expect(answer).toEqual({ ok: false, stopping: true });
     expect(lines).toEqual([`[Backup] Could not take back ${name} after the backup was stopped (EIO)`]);
   });

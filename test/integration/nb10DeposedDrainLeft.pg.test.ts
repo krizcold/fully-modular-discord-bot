@@ -51,7 +51,7 @@ describe('a deposed bot process whose database refuses the drain', () => {
     expect(await ws.hydrate(guildId, token)).toBe('ready');
 
     const order: string[] = [];
-    const warns = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { order.push(args.map(String).join(' ')); });
+    const errors = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { order.push(args.map(String).join(' ')); });
     let code: number | undefined | null = null;
     vi.spyOn(process, 'exit').mockImplementation(((c?: number) => { code = c; order.push(`exit ${c}`); return undefined as never; }) as typeof process.exit);
     installStopHandler();
@@ -74,6 +74,6 @@ describe('a deposed bot process whose database refuses the drain', () => {
     const left = order.findIndex(line => line.startsWith('[Data] Shutdown drain left 1 guild(s) with unflushed writes:') && line.includes(guildId));
     expect(left).toBeGreaterThanOrEqual(0);
     expect(left).toBeLessThan(order.indexOf('exit 75'));
-    expect(warns).toHaveBeenCalled();
+    expect(errors).toHaveBeenCalled();
   }, 150_000);
 });

@@ -619,7 +619,7 @@ describe('the limit', () => {
     await seed(Array.from({ length: 10 }, (_, i) => entry(`old_${i}`, { id: rest.add(`old_${i}`, `o${i}`), createdAt: i })));
     expect(await createTemporaryEmoji(fakeClient(), { owner: 'pat', image: PNG, keepForMs: 60_000 })).toMatchObject({ ok: true, removedForLimit: 1 });
     expect(await createTemporaryEmoji(fakeClient(), { owner: 'pat', image: PNG, keepForMs: 60_000 })).toMatchObject({ ok: true, removedForLimit: 1 });
-    const lines = (console.warn as any).mock.calls.filter((c: any[]) => String(c[0]).includes('temporaryEmojis.limit'));
+    const lines = (console.error as any).mock.calls.filter((c: any[]) => String(c[0]).includes('temporaryEmojis.limit'));
     expect(lines).toEqual([[`[TempEmoji] temporaryEmojis.limit is ${JSON.stringify(value)}, not a whole number from 1 to 100; 10 is used`]]);
   });
 

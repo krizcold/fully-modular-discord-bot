@@ -104,9 +104,9 @@ function collectRequiredIntents(...relativeDirs: string[]): number[] {
   for (const relativeDir of relativeDirs) {
     const absoluteDir = path.join(projectRoot, relativeDir);
     try {
-      if (!fs.existsSync(absoluteDir)) { console.warn(`[collectRequiredIntents] Directory not found: ${absoluteDir}. Skipping.`); continue; }
+      if (!fs.existsSync(absoluteDir)) { console.error(`[collectRequiredIntents] Directory not found: ${absoluteDir}. Skipping.`); continue; }
       findIntentsRecursive(absoluteDir);
-    } catch (error) { console.warn(`Warning: Could not fully scan directory for intents ${absoluteDir}. Error: ${(error as Error).message}`); }
+    } catch (error) { console.error(`Warning: Could not fully scan directory for intents ${absoluteDir}. Error: ${(error as Error).message}`); }
   }
   return Array.from(intents);
 }
@@ -165,7 +165,7 @@ export async function loadModules(client: Client): Promise<number[]> {
           if (typeof intentValue === 'number') moduleIntents.add(intentValue);
         }
       } catch (error) {
-        console.warn(`[ModuleLoader] ${module.manifest.name}: could not work out its extra intents:`, error);
+        console.error(`[ModuleLoader] ${module.manifest.name}: could not work out its extra intents:`, error);
       }
     }
 
@@ -300,13 +300,13 @@ async function loadEventHandlers(client: Client) {
     if (fs.existsSync(commandInitFile)) {
         eventMap['clientReady'].internal.unshift(commandInitFile);
     } else {
-        console.warn(`[Event Loader] registerCommands file not found at: ${commandInitFile}`);
+        console.error(`[Event Loader] registerCommands file not found at: ${commandInitFile}`);
     }
   } else {
     if (fs.existsSync(commandInitFile)) {
         eventMap['clientReady'] = { internal: [commandInitFile], user: [] };
     } else {
-        console.warn(`[Event Loader] registerCommands file not found and no other 'clientReady' events found.`);
+        console.error(`[Event Loader] registerCommands file not found and no other 'clientReady' events found.`);
         if (!eventMap['clientReady']) eventMap['clientReady'] = { internal: [], user: [] };
     }
   }
@@ -687,7 +687,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
       }
     }
   } catch (err) {
-    console.warn('[clientInitializer] Failed to collect payment-provider intents:', err);
+    console.error('[clientInitializer] Failed to collect payment-provider intents:', err);
   }
 
   // PHASE 3: Merge all intents (modules + internal events + providers)
@@ -696,7 +696,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
   const offIntents = adopted ? [] : await switchedOff(askedIntents.map(bit => GatewayIntentBits[bit]));
   const logSwitchedOff = (name: string): void => {
     const users = providersOf.get(name);
-    console.warn(`[Intents] The bot does not ask Discord for the ${name} gateway intent: it is switched off for the application in the Discord Developer Portal. ${users ? `${users.join(', ')} (premium) does not work without it. ` : ''}To use it, ${switchOnStep([name])}.`);
+    console.error(`[Intents] The bot does not ask Discord for the ${name} gateway intent: it is switched off for the application in the Discord Developer Portal. ${users ? `${users.join(', ')} (premium) does not work without it. ` : ''}To use it, ${switchOnStep([name])}.`);
   };
   offIntents.forEach(logSwitchedOff);
   const requiredIntents = askedIntents.filter(bit => !offIntents.includes(GatewayIntentBits[bit]));
@@ -922,7 +922,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
       (patreon as any).setClient(client);
     }
   } catch (err) {
-    console.warn('[clientInitializer] Failed to attach payment provider gateway bridges:', err);
+    console.error('[clientInitializer] Failed to attach payment provider gateway bridges:', err);
   }
 
   // Metrics: seed persisted totals, start samplers (needs the client for the
@@ -954,7 +954,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
     void switchedOff(missing).then(off => {
       off.forEach(logSwitchedOff);
       const rest = missing.filter(name => !off.includes(name));
-      if (rest.length > 0) console.warn(l20Line(rest, switchesUnread() ? rest.filter(isPrivileged) : []));
+      if (rest.length > 0) console.error(l20Line(rest, switchesUnread() ? rest.filter(isPrivileged) : []));
     });
   }
   if (backend instanceof PostgresBackend && dataRefusal === undefined) await endUnservedBootStarts(getLeaseRuntime()?.getCurrent()?.leases.length ?? 0);

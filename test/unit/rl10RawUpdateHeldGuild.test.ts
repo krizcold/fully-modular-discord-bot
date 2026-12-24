@@ -27,7 +27,7 @@ import { _resetRowQueue, ROOT_CONFIG_KEY, rowQueue } from '../../src/bot/interna
 import { setBackendKind } from '../helpers/backendKind';
 
 let n = 0;
-let warns: string[];
+let errors: string[];
 
 beforeEach(() => {
   _resetRowQueue();
@@ -35,10 +35,10 @@ beforeEach(() => {
   reopenSharedWrites();
   setGuildWriteGate(null);
   setBackendKind('file');
-  warns = [];
+  errors = [];
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warns.push(args.map(String).join(' ')); });
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
 });
 
 afterEach(() => {
@@ -65,7 +65,7 @@ describe('rl10 a raw update of the root config inside a guild folder a retiremen
     }
     await retire;
     expect(answer).toEqual({ accepted: false, cause: 'not-ready' });
-    expect(warns).toContain(`[Data] Write of ${config} refused: its guild's data is being deleted`);
+    expect(errors).toContain(`[Data] Write of ${config} refused: its guild's data is being deleted`);
     expect(rowQueue.ops(ROOT_CONFIG_KEY)).toHaveLength(0);
   });
 });

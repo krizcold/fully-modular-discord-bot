@@ -278,11 +278,11 @@ describe('the apply and its answer', () => {
     ['another reply', { rows: [{ state: 'done', reply: '{"ok":false,"code":"not-taken","unapplied":true}' }] }, '{"ok":false,"code":"not-taken","unapplied":true}'],
     ['none', { rows: [] }, 'none'],
   ])('0 rows reads back %s: the other-answer line', async (_what, back, shown) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { s } = sweep(x => (isClaim(x) ? { rows: [row()] } : isAnswer(x) ? { rows: [], rowCount: 0 } : isReadBack(x) ? back : undefined));
     await s.pass();
     await flush();
-    expect(warn).toHaveBeenCalledWith(`[GuildRequests] The write of server 4194304 sent from ALPHA was applied (saved), but its row holds another answer (${shown}) or none; its sender may have read that answer or can't confirm`);
+    expect(error).toHaveBeenCalledWith(`[GuildRequests] The write of server 4194304 sent from ALPHA was applied (saved), but its row holds another answer (${shown}) or none; its sender may have read that answer or can't confirm`);
   });
 
   it('the stop step waits for finished applies\' answer writes and ends at 2 s', async () => {

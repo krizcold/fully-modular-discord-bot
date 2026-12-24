@@ -208,12 +208,12 @@ describe('the answer', () => {
   it('a send that discord.js refuses is answered neither shown nor pending', () => {
     const { client } = fakeBot([0]);
     Object.defineProperty(client, 'user', { value: { setPresence: () => { throw new Error('refused'); } }, configurable: true });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(setModulePresence('radio', { activity: { type: 'listening', text: 'Song' } })).toEqual({ shown: false, pending: false, by: 'radio' });
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
     expect(setModulePresence('radio', { activity: { type: 'listening', text: 'Song' } })).toEqual({ shown: false, pending: true, by: 'radio' });
     vi.advanceTimersByTime(4000);
-    expect(warn).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledTimes(2);
   });
 });
 

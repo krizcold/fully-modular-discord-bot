@@ -289,7 +289,7 @@ async function deleteStale(application: Application | null, held: HeldLists | nu
       removed.push(commandLabel(cmd.name, kind));
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      console.warn(`[PluginRuntime] Could not delete ${commandLabel(cmd.name, kind)}: ${reason}`);
+      console.error(`[PluginRuntime] Could not delete ${commandLabel(cmd.name, kind)}: ${reason}`);
       stay(cmd, `Discord refused the delete (${reason})`);
     }
   }

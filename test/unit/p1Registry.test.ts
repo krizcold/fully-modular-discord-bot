@@ -34,7 +34,7 @@ describe('P1 claim 14: register refuses a provider that does not say what it sel
     ['sells as a text', { sells: 'guild' }],
     ['sells naming a kind that does not exist', { sells: ['guild', 'server'] }],
   ])('%s: not registered, one line', (_what, capabilities) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const registry = new PaymentProviderRegistry();
 
     const added = registry.register(fake('p1bad', capabilities));
@@ -42,7 +42,7 @@ describe('P1 claim 14: register refuses a provider that does not say what it sel
     expect(added).toBe(false);
     expect(registry.get('p1bad')).toBeUndefined();
     expect(registry.listAll()).toEqual([]);
-    expect(warn.mock.calls.map(c => c.join(' '))).toEqual([skipped('p1bad')]);
+    expect(error.mock.calls.map(c => c.join(' '))).toEqual([skipped('p1bad')]);
   });
 
   it('a refused provider does not replace or stop the one registered under its id', () => {
@@ -58,14 +58,14 @@ describe('P1 claim 14: register refuses a provider that does not say what it sel
   });
 
   it.each([[['guild']], [['user']], [['guild', 'user']]])('sells %j is registered', sells => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const registry = new PaymentProviderRegistry();
     const provider = fake('p1good', { sells });
 
     expect(registry.register(provider)).toBe(true);
 
     expect(registry.get('p1good')).toBe(provider);
-    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
   });
 });
 
@@ -94,7 +94,7 @@ describe('P1 claim 14: a custom provider written before P1', () => {
   afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
   it('the loader skips it with the line that names it, its file and sells; a custom provider that says what it sells is loaded', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     providerFile('old.js', 'p1old', OLD_CAPABILITIES);
     providerFile('current.js', 'p1current', '{ canInitiatePurchase: true, supportsCancel: true, mechanism: "immediate", sells: ["guild"] }');
@@ -104,7 +104,7 @@ describe('P1 claim 14: a custom provider written before P1', () => {
 
     expect(registry.get('p1old')).toBeUndefined();
     expect(registry.get('p1current')?.id).toBe('p1current');
-    expect(warn.mock.calls.map(c => c.join(' '))).toEqual([skipped('p1old', 'old.js')]);
+    expect(error.mock.calls.map(c => c.join(' '))).toEqual([skipped('p1old', 'old.js')]);
     expect(log.mock.calls.map(c => c.join(' '))).toEqual(["[PaymentRegistry] Loaded custom provider 'p1current' from current.js"]);
   });
 

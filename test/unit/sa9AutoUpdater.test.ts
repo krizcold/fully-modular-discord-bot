@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 describe("the auto updater's check", () => {
-  it('warns the T9 line of the module whose list is unconfirmed only, and counts only the confirmed reload', async () => {
+  it('logs as an error the T9 line of the module whose list is unconfirmed only, and counts only the confirmed reload', async () => {
     const config = dataPath('global', 'appstore', 'config.json');
     fs.mkdirSync(path.dirname(config), { recursive: true });
     fs.writeFileSync(config, JSON.stringify({ autoUpdate: true }));
@@ -50,15 +50,15 @@ describe("the auto updater's check", () => {
       { moduleName: 'beta', oldVersion: '1.0.0', newVersion: '2.0.0', listUnconfirmed: 'beta 2.0.0 is in place, but the list of installed modules is not confirmed saved' },
     ];
     const lines: string[] = [];
-    const warns: string[] = [];
+    const errors: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')); });
-    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warns.push(args.map(String).join(' ')); });
-    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')); });
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')); });
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     startModuleAutoUpdater({} as Client);
     vi.advanceTimersByTime(CHECK_MS);
     await vi.waitFor(() => expect(lines).toContain('[ModuleAutoUpdater] Hot-reloaded 1 module(s) in 5ms'), { interval: 5 });
     expect(h.reloads).toEqual([['alpha', 'beta']]);
-    expect(warns).toEqual(['[ModuleAutoUpdater] beta 2.0.0 is in place, but the list of installed modules is not confirmed saved']);
+    expect(errors).toEqual(['[ModuleAutoUpdater] beta 2.0.0 is in place, but the list of installed modules is not confirmed saved']);
   });
 });

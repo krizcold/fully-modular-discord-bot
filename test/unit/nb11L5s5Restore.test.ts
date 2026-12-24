@@ -77,13 +77,12 @@ async function heldDelete(g: string): Promise<{ deleting: Promise<unknown>; rele
   return { deleting, release: () => wire.resolve() };
 }
 
-let warn: ReturnType<typeof vi.spyOn>;
 let error: ReturnType<typeof vi.spyOn>;
-const warnLines = (): string[] => warn.mock.calls.map((c: unknown[]) => String(c[0]));
+const errorLines = (): string[] => error.mock.calls.map((c: unknown[]) => String(c[0]));
 
 beforeEach(() => {
   setBackendKind('file');
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   error = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
@@ -126,7 +125,7 @@ describe('the barrier after a JSON restore', () => {
     expect(runInLedger(ledger, 'm', () => saveDataTracked('a.json', opts(g), { n: 6 })).outcome).toBe('saved');
     await flushAll();
     expect(JSON.parse(fs.readFileSync(dataPath(g, 'm', 'a.json'), 'utf8'))).toEqual({ n: 6 });
-    expect(warnLines().some(l => l.includes('refused'))).toBe(false);
+    expect(errorLines().some(l => l.includes('refused'))).toBe(false);
   });
 
   it('a global write that names the restored guild, from a command older than the restore, saves', async () => {
@@ -143,7 +142,7 @@ describe('the barrier after a JSON restore', () => {
     expect((await running).outcome).toBe('saved');
     await flushAll();
     expect(loadData('g.json', global, null)).toEqual({ from: g });
-    expect(warnLines().some(l => l.includes(`for guild ${g} refused`))).toBe(false);
+    expect(errorLines().some(l => l.includes(`for guild ${g} refused`))).toBe(false);
   });
 });
 
@@ -159,7 +158,7 @@ describe('raw writes under a held guild', () => {
     const ledger = openLedger('panel');
     expect(runInLedger(ledger, 'm', () => [writeRawAtomic(plain, '{}'), writeRawAtomic(dotted, '{}')])).toEqual([false, false]);
     expect(ledger.refusedDocs().map(r => [r.cause, r.doc])).toEqual([['not-ready', `file:${plain}`], ['not-ready', `file:${dotted}`]]);
-    expect(warnLines()).toEqual([
+    expect(errorLines()).toEqual([
       `[Data] Write of ${plain} refused: its guild's data is being restored from the graveyard`,
       `[Data] Write of ${dotted} refused: its guild's data is being restored from the graveyard`,
     ]);
@@ -173,10 +172,10 @@ describe('raw writes under a held guild', () => {
     const g = freshGuild();
     const { deleting, release } = await heldDelete(g);
     expect(guildDataOpOf(g)).toBe('delete');
-    warn.mockClear();
+    error.mockClear();
     const abs = dataPath(g, 'm', 'r.json');
     expect(writeRawAtomic(abs, '{}')).toBe(false);
-    expect(warnLines()).toEqual([`[Data] Write of ${abs} refused: its guild's data is being deleted`]);
+    expect(errorLines()).toEqual([`[Data] Write of ${abs} refused: its guild's data is being deleted`]);
     release();
     expect(await deleting).toEqual({ ok: true });
     expect(fs.existsSync(dataPath(g))).toBe(false);
@@ -190,7 +189,7 @@ describe('raw writes under a held guild', () => {
     const ledger = openLedger('panel');
     expect(runInLedger(ledger, 'm', () => writeRawAtomic(abs, '{"r":1}'))).toBe(true);
     expect(ledger.refusedDocs()).toEqual([]);
-    expect(warnLines().some(l => l.includes('refused'))).toBe(false);
+    expect(errorLines().some(l => l.includes('refused'))).toBe(false);
     await flushAll();
     expect(fs.readFileSync(abs, 'utf8')).toBe('{"r":1}');
   });
@@ -220,7 +219,7 @@ describe('events and the restore buffer', () => {
       release();
       expect(await restoring).toEqual(liveReply(g, 1000));
       vi.restoreAllMocks();
-      warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       error = vi.spyOn(console, 'error').mockImplementation(() => {});
     }
     expect(ran).toEqual(['first', 'second']);
@@ -250,7 +249,7 @@ describe('events and the restore buffer', () => {
     const restoring = restoreGuildFromGraveyard(g);
     const ran: number[] = [];
     for (let i = 0; i < 259; i++) expect(await gateEventDispatch('messageCreate', event(g), () => { ran.push(i); })).toBe(false);
-    const overflow = warnLines().filter(l => l.startsWith(`[Data] Event buffer overflow for guild ${g}`));
+    const overflow = errorLines().filter(l => l.startsWith(`[Data] Event buffer overflow for guild ${g}`));
     expect(overflow).toEqual([`[Data] Event buffer overflow for guild ${g} (1 drop(s) total); oldest dropped`]);
     release();
     expect(await restoring).toEqual(liveReply(g, 1000));

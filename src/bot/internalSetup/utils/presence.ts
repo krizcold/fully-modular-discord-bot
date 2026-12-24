@@ -102,7 +102,7 @@ function schedule(): void {
     failedKey = null;
   } catch (error) {
     failedKey = key;
-    console.warn('[Presence] Could not set the Discord status:', error instanceof Error ? error.message : error);
+    console.error('[Presence] Could not set the Discord status:', error instanceof Error ? error.message : error);
   }
 }
 

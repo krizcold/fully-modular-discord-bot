@@ -7,6 +7,10 @@
 // standalone runs (directly node-executing this file) still correct.
 process.env.BOT_PROCESS_ROLE = 'bot';
 
+import { markWarnings } from '../utils/stderrLevel';
+
+markWarnings();
+
 // Register TypeScript path aliases (must be first)
 import * as path from 'path';
 import { registerAliasPaths } from '../aliasPaths';

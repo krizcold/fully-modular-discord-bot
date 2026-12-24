@@ -149,7 +149,7 @@ export class DataReadinessDriver {
       queue.shift();
       this.bufferDrops += 1;
       if (this.bufferDrops % 50 === 1) {
-        console.warn(`[Data] Event buffer overflow for guild ${guildId} (${this.bufferDrops} drop(s) total); oldest dropped`);
+        console.error(`[Data] Event buffer overflow for guild ${guildId} (${this.bufferDrops} drop(s) total); oldest dropped`);
       }
     }
     queue.push(replay);
@@ -322,7 +322,7 @@ export class DataReadinessDriver {
         else dropped += 1;
       }
     }
-    if (dropped > 0) console.warn(`[Data] Dropping ${dropped} buffered event(s) for guild ${guildId} (working set never became ready)`);
+    if (dropped > 0) console.error(`[Data] Dropping ${dropped} buffered event(s) for guild ${guildId} (working set never became ready)`);
   }
 
   private replay(guildId: string, replay: () => void): void {

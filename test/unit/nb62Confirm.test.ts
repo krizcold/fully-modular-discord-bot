@@ -124,7 +124,7 @@ describe('a process that started on the marker\'s store', () => {
     await confirmOnce(r);
     expect(r.backend.used).toEqual([]);
     expect(r.chooser.chosen()).toBe(A);
-    expect(console.warn).toHaveBeenCalledWith(
+    expect(console.error).toHaveBeenCalledWith(
       "[Database] Ignoring a:5432/bot: it holds store S2, which a migration made from this machine's store S0; this bot process keeps the store it started with, so restart the bot to follow it",
     );
   });

@@ -695,7 +695,7 @@ export class ShardClaims {
         if (setting !== (target ?? read.metaCount ?? answer.shardCount)) {
           const source = target !== null && read.targetBy && read.targetAt !== null && read.targetAt !== undefined
             ? { machine: read.targetBy, date: targetDate(read.targetAt) } : null;
-          this.log.warn(l17Line(setting, answer.shardCount, source));
+          this.log.error(l17Line(setting, answer.shardCount, source));
         }
       }
       this.shardCount = answer.shardCount;

@@ -120,7 +120,7 @@ function readDoc(): Loaded {
     const sha = shaOf(Buffer.from(text, 'utf8'));
     if (!warnedShas.has(sha)) {
       warnedShas.add(sha);
-      console.warn(`[StripeProvider] ${DOC_NAME} holds ${loaded.dropped} ${loaded.dropped === 1 ? 'entry' : 'entries'} this version does not read. They are not used, and the next save of the file writes it without them.`);
+      console.error(`[StripeProvider] ${DOC_NAME} holds ${loaded.dropped} ${loaded.dropped === 1 ? 'entry' : 'entries'} this version does not read. They are not used, and the next save of the file writes it without them.`);
     }
   }
   return loaded;

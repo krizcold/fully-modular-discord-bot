@@ -1031,7 +1031,7 @@ async function waitForStart(module: string, swapped: Swapped, error: string): Pr
     else console.error(`[Shared] ${module}: the previous version could not be compiled again on this machine (${compile.error ?? 'the compile failed'})`);
   }
   const previousRuns = !!getModuleRegistry().getModule(module);
-  console.warn(`[Shared] ${module} ${versionOf(intent)} from ${machineOf(intent)} ${waitingText(error, previousRuns)}`);
+  console.error(`[Shared] ${module} ${versionOf(intent)} from ${machineOf(intent)} ${waitingText(error, previousRuns)}`);
   logAside(swapped, T11_WAITING);
   await statusAfterWrite(module);
   return { ...deferred('waiting', error), ...(previousRuns ? { kept: 'previous' as const } : {}) };
@@ -1248,7 +1248,7 @@ async function waitsOn(module: string, entry: ModuleEntry, row: ModuleRowSeen, t
     record.modules[module] = { ...now, main: tag0, waiting: { sha: row.sha, processId: processId() }, status: nextStatus(record, 'failed', row.sha, refusal) };
     writeStoreRecord(record);
   });
-  console.warn(`[Shared] ${module} ${row.version ?? row.sha} from ${nodeOf(row.updatedBy ?? '')} ${waitingText(refusal, false)}`);
+  console.error(`[Shared] ${module} ${row.version ?? row.sha} from ${nodeOf(row.updatedBy ?? '')} ${waitingText(refusal, false)}`);
   await statusAfterWrite(module);
   return true;
 }

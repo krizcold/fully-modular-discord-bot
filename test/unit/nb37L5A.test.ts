@@ -172,7 +172,7 @@ describe('saveForAnswer: the wait and the running work in words (maintenance.ts:
     ctl.left = [{ ...ZERO, unansweredGuilds: 1 }];
     const answer = await maintenance.enterMaintenance('m', { handlerWaitMs: 0 });
     expect(answer).toEqual({ saved: null, unansweredGuilds: 1, unconfirmedFiles: 0, running: 'premium: 2 member notice(s)' });
-    expect(console.warn).toHaveBeenCalledWith('[Maintenance] 1 guild(s) hold a save the database did not answer, which may have landed; still running and may save changes: premium: 2 member notice(s); can\'t confirm whether every change this process held is saved');
+    expect(console.error).toHaveBeenCalledWith('[Maintenance] 1 guild(s) hold a save the database did not answer, which may have landed; still running and may save changes: premium: 2 member notice(s); can\'t confirm whether every change this process held is saved');
   });
 
   it('a handler in flight with no other work is waited for, so no handler is reported still running', async () => {

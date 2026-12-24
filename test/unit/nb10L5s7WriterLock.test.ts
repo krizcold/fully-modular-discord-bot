@@ -314,7 +314,7 @@ describe('the boot take', () => {
     opens = [{ throw: code('EACCES') }, { throw: code('EROFS') }];
     await takeWriterLockForBoot(async () => {}, () => 0);
     expect(waitingReports()).toEqual([{ stage: 'waiting', cause: 'EACCES' }, { stage: 'waiting', cause: 'EROFS' }]);
-    expect(warns).toEqual([
+    expect(errorLines()).toEqual([
       `[Data] Cannot create ${writerLockPath()} (EACCES); the bot waits until /data takes writes`,
       `[Data] Cannot create ${writerLockPath()} (EROFS); the bot waits until /data takes writes`,
     ]);

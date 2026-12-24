@@ -93,12 +93,9 @@ function UpdateLogs({ api, wsClient }) {
           <div className="logs-empty">Waiting for logs...</div>
         ) : (
           currentLogs.map((log, i) => {
-            const isError = typeof log === 'string' && (
-              log.includes('[ERROR]') || log.includes('Error')
-            );
-            const isWarning = typeof log === 'string' && (
-              log.includes('[WARN]') || log.includes('Warning')
-            );
+            const level = typeof log === 'string' ? /^(?:\[[^\]]*\] )?\[(ERROR|WARN)\] /.exec(log)?.[1] : undefined;
+            const isError = level ? level === 'ERROR' : typeof log === 'string' && log.includes('Error');
+            const isWarning = level ? level === 'WARN' : typeof log === 'string' && log.includes('Warning');
 
             return (
               <div

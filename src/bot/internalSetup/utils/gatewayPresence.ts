@@ -20,7 +20,7 @@ export function watchShards(client: Client, current: () => PresenceData | null, 
     try {
       (client as unknown as PresenceInternals).presence.set({ ...data, shardId });
     } catch (error) {
-      console.warn(`[${tag}] Could not set the Discord status on shard ${shardId}:`, error instanceof Error ? error.message : error);
+      console.error(`[${tag}] Could not set the Discord status on shard ${shardId}:`, error instanceof Error ? error.message : error);
     }
   };
   client.on('shardReady', shardId => resend(shardId));

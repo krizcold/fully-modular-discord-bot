@@ -92,6 +92,6 @@ describe('the exit drain', () => {
     const { why, next } = syncWords('sync', path.resolve(d), 'EIO');
     expect(errors).toContain(`[Data] ${p}: the file is written whole, but ${why}; it is not written again; can't confirm it is stored. ${next}`);
     expect(fileTicketState(t1)).toBe('unconfirmed');
-    expect(warns).toContain('[Data] Shutdown drain left 2 guild(s) not re-saved on the main, once one is found: 5300000000000000001, 5300000000000000002');
+    expect(errors).toContain('[Data] Shutdown drain left 2 guild(s) not re-saved on the main, once one is found: 5300000000000000001, 5300000000000000002');
   });
 });

@@ -96,7 +96,7 @@ describe('a lock take on a disk that refuses writes', () => {
 describe('a disk that refuses the writer lock, in each process', () => {
   it('a bot child reports the cause, logs the errno at once, retries every 1 s and takes the lock once the disk takes writes', async () => {
     const { configureWriterLock, takeWriterLockForBoot, releaseWriterLock, writerLockDepth } = await import('../../src/bot/internalSetup/utils/writerLock');
-    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const sent: any[] = [];
     (process as any).send = (message: unknown) => { sent.push(message); return true; };
     try {
@@ -104,7 +104,7 @@ describe('a disk that refuses the writer lock, in each process', () => {
       h.failCreate = 'EROFS';
       const waits: number[] = [];
       await takeWriterLockForBoot(async ms => {
-        if (waits.length === 0) expect(warns.mock.calls.map(c => String(c[0]))).toEqual([`[Data] Cannot create ${LOCK} (EROFS); the bot waits until /data takes writes`]);
+        if (waits.length === 0) expect(errors.mock.calls.map(c => String(c[0]))).toEqual([`[Data] Cannot create ${LOCK} (EROFS); the bot waits until /data takes writes`]);
         waits.push(ms);
         if (waits.length === 3) h.failCreate = null;
       }, () => 0);

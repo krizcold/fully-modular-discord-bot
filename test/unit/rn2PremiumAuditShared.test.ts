@@ -256,7 +256,7 @@ describe("an install line's entry follows its op", () => {
     const pm = manager();
     h.auto = { refused: { cause: 'io' } };
     emit(created('c1'));
-    await until(() => logged(spies.warn).some(l => l.includes('paid.sub.started notice for guild 70000000000000001 was not sent')));
+    await until(() => logged(spies.error).some(l => l.includes('paid.sub.started notice for guild 70000000000000001 was not sent')));
     expect(savedLines(0).map(l => l.action)).toEqual(['subscription.install.paid']);
     await runSealed('console', null, 'premium', async ledger => {
       markPaymentLedger(ledger, 'payment.webhook');
@@ -273,7 +273,7 @@ describe("an install line's entry follows its op", () => {
     const pm = manager();
     h.auto = { refused: { cause: 'io' } };
     emit(created('c1'));
-    await until(() => logged(spies.warn).some(l => l.includes('paid.sub.started notice for guild 70000000000000001 was not sent')));
+    await until(() => logged(spies.error).some(l => l.includes('paid.sub.started notice for guild 70000000000000001 was not sent')));
     expect(exitErrors(pm).filter(l => l.includes('subscription.install.paid'))).toEqual([]);
   });
 
@@ -317,7 +317,7 @@ describe('the exit lines of a landed row op', () => {
     spies.warn.mockClear();
     const errors = exitErrors(pm);
     expect(errors.filter(l => l.includes('The audit line subscription.expire.paid'))).toEqual([]);
-    expect(logged(spies.warn)).toContain('[PremiumManager] The paid.sub.expired notice for guild 70000000000000002 was not sent: the bot is stopping');
+    expect(logged(spies.error)).toContain('[PremiumManager] The paid.sub.expired notice for guild 70000000000000002 was not sent: the bot is stopping');
   });
 });
 

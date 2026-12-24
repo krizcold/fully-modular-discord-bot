@@ -144,7 +144,7 @@ async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guil
   } catch (error) {
     console.error(`[PluginRuntime] ${plugin.id}/${trigger.id} could not acknowledge the interaction:`, error);
   }
-  if (!result.ok) console.warn(`[PluginRuntime] ${plugin.id}/${trigger.id} failed: ${result.error}`);
+  if (!result.ok) console.error(`[PluginRuntime] ${plugin.id}/${trigger.id} failed: ${result.error}`);
   recordRun(plugin.id, {
     at: new Date(started).toISOString(),
     triggerId: trigger.id,
@@ -282,7 +282,7 @@ export async function runDraftButton(client: Client, interaction: ButtonInteract
     const form = await buildForm({ plugin, trigger, data, userId: interaction.user.id }, host, parsed!.localId);
     await interaction.showModal(toModal(form));
   } catch (error) {
-    console.warn(`[PluginRuntime] ${plugin.id}: could not open the form ${parsed!.localId} again:`, error);
+    console.error(`[PluginRuntime] ${plugin.id}: could not open the form ${parsed!.localId} again:`, error);
     await interaction.reply({ content: 'This form could not be opened again. Please start over.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
   }
 }
@@ -302,7 +302,7 @@ export function patternMatches(plugin: PluginDef, trigger: MessageTrigger, conte
     regexPaused.set(key, now + REGEX_PAUSE_MS);
     const minutes = REGEX_PAUSE_MS / 60000;
     const why = `The pattern took longer than ${error.ms} ms on a message, so it counted as no match, and this trigger is skipped for ${minutes} minutes. Change the pattern so no repeated group repeats again, as (a+)+ does.`;
-    console.warn(`[PluginRuntime] ${plugin.id}/${trigger.id}: the message pattern ran out of time and is skipped for ${minutes} minutes`);
+    console.error(`[PluginRuntime] ${plugin.id}/${trigger.id}: the message pattern ran out of time and is skipped for ${minutes} minutes`);
     recordRun(plugin.id, { at: new Date(now).toISOString(), triggerId: trigger.id, triggerType: trigger.type, guildId, ok: false, steps: 0, ms: error.ms, error: why, log: [] });
     return false;
   }

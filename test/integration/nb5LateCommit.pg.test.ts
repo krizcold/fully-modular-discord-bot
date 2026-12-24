@@ -190,7 +190,7 @@ describe('step (e) on a real target: retireReached reads BATCH_PRESENT on W', ()
   it('W without the batch: the retire did not reach W, the guild is re-saved there and the repeat line logged', async () => {
     await retireThenMove(false);
     expect(bot!.reached).toEqual([]);
-    expect(vi.mocked(console.warn).mock.calls.map(c => String(c[0]))).toContain(
+    expect(vi.mocked(console.error).mock.calls.map(c => String(c[0]))).toContain(
       `[Data] Guild ${G}: its retire did not reach ${showEntry(entryW)}, so this process re-saves the guild's data there; repeat the retire once the bot runs on ${showEntry(entryW)}`);
   }, PG_READY_MS + 180_000 * TIME_SCALE);
 });

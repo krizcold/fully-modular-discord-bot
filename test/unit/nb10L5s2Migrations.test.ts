@@ -216,7 +216,9 @@ describe('due migrations', () => {
     held.open();
     await run;
     expect(pm.getMigration('m1')!.status).toBe('pending');
-    expect(logged(spies.error).filter(l => l.includes('migration.applied'))).toEqual([]);
+    const notice = '[PremiumManager] The migration.applied notice for';
+    expect(logged(spies.error).filter(l => l.includes('migration.applied') && !l.startsWith(notice))).toEqual([]);
+    expect(logged(spies.error).filter(l => l.startsWith(notice))).toHaveLength(1);
     await settleQueue();
     expect(storedMigration('m1').status).toBe('pending');
   });
@@ -291,7 +293,7 @@ describe('migration notices', () => {
     held.open();
     await tick(20);
     expect(pm.getMigration(m.id)!.decisions[0].notifiedAt).toBeUndefined();
-    expect(logged(spies.warn).filter(l => l.includes('not recorded'))).toEqual([]);
+    expect(logged(spies.error).filter(l => l.includes('not recorded'))).toEqual([]);
   });
 });
 

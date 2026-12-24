@@ -385,7 +385,7 @@ export class DiscordProvider implements PaymentProvider {
   private logServer(ent: DiscordEntitlement): void {
     if (serverEntitlementsLogged.has(ent.id)) return;
     serverEntitlementsLogged.add(ent.id);
-    console.warn(`[DiscordProvider] Entitlement ${ent.id} (SKU ${ent.sku_id}) is for a server; this bot sells only user subscriptions through Discord, so no tier was given for it. Discord keeps billing it until it is cancelled or refunded in Discord.`);
+    console.error(`[DiscordProvider] Entitlement ${ent.id} (SKU ${ent.sku_id}) is for a server; this bot sells only user subscriptions through Discord, so no tier was given for it. Discord keeps billing it until it is cancelled or refunded in Discord.`);
   }
 
   /** What an event tells this process about one entitlement, recorded before it is handed to premium. */
@@ -556,7 +556,7 @@ export class DiscordProvider implements PaymentProvider {
         if (id !== undefined && id !== null && String(id) !== r.appId) {
           if (!this.tokenMismatchLogged) {
             this.tokenMismatchLogged = true;
-            console.warn(`[DiscordProvider] The bot token belongs to application ${String(id)}, but the configured application id is ${r.appId}; this is likely a configuration error. The check reads nothing until they match.`);
+            console.error(`[DiscordProvider] The bot token belongs to application ${String(id)}, but the configured application id is ${r.appId}; this is likely a configuration error. The check reads nothing until they match.`);
           }
           return { retry: false, endedByRead: false, stopped: null };
         }
@@ -699,7 +699,7 @@ export class DiscordProvider implements PaymentProvider {
       if (app !== r.appId) {
         if (!this.otherAppLogged.has(rec.id)) {
           this.otherAppLogged.add(rec.id);
-          console.warn(`[DiscordProvider] Entitlement ${rec.id} (user ${rec.uid}) carries application ${app ?? 'none'}, not the configured ${r.appId}; the check does not read it, so only an end date the record already holds ends it. If ${r.appId} is a typo, fix the configured application id; otherwise remove it on the dev page once that application no longer bills it.`);
+          console.error(`[DiscordProvider] Entitlement ${rec.id} (user ${rec.uid}) carries application ${app ?? 'none'}, not the configured ${r.appId}; the check does not read it, so only an end date the record already holds ends it. If ${r.appId} is a typo, fix the configured application id; otherwise remove it on the dev page once that application no longer bills it.`);
         }
         continue;
       }
@@ -746,7 +746,7 @@ export class DiscordProvider implements PaymentProvider {
       this.first404.delete(rec.id);
       if (ownerOf(ent) !== 'user' || ent.user_id !== rec.uid) {
         const who = ent.guild_id ? 'a server' : `user ${ent.user_id ?? 'none'}`;
-        console.warn(`[DiscordProvider] Entitlement ${rec.id} belongs to ${who} in Discord, but the bot holds it for user ${rec.uid}; no change was made. Check the stored record.`);
+        console.error(`[DiscordProvider] Entitlement ${rec.id} belongs to ${who} in Discord, but the bot holds it for user ${rec.uid}; no change was made. Check the stored record.`);
         continue;
       }
       const now = Date.now();

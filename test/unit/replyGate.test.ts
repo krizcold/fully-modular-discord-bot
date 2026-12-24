@@ -991,7 +991,7 @@ describe('a component message others can see (BT1C-2)', () => {
         throw unknownMessage('post', call.route);
       }
     };
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let first: unknown;
     await emit(rawCommand('p20c'), async i => {
       await i.deferReply();
@@ -999,8 +999,8 @@ describe('a component message others can see (BT1C-2)', () => {
       first = await i.editReply({ content: 'Saved!' }).then(() => 'resolved', (error: { code?: number }) => error.code);
       await i.editReply({ content: 'Saved again!' }).catch(() => undefined);
     });
-    const logged = warn.mock.calls.some(([line]) => String(line).startsWith("[Truth] Discord refused the truth's followUp"));
-    warn.mockRestore();
+    const logged = error.mock.calls.some(([line]) => String(line).startsWith("[Truth] Discord refused the truth's followUp"));
+    error.mockRestore();
     expect(first).toBe(10008);
     expect(logged).toBe(true);
     expect(wire.filter(c => c.method === 'delete')).toHaveLength(1);

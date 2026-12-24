@@ -116,7 +116,7 @@ describe('cell 428: the maintenance hook with one row op holding an unknown id',
     await unanswered('c428.json');
     const answer = await enterMaintenance('m', { handlerWaitMs: 0, saveBoundMs: 200 });
     expect(answer).toEqual({ saved: null, unansweredGuilds: 0, unconfirmedFiles: 0, unansweredFiles: 1 });
-    expect(warns).toContain(`[Maintenance] ${T36(1)}; can't confirm whether every change this process held is saved`);
+    expect(errors).toContain(`[Maintenance] ${T36(1)}; can't confirm whether every change this process held is saved`);
   });
 
   it('the counts: an op queued with no unknown id is unsaved, one holding an unknown id is unanswered', async () => {
@@ -130,7 +130,7 @@ describe('cell 428: the maintenance hook with one row op holding an unknown id',
     expect(plain.op.unknown).toEqual([]);
     const answer = await enterMaintenance('m', { handlerWaitMs: 0, saveBoundMs: 200 });
     expect(answer).toEqual({ saved: false, unsavedGuilds: 0, unsavedFiles: 1, unansweredGuilds: 0, unconfirmedFiles: 0, unansweredFiles: 1 });
-    expect(warns).toContain(`[Maintenance] 0 guild(s) and 1 file(s) hold changes that could not be saved; ${T36(1)}`);
+    expect(errors).toContain(`[Maintenance] 0 guild(s) and 1 file(s) hold changes that could not be saved; ${T36(1)}`);
   });
 });
 
@@ -199,7 +199,7 @@ describe('cell 427: the exit drain while latched', () => {
       expect(Date.now() - started).toBeLessThan(1000);
       expect(freshRig.sent.length).toBe(sentBefore);
       expect(res.ticket!.op.state).toBe('queued');
-      expect(warns).toContain('[Data] Shutdown drain left 1 file(s) with queued writes');
+      expect(errors).toContain('[Data] Shutdown drain left 1 file(s) with queued writes');
     } finally {
       fresh.setGuildDataBackend(null);
       store._resetRowQueue();

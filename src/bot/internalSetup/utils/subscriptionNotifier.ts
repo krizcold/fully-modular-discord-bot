@@ -80,12 +80,12 @@ export class SubscriptionNotifier {
     const parsed = parseHolder(holder);
     if (!parsed) {
       const cause = notHolderText(holder);
-      console.warn(`[SubscriptionNotifier] ${type} was not delivered: ${cause}`);
+      console.error(`[SubscriptionNotifier] ${type} was not delivered: ${cause}`);
       return { delivered: false, cause };
     }
     const guildId = parsed.id;
     if (!this.client) {
-      console.warn(`[SubscriptionNotifier] notify(${type}, ${parsed.kind === 'user' ? holder : guildId}) called before client was set`);
+      console.error(`[SubscriptionNotifier] notify(${type}, ${parsed.kind === 'user' ? holder : guildId}) called before client was set`);
       return { delivered: false, cause: 'the Discord client is not set up yet' };
     }
     const message = this.formatMessage(type, payload, parsed.kind);
@@ -97,7 +97,7 @@ export class SubscriptionNotifier {
         return { delivered: true, via: 'dm' };
       } catch (err) {
         const cause = `the user's direct messages could not be reached (${err instanceof Error ? err.message : String(err)})`;
-        console.warn(`[SubscriptionNotifier] ${type} for user ${parsed.id} was not delivered: ${cause}`);
+        console.error(`[SubscriptionNotifier] ${type} for user ${parsed.id} was not delivered: ${cause}`);
         return { delivered: false, cause };
       }
     }
@@ -112,7 +112,7 @@ export class SubscriptionNotifier {
     }
     if (!guild) {
       const cause = `guild not reachable (${guildError instanceof Error ? guildError.message : 'not found'})`;
-      console.warn(`[SubscriptionNotifier] guild ${guildId} not reachable; cannot deliver ${type}: ${cause}`);
+      console.error(`[SubscriptionNotifier] guild ${guildId} not reachable; cannot deliver ${type}: ${cause}`);
       return { delivered: false, cause };
     }
 
@@ -130,7 +130,7 @@ export class SubscriptionNotifier {
       if (await this.trySendChannel(guild.systemChannel, message)) return { delivered: true, via: 'channel', channelId: guild.systemChannel.id };
     }
 
-    console.warn(`[SubscriptionNotifier] no delivery path for ${type} on guild ${guildId}; notification dropped`);
+    console.error(`[SubscriptionNotifier] no delivery path for ${type} on guild ${guildId}; notification dropped`);
     return { delivered: false, cause: 'the owner DM, the notifications channel and the system channel all failed' };
   }
 

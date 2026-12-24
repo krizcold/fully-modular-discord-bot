@@ -280,11 +280,11 @@ describe('NB10 test 41, further cases', () => {
     stub.restore();
 
     writePremium(subs());
-    spies.warn.mockClear();
+    spies.error.mockClear();
     const next = newProcess();
     startPremiumTickers();
     await replayed(next);
-    expect(logged(spies.warn).filter(l => l.startsWith('[PremiumManager] Skipped a line of premium-tiers.events.jsonl'))).toHaveLength(1);
+    expect(logged(spies.error).filter(l => l.startsWith('[PremiumManager] Skipped a line of premium-tiers.events.jsonl'))).toHaveLength(1);
     const saved = jsonOf(PREMIUM);
     expect(saved.subscriptions['guild:70000000000000001'].active).toBeUndefined();
     expect(saved.subscriptions['guild:70000000000000002'].active.endDate).toBe(later);

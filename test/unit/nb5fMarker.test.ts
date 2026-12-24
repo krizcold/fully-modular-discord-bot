@@ -261,7 +261,7 @@ describe('D2: the boot wait', () => {
     expect(waits).toEqual([T1(why), T1(why), T1(why)]);
     expect(chooser.view()).toMatchObject({ state: 'unknown-store', reason: T1(why), chosen: null });
     expect([...lines('warn'), ...lines('error')].filter(l => l.includes('records no store id'))).toEqual([]);
-    expect(lines('warn')).toContain(`[Database] ${T1(why)}; waiting`);
+    expect(lines('error')).toContain(`[Database] ${T1(why)}; waiting`);
     expect(sendWaitDm).not.toHaveBeenCalled();
     writeMarker(m, 'S');
     await tick(10 * SECOND);
@@ -282,8 +282,8 @@ describe('D2: the watch and the latched pass', () => {
     await tick(5 * SECOND);
     await tick(5 * SECOND);
     expect(w.backend.moveAttempts).toBe(0);
-    expect(lines('warn').filter(l => l === T3(why))).toHaveLength(1);
-    expect(lines('error').filter(l => l.startsWith('[Database]'))).toEqual([]);
+    expect(lines('error').filter(l => l.startsWith('[Database]'))).toEqual([T3(why)]);
+    expect(lines('warn').filter(l => l === T3(why))).toEqual([]);
     w.chooser.stop();
   });
 
@@ -298,7 +298,7 @@ describe('D2: the watch and the latched pass', () => {
     await tick(30 * SECOND);
     expect(w.backend.latchReason()).toBeNull();
     expect(w.hooks.stopServing).not.toHaveBeenCalled();
-    expect(lines('warn').filter(l => l === T4a(why, 'S', 'a:5432/bot'))).toHaveLength(1);
+    expect(lines('error').filter(l => l === T4a(why, 'S', 'a:5432/bot'))).toHaveLength(1);
     w.answers.set(B, answered(w.m, B, { generation: 2, machine: 'node-b', sysid: 'sys-b', storeId: 'S' }));
     await tick(30 * SECOND);
     expect(w.backend.latchReason()).toBe('a:5432/bot was replaced by node-b (generation 2)');
@@ -318,7 +318,7 @@ describe('D2: the watch and the latched pass', () => {
     expect(w.backend.latchReason()).toBe(T6('a:5432/bot', 'b:5432/bot', 2));
     expect(w.hooks.stopServing).toHaveBeenCalledWith(T5('a:5432/bot', 1, 'b:5432/bot', 2, why));
     expect(w.hooks.startLeave).toHaveBeenCalledWith(T5('a:5432/bot', 1, 'b:5432/bot', 2, why));
-    expect(lines('warn').filter(l => l === T4b(why))).toHaveLength(1);
+    expect(lines('error').filter(l => l === T4b(why))).toHaveLength(1);
     w.chooser.stop();
   });
 

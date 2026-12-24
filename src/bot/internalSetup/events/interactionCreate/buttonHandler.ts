@@ -55,7 +55,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
   }
 
   if (!buttonInfo || !matchedKey) {
-    console.warn(`No handler found for button customId: ${incomingCustomId} (neither exact nor prefix match).`);
+    console.error(`No handler found for button customId: ${incomingCustomId} (neither exact nor prefix match).`);
     try {
       if (!interaction.replied && !interaction.deferred) {
         await interaction.deferUpdate();

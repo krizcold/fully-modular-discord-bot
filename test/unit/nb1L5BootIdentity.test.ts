@@ -80,7 +80,7 @@ vi.mock('../../src/bot/internalSetup/utils/dataManager', async importOriginal =>
 
 const PENDING = { ok: false, reason: 'still provisioning', pending: true };
 let errors: any;
-let warns: any;
+let spies: any[];
 let logs: any;
 
 function deferred<T>() {
@@ -94,7 +94,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   Object.assign(h, { verifyCalls: 0, released: 0, served: 0, heldOpts: null, storeId: 'store-1', url: 'postgres://u@127.0.0.1:9/db' });
   errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  spies = (['warn', 'error'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => {}));
   logs = vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 
@@ -167,7 +167,7 @@ describe('the identity loop', () => {
     await boot();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(h.verifyCalls).toBe(1);
-    expect(warns).not.toHaveBeenCalled();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 
   it('stops asking when the backend stops during the retry wait', async () => {

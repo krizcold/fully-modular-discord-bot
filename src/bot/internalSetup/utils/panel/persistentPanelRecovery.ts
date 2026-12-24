@@ -86,7 +86,7 @@ async function recoverUpdatePanel(
       return;
     }
     if (error.code === 50001) {
-      console.warn(`[PersistentPanelRecovery] UPDATE panel channel ${instance.channelId} is not visible to the bot (missing View Channel); the record is kept`);
+      console.error(`[PersistentPanelRecovery] UPDATE panel channel ${instance.channelId} is not visible to the bot (missing View Channel); the record is kept`);
       return;
     }
     throw error;

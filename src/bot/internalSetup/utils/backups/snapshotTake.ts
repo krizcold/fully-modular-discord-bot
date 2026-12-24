@@ -716,7 +716,7 @@ async function runTake(req: { name: string; kind: TakeKind }, signal: AbortSigna
           : signal.reason === 'stopping' ? 'the backup was stopped'
             : signal.reason === 'final' ? "the backup's final pass took longer than 60 seconds"
               : 'the backup took longer than 10 minutes';
-        console.warn(`[Backup] Could not take back ${req.name} after ${after} (${errnoOf(back)})`);
+        console.error(`[Backup] Could not take back ${req.name} after ${after} (${errnoOf(back)})`);
         stays = `${req.name} stays in the list (renaming it back failed: ${errnoOf(back)}).`;
       }
     }
@@ -728,7 +728,7 @@ async function runTake(req: { name: string; kind: TakeKind }, signal: AbortSigna
     } else if ('error' in answer && answer.error.endsWith(REMOVED)) {
       answer = { ...answer, error: withEnding(answer.error, NOT_KEPT) };
     }
-    if ('error' in answer) console.warn(`[Backup] ${answer.error}`);
+    if ('error' in answer) console.error(`[Backup] ${answer.error}`);
     return answer;
   } finally {
     drop();

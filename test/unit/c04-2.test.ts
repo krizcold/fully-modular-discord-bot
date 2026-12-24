@@ -59,11 +59,11 @@ describe('the stored panel message is changed by id', () => {
 
   it('a refused edit keeps the record and names the missing permission', async () => {
     const { guildId, panelId } = await stored();
-    const warn = vi.spyOn(console, 'warn');
+    const error = vi.spyOn(console, 'error');
     const { client } = fakeClient({ changeFails: 50013 });
     expect(await updatePersistentPanel(client, panelId, { content: 'v' } as never, guildId)).toBe(false);
     expect((await getPersistentPanel(panelId, guildId))?.messageId).toBe('900');
-    expect(warn.mock.calls.some(c => String(c[0]).includes('lacks'))).toBe(true);
+    expect(error.mock.calls.some(c => String(c[0]).includes('lacks'))).toBe(true);
   });
 
   it('an unknown message drops the record', async () => {

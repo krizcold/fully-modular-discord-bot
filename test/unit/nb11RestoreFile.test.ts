@@ -118,12 +118,12 @@ function holdStamp(g: string, ms: number): { release: () => void; reached: Promi
 /** The rename of g's copy into place. */
 const isPut = (g: string) => (from: unknown, to: unknown) => path.basename(String(from)).startsWith(`.restore-${g}-`) && same(to, dataPath(g));
 const event = (g: string) => [{ guildId: g }];
-let warn: ReturnType<typeof vi.spyOn>;
+let error: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   setBackendKind('file');
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  error = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 
@@ -188,7 +188,7 @@ describe('writes and events during a restore', () => {
     const restoring = restoreGuildFromGraveyard(g);
     const ran: number[] = [];
     for (let i = 0; i < 257; i++) expect(await gateEventDispatch('messageCreate', event(g), () => { ran.push(i); })).toBe(false);
-    expect(warn.mock.calls.some((c: unknown[]) => String(c[0]).includes(`Event buffer overflow for guild ${g}`))).toBe(true);
+    expect(error.mock.calls.some((c: unknown[]) => String(c[0]).includes(`Event buffer overflow for guild ${g}`))).toBe(true);
     lookup.resolve();
     expect(await restoring).toEqual(liveReply(g, 1000));
     expect(ran).toEqual(Array.from({ length: 256 }, (_v, i) => i + 1));
@@ -616,7 +616,7 @@ describe('the barrier on JSON (decision 17)', () => {
     const gate = deferred();
     const running = olderRun(g, gate.promise);
     expect(await restoreGuildFromGraveyard(g, 1000)).toEqual({ ok: true, retiredAt: 1000, reason: 'webui-operator-delete', keptUntil: expect.any(Number) });
-    warn.mockClear();
+    error.mockClear();
     gate.resolve();
     const r = await running;
     expect(r.before).toEqual({ n: 0 });
@@ -624,7 +624,7 @@ describe('the barrier on JSON (decision 17)', () => {
     expect(r.update).toEqual({ outcome: 'refused', cause: 'not-ready' });
     expect(r.del).toEqual({ outcome: 'refused', cause: 'not-ready' });
     expect(r.append).toEqual({ outcome: 'refused', cause: 'not-ready' });
-    const lines = warn.mock.calls.map((c: unknown[]) => String(c[0]));
+    const lines = error.mock.calls.map((c: unknown[]) => String(c[0]));
     for (const what of ['Write', 'Update', 'Delete', 'Append']) expect(lines).toContain(`[Data] ${what} for guild ${g} refused: ${BARRIER_LINE}`);
     await flushAll();
     expect(fs.readFileSync(dataPath(g, 'm', 'a.json'), 'utf8')).toBe('{"n":5}');

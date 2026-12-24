@@ -286,7 +286,7 @@ describe('the exit lines of an audit line on a row op', () => {
     pm.markStopped('stopping');
     pm.logLossesAtExit();
     expect(logged(spies.error).filter(l => l.includes('The audit line subscription.expire.paid'))).toEqual([]);
-    expect(logged(spies.warn)).toContain('[PremiumManager] The paid.sub.expired notice for guild 70000000000000002 was not sent: the bot is stopping');
+    expect(logged(spies.error)).toContain('[PremiumManager] The paid.sub.expired notice for guild 70000000000000002 was not sent: the bot is stopping');
   });
 
   it("names a line whose op ended unconfirmed as can't confirm", () => {

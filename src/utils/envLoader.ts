@@ -249,7 +249,7 @@ export function ensureDurableSessionSecret(): void {
     console.log('[EnvLoader] Generated durable SESSION_SECRET in /data/.env');
   } catch (error) {
     // Read-only /data: the sessionManager boot fallback covers this run.
-    console.warn('[EnvLoader] Could not persist SESSION_SECRET:', error instanceof Error ? error.message : error);
+    console.error('[EnvLoader] Could not persist SESSION_SECRET:', error instanceof Error ? error.message : error);
   }
 }
 
@@ -282,7 +282,7 @@ const loggedSettings = new Set<string>();
 function rejectSetting(key: string, raw: string, used: string): void {
   if (loggedSettings.has(`${key}=${raw}`)) return;
   loggedSettings.add(`${key}=${raw}`);
-  console.warn(`[EnvLoader] ${key}="${raw}" is not valid (${used})`);
+  console.error(`[EnvLoader] ${key}="${raw}" is not valid (${used})`);
 }
 
 /** This machine's shard target on a database bot: how many shards it takes before any other machine does. */

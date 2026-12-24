@@ -38,18 +38,18 @@ describe('plugin intents at login', () => {
   });
 
   it('names an intent that is off as the Developer Portal does', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await intentsForLogin([plugin('greeter', ['memberJoin'])], async () => 0);
-    expect(warn.mock.calls).toEqual([['[PluginRuntime] greeter need the Server Members intent, but the Developer Portal has it off; not asking for it']]);
+    expect(error.mock.calls).toEqual([['[PluginRuntime] greeter need the Server Members intent, but the Developer Portal has it off; not asking for it']]);
     expect(switchOnStep(['GuildMembers'])).toBe('switch on Server Members Intent there, then restart the bot');
-    warn.mockRestore();
+    error.mockRestore();
   });
 
   it('names Message Content as the Developer Portal does', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await intentsForLogin([plugin('echo', ['message'])], async () => 0);
-    expect(warn.mock.calls).toEqual([['[PluginRuntime] echo need the Message Content intent, but the Developer Portal has it off; not asking for it']]);
-    warn.mockRestore();
+    expect(error.mock.calls).toEqual([['[PluginRuntime] echo need the Message Content intent, but the Developer Portal has it off; not asking for it']]);
+    error.mockRestore();
   });
 
   it("reads the application's flags once for the start, with the modules' read", async () => {

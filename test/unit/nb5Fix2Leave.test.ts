@@ -89,7 +89,7 @@ describe('C test 3 (a) and (d) over the real maintenance.ts', () => {
     await flagged(40);
     const answer = await enterMaintenance('m', { handlerWaitMs: 0, saveBoundMs: 200 });
     expect(answer).toEqual({ saved: false, unsavedGuilds: 0, unsavedFiles: 0, unansweredGuilds: 0, unconfirmedFiles: 0, resaveGuilds: 40 });
-    expect(warns).toContain(`[Maintenance] ${CLAUSE(40)}`);
+    expect(errors).toContain(`[Maintenance] ${CLAUSE(40)}`);
   });
 
   it('(d) C4: the leave with only flags asks no restart, logs the flags-only held line with the ids, and reports held', async () => {

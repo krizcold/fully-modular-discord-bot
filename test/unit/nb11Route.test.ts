@@ -333,7 +333,7 @@ describe('a web UI write during a restore on a JSON bot', () => {
       expect(child.writes.slice(writes).map(w => w.op)).toEqual(['write']);
       expect(during.status).toBe(503);
       expect(during.body).toEqual({ success: false, error: "This server's data is still loading, so your change was not saved. Please try again in a moment." });
-      expect(vi.mocked(console.warn).mock.calls.map(c => c.map(String).join(' '))).toContain(`[Data] Write for guild ${G} refused: its data is being restored from the graveyard`);
+      expect(vi.mocked(console.error).mock.calls.map(c => c.map(String).join(' '))).toContain(`[Data] Write for guild ${G} refused: its data is being restored from the graveyard`);
       expect(fs.existsSync(dataPath(G))).toBe(false);
       release();
       expect(await restoring).toMatchObject({ ok: true });

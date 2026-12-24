@@ -113,7 +113,7 @@ const fileOf = (key: string) => dataPath(...key.split('/'));
 const newKey = () => keyOf(`doc${++n}.json`);
 const storedRow = (body: unknown, rowSha: string, by: string | null = 'node-b/77'): Row => ({ body, sha: rowSha, updated_by: by, updated_at: NOW, rev: 3 });
 
-let warn: ReturnType<typeof vi.spyOn>;
+let error: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   _resetRowQueue();
@@ -125,8 +125,8 @@ beforeEach(() => {
   outcomes = [];
   fs.mkdirSync(fileOf(keyOf('')), { recursive: true });
   configureRowFlush({ backend: () => ({ sharedTx } as unknown as RowBackend), rerun: rerunUpdate });
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -166,7 +166,7 @@ describe('a stored row the driver answers in another form', () => {
     docs.set(key, storedRow(Buffer.from('{"v":2}'), sha('{"v":2}'), null));
     const ticket = write(key, Buffer.from('{"v":3}'), 'absent');
     expect(await rowOutcome(ticket)).toEqual({ refused: { cause: 'changed-elsewhere', by: '', at: NOW } });
-    expect(warn).toHaveBeenCalledWith(`[Shared] Not saved: ${key}:  changed it at ${NOW.toISOString()} after this machine read it; this machine now holds that version`);
+    expect(error).toHaveBeenCalledWith(`[Shared] Not saved: ${key}:  changed it at ${NOW.toISOString()} after this machine read it; this machine now holds that version`);
   });
 });
 
@@ -192,7 +192,7 @@ describe('decision 102: the locks and checks of an op built on other keys', () =
     const ticket = checkedWrite(key, { [keyOf('b.json')]: null, [keyOf('a.json')]: null });
     expect(await rowOutcome(ticket)).toEqual({ refused: { cause: 'changed-elsewhere', by: 'node-a', at: NOW } });
     expect(applied).toEqual([keyOf('a.json')]);
-    expect(warn).toHaveBeenCalledWith(`[Shared] Not saved: ${key}: it was built on ${keyOf('a.json')}, which node-a changed at ${NOW.toISOString()} after this machine read it; this machine now holds that version`);
+    expect(error).toHaveBeenCalledWith(`[Shared] Not saved: ${key}: it was built on ${keyOf('a.json')}, which node-a changed at ${NOW.toISOString()} after this machine read it; this machine now holds that version`);
   });
 
   it('the landing check of an attempt of unknown fate checks the keys in sorted order and names the first changed', async () => {
@@ -207,7 +207,7 @@ describe('decision 102: the locks and checks of an op built on other keys', () =
     expect(await rowOutcome(ticket)).toEqual({ refused: { cause: 'changed-elsewhere', by: 'node-a', at: NOW } });
     expect(sent.filter(st => st.text === LOCK_SQL).map(st => st.values[0])).toEqual([keyOf('a.json'), keyOf('b.json'), key]);
     expect(sent.filter(st => st.text === CHECKED_SQL).map(st => st.values[0])).toEqual([keyOf('a.json'), keyOf('b.json')]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`it was built on ${keyOf('a.json')}, which node-a changed`));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`it was built on ${keyOf('a.json')}, which node-a changed`));
   });
 
   it('a changed checked key with no writer named: the refusal and the log name no machine', async () => {
@@ -215,7 +215,7 @@ describe('decision 102: the locks and checks of an op built on other keys', () =
     docs.set(keyOf('a.json'), storedRow(Buffer.from('1'), sha('1'), null));
     const ticket = checkedWrite(key, { [keyOf('a.json')]: null });
     expect(await rowOutcome(ticket)).toEqual({ refused: { cause: 'changed-elsewhere', by: '', at: NOW } });
-    expect(warn).toHaveBeenCalledWith(`[Shared] Not saved: ${key}: it was built on ${keyOf('a.json')}, which  changed at ${NOW.toISOString()} after this machine read it; this machine now holds that version`);
+    expect(error).toHaveBeenCalledWith(`[Shared] Not saved: ${key}: it was built on ${keyOf('a.json')}, which  changed at ${NOW.toISOString()} after this machine read it; this machine now holds that version`);
   });
 });
 

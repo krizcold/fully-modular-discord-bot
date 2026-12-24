@@ -258,7 +258,7 @@ const internalOrHandledKeys = [
 /** Says why the GUILD_ID server's own commands were not registered, and returns the note for the caller. */
 function serverUnreadNote(client: Client, error: any): string {
   if (GUILD_GONE_CODES.has(error?.code) && !client.guilds.cache.has(guildId as string)) {
-    console.warn('[registerCommands] The bot is not in the server set as GUILD_ID yet, so that server\'s own commands (the System panels among them) were not registered. Invite the bot to that server and they are registered when it joins, without a restart. If GUILD_ID names the wrong server, correct it and restart the bot.');
+    console.error('[registerCommands] The bot is not in the server set as GUILD_ID yet, so that server\'s own commands (the System panels among them) were not registered. Invite the bot to that server and they are registered when it joins, without a restart. If GUILD_ID names the wrong server, correct it and restart the bot.');
     return 'the bot is not in the server set as GUILD_ID yet, so that server\'s own commands were not registered; invite the bot to it';
   }
   const cause = error instanceof Error ? error.message : String(error);
@@ -285,7 +285,7 @@ export default async function registerCommands(
 
   if (!guildId) {
     console.error('GUILD_ID environment variable is not set.');
-    console.warn('Commands will not be registered.');
+    console.error('Commands will not be registered.');
     return null;
   }
 
@@ -778,23 +778,23 @@ export function skipCommand(localCommand: any, anyMode = false) {
   }
 
   if (!name) {
-    console.warn('Command name not found in [', localCommand, ']');
+    console.error('Command name not found in [', localCommand, ']');
     return true;
   }
 
   // Description check using the constant
   if (type === typeChat && !localCommand.description) {
-    console.warn(`Command description not found for ChatInput command "${name}". Skipping.`);
+    console.error(`Command description not found for ChatInput command "${name}". Skipping.`);
     return true;
   }
   // Name validation for User/Message context menu commands
   // Context menus allow mixed case and spaces, just 1-32 characters
   if ((type === typeUser || type === typeMessage) && (name.length < 1 || name.length > 32)) {
-    console.warn(`Name "${name}" is invalid for User/Message command. It must be 1-32 characters. Skipping.`);
+    console.error(`Name "${name}" is invalid for User/Message command. It must be 1-32 characters. Skipping.`);
     return true;
   }
   if ((type === typeUser || type === typeMessage) && name === MOD_TOOLS_NAME && !localCommand._modToolsEntry) {
-    console.warn(`[ModTools] The name "${name}" is the bot's own staff entry. Skipping.`);
+    console.error(`[ModTools] The name "${name}" is the bot's own staff entry. Skipping.`);
     return true;
   }
 

@@ -112,7 +112,7 @@ describe('an install that fails', () => {
     pm.markStopped('stopping');
     pm.logLossesAtExit();
     expect(logged(spies.error).filter(l => l.includes('subscription.install.paid'))).toEqual([]);
-    expect(logged(spies.warn).filter(l => l.includes('paid.sub.started'))).toEqual([]);
+    expect(logged(spies.error).filter(l => l.includes('paid.sub.started'))).toEqual([]);
   });
 });
 

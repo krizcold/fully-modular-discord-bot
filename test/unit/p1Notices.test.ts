@@ -83,9 +83,9 @@ function discord(how: FakeDiscord = {}) {
 
 const FETCH = `guilds.fetch {"guild":"${SERVER}","cache":false}`;
 const RECORD_CHANNEL = 'channels.fetch chan1 {"allowUnknownGuild":true}';
-const warned = (spy: { mock: { calls: unknown[][] } }): string[] => spy.mock.calls.map(c => c.map(String).join(' '));
+const printed = (spy: { mock: { calls: unknown[][] } }): string[] => spy.mock.calls.map(c => c.map(String).join(' '));
 
-let warn: ReturnType<typeof vi.spyOn>;
+let error: ReturnType<typeof vi.spyOn>;
 
 /** The world of the rows that follow, on this driver's seller. */
 function useWorld(driver: SellerDriver): void {
@@ -93,7 +93,7 @@ function useWorld(driver: SellerDriver): void {
   beforeEach(async () => {
     w = world;
     await w.setup();
-    warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -106,7 +106,7 @@ describe('P1 claim 15: a server holder is delivered as a server is today', () =>
   beforeEach(async () => {
     const reply = await w.setNoticesChannel(SERVER, 'chan1');
     expect(reply.ok).toBe(true);
-    warn.mockClear();
+    error.mockClear();
   });
 
   it("fetches the server uncached and sends the owner a direct message, with the server's two texts", async () => {
@@ -120,7 +120,7 @@ describe('P1 claim 15: a server holder is delivered as a server is today', () =>
       { to: `user ${OWNER}`, text: '**Premium granted:** Your server now has **Gold**.' },
       { to: `user ${OWNER}`, text: '**Subscription active:** **Gold** (Seller) is now active for your server.' },
     ]);
-    expect(warned(warn)).toEqual([]);
+    expect(printed(error)).toEqual([]);
   });
 
   it("falls back to the record's notices channel when the owner's direct message fails", async () => {
@@ -141,14 +141,14 @@ describe('P1 claim 15: a server holder is delivered as a server is today', () =>
     expect(d.sent).toEqual([{ to: 'channel system1', text: '**Premium granted:** Your server now has **Gold**.' }]);
   });
 
-  it('answers not delivered, with one warning, when every path fails', async () => {
+  it('answers not delivered, with one error line, when every path fails', async () => {
     const d = discord({ ownerDm: 'fails', recordChannel: 'missing', systemChannel: 'fails' });
     const outcome = await d.notifier.notify(serverHolder, 'manual.grant.added', { tierName: 'Gold' });
 
     expect(outcome).toStrictEqual({ delivered: false, cause: 'the owner DM, the notifications channel and the system channel all failed' });
     expect(d.calls).toEqual([FETCH, 'guild.fetchOwner', 'owner.send', RECORD_CHANNEL, 'channel.send system1']);
     expect(d.sent).toEqual([]);
-    expect(warned(warn)).toEqual([`[SubscriptionNotifier] no delivery path for manual.grant.added on guild ${SERVER}; notification dropped`]);
+    expect(printed(error)).toEqual([`[SubscriptionNotifier] no delivery path for manual.grant.added on guild ${SERVER}; notification dropped`]);
   });
 
   it('answers not delivered when the server cannot be fetched, and sends nothing', async () => {
@@ -157,7 +157,7 @@ describe('P1 claim 15: a server holder is delivered as a server is today', () =>
 
     expect(outcome).toStrictEqual({ delivered: false, cause: 'guild not reachable (Unknown Guild)' });
     expect(d.calls).toEqual([FETCH]);
-    expect(warned(warn)).toEqual([`[SubscriptionNotifier] guild ${SERVER} not reachable; cannot deliver manual.grant.added: guild not reachable (Unknown Guild)`]);
+    expect(printed(error)).toEqual([`[SubscriptionNotifier] guild ${SERVER} not reachable; cannot deliver manual.grant.added: guild not reachable (Unknown Guild)`]);
   });
 }));
 
@@ -174,7 +174,7 @@ describe('P1 claim 15: a user holder gets one direct message', () => eachSeller(
       { to: `user ${USER}`, text: '**Premium granted:** You now have **VIP**.' },
       { to: `user ${USER}`, text: '**Subscription active:** **VIP** (Seller) is now active for you.' },
     ]);
-    expect(warned(warn)).toEqual([]);
+    expect(printed(error)).toEqual([]);
   });
 
   it("keeps every other text as a server's", async () => {
@@ -197,7 +197,7 @@ describe('P1 claim 15: a user holder gets one direct message', () => eachSeller(
     const cause = "the user's direct messages could not be reached (Cannot send messages to this user)";
     expect(outcome).toStrictEqual({ delivered: false, cause });
     expect(d.calls).toEqual([`users.send ${USER}`]);
-    expect(warned(warn)).toEqual([`[SubscriptionNotifier] manual.grant.added for user ${USER} was not delivered: ${cause}`]);
+    expect(printed(error)).toEqual([`[SubscriptionNotifier] manual.grant.added for user ${USER} was not delivered: ${cause}`]);
   });
 
   it('shows a failure that is no Error as text', async () => {
@@ -293,7 +293,7 @@ describe('P1 claim 15: the dispatch carries the holder', () => eachSeller(['p1se
       { delivered: false, cause: 'no bot process to deliver it' },
       { delivered: false, cause: 'no bot process to deliver it' },
     ]);
-    expect(warned(warn)).toEqual([
+    expect(printed(error)).toEqual([
       `[PremiumNotifications] paid.sub.started for user ${USER} dropped: no bot process to deliver it`,
       `[PremiumNotifications] paid.sub.started for guild ${SERVER} dropped: no bot process to deliver it`,
     ]);

@@ -201,7 +201,7 @@ describe('the final stop step', () => {
     expect(late.ok).toBe(false);
     expect(late.answer).toBe('node-stopping');
     expect(logged(spies.error).some(l => /^\[PremiumManager\] The audit line subscription\.cancel\.paid \(guild 70000000000000002, .+\) was not written: the bot is stopping; it is lost$/.test(l))).toBe(true);
-    expect(logged(spies.warn).some(l => l === '[PremiumManager] The paid.sub.cancelled-by-user notice for guild 70000000000000002 was not sent: the bot is stopping')).toBe(true);
+    expect(logged(spies.error).some(l => l === '[PremiumManager] The paid.sub.cancelled-by-user notice for guild 70000000000000002 was not sent: the bot is stopping')).toBe(true);
     const before = pm.getSubscriptions('guild:70000000000000003');
     expect(await grant('70000000000000003')).toMatchObject({ ok: false, answer: 'node-stopping' });
     expect(pm.getSubscriptions('guild:70000000000000003')).toEqual(before);

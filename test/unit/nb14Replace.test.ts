@@ -149,7 +149,7 @@ const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(c =>
 const pretty = (v: unknown) => JSON.stringify(v, null, 2);
 
 let drivers: DataReadinessDriver[] = [];
-let warn: ReturnType<typeof vi.spyOn>;
+let error: ReturnType<typeof vi.spyOn>;
 const TTL_BEFORE = process.env.GRAVEYARD_TTL_DAYS;
 
 function setup(): { store: ReplaceStore; ws: WorkingSetManager; driver: DataReadinessDriver } {
@@ -176,8 +176,8 @@ const restoreRequest = (guildId: string, body: Record<string, unknown>) => ({
 const setOf = (ws: WorkingSetManager, guildId: string) => (ws as unknown as { sets: Map<string, unknown> }).sets.get(guildId);
 
 beforeEach(() => {
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  error = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 
@@ -268,7 +268,7 @@ describe('writes before, during and after the replace', () => {
     store.restoreImpl = () => hold.promise;
     const restoring = restoreGuildFromGraveyard(g, 5, undefined, true);
     await vi.waitFor(() => expect(store.restoreCalls).toHaveLength(1));
-    warn.mockClear();
+    error.mockClear();
     const fn = vi.fn((v: unknown) => v);
     const results = runInLedger(openLedger('panel'), 'm', () => ({
       save: saveDataTracked('a.json', opts(g), { v: 2 }),
@@ -277,7 +277,7 @@ describe('writes before, during and after the replace', () => {
       update: updateData('b.json', opts(g), {}, fn),
     }));
     for (const result of Object.values(results)) expect(result).toEqual({ outcome: 'refused', cause: 'not-ready' });
-    expect(lines(warn)).toEqual(['Write', 'Append', 'Delete', 'Update'].map(w => `[Data] ${w} for guild ${g} refused: its data is being restored from the graveyard`));
+    expect(lines(error)).toEqual(['Write', 'Append', 'Delete', 'Update'].map(w => `[Data] ${w} for guild ${g} refused: its data is being restored from the graveyard`));
     expect(saveDataTracked('a.json', opts(other), { v: 1 }).outcome).toBe('saved');
     hold.resolve({ ok: false, reason: 'no-entry' });
     await restoring;
@@ -310,12 +310,12 @@ describe('writes before, during and after the replace', () => {
     }
     await applyOperatorDataWrite(restoreRequest(g, { retiredAt: 5, replace }));
     await vi.waitFor(() => expect(ws.stateOf(g)).toBe('ready'));
-    warn.mockClear();
+    error.mockClear();
     gate.resolve();
     const r = await oldRun;
     expect(r.save).toEqual({ outcome: 'refused', cause: 'not-ready' });
     expect(r.append).toEqual({ outcome: 'refused', cause: 'not-ready' });
-    expect(lines(warn)).toEqual([
+    expect(lines(error)).toEqual([
       `[Data] Write for guild ${g} refused: it comes from a command that started before the server's data was restored from the graveyard`,
       `[Data] Append for guild ${g} refused: it comes from a command that started before the server's data was restored from the graveyard`,
     ]);

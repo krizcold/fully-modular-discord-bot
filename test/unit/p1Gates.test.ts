@@ -314,10 +314,10 @@ describe('P1 claim 12: the user gate', () => {
     await w.settle();
     fs.writeFileSync(PREMIUM, fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'p1', 'premium-tiers.old.json')));
     resetPremiumManager();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const spies = (['warn', 'error'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => undefined));
     expect(await open('p1gate_panel', BELOW, null)).not.toContain('Tier Restricted');
     expect(droppedLines('L1')).toEqual([]);
-    expect(warn).not.toHaveBeenCalled();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 
   it("W7: the console's invoke with no user runs as the bot's own user and is not user-gated", async () => {

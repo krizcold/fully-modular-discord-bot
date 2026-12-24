@@ -155,7 +155,7 @@ describe('the ticks start although the first load failed, and run once the file 
     expect((dummy as any).tickTimer).not.toBeNull();
     vi.advanceTimersByTime(60_000);
     expect(logged(spies.warn).some(l => l.startsWith('[PremiumManager] Skipped the expiry check: premium-tiers.json cannot be read'))).toBe(true);
-    expect(logged(spies.warn).some(l => l.startsWith('[DummyProvider] Skipped the tick: payment-providers/dummy/state.json cannot be read'))).toBe(true);
+    expect(logged(spies.error).some(l => l.startsWith('[DummyProvider] Skipped the tick: payment-providers/dummy/state.json cannot be read'))).toBe(true);
     writePremium();
     fs.rmSync(DUMMY_STATE, { recursive: true, force: true });
     vi.advanceTimersByTime(60_000);

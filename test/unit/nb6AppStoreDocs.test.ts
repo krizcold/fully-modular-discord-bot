@@ -289,7 +289,7 @@ describe('NB119: the refresh times of an update check over two repositories', ()
     await until(() => errors.includes(T15));
     await dm.flushAll();
     expect(storedRepos().map(r => r.name)).toEqual(['Official Module Store', 'Extra', 'One']);
-    expect(warns.some(l => l.startsWith(`[Shared] Not saved: ${REPOS_KEY}: `))).toBe(true);
+    expect(errors.some(l => l.startsWith(`[Shared] Not saved: ${REPOS_KEY}: `))).toBe(true);
   });
 });
 

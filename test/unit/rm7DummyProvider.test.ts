@@ -297,7 +297,7 @@ describe('the tick against premium\'s answer', () => {
     h.readFails = true;
     h.applied.get(KEY)?.();
     await tick();
-    expect(warns.some(w => w.startsWith('[DummyProvider] Skipped the tick'))).toBe(true);
+    expect(vi.mocked(console.error).mock.calls.some(c => String(c[0]).startsWith('[DummyProvider] Skipped the tick'))).toBe(true);
     h.readFails = false;
     await tick();
     expect(h.saves).toEqual([]);
@@ -314,7 +314,7 @@ describe('the tick against premium\'s answer', () => {
     await tick();
     expect(h.refusals).toEqual([]);
     expect(h.saves).toEqual([]);
-    expect(warns).toEqual([]);
+    expect([...warns, ...vi.mocked(console.error).mock.calls]).toEqual([]);
     expect((await p.getSubscriptionState('dummy_1'))?.status).toBe('active');
   });
 

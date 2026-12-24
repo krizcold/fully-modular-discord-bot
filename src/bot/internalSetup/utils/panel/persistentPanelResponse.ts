@@ -60,7 +60,7 @@ export async function editPanelMessageById(
     if (GONE_CODES.has(error?.code)) return 'gone';
     if (REFUSED_CODES.has(error?.code)) {
       const missing = error.code === 50001 ? 'View Channel' : 'the permission to edit or delete its own message';
-      console.warn(`[PersistentPanel] Panel message ${instance.messageId} in channel ${instance.channelId} was not changed: the bot lacks ${missing}. The record is kept.`);
+      console.error(`[PersistentPanel] Panel message ${instance.messageId} in channel ${instance.channelId} was not changed: the bot lacks ${missing}. The record is kept.`);
       return 'refused';
     }
     throw error;
@@ -110,7 +110,7 @@ export async function createPersistentPanel(
     // posted: the caller's own response then carries the truth, or the view if the writes land by its own confirm.
     // The console's answer says so, since no success may cover a missing post.
     if (!(await writesConfirmed(context.interaction))) {
-      console.warn(`[PersistentPanel] Panel ${panel.id} was not posted: the writes its callback made are not confirmed`);
+      console.error(`[PersistentPanel] Panel ${panel.id} was not posted: the writes its callback made are not confirmed`);
       noteConsoleOutcome(context.interaction, { refusal: 'the panel was not posted: its writes were not confirmed in time' });
       return null;
     }

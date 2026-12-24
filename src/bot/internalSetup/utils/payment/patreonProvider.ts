@@ -790,20 +790,20 @@ export class PatreonProvider implements PaymentProvider {
   private async apply(reading: Reading, readStart: number, provenUser: string | undefined, ctx: Ctx): Promise<ReadOutcome> {
     const m = reading.memberId;
     if (reading.campaignId !== ctx.campaignId) {
-      console.warn(`[PatreonProvider] Patreon member ${m} belongs to campaign ${reading.campaignId}, not to what the bot holds for it; no change was made. Check the stored record.`);
+      console.error(`[PatreonProvider] Patreon member ${m} belongs to campaign ${reading.campaignId}, not to what the bot holds for it; no change was made. Check the stored record.`);
       return { kind: 'mismatch' };
     }
     const held = this.followedRecords().filter(r => r.memberId === m);
     const heldUsers = new Set(held.map(r => r.user));
     if (reading.user !== null && ((heldUsers.size > 0 && !heldUsers.has(reading.user)) || (provenUser !== undefined && provenUser !== reading.user))) {
-      console.warn(`[PatreonProvider] Patreon member ${m} belongs to Patreon user ${reading.user}, not to what the bot holds for it; no change was made. Check the stored record.`);
+      console.error(`[PatreonProvider] Patreon member ${m} belongs to Patreon user ${reading.user}, not to what the bot holds for it; no change was made. Check the stored record.`);
       return { kind: 'mismatch' };
     }
     const user = reading.user ?? provenUser ?? held[0]?.user ?? null;
     if (user === null) {
       if (!this.noUserLogged.has(m)) {
         this.noUserLogged.add(m);
-        console.warn(`[PatreonProvider] Patreon member ${m} shows no Patreon user and no stored record names one, so the bot cannot match it to a link. Its pledge gives nothing until the member links again.`);
+        console.error(`[PatreonProvider] Patreon member ${m} shows no Patreon user and no stored record names one, so the bot cannot match it to a link. Its pledge gives nothing until the member links again.`);
       }
       return { kind: 'mismatch' };
     }
@@ -1062,7 +1062,7 @@ export class PatreonProvider implements PaymentProvider {
   private logTokenRefused(): void {
     if (this.tokenRefusedLogged) return;
     this.tokenRefusedLogged = true;
-    console.warn("[PatreonProvider] Patreon refused the creator access token (401), so the bot read nothing and changed nothing. Create a new token on Patreon's clients page and save it in the bot's Patreon settings.");
+    console.error("[PatreonProvider] Patreon refused the creator access token (401), so the bot read nothing and changed nothing. Create a new token on Patreon's clients page and save it in the bot's Patreon settings.");
   }
 
   /** Step 0: the creator token lists the configured campaign. 'ok', or why the work stops. */
@@ -1079,7 +1079,7 @@ export class PatreonProvider implements PaymentProvider {
     if (!data.some(c => c && String(c.id) === ctx.campaignId)) {
       if (logOther && !this.otherCampaignLogged) {
         this.otherCampaignLogged = true;
-        console.warn(`[PatreonProvider] Patreon lists the campaigns of the creator access token's owner, and campaign ${ctx.campaignId} is not among them: the campaign id and the token come from different Patreon accounts. The check reads nothing until they match.`);
+        console.error(`[PatreonProvider] Patreon lists the campaigns of the creator access token's owner, and campaign ${ctx.campaignId} is not among them: the campaign id and the token come from different Patreon accounts. The check reads nothing until they match.`);
       }
       return 'other-campaign';
     }
@@ -1309,7 +1309,7 @@ export class PatreonProvider implements PaymentProvider {
       const key = `${rec.holder} ${rec.id}`;
       if (this.unfollowedLogged.has(key)) continue;
       this.unfollowedLogged.add(key);
-      console.warn(`[PatreonProvider] ${holderWords(rec.holder)} holds a Patreon record (${rec.id}) that the bot does not follow (made by an earlier version or under another campaign); the bot never ends it. Remove it on the panel once its pledge no longer pays for it.`);
+      console.error(`[PatreonProvider] ${holderWords(rec.holder)} holds a Patreon record (${rec.id}) that the bot does not follow (made by an earlier version or under another campaign); the bot never ends it. Remove it on the panel once its pledge no longer pays for it.`);
     }
   }
 

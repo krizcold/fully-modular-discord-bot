@@ -88,12 +88,12 @@ async function runModuleUpdateCheck(): Promise<void> {
       const confirmed = reloadResult.reloaded.filter(name => !unconfirmed.has(name)).length;
       if (confirmed > 0) console.log(`[ModuleAutoUpdater] Hot-reloaded ${confirmed} module(s) in ${reloadResult.totalDuration}ms`);
     } else {
-      console.warn(`[ModuleAutoUpdater] Reload partial: ${reloadResult.reloaded.length} OK, ${reloadResult.failed.length} failed`);
+      console.error(`[ModuleAutoUpdater] Reload partial: ${reloadResult.reloaded.length} OK, ${reloadResult.failed.length} failed`);
       for (const f of reloadResult.failed) {
-        console.warn(`[ModuleAutoUpdater]   Failed: ${f.moduleName}: ${f.error}`);
+        console.error(`[ModuleAutoUpdater]   Failed: ${f.moduleName}: ${f.error}`);
       }
     }
-    for (const u of updateResult.updated) if (!u.applied && u.listUnconfirmed) console.warn(`[ModuleAutoUpdater] ${u.listUnconfirmed}`);
+    for (const u of updateResult.updated) if (!u.applied && u.listUnconfirmed) console.error(`[ModuleAutoUpdater] ${u.listUnconfirmed}`);
   } catch (error) {
     console.error('[ModuleAutoUpdater] Error during auto-update check:', error);
   }

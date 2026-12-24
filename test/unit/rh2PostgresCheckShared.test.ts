@@ -97,7 +97,7 @@ describe('resolveFlush: the check and its flush place', () => {
 
   it('a throw after the check ended gives the place back once', async () => {
     const boom = new Error('log sink failed');
-    vi.spyOn(console, 'warn').mockImplementation(() => { throw boom; });
+    vi.spyOn(console, 'error').mockImplementation(() => { throw boom; });
     const { backend, releases } = rig(sql => readSql.test(sql) ? row('9', OTHER_ID) : undefined);
     await expect(backend.resolveFlush('g1', FLUSH_ID, 5, { ...token, claim: 9 })).rejects.toBe(boom);
     await until(() => releases.length === 1);
@@ -145,10 +145,10 @@ describe('resolveFlush: what the row answers', () => {
   });
 
   it('a row under the very claim the save was sent with answers not-landed with no log line', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const spies = (['warn', 'error'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => {}));
     const { backend } = rig(sql => readSql.test(sql) ? row('7', OTHER_ID) : undefined);
     expect(await backend.resolveFlush('g1', FLUSH_ID, 7, token)).toEqual({ fate: 'not-landed' });
-    expect(warn).not.toHaveBeenCalled();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 });
 

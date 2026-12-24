@@ -501,7 +501,7 @@ describe('G8-14: a maintenance boot\'s leave waits while counted work runs', () 
     await vi.waitFor(() => expect(seen).toEqual(['sub1']));
     const answer = await maintenance.enterMaintenance('m', { handlerWaitMs: 50, saveBoundMs: 50 });
     expect(answer).toMatchObject({ saved: null, running: expect.stringContaining('premium: 1 change(s) waiting for a payment provider') });
-    expect(logged(spies.warn).some(l => l.includes('still running and may save changes: premium: 1 change(s) waiting for a payment provider')
+    expect(logged(spies.error).some(l => l.includes('still running and may save changes: premium: 1 change(s) waiting for a payment provider')
       && l.endsWith('can\'t confirm whether every change this process held is saved'))).toBe(true);
 
     call.open(providerState(false));

@@ -47,7 +47,7 @@ describe('the bot process take at its start', () => {
   });
 
   it('a lock file it cannot read (a directory: EISDIR) reports readCause, logs it at once, and retries every second', async () => {
-    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     fs.mkdirSync(writerLockPath());
     const waits: number[] = [];
     await takeWriterLockForBoot(async ms => {
@@ -57,7 +57,7 @@ describe('the bot process take at its start', () => {
     expect(sent[0]).toMatchObject({ type: 'data:writer', data: { stage: 'waiting' } });
     expect(sent[0].data.readCause).toEqual(expect.any(String));
     expect(sent[0].data.cause).toBeUndefined();
-    expect(warns.mock.calls.map(c => String(c[0]))[0]).toBe(`[Data] Cannot read ${writerLockPath()} (${sent[0].data.readCause}); the bot waits until it can tell which process holds the data files`);
+    expect(errors.mock.calls.map(c => String(c[0]))[0]).toBe(`[Data] Cannot read ${writerLockPath()} (${sent[0].data.readCause}); the bot waits until it can tell which process holds the data files`);
     expect(waits).toEqual([1000, 1000, 1000]);
     expect(writerLockDepth()).toBe(1);
   });

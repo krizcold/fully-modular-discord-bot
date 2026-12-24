@@ -278,16 +278,16 @@ describe('a handler that throws', () => {
   });
 
   it('with a write refused, the truth leads, and the handler\'s error is logged', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const answer = await run('panel:modal', async () => {
         saveDataOutcome('x.json', notReadyGuild(), { v: 1 });
         throw new Error('boom');
       });
       expect(answer).toEqual(ranFailure('not-ready', false));
-      expect(warn.mock.calls.map(c => String(c[0])).filter(l => l.includes('boom'))).toEqual(['[IPCPanelHandler] panel:modal failed with its writes not confirmed: boom']);
+      expect(error.mock.calls.map(c => String(c[0])).filter(l => l.includes('boom'))).toEqual(['[IPCPanelHandler] panel:modal failed with its writes not confirmed: boom']);
     } finally {
-      warn.mockRestore();
+      error.mockRestore();
     }
   });
 

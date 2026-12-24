@@ -94,10 +94,10 @@ async function until(cond: () => boolean, ms = 1000): Promise<boolean> {
   return true;
 }
 
-let warn: ReturnType<typeof vi.spyOn>;
+let error: ReturnType<typeof vi.spyOn>;
 
 beforeEach(async () => {
-  ({ warn } = quiet());
+  ({ error } = quiet());
   vi.stubEnv('BOT_PROCESS_ROLE', 'webui');
   inject.refuse.clear();
   await settleQueue();
@@ -271,7 +271,7 @@ describe('a provider resume that rejects with no error object', () => {
     getPaymentRegistry().register(provider('fake', { resume: () => Promise.reject(null) }));
     expect(m().revokeManual(gh(G))).toBe(true);
     const text = "[PremiumManager] provider resumeSubscription failed for 'fake': null";
-    expect(await until(() => warn.mock.calls.some((c: unknown[]) => String(c[0]) === text))).toBe(true);
+    expect(await until(() => error.mock.calls.some((c: unknown[]) => String(c[0]) === text))).toBe(true);
     expect((await stored()).subscriptions[gh(G)].active.id).toBe('p1');
   });
 });

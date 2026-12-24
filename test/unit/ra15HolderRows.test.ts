@@ -19,7 +19,6 @@ let sent: Sent[];
 let script: (s: Sent) => unknown;
 let hooks: PanelHooks & { calls: Array<{ op: string; body: any }> };
 let ids: number;
-let warn: ReturnType<typeof vi.spyOn>;
 let log: ReturnType<typeof vi.spyOn>;
 
 function row(over: Record<string, unknown> = {}) {
@@ -73,7 +72,7 @@ const answers = () => sent.filter(s => s.text === ANSWER_SQL).map(s => ({ id: s.
 const readAnswers = () => sent.filter(s => s.text === READ_ANSWERS_SQL).flatMap(s => s.values[0].map((id: string, i: number) => ({ id, reply: JSON.parse(s.values[1][i]) })));
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await vi.advanceTimersByTimeAsync(0); };
 const claims = (...passes: any[][]) => { let n = 0; return (s: Sent) => (isClaim(s) ? { rows: passes[n++] ?? [] } : undefined); };
-const warned = (part: string) => warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes(part)).map((c: unknown[]) => String(c[0]));
+const warned = (part: string, level: 'warn' | 'error' = 'warn') => vi.mocked(console[level]).mock.calls.filter((c: unknown[]) => String(c[0]).includes(part)).map((c: unknown[]) => String(c[0]));
 const logged = (part: string) => log.mock.calls.filter((c: unknown[]) => String(c[0]).includes(part)).map((c: unknown[]) => String(c[0]));
 const malformed = (reason: string) => ({ success: false, ran: false, code: 'invalid', error: `The request for this server was malformed (${reason}); nothing was run.` });
 const resolveAfter = (ms: number) => new Promise(resolve => { setTimeout(() => resolve({ success: true }), ms); });
@@ -92,7 +91,7 @@ beforeEach(() => {
   script = () => undefined;
   hooks = makeHooks();
   ids = 0;
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -227,7 +226,7 @@ describe('the actions', () => {
     releaseFirst({ rows: [], rowCount: 0 });
     await flush();
     expect(sent.filter(x => x.text === ANSWER_READ_BACK_SQL)).toEqual([]);
-    expect(warned('holds another answer')).toEqual([]);
+    expect(warned('holds another answer', 'error')).toEqual([]);
   });
 
   it('an answer that is not an object gets no live fields and is written as no answer', async () => {
@@ -297,7 +296,7 @@ describe('the actions', () => {
     expect(s.runningActionCount()).toBe(8);
     await s.pass();
     await flush();
-    const line = warned('panel actions or commands sent from other machines still run');
+    const line = warned('panel actions or commands sent from other machines still run', 'error');
     expect(line).toHaveLength(1);
     expect(line[0].match(/panel:button of server/g)).toHaveLength(8);
   });

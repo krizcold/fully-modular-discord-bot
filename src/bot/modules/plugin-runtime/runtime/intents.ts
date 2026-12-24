@@ -56,7 +56,7 @@ export async function intentsForLogin(
   const out: string[] = [];
   for (const { intent, usedBy } of needed) {
     if (flags !== null && portalAllows(intent, flags)) out.push(intent);
-    else console.warn(`[PluginRuntime] ${usedBy.join(', ')} need the ${PRIVILEGED[intent].label} intent, but the Developer Portal ${flags === null ? 'could not be checked' : 'has it off'}; not asking for it`);
+    else console.error(`[PluginRuntime] ${usedBy.join(', ')} need the ${PRIVILEGED[intent].label} intent, but the Developer Portal ${flags === null ? 'could not be checked' : 'has it off'}; not asking for it`);
   }
   return out;
 }

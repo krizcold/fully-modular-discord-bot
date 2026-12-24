@@ -21,6 +21,7 @@ import { applyOperatorDataWrite, type GuildDataWriteRequest } from '../bot/inter
 import { IPC_TIMEOUT_MS, IPC_TIMEOUT_MODULE_OP_MS } from './constants';
 import type { WebSocketManager, WSEvent, WSEventData } from './websocketManager';
 import { getSafetyManager } from '../utils/updateSafety';
+import { STDERR_MARKS_ENV, stderrRuns } from '../utils/stderrLevel';
 import { getWebuiDataReader, noteWebuiChild, noTokenText, resolveWebuiDatabase, setWebuiDataStoreUrl, webuiCommitCheck, webuiWriteTarget } from './utils/webuiDataReader';
 import { rowMirrorsWritten, rowOpenPaths, rowTicketState, sharedKeyOf, useOutsideChain, useWebuiSessions } from '../bot/internalSetup/utils/sharedStore';
 import { refreshShared, runStoreDocsPass, STORE_DOCS_TAG_CHANGED } from '../bot/internalSetup/utils/sharedMirror';
@@ -466,7 +467,7 @@ function botEntry(): { entry: string; isProd: boolean } {
 function forkBot(credentials: BotCredentials, extra: Record<string, string>): ChildProcess {
   const { entry, isProd } = botEntry();
   return fork(entry, [], {
-    env: { ...process.env, ...credentials, BOT_PROCESS_ROLE: 'bot', ...(hookListInUse() !== null ? { DATA_BACKEND_URL: hookListInUse()! } : {}), ...extra },
+    env: { ...process.env, ...credentials, BOT_PROCESS_ROLE: 'bot', [STDERR_MARKS_ENV]: '1', ...(hookListInUse() !== null ? { DATA_BACKEND_URL: hookListInUse()! } : {}), ...extra },
     silent: true, // Capture stdout/stderr
     execArgv: isProd ? [] : ['-r', 'ts-node/register'] // Use ts-node in development
   });
@@ -906,10 +907,13 @@ export class BotManager {
       process.stdout.write(`[Bot] ${logLine}`); // Also write to parent stdout for Docker logs
     });
 
+    const runsOf = stderrRuns();
     child.stderr?.on('data', (data: Buffer) => {
-      const logLine = `${this.standby?.child === child ? '[Standby] ' : ''}[ERROR] ${data.toString()}`;
-      this.addLog(logLine);
-      process.stderr.write(`[Bot] ${logLine}`); // Also write to parent stderr for Docker logs
+      for (const { level, text } of runsOf(data.toString())) {
+        const logLine = `${this.standby?.child === child ? '[Standby] ' : ''}[${level}] ${text}`;
+        this.addLog(logLine);
+        process.stderr.write(`[Bot] ${logLine}`); // Also write to parent stderr for Docker logs
+      }
     });
 
     child.on('exit', (code, signal) => {

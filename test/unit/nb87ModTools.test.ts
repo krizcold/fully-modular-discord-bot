@@ -58,7 +58,7 @@ const STAFF = new PermissionsBitField([PermissionsBitField.Flags.ManageMessages]
 const STAFF_ROLES = new PermissionsBitField([PermissionsBitField.Flags.ManageMessages, PermissionsBitField.Flags.ManageRoles]);
 
 let ran: Array<{ name: string; interaction: any }> = [];
-let warns: string[] = [];
+let warns: string[] = [], faults: string[] = [];
 
 function tool(name: string, type: number, extra: Record<string, unknown> = {}): any {
   return {
@@ -105,8 +105,8 @@ describe('registration of the Mod Tools entries', () => {
   beforeEach(() => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     vi.spyOn(console, 'debug').mockImplementation(() => undefined);
-    warns = [];
-    vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => { warns.push(a.map(String).join(' ')); });
+    [warns, faults] = [[], []];
+    for (const [level, lines] of [['warn', warns], ['error', faults]] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { lines.push(a.map(String).join(' ')); });
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -271,12 +271,12 @@ describe('registration of the Mod Tools entries', () => {
     }
   });
 
-  it('a module command named Mod Tools is skipped with a warning', async () => {
+  it('a module command named Mod Tools is skipped with an error line', async () => {
     h.local = [{ name: 'Mod Tools', type: MSG, callback: () => undefined }];
     const { client, created } = fakeApp();
     await registerCommands(client, { runOrphanCleanup: false });
     expect(created).toEqual([]);
-    expect(warns.some(w => w.startsWith('[ModTools]') && w.includes('Mod Tools'))).toBe(true);
+    expect(faults.some(w => w.startsWith('[ModTools]') && w.includes('Mod Tools'))).toBe(true);
   });
 
   it('the examples Ping commands are in the staff group', async () => {

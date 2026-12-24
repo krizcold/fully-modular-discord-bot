@@ -688,7 +688,7 @@ async function handleUpdateAllModules(context: PanelContext): Promise<PanelRespo
             const confirmed = reloadResult.reloaded.filter(name => !unconfirmed.has(name)).length;
             if (confirmed > 0) console.log(`[UpdateManagerPanel] Hot-reloaded ${confirmed} module(s)`);
           } else {
-            console.warn(`[UpdateManagerPanel] Hot-reload partial: ${reloadResult.reloaded.length} OK, ${reloadResult.failed.length} failed`);
+            console.error(`[UpdateManagerPanel] Hot-reload partial: ${reloadResult.reloaded.length} OK, ${reloadResult.failed.length} failed`);
           }
         }
         for (const u of toReload) if (u.listUnconfirmed) console.warn(`[UpdateManagerPanel] ${u.listUnconfirmed}`);
@@ -768,7 +768,7 @@ async function handleUpdateSingleModule(context: PanelContext, moduleName: strin
         if (context.client) {
           const reloadResult = await reloadModule(context.client, moduleName);
           if (!reloadResult.success) {
-            console.warn(`[UpdateManagerPanel] Hot-reload failed for ${moduleName}: ${reloadResult.error}`);
+            console.error(`[UpdateManagerPanel] Hot-reload failed for ${moduleName}: ${reloadResult.error}`);
           } else if (!result.listUnconfirmed) {
             console.log(`[UpdateManagerPanel] Hot-reloaded ${moduleName} (${reloadResult.duration}ms)`);
           }

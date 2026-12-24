@@ -327,9 +327,9 @@ export async function awaitDataStartupBarrier(): Promise<void> {
   const outcome = await readiness.awaitInitialHydration(STARTUP_BARRIER_BOUND_MS);
   if (outcome === 'timeout') {
     const skipped = readiness.unreadyGuilds();
-    console.warn(`[Data] Startup barrier timed out after ${STARTUP_BARRIER_BOUND_MS / 1000}s; proceeding with ${skipped.length} owned guild(s) not hydrated`);
+    console.error(`[Data] Startup barrier timed out after ${STARTUP_BARRIER_BOUND_MS / 1000}s; proceeding with ${skipped.length} owned guild(s) not hydrated`);
     for (const guildId of skipped) {
-      console.warn(`[Data] Startup proceeding without guild ${guildId} (working set not ready)`);
+      console.error(`[Data] Startup proceeding without guild ${guildId} (working set not ready)`);
     }
   }
 }

@@ -117,9 +117,9 @@ describe('the work cycle with FLEET_SHARD_RETURN on and off', () => {
   });
 
   it('on, with a write the drain could not save: the release still hands shard 1 to B after the drain (decision 11: no unsaved-write condition)', async () => {
-    const warns: string[] = [];
-    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warns.push(String(args[0])); });
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errors: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(String(args[0])); });
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const exit = vi.spyOn(process, 'exit').mockImplementation(((() => undefined) as unknown) as typeof process.exit);
     const r = await rig(true);
@@ -137,7 +137,7 @@ describe('the work cycle with FLEET_SHARD_RETURN on and off', () => {
     await vi.advanceTimersByTimeAsync(40_000);
     await stopped;
     expect(order).toEqual(['beginStop', 'drain', 'finishStop', 'exit']);
-    expect(warns).toContain(`[Data] Shutdown drain left 1 guild(s) with unflushed writes: ${guildId}`);
+    expect(errors).toContain(`[Data] Shutdown drain left 1 guild(s) with unflushed writes: ${guildId}`);
     expect(ws.dirtyGuildIds()).toEqual([guildId]);
     expect(data.doc(guildId, 'g.json')).toBeUndefined();
     expect(r.store.releases).toHaveLength(1);

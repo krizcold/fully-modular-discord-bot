@@ -180,9 +180,9 @@ export function customFilesText(): string | null {
   return `The custom files are not applied: ${typeof reason === 'string' && reason ? reason : 'the reason could not be read'}`;
 }
 
-/** The last line of a bot process's output that names an error, else the last line of its error output. */
+/** The last line of a bot process's output, its warnings left out, that names an error, else the last line of its error output. */
 export function lastErrorLine(output: string[]): string | null {
-  const lines = output.flatMap(chunk => {
+  const lines = output.filter(chunk => !/^(\[Standby\] )?\[WARN\] /.test(chunk)).flatMap(chunk => {
     const isError = chunk.startsWith('[ERROR] ');
     return (isError ? chunk.slice('[ERROR] '.length) : chunk).split(/\r?\n/).map(line => ({ line: line.trim(), isError }));
   }).filter(({ line }) => /\w/.test(line) && !/^at |^Node\.js v|^\[BotManager\]/.test(line));

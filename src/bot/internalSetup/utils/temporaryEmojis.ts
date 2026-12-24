@@ -320,7 +320,7 @@ export function emojiLimit(): number {
   const shown = JSON.stringify(raw) ?? String(raw);
   if (!limitLogged.has(shown)) {
     limitLogged.add(shown);
-    console.warn(`[TempEmoji] ${LIMIT_KEY} is ${shown}, not a whole number from 1 to 100; ${DEFAULT_LIMIT} is used`);
+    console.error(`[TempEmoji] ${LIMIT_KEY} is ${shown}, not a whole number from 1 to 100; ${DEFAULT_LIMIT} is used`);
   }
   return DEFAULT_LIMIT;
 }
@@ -337,14 +337,14 @@ type Made = { entry: EmojiEntry; token: string; appId: string; victims: EmojiEnt
 /** The checks every call makes before anything is written: owner, image, name and time. */
 function checkInput(want: Want, keepRange: [number, number]): EmojiAnswer | { prefix: string } {
   if (typeof want.owner !== 'string' || !getModuleRegistry().isLoaded(want.owner)) {
-    console.warn(`[TempEmoji] Refused a temporary emoji: owner ${JSON.stringify(want.owner)} is not a loaded module's name`);
+    console.error(`[TempEmoji] Refused a temporary emoji: owner ${JSON.stringify(want.owner)} is not a loaded module's name`);
     return refuse('unknown-owner', `${JSON.stringify(want.owner)} is not the name of a loaded module.`);
   }
   if (stoppedServing()) return refuse('not-served-here', NOT_SERVED);
   const prefix = want.namePrefix === undefined ? want.owner.replace(/-/g, '_').slice(0, 23) : want.namePrefix;
   const keep = want.keepForMs;
   if (typeof prefix !== 'string' || !PREFIX_RULE.test(prefix) || typeof keep !== 'number' || !Number.isInteger(keep) || keep < keepRange[0] || keep > keepRange[1]) {
-    console.warn(`[TempEmoji] Refused a temporary emoji of ${want.owner}: namePrefix ${JSON.stringify(want.namePrefix)}, keepForMs ${JSON.stringify(keep)} (a prefix is 1 to 23 letters, digits and underscores; keepForMs is a whole number from ${keepRange[0]} to ${keepRange[1]})`);
+    console.error(`[TempEmoji] Refused a temporary emoji of ${want.owner}: namePrefix ${JSON.stringify(want.namePrefix)}, keepForMs ${JSON.stringify(keep)} (a prefix is 1 to 23 letters, digits and underscores; keepForMs is a whole number from ${keepRange[0]} to ${keepRange[1]})`);
     return refuse('bad-input', `namePrefix must be 1 to 23 letters, digits and underscores, and keepForMs a whole number from ${keepRange[0]} to ${keepRange[1]}.`);
   }
   return { prefix };
@@ -352,7 +352,7 @@ function checkInput(want: Want, keepRange: [number, number]): EmojiAnswer | { pr
 
 function checkImage(image: unknown): EmojiAnswer | string {
   if (!Buffer.isBuffer(image)) {
-    console.warn('[TempEmoji] Refused a temporary emoji: the image is not a Buffer');
+    console.error('[TempEmoji] Refused a temporary emoji: the image is not a Buffer');
     return refuse('bad-input', 'The image must be a Buffer.');
   }
   if (image.length > MAX_IMAGE_BYTES) return tooBig(image.length);
@@ -363,7 +363,7 @@ function checkImage(image: unknown): EmojiAnswer | string {
 async function make(client: Client, owner: string, image: Buffer, type: string, prefix: string, keepForMs: number): Promise<EmojiAnswer | Made> {
   const appId = await appIdOf(client);
   if (!appId) {
-    console.warn(`[TempEmoji] No emoji was made for ${owner}: the bot's application id could not be read`);
+    console.error(`[TempEmoji] No emoji was made for ${owner}: the bot's application id could not be read`);
     return refuse('discord-refused', 'I could not add the emoji: I could not read my own application from Discord.');
   }
   const limit = emojiLimit();
@@ -392,7 +392,7 @@ async function make(client: Client, owner: string, image: Buffer, type: string, 
     };
   });
   if (!done.ok) {
-    console.warn(`[TempEmoji] No emoji was made for ${owner}: the register was not saved (${done.cause})`);
+    console.error(`[TempEmoji] No emoji was made for ${owner}: the register was not saved (${done.cause})`);
     return refuse('not-saved', NOT_SAVED);
   }
   const entry = done.register.entries.find(e => e.name === name && e.claim?.token === token);
@@ -412,7 +412,7 @@ async function make(client: Client, owner: string, image: Buffer, type: string, 
     const failure = failureOf(error);
     const forLimit = firstVictims.length > 0 ? removeHeld(appId, firstVictims) : null;
     if (failure.kind === 'none') {
-      console.warn(`[TempEmoji] Emoji ${name} of ${owner}: Discord did not answer the create (${failure.cause}); the entry stays for the pass to look the name up`);
+      console.error(`[TempEmoji] Emoji ${name} of ${owner}: Discord did not answer the create (${failure.cause}); the entry stays for the pass to look the name up`);
       await forLimit;
       return refuse('unconfirmed', "I can't confirm whether the emoji was added: Discord did not answer in time. If it was added, I find it and remove it within a few minutes.");
     }
@@ -420,10 +420,10 @@ async function make(client: Client, owner: string, image: Buffer, type: string, 
     await forLimit;
     if (failure.kind === 'rate') {
       const seconds = failure.retryAfterMs === undefined ? 60 : Math.max(1, Math.ceil(failure.retryAfterMs / 1000));
-      console.warn(`[TempEmoji] Emoji ${name} of ${owner} was not made: rate limited for ${seconds} s`);
+      console.error(`[TempEmoji] Emoji ${name} of ${owner} was not made: rate limited for ${seconds} s`);
       return refuse('rate-limited', `Discord is limiting how fast I can add emojis. Try again in ${seconds} seconds.`);
     }
-    console.warn(`[TempEmoji] Emoji ${name} of ${owner} was not made: Discord answered ${failure.code ?? failure.status} ${failure.message}`);
+    console.error(`[TempEmoji] Emoji ${name} of ${owner} was not made: Discord answered ${failure.code ?? failure.status} ${failure.message}`);
     if (failure.code === 50045 || failure.code === 50138) return tooBig(image.length);
     if (failure.code === 30008) return refuse('list-full', "My own emoji list is full, so I can't add another emoji.");
     return refuse('discord-refused', `Discord refused the emoji: ${failure.message}`);
@@ -441,7 +441,7 @@ async function make(client: Client, owner: string, image: Buffer, type: string, 
   const stored = live.ok ? live.register.entries.find(e => e.name === name) : undefined;
   if (!stored || stored.id !== id || stored.state !== 'live' || stored.claim?.token !== token) {
     const why = !live.ok ? live.cause : !stored ? 'the entry is not in the stored register' : stored.claim?.token !== token ? 'another removal holds the entry' : 'the entry is not live in the stored register';
-    console.warn(`[TempEmoji] Emoji ${name} of ${owner} was made, but its record was not saved (${why}); it is removed again`);
+    console.error(`[TempEmoji] Emoji ${name} of ${owner} was made, but its record was not saved (${why}); it is removed again`);
     const forLimit = victims.length > 0 ? removeHeld(appId, victims) : null;
     const removal = (await removeHeld(appId, [{ ...entry, id }])).results.get(name) ?? 'kept';
     if (removal === 'kept') markDue(name);
@@ -537,7 +537,7 @@ export async function reactWithTemporaryEmoji(client: Client, want: { message: M
   if ('ok' in checked) return checked;
   const message = want.message;
   if (!message || typeof message.id !== 'string' || typeof message.channelId !== 'string') {
-    console.warn(`[TempEmoji] Refused a temporary emoji reaction of ${want.owner}: no message with an id and a channel id`);
+    console.error(`[TempEmoji] Refused a temporary emoji reaction of ${want.owner}: no message with an id and a channel id`);
     return refuse('bad-input', 'message must be a Discord message.');
   }
   const guildId = message.guildId ?? null;
@@ -551,7 +551,7 @@ export async function reactWithTemporaryEmoji(client: Client, want: { message: M
     const channel = message.channel as { permissionsFor?: (member: unknown) => { has(bits: bigint[]): boolean } | null } | null;
     const perms = me ? channel?.permissionsFor?.(me) ?? null : null;
     if (!perms) {
-      console.warn(`[TempEmoji] ${want.owner}: the bot's permissions in channel ${message.channelId} could not be read; no emoji was made`);
+      console.error(`[TempEmoji] ${want.owner}: the bot's permissions in channel ${message.channelId} could not be read; no emoji was made`);
       return refuse('react-failed', 'I could not react: I could not read my permissions in this channel.');
     }
     if (!perms.has([PermissionFlagsBits.AddReactions, PermissionFlagsBits.ReadMessageHistory])) {
@@ -571,13 +571,13 @@ export async function reactWithTemporaryEmoji(client: Client, want: { message: M
   } catch (error) {
     const failure = failureOf(error);
     if (failure.kind === 'none') {
-      console.warn(`[TempEmoji] Emoji ${emoji.name} of ${want.owner}: Discord did not answer the reaction (${failure.cause})`);
+      console.error(`[TempEmoji] Emoji ${emoji.name} of ${want.owner}: Discord did not answer the reaction (${failure.cause})`);
       failed = refuse('react-unconfirmed', "I can't confirm whether the reaction was added: Discord did not answer in time.");
     } else if (failure.kind === 'rate') {
       const seconds = failure.retryAfterMs === undefined ? 60 : Math.max(1, Math.ceil(failure.retryAfterMs / 1000));
       failed = refuse('react-failed', `I could not react: Discord is limiting how fast I can react. Try again in ${seconds} seconds.`);
     } else {
-      console.warn(`[TempEmoji] Emoji ${emoji.name} of ${want.owner}: the reaction was refused (${failure.code ?? failure.status} ${failure.message})`);
+      console.error(`[TempEmoji] Emoji ${emoji.name} of ${want.owner}: the reaction was refused (${failure.code ?? failure.status} ${failure.message})`);
       failed = refuse('react-failed', (failure.code !== undefined ? REACT_TEXT[failure.code] : undefined) ?? `I could not react: ${failure.message}`);
     }
   }

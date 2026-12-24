@@ -65,7 +65,7 @@ async function handleDropdownInteraction(client: Client, interaction: Interactio
   // Check if handler exists for this customId
   if (!dropdownInfo || !matchedKey) {
     // Log which specific customId wasn't found
-    console.warn(`No handler found for dropdown customId: ${incomingCustomId} (neither exact nor prefix match).`);
+    console.error(`No handler found for dropdown customId: ${incomingCustomId} (neither exact nor prefix match).`);
     try {
       if (!interaction.replied && !interaction.deferred) {
           await interaction.deferUpdate();

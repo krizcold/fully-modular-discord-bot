@@ -28,7 +28,7 @@ export default function getAllFiles(directory: string, foldersOnly = false): str
       }
     }
   } catch (error) {
-     console.warn(`[getAllFiles] Could not read directory ${directory}. Error: ${(error as Error).message}`);
+     console.error(`[getAllFiles] Could not read directory ${directory}. Error: ${(error as Error).message}`);
      // Return empty array on error to prevent downstream issues
      return [];
   }

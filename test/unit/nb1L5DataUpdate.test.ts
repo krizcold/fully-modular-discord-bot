@@ -72,11 +72,11 @@ describe('what an update tells the operator and the caller', () => {
   });
 
   it('a working-set guild outside the bot process is warned about by guild id', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await wsGuild();
     h.noManager = true;
     expect(dm.updateData('doc.json', { guildId: r.guildId, category: 'm' }, {}, d => d)).toEqual({ outcome: 'refused', cause: 'not-ready' });
-    expect(messages(warn).some(m => m.includes(r.guildId) && m.includes('outside the bot process'))).toBe(true);
+    expect(messages(error).some(m => m.includes(r.guildId) && m.includes('outside the bot process'))).toBe(true);
   });
 
   it('a working-set document written by appends is refused with an error naming the file', async () => {
@@ -148,10 +148,10 @@ describe('what an update reads and records', () => {
 // Closes guild writes for the rest of this file's process, so it runs last.
 describe('a closed data layer', () => {
   it('a refused guild update is warned about as an update', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = fileGuild(JSON.stringify({ n: 1 }));
     dm.closeGuildWrites();
     expect(dm.updateData('doc.json', r.options, {}, d => d)).toEqual({ outcome: 'refused', cause: 'not-ready' });
-    expect(messages(warn).some(m => m.startsWith(`[Data] Update for guild ${r.guildId}`))).toBe(true);
+    expect(messages(error).some(m => m.startsWith(`[Data] Update for guild ${r.guildId}`))).toBe(true);
   });
 });

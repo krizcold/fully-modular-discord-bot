@@ -341,6 +341,7 @@ export async function takeWriterLockForBoot(sleep: (ms: number) => Promise<void>
     }
     let key: string;
     let line: string;
+    let level: 'error' | 'warn' = 'warn';
     let retryMs = POLL_MS;
     let report: { holder?: { role: string | null; pid: number } | null; cause?: string; readCause?: string };
     if (taken.kind === 'unwritable' || taken.kind === 'unreadable') {
@@ -349,6 +350,7 @@ export async function takeWriterLockForBoot(sleep: (ms: number) => Promise<void>
       line = taken.kind === 'unwritable'
         ? `[Data] Cannot create ${path} (${taken.errno}); the bot waits until /data takes writes`
         : `[Data] Cannot read ${path} (${taken.errno}); the bot waits until it can tell which process holds the data files`;
+      level = 'error';
       retryMs = UNWRITABLE_RETRY_MS;
     } else if (taken.kind === 'held' && taken.holder) {
       key = `holder:${taken.holder.pid}:${taken.holder.role ?? ''}`;
@@ -362,10 +364,10 @@ export async function takeWriterLockForBoot(sleep: (ms: number) => Promise<void>
     if (key !== lastKey) {
       lastKey = key;
       reportWriterStage('waiting', report);
-      console.warn(line);
+      console[level](line);
       lastLog = now();
     } else if (now() - lastLog >= WAIT_LOG_MS) {
-      console.warn(line);
+      console[level](line);
       lastLog = now();
     }
     await sleep(retryMs);

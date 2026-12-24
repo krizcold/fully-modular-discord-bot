@@ -423,9 +423,9 @@ export class JsonReshard {
 // ---------------------------------------------------------------- texts
 
 /** L18 when the reason changes, and at most once an hour. */
-function logL18(log: Pick<Console, 'warn'>, last: { reason: string; at: number } | null, at: number, line: string, reason: string): { reason: string; at: number } {
+function logL18(log: Pick<Console, 'error'>, last: { reason: string; at: number } | null, at: number, line: string, reason: string): { reason: string; at: number } {
   if (last && last.reason === reason && at - last.at < L18_EVERY_MS) return last;
-  log.warn(line);
+  log.error(line);
   return { reason, at };
 }
 

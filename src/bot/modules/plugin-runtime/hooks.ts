@@ -23,7 +23,7 @@ function install(stage: string, client: Client): void {
     installedFor = recordsSignature();
     const { installed, skipped } = installCommands();
     console.log(`[PluginRuntime] ${stage}: ${installed.length} plugin command(s) ready`);
-    for (const line of skipped) console.warn(`[PluginRuntime] Skipped: ${line}`);
+    for (const line of skipped) console.error(`[PluginRuntime] Skipped: ${line}`);
     syncPanels(client);
   } catch (error) {
     installedFor = null;

@@ -354,7 +354,7 @@ export class WorkingSetManager {
       if (reclaim === null || ws !== retained) return 'unavailable';
       if (reclaim === 'lost' && ws === retained) {
         if (retained.dirtyKeys.size > 0) {
-          console.warn(`[Data] Guild ${guildId}: ${retained.dirtyKeys.size} unflushed write(s) kept since its lease left are dropped: another bot process took over the guild since; it is read again from the store`);
+          console.error(`[Data] Guild ${guildId}: ${retained.dirtyKeys.size} unflushed write(s) kept since its lease left are dropped: another bot process took over the guild since; it is read again from the store`);
         }
         this.evict(guildId);
         ws = undefined;

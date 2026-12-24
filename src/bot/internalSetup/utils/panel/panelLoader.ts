@@ -36,7 +36,7 @@ export class PanelLoader {
     if (fs.existsSync(systemPanelsDir)) {
       await this.loadPanelsFromDirectory(systemPanelsDir, 'system');
     } else {
-      console.warn('[PanelLoader] System panels directory not found');
+      console.error('[PanelLoader] System panels directory not found');
     }
 
     console.log(`[PanelLoader] Loaded ${this.panels.size} system panels`);
@@ -105,7 +105,7 @@ export class PanelLoader {
             }
           }
         } else {
-          console.warn(`[PanelLoader] Invalid panel in file: ${file}`);
+          console.error(`[PanelLoader] Invalid panel in file: ${file}`);
         }
       } catch (error) {
         console.error(`[PanelLoader] Error loading panel from ${file}:`, error);

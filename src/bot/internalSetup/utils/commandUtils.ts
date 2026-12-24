@@ -24,7 +24,7 @@ export async function reRegisterSlashCommands(
       : path.join(process.cwd(), 'src', 'bot', 'internalSetup', 'events', 'clientReady', 'registerCommands.ts');
 
     if (!fs.existsSync(registerPath)) {
-      console.warn('[CommandUtils] registerCommands not found, skipping slash command sync');
+      console.error('[CommandUtils] registerCommands not found, skipping slash command sync');
       return null;
     }
 

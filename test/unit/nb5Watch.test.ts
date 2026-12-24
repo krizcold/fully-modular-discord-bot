@@ -64,7 +64,7 @@ interface Rig {
   answers: Map<string, ProbeAnswer>;
   setNotice(n: NoticeRead): void;
   list: string[];
-  warn: ReturnType<typeof vi.spyOn>;
+  error: ReturnType<typeof vi.spyOn>;
 }
 
 async function rig(opts: { list?: string[]; generation?: number; notice?: NoticeRead; noticeOff?: boolean } = {}): Promise<Rig> {
@@ -92,7 +92,7 @@ async function rig(opts: { list?: string[]; generation?: number; notice?: Notice
   setMainChooser(chooser);
   probe.mockClear();
   read.mockClear();
-  return Object.assign(r, { chooser, backend, hooks, probe, read, answers, setNotice: (n: NoticeRead) => { notice = n; }, warn: vi.spyOn(console, 'warn') });
+  return Object.assign(r, { chooser, backend, hooks, probe, read, answers, setNotice: (n: NoticeRead) => { notice = n; }, error: vi.spyOn(console, 'error') });
 }
 
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -200,7 +200,7 @@ describe('NB5 decision 10: the watch', () => {
     r.setNotice({ kind: 'failed', cause: 'HTTP 403 (Missing Access)', status: 403 });
     await tick(120_000);
     expect(r.backend.calls).toEqual([]);
-    const lines = r.warn.mock.calls.map((c: unknown[]) => String(c[0])).filter((l: string) => l.includes('switch notices could not be read'));
+    const lines = r.error.mock.calls.map((c: unknown[]) => String(c[0])).filter((l: string) => l.includes('switch notices could not be read'));
     expect(lines).toHaveLength(1);
   });
 

@@ -39,7 +39,6 @@ class Scripted extends FakeStore {
 }
 
 let drivers: DataReadinessDriver[] = [];
-let warn: ReturnType<typeof vi.spyOn>;
 let error: ReturnType<typeof vi.spyOn>;
 let log: ReturnType<typeof vi.spyOn>;
 const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(c => c.map(String).join(' '));
@@ -69,7 +68,7 @@ const deferred = <T>() => {
 };
 
 beforeEach(() => {
-  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   error = vi.spyOn(console, 'error').mockImplementation(() => {});
   log = vi.spyOn(console, 'log').mockImplementation(() => {});
 });
@@ -174,7 +173,7 @@ describe('the delete on Postgres', () => {
     const g = await readyGuild(ws);
     setOwnerInfoProvider(() => null);
     expect(await deleteGuildNamespace(g, 'test', 1000)).toEqual({ ok: false, code: 'io-error', error: DELETE_FAILED });
-    expect(lines(warn)).toContain(`[DataManager] Cannot retire guild ${g}: no owner info wired`);
+    expect(lines(error)).toContain(`[DataManager] Cannot retire guild ${g}: no owner info wired`);
     expect(store.retireCalls).toBe(0);
   });
 

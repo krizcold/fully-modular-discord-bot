@@ -120,14 +120,20 @@ function failedClause(failed: FailedProbe[], refused: RefusedProbe[]): string {
 /** The way out of a choice that waits for a token; the web UI's answers know such a wait by it. */
 export const NO_TOKEN_STEP = '; set DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then start the bot';
 
-/** The DM text names the notices; a missing or refused token names its fix, any other 4xx than 429 the override (decision 9). */
-export function cantCheckText(address: string, generation: number, notice: { cause: string; status?: number; tokenRefused?: true; tokenMissing?: true }): string {
-  const tail = notice.tokenMissing ? NO_TOKEN_STEP
+type FailedNotice = { cause: string; status?: number; tokenRefused?: true; tokenMissing?: true };
+
+/** What someone must do before the notices can be read; empty when the next read may succeed by itself. */
+function noticeStep(notice: FailedNotice): string {
+  return notice.tokenMissing ? NO_TOKEN_STEP
     : notice.tokenRefused ? '; correct DISCORD_TOKEN in the env editor of the bot manager (or /data/.env on a bot without a manager), then restart the bot'
     : notice.status !== undefined && notice.status >= 400 && notice.status < 500 && notice.status !== 429
     ? "; fix the bot's DMs with its owner, or set DATA_NOTICE_CHECK=off to rely on the databases alone"
     : '';
-  return `can't confirm that ${address} (generation ${generation}) is still the main: the switch notices could not be read (${notice.cause})${tail}`;
+}
+
+/** The DM text names the notices; a missing or refused token names its fix, any other 4xx than 429 the override (decision 9). */
+export function cantCheckText(address: string, generation: number, notice: FailedNotice): string {
+  return `can't confirm that ${address} (generation ${generation}) is still the main: the switch notices could not be read (${notice.cause})${noticeStep(notice)}`;
 }
 
 export function usingLine(address: string, generation: number, machine: string | null): string {
@@ -718,11 +724,11 @@ export class MainChooser implements DatabaseChooser {
     this.lastLogin = !tookLogin && answers.some(p => p.kind === 'refused') ? 'refused' : 'unreachable';
   }
 
-  private logOnce(lines: string[]): void {
+  private logOnce(level: 'error' | 'warn', lines: string[]): void {
     for (const line of lines) {
       if (this.logged.has(line)) continue;
       this.logged.add(line);
-      console.warn(line);
+      console[level](line);
     }
   }
 
@@ -751,7 +757,7 @@ export class MainChooser implements DatabaseChooser {
         decision = decideMain(answers, read.kind === 'failed' ? read : this.noticeHeld(), options);
       }
       if (this.stopped) break;
-      this.logOnce(decision.logs);
+      this.logOnce('warn', decision.logs);
       if (decision.outcome === 'chosen') {
         if (continuesStore(decision.chosen, marker.id)) this.following = decision.chosen.storeId;
         this.choose(decision);
@@ -781,7 +787,7 @@ export class MainChooser implements DatabaseChooser {
     if (reason === this.waitText && now - this.waitLoggedAt < WAIT_LOG_MS) return;
     this.waitText = reason;
     this.waitLoggedAt = now;
-    console.warn(`[Database] ${reason}; waiting`);
+    console.error(`[Database] ${reason}; waiting`);
   }
 
   private pause(ms: number): Promise<void> {
@@ -836,7 +842,8 @@ export class MainChooser implements DatabaseChooser {
         this.noticeNextAt = Math.max(at + (mode === 'boot' ? NOTICE_FAIL_BOOT_MS : NOTICE_FAIL_WATCH_MS), this.noticeRetryAt);
         this.noticeFailingSince ??= at;
         if (mode === 'watch' && this.choice !== null) {
-          this.logOnce([`[Database] ${cantCheckText(showEntryOf(this.choice), this.generation, read)}`]);
+          const step = read.tokenMissing || read.tokenRefused || (noticeStep(read) !== '' && !this.deps.noticeCheckOff());
+          this.logOnce(step ? 'error' : 'warn', [`[Database] ${cantCheckText(showEntryOf(this.choice), this.generation, read)}`]);
         }
       } else {
         this.noticeNextAt = at + NOTICE_OK_MS;
@@ -943,10 +950,10 @@ export class MainChooser implements DatabaseChooser {
     if (read.ok) marker = read.id;
     else if (mine.kind === 'answered' && mine.storeId !== null) {
       marker = mine.storeId;
-      this.logOnce([markerTexts.watchOwn(read.why, mine.storeId, address)]);
+      this.logOnce('error', [markerTexts.watchOwn(read.why, mine.storeId, address)]);
     } else {
       unknownWhy = read.why;
-      this.logOnce([markerTexts.watchAll(read.why)]);
+      this.logOnce('error', [markerTexts.watchAll(read.why)]);
     }
     const mineOwn = ofStore(mine, marker);
     // A live copy replicates its main's generation row, so a database in recovery never sets the generation.
@@ -1061,7 +1068,7 @@ export class MainChooser implements DatabaseChooser {
     if (this.stopped || backend.databaseEpoch() !== epoch || backend.latchReason() !== null) return;
     if (read.kind === 'failed') {
       if (this.deps.noticeCheckOff()) {
-        this.logOnce([`[Database] The switch notices could not be read (${read.cause}); DATA_NOTICE_CHECK is off, so the choice rests on the databases alone`]);
+        this.logOnce('warn', [`[Database] The switch notices could not be read (${read.cause}); DATA_NOTICE_CHECK is off, so the choice rests on the databases alone`]);
         backend.confirmHold(epoch);
       } else {
         backend.noteConfirmingCause(read.cause, epoch);
@@ -1099,11 +1106,11 @@ export class MainChooser implements DatabaseChooser {
     if (this.stopped || this.draining) return;
     const marker = this.readMarker();
     if (!marker.ok) {
-      this.logOnce([markerTexts.notMoving(marker.why)]);
+      this.logOnce('error', [markerTexts.notMoving(marker.why)]);
       return;
     }
     const decision = decideMain(answers, this.noticeHeld(), this.options(marker.id));
-    this.logOnce(decision.logs);
+    this.logOnce(decision.outcome === 'chosen' ? 'warn' : 'error', decision.logs);
     if (decision.outcome !== 'chosen') return;
     this.moveGeneration = decision.generation;
     this.moveMachine = decision.machine;
@@ -1222,7 +1229,7 @@ const RETIRE_ANSWER_MS = 40_000;
 /** Step (e): settles every retire whose COMMIT was sent before the latch, against the target. False ends the attempt. */
 export async function settleRetires(backend: Pick<PostgresBackend, 'retireReached'>, epoch: number, entry: string, deps: SettleDeps): Promise<boolean> {
   const target = showEntryOf(entry);
-  const didNotReach = (g: string) => console.warn(`[Data] Guild ${g}: its retire did not reach ${target}, so this process re-saves the guild's data there; repeat the retire once the bot runs on ${target}`);
+  const didNotReach = (g: string) => console.error(`[Data] Guild ${g}: its retire did not reach ${target}, so this process re-saves the guild's data there; repeat the retire once the bot runs on ${target}`);
   for (const retire of deps.retiresToSettle(epoch)) {
     const g = retire.guildId;
     let timer: NodeJS.Timeout | undefined;
@@ -1237,7 +1244,7 @@ export async function settleRetires(backend: Pick<PostgresBackend, 'retireReache
       continue;
     }
     if (landed.moved === 0) {
-      console.warn(`[Data] Guild ${g}: its retire moved no rows, so this process re-saves the guild's data on ${target}; repeat the retire once the bot runs on ${target}`);
+      console.error(`[Data] Guild ${g}: its retire moved no rows, so this process re-saves the guild's data on ${target}; repeat the retire once the bot runs on ${target}`);
       deps.settled(g);
       continue;
     }

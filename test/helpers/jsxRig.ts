@@ -63,6 +63,9 @@ export function mount(file: string, name: string, props: Record<string, any>, gl
       if (changed) hooks[i] = { deps: deps ?? [], value: compute() };
       return hooks[i].value;
     },
+    useCallback(fn: (...args: any[]) => any, deps?: any[]) {
+      return React.useMemo(() => fn, deps);
+    },
     useEffect(effect: () => void, deps?: any[]) {
       const i = index++;
       const before = hooks[i];

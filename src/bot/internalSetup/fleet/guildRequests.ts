@@ -610,7 +610,7 @@ export class GuildRequestSweep {
           done();
           return;
         }
-        console.warn(`[GuildRequests] The ${row.op} of ${from} ended (${outcome}), but its row holds another answer or none; its sender may have read that answer or can't confirm`);
+        console.error(`[GuildRequests] The ${row.op} of ${from} ended (${outcome}), but its row holds another answer or none; its sender may have read that answer or can't confirm`);
         return;
       } catch (error) {
         cause = describeFailure(error);
@@ -725,7 +725,7 @@ export class GuildRequestSweep {
           console.log(`[GuildRequests] ${row.op}${file} for server ${row.guild_id}, sent from ${row.requested_by}: ${outcome}`);
           return;
         }
-        console.warn(`[GuildRequests] The ${row.op} of ${from} was applied (${outcome}), but its row holds another answer (${back?.reply ?? 'none'}) or none; its sender may have read that answer or can't confirm`);
+        console.error(`[GuildRequests] The ${row.op} of ${from} was applied (${outcome}), but its row holds another answer (${back?.reply ?? 'none'}) or none; its sender may have read that answer or can't confirm`);
         return;
       } catch (error) {
         cause = describeFailure(error);
@@ -784,7 +784,7 @@ export class GuildRequestSweep {
     if (now - this.lastPlacesLog < PLACES_LOG_MS) return;
     this.lastPlacesLog = now;
     const list = [...this.runningActions.values()].map(a => `${a.op} of server ${a.guildId} for ${Math.round((now - a.at) / 1000)} s`).join(', ');
-    console.warn(`[GuildRequests] ${MAX_ACTIONS} panel actions or commands sent from other machines still run (${list}); new ones are not taken until one ends or this bot restarts`);
+    console.error(`[GuildRequests] ${MAX_ACTIONS} panel actions or commands sent from other machines still run (${list}); new ones are not taken until one ends or this bot restarts`);
   }
 
   /** Said once when the fleet has another machine, whose requests are then refused; a bot alone in its fleet gets none. */

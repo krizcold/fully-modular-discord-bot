@@ -190,7 +190,7 @@ function applyPresence(): void {
   try {
     writePresence(client, MAINTENANCE_PRESENCE);
   } catch (error) {
-    console.warn('[Maintenance] Could not set the Discord status:', error instanceof Error ? error.message : error);
+    console.error('[Maintenance] Could not set the Discord status:', error instanceof Error ? error.message : error);
   }
 }
 
@@ -624,13 +624,13 @@ async function saveForAnswer(handlerWaitMs: number, saveBoundMs: number): Promis
     return { saved: true };
   }
   if (left.unsavedGuilds === 0 && left.unsavedFiles === 0 && resave === 0) {
-    console.warn(`[Maintenance] ${clauses}; can't confirm whether every change this process held is saved`);
+    console.error(`[Maintenance] ${clauses}; can't confirm whether every change this process held is saved`);
     return {
       saved: null, unansweredGuilds: left.unansweredGuilds, unconfirmedFiles: left.unconfirmedFiles,
       ...(unansweredFiles > 0 ? { unansweredFiles } : {}), ...(running !== null ? { running } : {}),
     };
   }
-  console.warn(`[Maintenance] ${clauses}`);
+  console.error(`[Maintenance] ${clauses}`);
   return { saved: false, ...left, ...(running !== null ? { running } : {}) };
 }
 
@@ -994,7 +994,7 @@ export async function decideBoot(probe?: LoginProbe): Promise<BootDecision> {
     login = read.kind === 'none' ? read.login : 'accepted';
   }
   if (login === 'refused') {
-    console.warn('[Maintenance] The database refused the login (SQLSTATE 28000); booting in maintenance mode');
+    console.error('[Maintenance] The database refused the login (SQLSTATE 28000); booting in maintenance mode');
     return { mode: 'maintenance', cause: 'login-refused', message: saved.message };
   }
   return { mode: 'normal' };
@@ -1073,7 +1073,7 @@ export function watchDataBackend(
     if (!isMaintenanceGateClosed()) {
       withdrawRestart();
       const earlier = restartAskedEarlier ? '; a restart this process asked for earlier may still stop it, which drops them' : '';
-      console.warn(`[Maintenance] The database refused the login (SQLSTATE 28000); answering with the maintenance message and keeping the unsaved changes until the login returns${earlier}`);
+      console.error(`[Maintenance] The database refused the login (SQLSTATE 28000); answering with the maintenance message and keeping the unsaved changes until the login returns${earlier}`);
       closeMaintenanceGate('login-refused', readMaintenanceFile().message);
       toldAnswers = false;
     }
@@ -1257,7 +1257,7 @@ function discordRetry(sleep: (ms: number) => Promise<void>) {
       try {
         return await step();
       } catch (error) {
-        console.warn(`[Maintenance] ${what} (${error instanceof Error ? error.message : String(error)}); trying again in ${delay / 1000} s`);
+        console.error(`[Maintenance] ${what} (${error instanceof Error ? error.message : String(error)}); trying again in ${delay / 1000} s`);
         await sleep(delay);
         delay = Math.min(delay * 2, DISCORD_RETRY_MAX_MS);
       }

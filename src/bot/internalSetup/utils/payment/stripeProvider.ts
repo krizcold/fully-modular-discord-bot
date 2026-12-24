@@ -423,7 +423,7 @@ export class StripeProvider implements PaymentProvider {
       }
     } catch (error) {
       if (!(error instanceof StripeObjectMissing)) throw error;
-      console.warn(`[StripeProvider] A ${event.type} event was not applied: Stripe has no ${error.object} ${error.objectId} (${error.detail}).`);
+      console.error(`[StripeProvider] A ${event.type} event was not applied: Stripe has no ${error.object} ${error.objectId} (${error.detail}).`);
     }
   }
 
@@ -448,17 +448,17 @@ export class StripeProvider implements PaymentProvider {
     }
   }
 
-  private logOnce(key: string, line: string): void {
+  private logOnce(level: 'error' | 'warn', key: string, line: string): void {
     if (this.logged.has(key)) return;
     this.logged.add(key);
-    console.warn(line);
+    console[level](line);
   }
 
   /** The holder an object's metadata names; logs SL1 once and answers null when it names none. */
   private holderOrSkip(type: string, object: string, id: string, metadata: Record<string, string> | null | undefined): ReturnType<typeof ownerOf> | null {
     const owner = ownerOf(metadata);
     if (owner.holder) return owner;
-    this.logOnce(`holder\u0000${object}\u0000${id}`, `[StripeProvider] A ${type} event for ${object} ${id} was not applied: its metadata names no holder. It was made before this version or not by this bot; the bot does not manage it.`);
+    this.logOnce('warn', `holder\u0000${object}\u0000${id}`, `[StripeProvider] A ${type} event for ${object} ${id} was not applied: its metadata names no holder. It was made before this version or not by this bot; the bot does not manage it.`);
     return null;
   }
 
@@ -509,7 +509,7 @@ export class StripeProvider implements PaymentProvider {
       const meta = session.metadata || {};
       const owner = ownerOf(meta);
       if (!meta.tierId || !meta.offeringId) {
-        console.warn(`[StripeProvider] Checkout ${session.id} names no tier or offering in its metadata; nothing was installed.`);
+        console.error(`[StripeProvider] Checkout ${session.id} names no tier or offering in its metadata; nothing was installed.`);
         return;
       }
       const variantId = meta.variantId || undefined;
@@ -547,7 +547,7 @@ export class StripeProvider implements PaymentProvider {
     }
     const meta = sub.metadata || {};
     if (!meta.tierId || !meta.offeringId) {
-      console.warn(`[StripeProvider] Subscription ${sub.id} names no tier or offering in its metadata; nothing was installed.`);
+      console.error(`[StripeProvider] Subscription ${sub.id} names no tier or offering in its metadata; nothing was installed.`);
       return;
     }
     const item = sub.items?.data?.[0];
@@ -574,7 +574,7 @@ export class StripeProvider implements PaymentProvider {
     const price = sub.items?.data?.[0]?.price?.id;
     const sold = sub.metadata?.variantId;
     if (price && sold && price !== sold) {
-      this.logOnce(`price\u0000${sub.id}\u0000${price}`, `[StripeProvider] Subscription ${sub.id} now charges price ${price}, not ${sold} that the bot sold it with; the bot keeps giving tier '${sub.metadata?.tierId ?? ''}'. Turn off plan switching in the Stripe customer portal settings.`);
+      this.logOnce('error', `price\u0000${sub.id}\u0000${price}`, `[StripeProvider] Subscription ${sub.id} now charges price ${price}, not ${sold} that the bot sold it with; the bot keeps giving tier '${sub.metadata?.tierId ?? ''}'. Turn off plan switching in the Stripe customer portal settings.`);
     }
     const state = this.stateFromSubscription(sub);
     getPaymentRegistry().emitEvent({
@@ -846,7 +846,7 @@ export class StripeProvider implements PaymentProvider {
         }
       }
     } catch (err: any) {
-      console.warn(`[StripeProvider] subscriptions list failed for ${key}: ${err?.message || err}`);
+      console.error(`[StripeProvider] subscriptions list failed for ${key}: ${err?.message || err}`);
     }
 
     const liveStatuses = new Set(['active', 'trialing', 'past_due', 'unpaid', 'paused']);
@@ -982,7 +982,7 @@ export class StripeProvider implements PaymentProvider {
     try {
       return await this.api<StripeSubscription>('GET', `/v1/subscriptions/${encodeURIComponent(id)}?expand[]=items.data.price`);
     } catch (err: any) {
-      console.warn(`[StripeProvider] fetchSubscription(${id}) failed: ${err?.message || err}`);
+      console.error(`[StripeProvider] fetchSubscription(${id}) failed: ${err?.message || err}`);
       return null;
     }
   }

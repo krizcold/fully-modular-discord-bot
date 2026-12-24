@@ -289,21 +289,21 @@ describe('ra23 the start judgement (decision 6)', () => {
 describe('ra23 L18 repeat (decision 15)', () => {
   it('logs L18 once for one reason within the hour, and again after it', () => {
     let now = NOW;
-    const warns: string[] = [];
+    const errors: string[] = [];
     const json = new JsonReshard({
       nodeName: 'A', countSetting: () => null, recommendation: () => 4, runningCount: () => 2, fitness: () => null,
       overlap: () => true, memory: () => null, startedAgoMs: () => 3_600_000, budget: () => null, send: null,
       intents: () => 1, maxConcurrency: () => 1, handOver: () => undefined,
-      log: { log: () => undefined, warn: l => { warns.push(String(l)); }, error: () => undefined },
+      log: { log: () => undefined, warn: () => undefined, error: l => { errors.push(String(l)); } },
       now: () => now,
     });
     const line = l18Line(4, 2, 'A runs without the web UI', true);
     json.tick();
     now += 1000;
     json.tick();
-    expect(warns).toEqual([line]);
+    expect(errors).toEqual([line]);
     now = NOW + 60 * 60_000;
     json.tick();
-    expect(warns).toEqual([line, line]);
+    expect(errors).toEqual([line, line]);
   });
 });

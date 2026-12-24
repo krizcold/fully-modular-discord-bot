@@ -540,7 +540,7 @@ async function initializerTurn(name: string, start: ModuleStart, settled: Promis
       clearTimeout(lateTimer);
       let result: StartResult = 'ok';
       if (late === 'bound') {
-        console.warn(`[Reloader] ${name}'s initializers did not finish within 10 minutes; the bot counts ${name} as started${tails.t29}`);
+        console.error(`[Reloader] ${name}'s initializers did not finish within 10 minutes; the bot counts ${name} as started${tails.t29}`);
         result = 'bound';
       } else {
         const rejected = firstRejection(late);

@@ -201,13 +201,13 @@ function logDrainLeft(what: 'Shutdown drain' | 'A full flush', held: string[]): 
   const unanswered = getWorkingSet()?.unansweredGuilds() ?? { all: [], only: [] };
   const left = held.filter(guildId => !unanswered.only.includes(guildId));
   const holding = pgBackend?.holdWords?.() ?? null;
-  if (left.length > 0) console.warn(`[Data] ${what} left ${left.length} guild(s) with unflushed writes${holding === null ? '' : ` (${holding})`}: ${left.join(', ')}`);
+  if (left.length > 0) console.error(`[Data] ${what} left ${left.length} guild(s) with unflushed writes${holding === null ? '' : ` (${holding})`}: ${left.join(', ')}`);
   const resave = getWorkingSet()?.resaveGuilds() ?? [];
   if (what === 'Shutdown drain' && resave.length > 0) {
-    console.warn(`[Data] Shutdown drain left ${resave.length} guild(s) not re-saved on ${resaveTarget()}: ${resave.join(', ')}`);
+    console.error(`[Data] Shutdown drain left ${resave.length} guild(s) not re-saved on ${resaveTarget()}: ${resave.join(', ')}`);
   }
   if (unanswered.all.length > 0) {
-    console.warn(`[Data] ${what} left guild(s) ${unanswered.all.join(', ')} holding a save whose COMMIT got no answer, which may have landed`);
+    console.error(`[Data] ${what} left guild(s) ${unanswered.all.join(', ')} holding a save whose COMMIT got no answer, which may have landed`);
   }
 }
 
@@ -355,7 +355,7 @@ export function drainForExit(boundMs: number): Promise<void> {
         if (deposedWrites) await Promise.race([deposedWrites.answered(), pause(deadline - Date.now())]);
         logDrainLeft('Shutdown drain', getWorkingSet()?.dirtyGuildIds() ?? []);
         const files = queuedFileWrites() + rowOpsHeld().unsaved.length;
-        if (files > 0) console.warn(`[Data] Shutdown drain left ${files} file(s) with queued writes`);
+        if (files > 0) console.error(`[Data] Shutdown drain left ${files} file(s) with queued writes`);
       } finally {
         unconfirmUnansweredRows('the bot process stopped before the database answered a check');
         failReplacedTriesAtExit();
@@ -478,7 +478,7 @@ function refuseGuildChangeInMaintenance(): void {
 
 function guildWriteClosed(options: DataOptions, what: string): boolean {
   if (!guildWritesClosed || (options.scope || 'guild') !== 'guild') return false;
-  console.warn(`[Data] ${what} for guild ${options.guildId ?? ''} while the data layer refuses to serve; refused`);
+  console.error(`[Data] ${what} for guild ${options.guildId ?? ''} while the data layer refuses to serve; refused`);
   return true;
 }
 
@@ -1387,7 +1387,7 @@ export function loadData<T = any>(
       getMetricsCollector().recordIO('read', options.guildId ?? null, options.category ?? null);
       const ws = getWorkingSet();
       if (!ws) {
-        console.warn(`[Data] Read for postgres-routed guild ${wsGuild} outside the bot process; serving default`);
+        console.error(`[Data] Read for postgres-routed guild ${wsGuild} outside the bot process; serving default`);
         return defaultValue;
       }
       const key = guildKeyOf(filename, options);
@@ -1586,7 +1586,7 @@ function acceptSave<T>(filename: string, options: DataOptions, data: T, update?:
     if (wsGuild !== null) {
       const ws = getWorkingSet();
       if (!ws) {
-        console.warn(`[Data] Write for postgres-routed guild ${wsGuild} outside the bot process; refused`);
+        console.error(`[Data] Write for postgres-routed guild ${wsGuild} outside the bot process; refused`);
         return { outcome: 'refused', cause: 'not-ready' };
       }
       const key = checked as GuildKey;
@@ -1666,7 +1666,7 @@ function readForUpdate(filename: string, options: DataOptions): UpdateRead {
     if (wsGuild !== null) {
       const ws = getWorkingSet();
       if (!ws) {
-        console.warn(`[Data] Update for postgres-routed guild ${wsGuild} outside the bot process; refused`);
+        console.error(`[Data] Update for postgres-routed guild ${wsGuild} outside the bot process; refused`);
         return { status: 'refused', cause: 'not-ready' };
       }
       getMetricsCollector().recordIO('read', wsGuild, options.category ?? null);
@@ -1844,7 +1844,7 @@ function acceptAppend(filename: string, options: DataOptions, line: string): App
     if (wsGuild !== null) {
       const ws = getWorkingSet();
       if (!ws) {
-        console.warn(`[Data] Append for postgres-routed guild ${wsGuild} outside the bot process; refused`);
+        console.error(`[Data] Append for postgres-routed guild ${wsGuild} outside the bot process; refused`);
         return { outcome: 'refused', cause: 'not-ready' };
       }
       const key = checked as GuildKey;
@@ -1951,7 +1951,7 @@ function acceptDelete(filename: string, options: DataOptions): DeleteTracked {
     if (wsGuild !== null) {
       const ws = getWorkingSet();
       if (!ws) {
-        console.warn(`[Data] Delete for postgres-routed guild ${wsGuild} outside the bot process; refused`);
+        console.error(`[Data] Delete for postgres-routed guild ${wsGuild} outside the bot process; refused`);
         return { outcome: 'refused', cause: 'not-ready' };
       }
       const key = guildKeyOf(filename, options);
@@ -2054,7 +2054,7 @@ function refusedWhileHeld(options: DataOptions, what: string): boolean {
   if ((options.scope || 'guild') !== 'guild' || !options.guildId) return false;
   const op = guildDataOps.get(options.guildId);
   if (!op) return false;
-  console.warn(`[Data] ${what} for guild ${options.guildId} refused: ${op === 'restore' ? 'its data is being restored from the graveyard' : 'its data is being deleted'}`);
+  console.error(`[Data] ${what} for guild ${options.guildId} refused: ${op === 'restore' ? 'its data is being restored from the graveyard' : 'its data is being deleted'}`);
   return true;
 }
 
@@ -2067,7 +2067,7 @@ function refusedBeforeRestore(options: DataOptions, what: string): boolean {
   if (!ledger || ledger.sealed) return false;
   const since = stampOf(currentSince());
   if (since === null || since >= barrier) return false;
-  console.warn(`[Data] ${what} for guild ${options.guildId} refused: it comes from a command that started before the server's data was restored from the graveyard`);
+  console.error(`[Data] ${what} for guild ${options.guildId} refused: it comes from a command that started before the server's data was restored from the graveyard`);
   return true;
 }
 
@@ -2085,7 +2085,7 @@ function rawRefusedWhileHeld(absPath: string): boolean {
   const op = guildId === null ? undefined : guildDataOps.get(guildId);
   if (!op) return false;
   recordRefusal('not-ready', `file:${absPath}`);
-  console.warn(`[Data] Write of ${absPath} refused: ${op === 'restore' ? 'its guild\'s data is being restored from the graveyard' : 'its guild\'s data is being deleted'}`);
+  console.error(`[Data] Write of ${absPath} refused: ${op === 'restore' ? 'its guild\'s data is being restored from the graveyard' : 'its guild\'s data is being deleted'}`);
   return true;
 }
 
@@ -2106,7 +2106,7 @@ export function bufferRestoreEvent(guildId: string, replay: () => void): boolean
     queue.shift();
     restoreEventDrops += 1;
     if (restoreEventDrops % 50 === 1) {
-      console.warn(`[Data] Event buffer overflow for guild ${guildId} (${restoreEventDrops} drop(s) total); oldest dropped`);
+      console.error(`[Data] Event buffer overflow for guild ${guildId} (${restoreEventDrops} drop(s) total); oldest dropped`);
     }
   }
   queue.push(replay);
@@ -2325,7 +2325,7 @@ async function retireRows(guildId: string, reason: string, flushMs: number, dead
   }
   const token = fenceFromOwnerInfo(guildId);
   if (!token) {
-    console.warn(`[DataManager] Cannot retire guild ${guildId}: no owner info wired`);
+    console.error(`[DataManager] Cannot retire guild ${guildId}: no owner info wired`);
     return { ok: false, code: 'io-error', error: DELETE_TEXTS.failed };
   }
   let res: RetireOutcome | undefined;

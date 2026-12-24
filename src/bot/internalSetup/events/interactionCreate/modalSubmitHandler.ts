@@ -53,7 +53,7 @@ async function handleModalSubmit(client: Client, interaction: Interaction) {
   }
 
   if (!modalInfo || !matchedKey) {
-    console.warn(`No handler found for modal customId: ${incomingCustomId} (neither exact nor prefix match).`);
+    console.error(`No handler found for modal customId: ${incomingCustomId} (neither exact nor prefix match).`);
     try {
       if (!interaction.replied && !interaction.deferred) {
         // It's good practice to acknowledge, deferReply is safer if unsure about immediate response

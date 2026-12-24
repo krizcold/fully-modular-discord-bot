@@ -592,7 +592,7 @@ describe('1.11 the state x exit table', () => {
       const listening = process.listeners('uncaughtException');
       await exitDrain!.drainForExit(1000);
       for (const l of process.listeners('uncaughtException')) if (!listening.includes(l)) process.removeListener('uncaughtException', l);
-      expect(lines(logs.warn).filter(l => l.startsWith('[Data] Shutdown drain'))).toEqual([
+      expect(lines(logs.error).filter(l => l.startsWith('[Data] Shutdown drain'))).toEqual([
         ...(flight ? [`[Data] Shutdown drain left 1 guild(s) with unflushed writes: ${g}`] : []),
         ...(apart ? [`[Data] Shutdown drain left guild(s) ${g} holding a save whose COMMIT got no answer, which may have landed`] : []),
       ]);

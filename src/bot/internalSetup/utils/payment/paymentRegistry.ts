@@ -41,7 +41,7 @@ export class PaymentProviderRegistry extends EventEmitter {
   /** Adds the provider; false, with one line, when its capabilities do not say which kinds of holder it sells. */
   register(provider: PaymentProvider, from?: string): boolean {
     if (!listsWhatItSells(provider)) {
-      console.warn(`[PaymentRegistry] Skipping provider '${provider.id}'${from === undefined ? '' : ` from ${from}`}: its capabilities.sells must list the kinds of holder it sells (guild, user); it was not registered`);
+      console.error(`[PaymentRegistry] Skipping provider '${provider.id}'${from === undefined ? '' : ` from ${from}`}: its capabilities.sells must list the kinds of holder it sells (guild, user); it was not registered`);
       return false;
     }
     const existing = this.providers.get(provider.id);
@@ -190,19 +190,19 @@ export function loadCustomProviders(registry: PaymentProviderRegistry, dir: stri
       const mod = require(full);
       const Cls = mod.default || mod[Object.keys(mod).find(k => /Provider$/.test(k)) || ''];
       if (typeof Cls !== 'function') {
-        console.warn(`[PaymentRegistry] Skipping '${file}': no default export or *Provider class`);
+        console.error(`[PaymentRegistry] Skipping '${file}': no default export or *Provider class`);
         continue;
       }
       const provider = new Cls();
       if (!provider || typeof provider !== 'object' || !provider.id || !provider.capabilities) {
-        console.warn(`[PaymentRegistry] Skipping '${file}': invalid provider shape`);
+        console.error(`[PaymentRegistry] Skipping '${file}': invalid provider shape`);
         continue;
       }
       if (registry.get(provider.id)) {
         // A custom file would silently override a built-in if we let
         // register() through; refuse so a malicious / accidental file
         // can't shadow the real Stripe/Discord/etc. handler.
-        console.warn(`[PaymentRegistry] Skipping '${file}': provider id '${provider.id}' is already registered`);
+        console.error(`[PaymentRegistry] Skipping '${file}': provider id '${provider.id}' is already registered`);
         continue;
       }
       if (registry.register(provider as PaymentProvider, file)) {
