@@ -202,9 +202,8 @@ describe('rows 91 and 172: no settle within 40 s', () => {
 });
 
 describe('row 168: a refresh while addRepository\'s op waits after a 202', () => {
-  it('the refresh writes lastRefreshed as its own op on the old bytes, refused with T15 when the first lands', async () => {
+  it('the refresh sends lastRefreshed as its own update behind the add; both land, with no refusal line', async () => {
     const m = await landedStore();
-    const oldSha = sha(fs.readFileSync(REPOS));
     fs.mkdirSync(path.join(CACHE, 'official-modules', '.git'), { recursive: true });
     const lock = holdAtLock();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -216,17 +215,81 @@ describe('row 168: a refresh while addRepository\'s op waits after a 202', () =>
     await m.refreshRepository('official-modules');
     const ops = [...rowQueue.ops(REPOS_KEY)] as RowOp[];
     expect(ops).toHaveLength(2);
-    expect(ops[1].base).toBe(oldSha);
-    expect(ops[1].callerBase).toBe(true);
+    expect(ops[1].base).toBe(sha(ops[0].body!));
+    expect(ops[1].callerBase).toBe(false);
 
     lock.release();
     await until(() => rowQueue.ops(REPOS_KEY).length === 0);
     await dm.flushAll();
-    expect(ops[0].state).toBe('landed');
-    expect(ops[1].state).toBe('refused');
-    await until(() => errors.some(e => e.startsWith('[AppStoreManager]')));
-    expect(errors).toContain(`[AppStoreManager] repos.json was not saved: it changed after this write read it (saved by this machine at ${AT})`);
+    expect(ops.map(op => op.state)).toEqual(['landed', 'landed']);
     expect(reposOnDisk()).toHaveLength(2);
+    expect(stamps()['official-modules']).not.toBeNull();
+    expect(errorTagged().filter(l => l.includes('repos.json'))).toEqual([]);
+  });
+});
+
+/** Every line the web UI's log tags as an error: what the bot process writes to stderr. */
+const errorTagged = () => [...warns, ...errors];
+const storedRepos = () => JSON.parse(rows.docs.get(REPOS_KEY)!.body.toString('utf8')).repositories as Array<{ id: string; name: string; enabled: boolean; lastRefreshed: string | null }>;
+const stamps = () => Object.fromEntries(storedRepos().map(r => [r.id, r.lastRefreshed]));
+const T15 = `[AppStoreManager] repos.json was not saved: it changed after this write read it (saved by this machine at ${AT})`;
+
+describe('NB119: the refresh times of an update check over two repositories', () => {
+  async function twoRepos(): Promise<{ m: AppStoreManager; second: string }> {
+    const m = await landedStore();
+    const { id: second } = await m.addRepositoryAwaited('Extra', 'https://github.com/example/extra', 'main');
+    const entry = (name: string, installedFrom: string) => ({ name, version: '1.0.0', installedFrom, installedAt: AT });
+    fs.writeFileSync(path.join(STORE, 'installed.json'), JSON.stringify({ modules: { a: entry('a', 'official-modules'), b: entry('b', second) } }));
+    return { m, second };
+  }
+
+  it('both land, and no line tagged as an error is logged', async () => {
+    const { m, second } = await twoRepos();
+    await m.checkAllModulesForUpdates();
+    await dm.flushAll();
+    await until(() => rowQueue.ops(REPOS_KEY).length === 0);
+    expect(stamps()).toEqual({ 'official-modules': expect.any(String), [second]: expect.any(String) });
+    expect(errorTagged().filter(l => l.includes('repos.json'))).toEqual([]);
+  });
+
+  it('a change another machine stored meanwhile stays, and the refresh time is added to it', async () => {
+    const { m, second } = await twoRepos();
+    const theirs = storedRepos().map(r => (r.id === second ? { ...r, name: 'Renamed there', enabled: false } : r));
+    rows.put(REPOS_KEY, JSON.stringify({ repositories: theirs }, null, 2), 'BRAVO/p-bravo');
+    await m.refreshRepository(second);
+    await dm.flushAll();
+    expect(storedRepos().find(r => r.id === second)).toMatchObject({ name: 'Renamed there', enabled: false, lastRefreshed: expect.any(String) });
+    expect(errorTagged().filter(l => l.includes('repos.json'))).toEqual([]);
+  });
+
+  it('a repository another machine removed meanwhile is not brought back', async () => {
+    const { m, second } = await twoRepos();
+    rows.put(REPOS_KEY, JSON.stringify({ repositories: storedRepos().filter(r => r.id !== second) }, null, 2), 'BRAVO/p-bravo');
+    await m.refreshRepository(second);
+    await dm.flushAll();
+    expect(storedRepos().map(r => r.id)).toEqual(['official-modules']);
+    expect(reposOnDisk()).toEqual(['official-modules']);
+  });
+
+  it('a list that is gone from the database is not made again: the refusal is logged as an error', async () => {
+    const { m, second } = await twoRepos();
+    rows.docs.delete(REPOS_KEY);
+    await m.refreshRepository(second);
+    await dm.flushAll();
+    await until(() => errors.some(e => e.startsWith('[AppStoreManager] repos.json was not saved: ')));
+    expect(rows.docs.has(REPOS_KEY)).toBe(false);
+  });
+
+  it('a change of the list that is refused is still logged as an error, with who stored the other version', async () => {
+    const { m } = await twoRepos();
+    const lock = holdAtLock();
+    m.addRepository('One', 'https://github.com/example/one', 'main');
+    m.addRepository('Two', 'https://github.com/example/two', 'main');
+    lock.release();
+    await until(() => errors.includes(T15));
+    await dm.flushAll();
+    expect(storedRepos().map(r => r.name)).toEqual(['Official Module Store', 'Extra', 'One']);
+    expect(warns.some(l => l.startsWith(`[Shared] Not saved: ${REPOS_KEY}: `))).toBe(true);
   });
 });
 

@@ -19,6 +19,7 @@ vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({ ...(aw
 import fs from 'fs';
 import path from 'path';
 import { bootRig } from '../helpers/nb6BootRig';
+import { createHandlerMaps } from '../../src/bot/internalSetup/utils/moduleHandlers';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { beginBootApplies, bootCompileModules, bootLoadCheck, recoverModuleApplies } from '../../src/bot/internalSetup/utils/moduleApply';
 import { onModuleCode } from '../../src/bot/internalSetup/utils/moduleCrashes';
@@ -96,6 +97,17 @@ describe('which load failures fail a module the boot swapped in', () => {
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, failedSha: u, applying: null });
     expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, error: 'm recorded a load failure' })]);
     expect(shared().some(l => T1('m', '2.0.0', 'm recorded a load failure').test(l))).toBe(true);
+  });
+
+  it('NB119: the handlers the failed version registered are taken off the client, and those of the version put back are filed', async () => {
+    await rig.inPlace('m', '1.0.0');
+    await rig.publish('m', '2.0.0');
+    const client = rig.client as any;
+    createHandlerMaps(client);
+    rig.code.set('m@1.0.0', { onLoad: () => { client.buttonHandlers.set('m_old', {}); } });
+    rig.code.set('m@2.0.0', { onLoad: () => { client.buttonHandlers.set('m_new', {}); recordLoadFailure(underDist('m')); } });
+    expect(await bootAnswer()).toEqual(['m@1.0.0']);
+    expect([...client.buttonHandlers]).toEqual([['m_old', { _moduleName: 'm' }]]);
   });
 
   it('rm3 own name: registered, but a failure naming the module: put back and the previous version loaded', async () => {

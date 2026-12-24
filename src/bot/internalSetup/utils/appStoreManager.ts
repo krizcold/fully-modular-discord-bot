@@ -20,7 +20,7 @@ import { buildInfoPathOf, ensureDir, getModulesDir, getSourceModulesDir, getBuil
 import { dataPath } from '../../../utils/dataRoot';
 import { takeAutoSnapshot } from '../../../utils/autoSnapshot';
 import { ProcessLock, processStart } from './processLock';
-import { deleteRawAtomicTracked, writeRawAtomicTracked } from './dataManager';
+import { deleteRawAtomicTracked, updateRawTracked, writeRawAtomicTracked } from './dataManager';
 import { truthText, type TruthAnswer } from './dataBackends/replyGate';
 import { getNodeName } from '../fleet/nodeName';
 import {
@@ -382,6 +382,13 @@ export function queueStoreDoc(file: string, text: string | null, base: string): 
     const written = writeRawAtomicTracked(file, text, { baseSha: base });
     if (!written.accepted) return { file, refused: written.cause };
   }
+  return { file, ticket: latestRowTicket(sharedKeyOf(file)!)! };
+}
+
+/** An App Store doc's change as an update: the flush applies fn again when another write of the doc landed first. */
+function queueStoreUpdate(file: string, defaultValue: unknown, fn: (current: any) => unknown): StoreQueued {
+  const written = updateRawTracked(file, defaultValue, fn);
+  if (!written.accepted) return { file, refused: written.cause };
   return { file, ticket: latestRowTicket(sharedKeyOf(file)!)! };
 }
 
@@ -1491,9 +1498,7 @@ export class AppStoreManager {
 
       // Update last refreshed timestamp
       try {
-        this.updateRepository(repoId, {
-          lastRefreshed: new Date().toISOString()
-        });
+        this.stampRefreshed(repoId, new Date().toISOString());
       } catch (error) {
         if (!(error instanceof FolderSyncError)) throw error;
         logSyncLine(error.file, error.kind, `[AppStoreManager] ${error.message}`);
@@ -1503,6 +1508,26 @@ export class AppStoreManager {
     } catch (error) {
       console.error(`[AppStoreManager] Failed to refresh repository ${repoId}:`, error);
       throw error;
+    }
+  }
+
+  /**
+   * The refresh time of one repository. On a Postgres bot it is an update of that field alone, applied to the list the
+   * database holds, so refreshes one after another all land and none undoes another change of the list.
+   */
+  private stampRefreshed(repoId: string, lastRefreshed: string): void {
+    if (!isSharedStoreDoc(REPOS_CONFIG_PATH)) {
+      this.updateRepository(repoId, { lastRefreshed });
+      return;
+    }
+    const start = this.reposState === 'missing' ? structuredClone(DEFAULT_REPOS_CONFIG) : null;
+    try {
+      watchStoreDoc(queueStoreUpdate(REPOS_CONFIG_PATH, start, current => {
+        if (!isReposConfig(current)) throw new Error('the repository list is missing or damaged');
+        return { ...current, repositories: current.repositories.map(r => (r.id === repoId ? { ...r, lastRefreshed } : r)) };
+      }));
+    } catch (error) {
+      console.error('[AppStoreManager] Failed to save repos config:', error);
     }
   }
 

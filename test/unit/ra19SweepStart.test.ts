@@ -7,6 +7,13 @@ const fake = vi.hoisted(() => ({
   hold: null as Promise<void> | null,
   holdText: '',
   serving: false,
+  remote: '172.18.0.9',
+  page: null as { nodes: any[] } | null,
+}));
+
+vi.mock('../../src/bot/internalSetup/fleet/shardBoot', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  getShardClaims: () => ({ snapshot: () => ({ page: fake.page }), databaseStopWhy: () => null }),
 }));
 
 vi.mock('pg', async importOriginal => {
@@ -14,7 +21,7 @@ vi.mock('pg', async importOriginal => {
   const { EventEmitter: Emitter } = await import('events');
   class FakeClient extends Emitter {
     sent: Array<{ text: string; values: any[] }> = [];
-    connection = { stream: { remoteAddress: '172.18.0.9' } };
+    connection = { stream: { remoteAddress: fake.remote } };
     async query(config: any) {
       this.sent.push({ text: config.text, values: config.values });
       if (fake.hold && config.text === fake.holdText) await fake.hold;
@@ -56,6 +63,7 @@ import {
   requestGuildRequestPass,
   startGuildRequestSweep,
 } from '../../src/bot/internalSetup/fleet/guildRequests';
+import { getNodeId } from '../../src/bot/internalSetup/fleet/nodeIdentity';
 import { CLEANUP_BODIES_SQL, CLEANUP_SQL, REQUEST_CLAIM_SQL } from '../../src/bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { PostgresBackend } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { setGuildDataBackend } from '../../src/bot/internalSetup/utils/dataManager';
@@ -103,6 +111,8 @@ beforeEach(() => {
   fake.endError = null;
   fake.hold = null;
   fake.serving = false;
+  fake.remote = '172.18.0.9';
+  fake.page = null;
   changed = [];
   _resetGuildRequestPool();
   vi.spyOn(os, 'networkInterfaces').mockReturnValue(ATTACHED as any);
@@ -178,6 +188,48 @@ describe('startGuildRequestSweep', () => {
     vi.advanceTimersByTime(1000);
     await until(() => sentTexts().includes(CLEANUP_SQL));
     expect(sentTexts()).toEqual([CLEANUP_BODIES_SQL, CLEANUP_SQL]);
+  });
+});
+
+describe('NB119: a started sweep whose database address does not check the certificate', () => {
+  const UNCHECKED = "[GuildRequests] This bot's database address does not check the database's certificate, so requests from other machines (panel actions, commands and data changes) are not taken. Set sslmode=verify-full with sslrootcert in DATA_BACKEND_URL.";
+  const node = (nodeId: string, seenAgoMs = 1000) => ({ nodeId, seenAgoMs, takeoverSeconds: 90 });
+  let errorTagged: string[];
+
+  /** The lines of each pass over the fleets given, in order; null is a fleet not read yet. */
+  async function passes(...pages: Array<{ nodes: any[] } | null>): Promise<string[][]> {
+    fake.remote = '100.64.0.1';
+    errorTagged = [];
+    for (const level of ['error', 'warn'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { errorTagged.push(a.map(String).join(' ')); });
+    setBackendKind('postgres');
+    useBackend(ENTRY);
+    startGuildRequestSweep(() => LEASE);
+    const out: string[][] = [];
+    for (const page of pages) {
+      fake.page = page;
+      errorTagged.length = 0;
+      requestGuildRequestPass();
+      for (let i = 0; i < 5; i++) await flush();
+      out.push([...errorTagged]);
+    }
+    expect(sentTexts()).not.toContain(REQUEST_CLAIM_SQL);
+    return out;
+  }
+
+  it('says nothing on a bot that never had another machine', async () => {
+    const alone = { nodes: [node(getNodeId())] };
+    expect(await passes(null, alone, alone)).toEqual([[], [], []]);
+  });
+
+  it("says it once when the other machine's bot is stopped, since its web UI still sends requests", async () => {
+    const stopped = { nodes: [node(getNodeId()), node('n-stopped', 90_000)] };
+    const running = { nodes: [node(getNodeId()), node('n-stopped')] };
+    expect(await passes(stopped, stopped, running, stopped)).toEqual([[UNCHECKED], [], [], []]);
+  });
+
+  it('says once, as an error, that requests are not taken when another machine runs', async () => {
+    const two = { nodes: [node(getNodeId()), node('n-other', 89_999)] };
+    expect(await passes(two, two)).toEqual([[UNCHECKED], []]);
   });
 });
 

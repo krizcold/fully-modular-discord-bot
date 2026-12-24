@@ -2,6 +2,7 @@ import * as path from 'path';
 import { Client } from 'discord.js';
 import { LoadedModule, ModuleManifest, ModuleContext } from '../../types/moduleTypes';
 import { getModuleEventManager } from './moduleEventManager';
+import { dropFiledHandlers } from './moduleHandlers';
 import { getModuleDataPath, toImportPath } from './pathHelpers';
 import { getPanelManager } from './panelManager';
 import { clearSchemaCache } from './settings/settingsDiscovery';
@@ -93,33 +94,10 @@ export class ModuleRegistry {
       // panelManager may not be initialized yet
     }
 
-    let removedInteractions = 0;
-    if (this.client && module.registeredInteractionIds) {
-      const c = this.client as any;
-      for (const id of module.registeredInteractionIds.buttons) {
-        if (c.buttonHandlers?.delete(id)) removedInteractions++;
-      }
-      for (const id of module.registeredInteractionIds.modals) {
-        if (c.modalHandlers?.delete(id)) removedInteractions++;
-      }
-      for (const id of module.registeredInteractionIds.dropdowns) {
-        if (c.dropdownHandlers?.delete(id)) removedInteractions++;
-      }
-    }
-
-    // 4b. Remove reaction handlers captured during load/hot-reload, or
-    // closures from the unloaded module code keep executing on reactions
-    let removedReactions = 0;
-    const reactionIds = (module as any).registeredReactionIds as { reactions: string[]; reactionRemoves: string[] } | undefined;
-    if (this.client && reactionIds) {
-      const c = this.client as any;
-      for (const id of reactionIds.reactions) {
-        if (c.reactionHandlers?.delete(id)) removedReactions++;
-      }
-      for (const id of reactionIds.reactionRemoves) {
-        if (c.reactionRemoveHandlers?.delete(id)) removedReactions++;
-      }
-    }
+    // 4. The handlers filed under the module, or closures from the unloaded module code keep executing
+    const { interactions: removedInteractions, reactions: removedReactions } = this.client
+      ? dropFiledHandlers(this.client, module)
+      : { interactions: 0, reactions: 0 };
 
     // 5. The require cache of every file under the module's folder (require.resolve throws for a file already deleted), then of each file it imported
     const folder = path.resolve(module.path) + path.sep;

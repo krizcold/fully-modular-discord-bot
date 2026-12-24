@@ -50,7 +50,8 @@ import getLocalCommands from '../utils/getLocalCommands';
 import { answerPanelMessage, cacheIncomplete, guildWebUiEnabled } from '../utils/ipcPanelHandler';
 import { answerInvokeMessage, findLocalCommand, type CommandLookup } from '../utils/ipcCommandHandler';
 import type { CurrentLease } from './leaseRuntime';
-import type { Pair } from './claimRules';
+import type { NodeRow, Pair } from './claimRules';
+import { getNodeId } from './nodeIdentity';
 
 export const GUILD_REQUESTS_APPLICATION_NAME = 'smdb-guild-requests';
 const PASS_MS = 1000;
@@ -68,7 +69,6 @@ const CLEANUP_BOUND_MS = 5000;
 const UNANSWERED_KEEP_MS = 60 * 60 * 1000;
 const FAIL_LOG_MS = 30_000;
 const PLACES_LOG_MS = 30_000;
-const UNPROTECTED_LOG_MS = 10 * 60 * 1000;
 const STOP_WAIT_MS = 2000;
 const SWEEP_POOL_MAX = 3;
 // The sweep pool's connect bound: a statement waiting for a reserved slot gives up as not sent, as a pool connect did.
@@ -143,6 +143,13 @@ export interface SweepDeps {
   gate?: SweepGate;
   /** NB15's rows; the real handlers when absent. */
   panel?: PanelHooks;
+  /** Whether the fleet has another machine, null while this process has not read the fleet; with none, yes. */
+  otherMachines?: () => boolean | null;
+}
+
+/** Whether the fleet's last page read lists a machine other than nodeId, its bot running or not: its web UI sends requests either way. Null before the first read. */
+export function hasOtherMachine(page: { nodes: NodeRow[] } | null, nodeId: string): boolean | null {
+  return page === null ? null : page.nodes.some(node => node.nodeId !== nodeId);
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => { const t = setTimeout(resolve, ms); (t as any).unref?.(); });
@@ -266,8 +273,7 @@ export class GuildRequestSweep {
   private claimFailing = false;
   private lastFailLog = -Infinity;
   private lastPlacesLog = -Infinity;
-  private unprotected = false;
-  private lastUnprotectedLog = -Infinity;
+  private unprotectedSaid = false;
   private passRun: Promise<void> | null = null;
   private again = false;
   private timer: NodeJS.Timeout | null = null;
@@ -781,17 +787,16 @@ export class GuildRequestSweep {
     console.warn(`[GuildRequests] ${MAX_ACTIONS} panel actions or commands sent from other machines still run (${list}); new ones are not taken until one ends or this bot restarts`);
   }
 
+  /** Said once when the fleet has another machine, whose requests are then refused; a bot alone in its fleet gets none. */
   private noteUnprotected(): void {
-    const now = performance.now();
-    if (!this.unprotected || now - this.lastUnprotectedLog >= UNPROTECTED_LOG_MS) {
-      console.error(UNPROTECTED_LINE);
-      this.lastUnprotectedLog = now;
-    }
-    this.unprotected = true;
+    const others = this.deps.otherMachines ? this.deps.otherMachines() : true;
+    if (others === null) return;
+    if (others && !this.unprotectedSaid) console.error(UNPROTECTED_LINE);
+    this.unprotectedSaid = others;
   }
 
   private noteProtected(): void {
-    this.unprotected = false;
+    this.unprotectedSaid = false;
   }
 
   private noteClaimFailed(cause: string): void {
@@ -1024,6 +1029,7 @@ export function startGuildRequestSweep(lease: () => CurrentLease | null): void {
     isStopping,
     apply: answerGuildWrite,
     serving: () => getDataBootStatus().state === 'serving',
+    otherMachines: () => hasOtherMachine(getShardClaims()?.snapshot().page ?? null, getNodeId()),
   });
   sweep.start();
 }

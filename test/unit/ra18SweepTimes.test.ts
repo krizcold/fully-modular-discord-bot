@@ -253,17 +253,49 @@ describe('the places-full line', () => {
 });
 
 describe('the unprotected-transport line', () => {
-  it('is written once, then not again for 10 minutes, then again exactly 10 minutes after the last one', async () => {
-    const s = sweepWith(claims(new UnprotectedTransportError(), new UnprotectedTransportError(), new UnprotectedTransportError()));
-    await vi.advanceTimersByTimeAsync(700_000);
+  const unprotected = (n: number) => claims(...Array.from({ length: n }, () => new UnprotectedTransportError()));
+
+  it('is written once as an error when the fleet has another machine, and not again an hour later', async () => {
+    const s = sweepWith(unprotected(3), { otherMachines: () => true });
     await s.pass();
-    expect(lines(UNPROTECTED)).toHaveLength(1);
+    expect(vi.mocked(console.error).mock.calls).toEqual([[UNPROTECTED]]);
     await vi.advanceTimersByTimeAsync(1000);
     await s.pass();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    await s.pass();
     expect(lines(UNPROTECTED)).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(599_000);
+  });
+
+  it('a bot with no other machine logs nothing; the line comes when one joins, and again when one joins later', async () => {
+    let others: boolean | null = null;
+    const s = sweepWith(unprotected(9), { otherMachines: () => others });
+    await s.pass();
+    others = false;
+    await s.pass();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    await s.pass();
+    expect(logs).toEqual([]);
+    others = true;
+    await s.pass();
+    await s.pass();
+    expect(vi.mocked(console.error).mock.calls).toEqual([[UNPROTECTED]]);
+    others = false;
+    await s.pass();
+    expect(lines(UNPROTECTED)).toHaveLength(1);
+    others = true;
     await s.pass();
     expect(lines(UNPROTECTED)).toHaveLength(2);
+  });
+
+  it('a fleet that cannot be read for a moment does not bring the line again', async () => {
+    let others: boolean | null = true;
+    const s = sweepWith(unprotected(3), { otherMachines: () => others });
+    await s.pass();
+    others = null;
+    await s.pass();
+    others = true;
+    await s.pass();
+    expect(lines(UNPROTECTED)).toHaveLength(1);
   });
 
   it('is written again at once after a claim on a protected client worked', async () => {

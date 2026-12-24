@@ -21,6 +21,7 @@ import {
   openWindow, pruneCrashLines, startEndFailed, startFailureOf, startModule, startShaOf, startStateOf, type ModuleStart, type StartResult,
   type StartState,
 } from './moduleCrashes';
+import { dropFiledHandlers } from './moduleHandlers';
 import { ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
@@ -1791,15 +1792,7 @@ async function loadRestoredAtBoot(client: Client, module: string): Promise<{ mod
   try {
     const loadedModule = await loader.loadModule(found.manifest, found.dir);
     getModuleRegistry().register(loadedModule);
-    for (const hook of ['onLoad', 'onReady'] as const) {
-      const fn = loadedModule.hooks?.[hook];
-      if (!fn) continue;
-      try {
-        await fn(loader.createModuleContext(loadedModule));
-      } catch (hookError) {
-        console.error(`[ModuleLoader] ${hook} hook failed for ${module}:`, hookError);
-      }
-    }
+    for (const hook of ['onLoad', 'onReady'] as const) await loader.runLoadHook(loadedModule, hook);
     done = true;
     return { module: loadedModule, start: opened };
   } catch (error) {
@@ -1836,7 +1829,12 @@ export async function bootLoadCheck(client: Client, loaded: LoadedModule[]): Pro
   const out = [...loaded];
   const restores: BootRestore[] = [];
   for (const { module, swapped } of failed) {
-    if (registry.getModule(module)) await registry.unloadModule(module);
+    const failedModule = registry.getModule(module);
+    if (failedModule) {
+      await registry.unloadModule(module);
+      // The registry has no client yet at this point of the start.
+      dropFiledHandlers(client, failedModule);
+    }
     const handed = bootStartOf(module);
     const error = startFailureOf(module) ?? `${module} recorded a load failure`;
     if (handed && openStarts.get(module) === handed) await endStart(handed, { failed: new Error(error) });

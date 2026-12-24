@@ -10,6 +10,7 @@ import {
 } from '../../types/moduleTypes';
 import { getModuleRegistry } from './moduleRegistry';
 import { clearLoadFailures, recordHeldBack, recordLoadFailure } from './loadFailures';
+import { fileNewHandlers, handlerSnapshot } from './moduleHandlers';
 import {
   bootStartOf, closeWindow, endStart, handToBootTurn, isHeld, openStarts, openWindow, startShaOf, type ModuleStart,
 } from './moduleCrashes';
@@ -187,13 +188,7 @@ export class ModuleLoader {
         getModuleRegistry().register(module);
 
         // Call onLoad hook
-        if (module.hooks?.onLoad) {
-          try {
-            await module.hooks.onLoad(this.createModuleContext(module));
-          } catch (hookError) {
-            console.error(`[ModuleLoader] onLoad hook failed for ${moduleName}:`, hookError);
-          }
-        }
+        await this.runLoadHook(module, 'onLoad');
 
         console.log(
           `[ModuleLoader] Loaded module: ${module.manifest.displayName} v${module.manifest.version}`
@@ -221,9 +216,7 @@ export class ModuleLoader {
         const start = handedStart && openStarts.get(module.manifest.name) === handedStart ? handedStart : null;
         if (start) openWindow(start);
         try {
-          await module.hooks.onReady(this.createModuleContext(module));
-        } catch (hookError) {
-          console.error(`[ModuleLoader] onReady hook failed for ${module.manifest.name}:`, hookError);
+          await this.runLoadHook(module, 'onReady');
         } finally {
           if (start) closeWindow(start);
         }
@@ -233,6 +226,19 @@ export class ModuleLoader {
     console.log(`[ModuleLoader] Successfully loaded ${loadedModules.length} modules`);
 
     return loadedModules;
+  }
+
+  /** Runs a module's hook at the start of the bot; the handlers it registers are filed under the module. */
+  async runLoadHook(module: LoadedModule, hook: 'onLoad' | 'onReady'): Promise<void> {
+    const fn = module.hooks?.[hook];
+    if (!fn) return;
+    const before = handlerSnapshot(this.client);
+    try {
+      await fn(this.createModuleContext(module));
+    } catch (hookError) {
+      console.error(`[ModuleLoader] ${hook} hook failed for ${module.manifest.name}:`, hookError);
+    }
+    fileNewHandlers(this.client, module, before);
   }
 
   /**
@@ -551,7 +557,8 @@ export class ModuleLoader {
         const panelDef = imported.default || imported;
 
         // Only register if it has an 'id' property (panel definition)
-        if (panelDef && typeof panelDef === 'object' && 'id' in panelDef) {
+        // An index file that exports another file's panel again gives the same object, which is one panel.
+        if (panelDef && typeof panelDef === 'object' && 'id' in panelDef && !panels.includes(panelDef)) {
           // The panel gates name the module by this, as getLocalCommands stamps commands.
           panelDef._moduleName = moduleName;
           panels.push(panelDef);

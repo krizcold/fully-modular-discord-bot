@@ -3,7 +3,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import getAllFiles from './utils/getAllFiles';
 import 'dotenv/config';
-import { RegisteredButtonInfo, RegisteredDropdownInfo, RegisteredModalInfo, RegisteredReactionInfo, RegisteredReactionRemoveInfo } from '../types/commandTypes';
 import { getPanelManager } from './utils/panelManager';
 import { setupPanelIPCHandlers } from './utils/ipcPanelHandler';
 import { setupCommandIPCHandlers } from './utils/ipcCommandHandler';
@@ -42,6 +41,7 @@ import { installReplyGate } from './utils/dataBackends/replyGate';
 import { ModuleLoader } from './utils/moduleLoader';
 import { getModuleRegistry } from './utils/moduleRegistry';
 import { getModuleEventManager } from './utils/moduleEventManager';
+import { createHandlerMaps, fileNewHandlers, handlerSnapshot, takeHandlerMaps } from './utils/moduleHandlers';
 import { LoadedModule } from '../types/moduleTypes';
 import { ensureConfigPopulated } from './utils/configManager';
 import { decideBoot, installMaintenanceGate, markDiscordStarted, runMaintenanceBoot, setupMaintenanceIPCAtBoot, watchDataBackend } from './utils/maintenance';
@@ -420,45 +420,6 @@ async function loadEventHandlers(client: Client) {
 }
 
 
-type HandlerMaps = { b: Set<unknown>; m: Set<unknown>; d: Set<unknown>; r: Set<unknown>; rr: Set<unknown> };
-
-function handlerSnapshot(client: Client): HandlerMaps {
-  const c = client as any;
-  return {
-    b: new Set(Array.from(c.buttonHandlers?.keys() ?? [])),
-    m: new Set(Array.from(c.modalHandlers?.keys() ?? [])),
-    d: new Set(Array.from(c.dropdownHandlers?.keys() ?? [])),
-    r: new Set(Array.from(c.reactionHandlers?.keys() ?? [])),
-    rr: new Set(Array.from(c.reactionRemoveHandlers?.keys() ?? [])),
-  };
-}
-
-/** Files the handlers registered since `before` under the module (the handler-id bookkeeping). */
-function fileNewHandlers(client: Client, mod: LoadedModule, before: HandlerMaps): void {
-  const c = client as any;
-  const bNew = (Array.from(c.buttonHandlers?.keys() ?? []) as string[]).filter(k => !before.b.has(k));
-  const mNew = (Array.from(c.modalHandlers?.keys() ?? []) as string[]).filter(k => !before.m.has(k));
-  const dNew = (Array.from(c.dropdownHandlers?.keys() ?? []) as string[]).filter(k => !before.d.has(k));
-  const rNew = (Array.from(c.reactionHandlers?.keys() ?? []) as string[]).filter(k => !before.r.has(k));
-  const rrNew = (Array.from(c.reactionRemoveHandlers?.keys() ?? []) as string[]).filter(k => !before.rr.has(k));
-  for (const id of bNew) { const info = c.buttonHandlers.get(id); if (info) info._moduleName = mod.manifest.name; }
-  for (const id of mNew) { const info = c.modalHandlers.get(id); if (info) info._moduleName = mod.manifest.name; }
-  for (const id of dNew) { const info = c.dropdownHandlers.get(id); if (info) info._moduleName = mod.manifest.name; }
-  for (const id of rNew) { const info = c.reactionHandlers.get(id); if (info) info._moduleName = mod.manifest.name; }
-  for (const id of rrNew) { const infos = c.reactionRemoveHandlers.get(id); if (infos) for (const info of infos) info._moduleName = mod.manifest.name; }
-  const existing = mod.registeredInteractionIds ?? { buttons: [], modals: [], dropdowns: [] };
-  mod.registeredInteractionIds = {
-    buttons: [...existing.buttons, ...bNew],
-    modals: [...existing.modals, ...mNew],
-    dropdowns: [...existing.dropdowns, ...dNew]
-  };
-  const existingReactions = (mod as any).registeredReactionIds ?? { reactions: [], reactionRemoves: [] };
-  (mod as any).registeredReactionIds = {
-    reactions: [...existingReactions.reactions, ...rNew],
-    reactionRemoves: [...existingReactions.reactionRemoves, ...rrNew]
-  };
-}
-
 const initializerLine = (name: string) => `[Initializer] Error running initialize function for module: ${name}`;
 const commandName = (command: any): string => command?.name || 'Unnamed Module';
 
@@ -698,6 +659,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
 
   // Create a temporary client for module loading (intents will be determined after)
   const tempClient = new Client({ intents: [GatewayIntentBits.Guilds] });
+  createHandlerMaps(tempClient);
 
   // PHASE 1: Load modules and extract intents
   const moduleIntents = await loadModules(tempClient);
@@ -767,11 +729,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
   client.on('shardReady', () => noteShardReconnect());
   client.on('shardResume', () => noteShardReconnect());
 
-  client.buttonHandlers = new Map<string, RegisteredButtonInfo>();
-  client.dropdownHandlers = new Map<string, RegisteredDropdownInfo>();
-  client.modalHandlers = new Map<string, RegisteredModalInfo>();
-  client.reactionHandlers = new Map<string, RegisteredReactionInfo>();
-  client.reactionRemoveHandlers = new Map<string, RegisteredReactionRemoveInfo[]>();
+  takeHandlerMaps(client, tempClient);
 
   // Set client on registry for unload context
   getModuleRegistry().setClient(client);

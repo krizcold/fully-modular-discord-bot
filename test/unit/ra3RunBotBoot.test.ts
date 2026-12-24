@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   backend: null as unknown,
   modules: [] as any[],
+  onLoad: null as ((client: any) => Promise<void>) | null,
   context: {} as Record<string, unknown>,
   client: null as any,
   buildOptions: null as any,
@@ -52,7 +53,15 @@ vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', () => ({
 }));
 vi.mock('../../src/bot/internalSetup/utils/premiumManager', async orig => ({ ...(await orig<any>()), startPremiumTickers: () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/moduleAutoUpdater', () => ({ startModuleAutoUpdater: () => undefined }));
-vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({ ModuleLoader: class { async loadAllModules() { return h.modules; } } }));
+vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({
+  ModuleLoader: class {
+    constructor(private readonly client: unknown) {}
+    async loadAllModules() {
+      await h.onLoad?.(this.client);
+      return h.modules;
+    }
+  },
+}));
 vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
   getModuleRegistry: () => ({ setClient: () => undefined, getStats: () => ({ total: 0, byCategory: {} }), getAllModules: () => h.modules }),
 }));
@@ -159,6 +168,7 @@ beforeEach(() => {
   h.order.length = 0;
   h.backend = null;
   h.modules = [];
+  h.onLoad = null;
   h.context = {};
   h.client = null;
   h.buildOptions = null;
@@ -226,6 +236,43 @@ describe('the login of a normal boot', () => {
     expect(h.sharedPass).toHaveLength(1);
     expect((h.sharedPass[0] as any).guildRequests).toBe(h.requestPass);
     expect(h.applyClients).toEqual([h.client]);
+  });
+});
+
+describe('NB119: the handlers a module registers while it loads', () => {
+  it.each([['a login', false], ['a promoted standby', true]])('are on the client that serves after %s, and no line is tagged as an error', async (_what, promoted) => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { registerButtonHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/buttonHandler');
+    const { registerModalHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/modalSubmitHandler');
+    const { registerDropdownHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/dropdownHandler');
+    const { registerReactionHandler } = await import('../../src/bot/internalSetup/events/messageReactionAdd/reactionHandler');
+    let loadedWith: any;
+    h.onLoad = async client => {
+      loadedWith = client;
+      registerButtonHandler(client, 'nb119_button', async () => undefined);
+      registerModalHandler(client, 'nb119_form', async () => undefined);
+      registerDropdownHandler(client, 'nb119_menu', async () => undefined);
+      registerReactionHandler(client, 'nb119', 'x', async () => undefined);
+      client.reactionRemoveHandlers.set('nb119_removed', []);
+    };
+    await run(promoted ? { client: fakeClient(1) } : {});
+    expect(h.client).not.toBe(loadedWith);
+    expect([...h.client.buttonHandlers.keys()]).toEqual(['nb119_button']);
+    expect([...h.client.modalHandlers.keys()]).toEqual(['nb119_form']);
+    expect([...h.client.dropdownHandlers.keys()]).toEqual(['nb119_menu']);
+    expect([...h.client.reactionHandlers.keys()]).toEqual(['nb119_x']);
+    expect([...h.client.reactionRemoveHandlers.keys()]).toEqual(['nb119_removed']);
+    expect(errors.mock.calls).toEqual([]);
+    expect(warns.filter(w => w.startsWith('[!] '))).toEqual([]);
+  });
+
+  it('a registration on a client that got no maps is still an error, and the handler is kept', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { registerButtonHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/buttonHandler');
+    const client: any = {};
+    registerButtonHandler(client, 'nb119_button', async () => undefined);
+    expect(errors.mock.calls).toEqual([['[registerButtonHandler] client.buttonHandlers map not found! Initializing fallback.']]);
+    expect(client.buttonHandlers.has('nb119_button')).toBe(true);
   });
 });
 

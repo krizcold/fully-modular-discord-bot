@@ -204,7 +204,7 @@ describe('the holder (decision 8): a pass on an unprotected client sends no clai
     expect(client.query).toHaveBeenCalledTimes(1);
   });
 
-  it('logs at the first such pass and again 10 minutes later, not between; the unanswered statement and the cleanup still run', async () => {
+  it('logs at the first such pass and not again while nothing changes; the unanswered statement and the cleanup still run', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { client, db } = unprotectedSweep();
@@ -221,12 +221,9 @@ describe('the holder (decision 8): a pass on an unprotected client sends no clai
     expect(sent()).toEqual(expect.arrayContaining([UNANSWERED_BATCHES_SQL, CLEANUP_BODIES_SQL, CLEANUP_SQL]));
     const lines = () => errors.mock.calls.filter(c => String(c[0]).startsWith("[GuildRequests] This bot's database address does not check")).length;
     expect(lines()).toBe(1);
-    vi.advanceTimersByTime(5 * 60 * 1000);
+    vi.advanceTimersByTime(10 * 60 * 1000 + 1);
     await sweep.pass();
     expect(lines()).toBe(1);
-    vi.advanceTimersByTime(5 * 60 * 1000 + 1);
-    await sweep.pass();
-    expect(lines()).toBe(2);
     errors.mockRestore();
   });
 });

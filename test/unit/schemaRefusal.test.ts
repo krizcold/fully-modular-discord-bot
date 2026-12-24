@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SCHEMA_VERSION } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
+
+const CHECKING = "[Data] Checking that the database is this bot's own; no server data is used until that is confirmed";
 
 const h = vi.hoisted(() => ({
   verdict: { state: 'mismatch', found: '{"v":1}' } as any,
@@ -138,22 +140,78 @@ describe('the identity check beside the provisioning wait', () => {
   });
 
   it('does not serve on a verified identity while provisioning is pending', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     h.verdict = 'never';
     const mod = await boot();
     expect(mod.getDataBootStatus().state).toBe('starting');
     expect(h.released).toBe(0);
-    expect(warn.mock.calls.some(c => String(c[0]).startsWith('[Data] Waiting on the data backend'))).toBe(true);
+    expect(log.mock.calls.filter(c => c[0] === CHECKING)).toHaveLength(1);
   });
 
   it('does not serve on a passed provisioning while the identity is pending', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     h.verdict = { state: 'provisioned' };
     h.identity = { ok: false, pending: true, reason: 'no identity yet' };
     const mod = await boot();
     expect(mod.getDataBootStatus().state).toBe('starting');
     expect(h.released).toBe(0);
-    expect(warn.mock.calls.some(c => String(c[0]).startsWith('[Data] Waiting on the data backend'))).toBe(true);
+    expect(log.mock.calls.filter(c => c[0] === CHECKING)).toHaveLength(1);
+  });
+});
+
+describe('NB119: the lines of the wait for the store', () => {
+  const late = (cause: string) => `[Data] After 60 s the bot still can't confirm that the database is its own (${cause}); it serves no server data and keeps checking. Check that the database runs and that DATA_BACKEND_URL points at it.`;
+  let infos: string[];
+  let errorTagged: string[];
+
+  beforeEach(() => {
+    infos = [];
+    errorTagged = [];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    vi.spyOn(console, 'log').mockImplementation((...a) => { infos.push(a.map(String).join(' ')); });
+    for (const level of ['warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a) => { errorTagged.push(a.map(String).join(' ')); });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function start() {
+    const mod = await import('../../src/bot/internalSetup/utils/dataBackends/boot');
+    mod.initDataBackendLayer();
+    await vi.advanceTimersByTimeAsync(0);
+    return mod;
+  }
+
+  it('a start that verifies after a wait logs nothing tagged as an error', async () => {
+    h.verdict = { state: 'provisioned' };
+    h.identity = { ok: false, pending: true, reason: 'no identity yet' };
+    const mod = await start();
+    await vi.advanceTimersByTimeAsync(50_000);
+    h.identity = { ok: true };
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mod.getDataBootStatus().state).toBe('serving');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(infos.filter(l => l === CHECKING)).toHaveLength(1);
+    expect(errorTagged).toEqual([]);
+  });
+
+  it.each([
+    ['the store has no identity yet', { state: 'provisioned' }, () => ({ ok: false, pending: true, reason: 'no identity yet' }), 'no identity yet'],
+    ['the schema is never confirmed', 'never', () => ({ ok: true }), 'the schema of the database is not confirmed yet'],
+    ['the database cannot be read', 'never', () => Promise.reject(new Error('connection refused')), 'the database could not be read: connection refused'],
+  ])('a wait that does not end is said once as an error after 60 s: %s', async (_what, verdict, identity, cause) => {
+    h.verdict = verdict;
+    Object.defineProperty(h, 'identity', { configurable: true, get: identity, set: value => { Object.defineProperty(h, 'identity', { configurable: true, writable: true, value }); } });
+    const mod = await start();
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(errorTagged).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(errorTagged).toEqual([late(cause)]);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(errorTagged).toEqual([late(cause)]);
+    expect(mod.getDataBootStatus().state).toBe('starting');
+    expect(h.released).toBe(0);
   });
 });
 

@@ -29,6 +29,8 @@ import { stoppedServing } from '../servingGate';
 // enough that holding clientReady longer helps nobody.
 const STARTUP_BARRIER_BOUND_MS = 300_000;
 const IDENTITY_RETRY_MS = 5_000;
+/** A start verifies the store within seconds: past this the wait is said as an error. */
+const IDENTITY_LATE_MS = 60_000;
 
 export interface DataBootStatus {
   mode: DataBackendKind;
@@ -253,6 +255,9 @@ async function verifyIdentityLoop(chooser: MainChooser, backend: PostgresBackend
   const ended = () => run.done || run.schema === 'stopped';
   let identityOk = false;
   let logged = false;
+  let lateLogged = false;
+  let waitsFor = '';
+  const since = performance.now();
   for (;;) {
     if (ended()) return;
     let askedWhilePending = false;
@@ -268,14 +273,19 @@ async function verifyIdentityLoop(chooser: MainChooser, backend: PostgresBackend
             refuse(verdict.reason, 'postgres');
             return;
           }
+          waitsFor = verdict.reason;
         } else if (readFileMarker()?.storeId) {
           // Only once the marker holds the store id (minted by the backend's
           // own provisioning): hydration cannot proceed any earlier anyway, and
           // adopting it now makes a later URL swap detectable from the very
           // next boot.
           identityOk = true;
+        } else {
+          waitsFor = 'this machine has not recorded the store id yet';
         }
-      } catch { /* unreachable; fall through to the retry sleep */ }
+      } catch (error) {
+        waitsFor = `the database could not be read: ${error instanceof Error ? error.message : String(error)}`;
+      }
       if (ended()) return;
     }
     if (identityOk && run.schema === 'provisioned') {
@@ -287,8 +297,13 @@ async function verifyIdentityLoop(chooser: MainChooser, backend: PostgresBackend
       return;
     }
     if (!logged) {
-      console.warn('[Data] Waiting on the data backend to verify store identity; gates stay closed');
+      console.log("[Data] Checking that the database is this bot's own; no server data is used until that is confirmed");
       logged = true;
+    }
+    if (!lateLogged && performance.now() - since >= IDENTITY_LATE_MS) {
+      lateLogged = true;
+      const cause = identityOk ? 'the schema of the database is not confirmed yet' : waitsFor;
+      console.error(`[Data] After ${IDENTITY_LATE_MS / 1000} s the bot still can't confirm that the database is its own (${cause}); it serves no server data and keeps checking. Check that the database runs and that DATA_BACKEND_URL points at it.`);
     }
     // Provisioning passed during that check, so the store id can be adopted now.
     if (!identityOk && askedWhilePending && run.schema === 'provisioned') continue;
