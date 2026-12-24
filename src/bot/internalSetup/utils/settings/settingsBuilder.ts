@@ -32,7 +32,8 @@ import type {
 } from '@bot/types/settingsTypes';
 import { COLOR_PRESETS } from '@bot/types/settingsTypes';
 import { V2Colors } from '../panel/v2';
-import { buildSettingComponent, SettingComponentOptions } from './settingComponents';
+import { buildSettingComponent, buildSettingText, lacksOptions, settingCustomIds, settingOptions, unlistableOptions, SettingComponentOptions } from './settingComponents';
+import { DISCORD_LIMITS, cutText, selectValueProblem, sharedTextLimit } from './settingsText';
 import { evaluateConditions } from './settingsValidation';
 import { paginate, PAGINATION_DEFAULTS, PaginatedResult } from '../panel/paginationUtils';
 
@@ -82,6 +83,35 @@ function getSettingsForSection(
   return settings.sort((a, b) => a.definition.order - b.definition.order);
 }
 
+const MAX_NOTICES = 5;
+
+const fitsCustomId = (id: string) => id.length <= DISCORD_LIMITS.customId;
+
+function quoted(name: string): string {
+  return `\`${cutText(name.replace(/[`\r\n]/g, ' '), 100)}\``;
+}
+
+function optionName(option: unknown, position: number): string {
+  const { value, label } = (option ?? {}) as { value?: unknown; label?: unknown };
+  const name = [option, value, label].find((text): text is string => typeof text === 'string' && text !== '');
+  return name ? quoted(name) : `number ${position}`;
+}
+
+function settingNotice(key: string, ids: string[], moduleName: string): string {
+  const room = key.length - (Math.max(...ids.map(id => id.length)) - DISCORD_LIMITS.customId);
+  const start = `Setting ${quoted(key)} of module ${quoted(moduleName)} is not shown: `;
+  return room > 0
+    ? `${start}its key is too long for Discord. Shorten the key to at most ${room} characters in the module's settingsSchema.json.`
+    : `${start}the module's name is too long for Discord and leaves no room for the key. Shorten the module's name.`;
+}
+
+function noticeLines(notices: string[]): string {
+  const lines = notices.slice(0, MAX_NOTICES);
+  const more = notices.length - lines.length;
+  if (more > 0) lines.push(`${more} more problems of this kind are not listed here.`);
+  return lines.map(line => `\n${line}`).join('');
+}
+
 export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuilder[] {
   const {
     schema, settings, currentSection, currentPage,
@@ -110,40 +140,8 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
   const container = new ContainerBuilder()
     .setAccentColor(accentColor);
 
-  // Header (combined into single TextDisplay)
-  container.addTextDisplayComponents(
-    new TextDisplayBuilder().setContent(`## ${schema.name} Settings\n-# ${schema.description || 'Configure module settings'}`)
-  );
-  container.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
-
-  // Section selector (only if multiple sections)
   const sortedSections = getSortedSections(schema);
-  if (sortedSections.length > 1) {
-    const sectionOptions = sortedSections.map(s => {
-      const opt = new StringSelectMenuOptionBuilder()
-        .setLabel(s.name).setValue(s.id).setDefault(s.id === currentSection);
-      if (s.description) opt.setDescription(s.description);
-      if (s.icon) opt.setEmoji(s.icon);
-      return opt;
-    });
-    container.addActionRowComponents(
-      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId(`panel_${panelId}_dropdown_section_${moduleName}_${category}`)
-          .setPlaceholder('Select section...')
-          .addOptions(sectionOptions)
-      )
-    );
-    container.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
-  }
-
-  // Section header
   const sectionInfo = sortedSections.find(s => s.id === currentSection);
-  if (sectionInfo) {
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`**${sectionInfo.icon || ''} ${sectionInfo.name}**`.trim())
-    );
-  }
 
   // Get visible settings for this section
   const allSectionSettings = getSettingsForSection(schema, currentSection);
@@ -152,19 +150,36 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
     return conditionState.visible;
   });
 
+  const moduleControlsLeftOut: string[] = [];
+  const sectionNotices: string[] = [];
+  const settingNotices: string[] = [];
+  const optionNotices: string[] = [];
+
+  const showableSettings = visibleSettings.filter(({ key, definition }) => {
+    const ids = settingCustomIds(panelId, key, definition, moduleName, category, isSystemPanel);
+    if (ids.every(fitsCustomId)) return true;
+    settingNotices.push(settingNotice(key, ids, moduleName));
+    return false;
+  });
+
   // Pagination using shared utility
   // Button format: panel_{panelId}_btn_nav_{moduleName}_{category}_{prev|next}_{page}
   const navPrefix = `panel_${panelId}_btn_nav_${moduleName}_${category}`;
-  const paginated = paginate(visibleSettings, currentPage, {
+  const paginated = paginate(showableSettings, currentPage, {
     itemsPerPage: isSystemPanel ? SYSTEM_SETTINGS_PER_PAGE : SETTINGS_PER_PAGE,
     buttonPrefix: navPrefix,
   });
 
-  // Render settings for current page
-  for (const { key, definition } of paginated.items) {
+  const rows = paginated.items.map(({ key, definition }): SettingComponentOptions => {
     const conditionState = evaluateConditions(definition.conditions, settings.values);
-
-    const componentOptions: SettingComponentOptions = {
+    if (lacksOptions(definition, isSystemPanel)) {
+      optionNotices.push(`Setting ${quoted(key)} of module ${quoted(moduleName)} cannot be edited: it has no list of options to pick from. Write its options as a list in the module's settingsSchema.json.`);
+    }
+    for (const option of unlistableOptions(definition, isSystemPanel)) {
+      const name = optionName(option, settingOptions(definition).indexOf(option) + 1);
+      optionNotices.push(`Option ${name} of setting ${quoted(key)} of module ${quoted(moduleName)} cannot be picked: ${selectValueProblem('value', option?.value)} in the module's settingsSchema.json.`);
+    }
+    return {
       panelId, settingKey: key, definition,
       value: settings.values[key],
       source: settings.sources[key],
@@ -178,9 +193,93 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
       // at read time. Absent when stored === effective.
       clampedInfo: settings.clamped?.[key],
     };
+  });
 
-    const components = buildSettingComponent(componentOptions);
-    for (const component of components) {
+  const sectionSelectId = `panel_${panelId}_dropdown_section_${moduleName}_${category}`;
+  const listedSections: SectionDefinition[] = [];
+  if (sortedSections.length > 1) {
+    if (fitsCustomId(sectionSelectId)) {
+      for (const s of sortedSections) {
+        const problem = selectValueProblem('id', s.id);
+        if (problem) sectionNotices.push(`Section ${s.id || s.name ? quoted(String(s.id || s.name)) : `number ${schema.sections.indexOf(s) + 1}`} of module ${quoted(moduleName)} is not in the section list: ${problem} in the module's settingsSchema.json.`);
+        else listedSections.push(s);
+      }
+    } else {
+      moduleControlsLeftOut.push('the section list');
+    }
+  }
+
+  const navId = (action: string) => `${navPrefix}_${action}_${paginated.currentPage}`;
+  const showNav = ['prev', 'page', 'next'].map(navId).every(fitsCustomId);
+  if (!showNav) moduleControlsLeftOut.push('the page buttons');
+
+  // Action buttons - single row. On the System Panel we add a 5th "Module:
+  // Enabled/Disabled" toggle that flips the global `_moduleEnabled` flag
+  // for this module (the deployment-wide on/off switch).
+  const actionButtons: ButtonBuilder[] = [];
+  const addAction = (action: string, label: string, style: ButtonStyle, extra: { popup?: boolean; disabled?: boolean } = {}) => {
+    const id = (kind: string) => `panel_${panelId}_${kind}_${action}_${moduleName}_${category}`;
+    if (!fitsCustomId(id('btn')) || (extra.popup && !fitsCustomId(id('modal')))) {
+      moduleControlsLeftOut.push(`the "${label}" button`);
+      return;
+    }
+    actionButtons.push(new ButtonBuilder().setCustomId(id('btn')).setLabel(label).setStyle(style).setDisabled(extra.disabled ?? false));
+  };
+  addAction('save', 'Save', ButtonStyle.Success, { disabled: !isDirty });
+  addAction('reset', 'Reset All', ButtonStyle.Danger, { popup: true });
+  addAction('upload', 'Upload', ButtonStyle.Secondary, { popup: true });
+  addAction('download', 'Download', ButtonStyle.Secondary);
+  if (isSystemPanel) {
+    addAction('modtoggle', moduleEnabled ? 'Module: Enabled' : 'Module: Disabled', moduleEnabled ? ButtonStyle.Primary : ButtonStyle.Secondary);
+  }
+
+  const moduleNotices = moduleControlsLeftOut.length > 0
+    ? [`The name of module ${quoted(moduleName)} is too long for Discord, so this panel is missing ${moduleControlsLeftOut.join(', ')}. Shorten the module's name.`]
+    : [];
+  const notices = noticeLines([...moduleNotices, ...sectionNotices, ...settingNotices, ...optionNotices]);
+
+  const headerText = `## ${schema.name} Settings\n-# ${schema.description || 'Configure module settings'}`;
+  const sectionText = sectionInfo ? `**${sectionInfo.icon || ''} ${sectionInfo.name || sectionInfo.id}**`.trim() : '';
+  const dirtyText = isDirty ? '-# *Unsaved changes*' : '';
+  const textLimit = sharedTextLimit(
+    [headerText, sectionText, ...rows.map(buildSettingText)].map(text => text.length),
+    DISCORD_LIMITS.messageText - notices.length - dirtyText.length
+  );
+
+  // Header and notices share one TextDisplay: a full page has no component to spare
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(cutText(headerText, textLimit) + notices)
+  );
+  container.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
+
+  // Section selector (only if multiple sections)
+  if (listedSections.length > 0) {
+    const sectionOptions = listedSections.map(s => {
+      const opt = new StringSelectMenuOptionBuilder()
+        .setLabel(cutText(s.name || s.id, DISCORD_LIMITS.optionLabel)).setValue(s.id).setDefault(s.id === currentSection);
+      if (s.description) opt.setDescription(cutText(s.description, DISCORD_LIMITS.optionDescription));
+      if (s.icon) opt.setEmoji(s.icon);
+      return opt;
+    });
+    container.addActionRowComponents(
+      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(sectionSelectId)
+          .setPlaceholder('Select section...')
+          .addOptions(sectionOptions)
+      )
+    );
+    container.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
+  }
+
+  // Section header
+  if (sectionText) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(cutText(sectionText, textLimit)));
+  }
+
+  // Render settings for current page
+  for (const row of rows) {
+    for (const component of buildSettingComponent({ ...row, textLimit })) {
       container.addSectionComponents(component);
     }
   }
@@ -188,62 +287,36 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
   container.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
 
   // Pagination controls - always shown, buttons disabled at boundaries
-  container.addActionRowComponents(
-    new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`${navPrefix}_prev_${paginated.currentPage}`)
-        .setLabel(PAGINATION_DEFAULTS.prevLabel)
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(!paginated.hasPrev),
-      new ButtonBuilder()
-        .setCustomId(`${navPrefix}_page_${paginated.currentPage}`)
-        .setLabel(PAGINATION_DEFAULTS.pageFormat(paginated.currentPage + 1, paginated.totalPages))
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(true),
-      new ButtonBuilder()
-        .setCustomId(`${navPrefix}_next_${paginated.currentPage}`)
-        .setLabel(PAGINATION_DEFAULTS.nextLabel)
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(!paginated.hasNext)
-    )
-  );
-
-  // Dirty indicator
-  if (isDirty) {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# *Unsaved changes*'));
-  }
-
-  // Action buttons - single row. On the System Panel we add a 5th "Module:
-  // Enabled/Disabled" toggle that flips the global `_moduleEnabled` flag
-  // for this module (the deployment-wide on/off switch).
-  const actionRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`panel_${panelId}_btn_save_${moduleName}_${category}`)
-      .setLabel('Save')
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(!isDirty),
-    new ButtonBuilder()
-      .setCustomId(`panel_${panelId}_btn_reset_${moduleName}_${category}`)
-      .setLabel('Reset All')
-      .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId(`panel_${panelId}_btn_upload_${moduleName}_${category}`)
-      .setLabel('Upload')
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`panel_${panelId}_btn_download_${moduleName}_${category}`)
-      .setLabel('Download')
-      .setStyle(ButtonStyle.Secondary),
-  );
-  if (isSystemPanel) {
-    actionRow.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`panel_${panelId}_btn_modtoggle_${moduleName}_${category}`)
-        .setLabel(moduleEnabled ? 'Module: Enabled' : 'Module: Disabled')
-        .setStyle(moduleEnabled ? ButtonStyle.Primary : ButtonStyle.Secondary),
+  if (showNav) {
+    container.addActionRowComponents(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder()
+          .setCustomId(navId('prev'))
+          .setLabel(PAGINATION_DEFAULTS.prevLabel)
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(!paginated.hasPrev),
+        new ButtonBuilder()
+          .setCustomId(navId('page'))
+          .setLabel(PAGINATION_DEFAULTS.pageFormat(paginated.currentPage + 1, paginated.totalPages))
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(true),
+        new ButtonBuilder()
+          .setCustomId(navId('next'))
+          .setLabel(PAGINATION_DEFAULTS.nextLabel)
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(!paginated.hasNext)
+      )
     );
   }
-  container.addActionRowComponents(actionRow);
+
+  // Dirty indicator
+  if (dirtyText) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(dirtyText));
+  }
+
+  if (actionButtons.length > 0) {
+    container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(actionButtons));
+  }
 
   return [container];
 }
@@ -256,15 +329,15 @@ export function buildEditModal(
   const style = definition.multiline || valueStr.includes('\n') ? TextInputStyle.Paragraph : TextInputStyle.Short;
   return new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_edit_${settingKey}_${moduleName}_${category}`)
-    .setTitle(`Edit ${definition.label}`.substring(0, 45))
+    .setTitle(cutText(`Edit ${definition.label || settingKey}`, DISCORD_LIMITS.modalTitle))
     .addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('value')
-          .setLabel(definition.label)
+          .setLabel(cutText(definition.label || settingKey, DISCORD_LIMITS.inputLabel))
           .setStyle(style)
-          .setPlaceholder(definition.placeholder || `Enter ${definition.type}...`)
-          .setValue(valueStr)
+          .setPlaceholder(cutText(definition.placeholder || `Enter ${definition.type}...`, DISCORD_LIMITS.inputPlaceholder))
+          .setValue(cutText(valueStr, DISCORD_LIMITS.inputValue))
           .setRequired(definition.validation?.required ?? false)
       )
     );
@@ -289,7 +362,7 @@ export function buildResetModal(panelId: string, moduleName: string, category: s
 export function buildUploadModal(panelId: string, moduleName: string, category: string, schemaName: string): ModalBuilder {
   const modal = new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_upload_${moduleName}_${category}`)
-    .setTitle(`Upload ${schemaName} Settings`.substring(0, 45));
+    .setTitle(cutText(`Upload ${schemaName} Settings`, DISCORD_LIMITS.modalTitle));
 
   const fileUpload = new FileUploadBuilder()
     .setCustomId('json_file')
@@ -309,7 +382,7 @@ export function buildUploadModal(panelId: string, moduleName: string, category: 
 export function buildErrorPanel(message: string): ContainerBuilder[] {
   const container = new ContainerBuilder()
     .setAccentColor(V2Colors.danger)
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`## Error\n${message}`));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(cutText(`## Error\n${message}`, DISCORD_LIMITS.textDisplay)));
   return [container];
 }
 
@@ -321,28 +394,29 @@ export function buildSelectEditModal(
   definition: SettingDefinition, currentValue: any
 ): ModalBuilder {
   const isMulti = definition.type === 'multiSelect';
-  const options = definition.options || [];
+  const unlistable = unlistableOptions(definition);
+  const options = settingOptions(definition).filter(option => !unlistable.includes(option));
   const currentValues = isMulti
     ? (Array.isArray(currentValue) ? currentValue : [])
     : (currentValue ? [currentValue] : []);
 
   const modal = new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_${isMulti ? 'multiselect' : 'select'}_${settingKey}_${moduleName}_${category}`)
-    .setTitle(`Edit ${definition.label}`.substring(0, 45));
+    .setTitle(cutText(`Edit ${definition.label || settingKey}`, DISCORD_LIMITS.modalTitle));
 
   const selectOptions = options.map(opt => {
     const optBuilder = new StringSelectMenuOptionBuilder()
-      .setLabel(opt.label)
+      .setLabel(cutText(opt.label || opt.value, DISCORD_LIMITS.optionLabel))
       .setValue(opt.value)
       .setDefault(currentValues.includes(opt.value));
-    if (opt.description) optBuilder.setDescription(opt.description);
+    if (opt.description) optBuilder.setDescription(cutText(opt.description, DISCORD_LIMITS.optionDescription));
     return optBuilder;
   });
 
   if (selectOptions.length > 0) {
     const selectMenu = new StringSelectMenuBuilder()
       .setCustomId('value')
-      .setPlaceholder(definition.placeholder || 'Select...')
+      .setPlaceholder(cutText(definition.placeholder || 'Select...', DISCORD_LIMITS.selectPlaceholder))
       .addOptions(selectOptions);
 
     if (isMulti) {
@@ -350,8 +424,8 @@ export function buildSelectEditModal(
     }
 
     const selectLabel = new LabelBuilder()
-      .setLabel(definition.label)
-      .setDescription(definition.description || 'Select a value')
+      .setLabel(cutText(definition.label || settingKey, DISCORD_LIMITS.labelText))
+      .setDescription(cutText(definition.description || 'Select a value', DISCORD_LIMITS.labelDescription))
       .setStringSelectMenuComponent(selectMenu);
 
     modal.addLabelComponents(selectLabel);
@@ -377,11 +451,11 @@ export function buildChannelEditModal(
 
   const modal = new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_${isMulti ? 'multichannel' : 'channel'}_${settingKey}_${moduleName}_${category}`)
-    .setTitle(`Edit ${definition.label}`.substring(0, 45));
+    .setTitle(cutText(`Edit ${definition.label || settingKey}`, DISCORD_LIMITS.modalTitle));
 
   const selectMenu = new ChannelSelectMenuBuilder()
     .setCustomId('value')
-    .setPlaceholder(definition.placeholder || 'Select channel...')
+    .setPlaceholder(cutText(definition.placeholder || 'Select channel...', DISCORD_LIMITS.selectPlaceholder))
     .setChannelTypes(channelTypes);
 
   if (isMulti) {
@@ -391,8 +465,8 @@ export function buildChannelEditModal(
   if (stored.length > 0) selectMenu.setDefaultChannels(stored);
 
   const selectLabel = new LabelBuilder()
-    .setLabel(definition.label)
-    .setDescription(definition.description || 'Select a channel')
+    .setLabel(cutText(definition.label || settingKey, DISCORD_LIMITS.labelText))
+    .setDescription(cutText(definition.description || 'Select a channel', DISCORD_LIMITS.labelDescription))
     .setChannelSelectMenuComponent(selectMenu);
 
   modal.addLabelComponents(selectLabel);
@@ -411,11 +485,11 @@ export function buildRoleEditModal(
 
   const modal = new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_${isMulti ? 'multirole' : 'role'}_${settingKey}_${moduleName}_${category}`)
-    .setTitle(`Edit ${definition.label}`.substring(0, 45));
+    .setTitle(cutText(`Edit ${definition.label || settingKey}`, DISCORD_LIMITS.modalTitle));
 
   const selectMenu = new RoleSelectMenuBuilder()
     .setCustomId('value')
-    .setPlaceholder(definition.placeholder || 'Select role...');
+    .setPlaceholder(cutText(definition.placeholder || 'Select role...', DISCORD_LIMITS.selectPlaceholder));
 
   if (isMulti) {
     selectMenu.setMinValues(0).setMaxValues(25);
@@ -424,14 +498,16 @@ export function buildRoleEditModal(
   if (stored.length > 0) selectMenu.setDefaultRoles(stored);
 
   const selectLabel = new LabelBuilder()
-    .setLabel(definition.label)
-    .setDescription(definition.description || 'Select a role')
+    .setLabel(cutText(definition.label || settingKey, DISCORD_LIMITS.labelText))
+    .setDescription(cutText(definition.description || 'Select a role', DISCORD_LIMITS.labelDescription))
     .setRoleSelectMenuComponent(selectMenu);
 
   modal.addLabelComponents(selectLabel);
 
   return modal;
 }
+
+const CUSTOM_HEX_LENGTH = 8;
 
 /**
  * Build a color edit modal with preset dropdown + custom hex input
@@ -447,7 +523,7 @@ export function buildColorEditModal(
 
   const modal = new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_color_${settingKey}_${moduleName}_${category}`)
-    .setTitle(`Edit ${definition.label}`.substring(0, 45));
+    .setTitle(cutText(`Edit ${definition.label || settingKey}`, DISCORD_LIMITS.modalTitle));
 
   // Build dropdown options: "Custom" option first, then presets
   const selectOptions = [
@@ -486,9 +562,9 @@ export function buildColorEditModal(
         .setLabel('Custom Hex (overrides preset)')
         .setStyle(TextInputStyle.Short)
         .setPlaceholder('0xRRGGBB')
-        .setValue(matchingPreset ? '' : currentHex)
+        .setValue(matchingPreset ? '' : cutText(currentHex, CUSTOM_HEX_LENGTH))
         .setRequired(false)
-        .setMaxLength(8)
+        .setMaxLength(CUSTOM_HEX_LENGTH)
     )
   );
 
@@ -530,33 +606,33 @@ export function buildSystemNumberEditModal(
 
   return new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_sysedit_${settingKey}_${moduleName}_${category}`)
-    .setTitle(`System: ${definition.label}`.substring(0, 45))
+    .setTitle(cutText(`System: ${definition.label || settingKey}`, DISCORD_LIMITS.modalTitle))
     .addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('value')
           .setLabel('Default Value')
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder(definition.placeholder || `Enter ${definition.type}...`)
-          .setValue(String(currentValue ?? ''))
+          .setPlaceholder(cutText(definition.placeholder || `Enter ${definition.type}...`, DISCORD_LIMITS.inputPlaceholder))
+          .setValue(cutText(String(currentValue ?? ''), DISCORD_LIMITS.inputValue))
           .setRequired(false)
       ),
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('hard_min')
-          .setLabel(`Hard Limit: Minimum${v.min !== undefined ? ` (Schema: ${v.min})` : ''}`)
+          .setLabel(cutText(`Hard Limit: Minimum${v.min !== undefined ? ` (Schema: ${v.min})` : ''}`, DISCORD_LIMITS.inputLabel))
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder(minPlaceholder)
-          .setValue(currentHardLimits.min !== undefined ? String(currentHardLimits.min) : '')
+          .setPlaceholder(cutText(minPlaceholder, DISCORD_LIMITS.inputPlaceholder))
+          .setValue(currentHardLimits.min !== undefined ? cutText(String(currentHardLimits.min), DISCORD_LIMITS.inputValue) : '')
           .setRequired(false)
       ),
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('hard_max')
-          .setLabel(`Hard Limit: Maximum${v.max !== undefined ? ` (Schema: ${v.max})` : ''}`)
+          .setLabel(cutText(`Hard Limit: Maximum${v.max !== undefined ? ` (Schema: ${v.max})` : ''}`, DISCORD_LIMITS.inputLabel))
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder(maxPlaceholder)
-          .setValue(currentHardLimits.max !== undefined ? String(currentHardLimits.max) : '')
+          .setPlaceholder(cutText(maxPlaceholder, DISCORD_LIMITS.inputPlaceholder))
+          .setValue(currentHardLimits.max !== undefined ? cutText(String(currentHardLimits.max), DISCORD_LIMITS.inputValue) : '')
           .setRequired(false)
       )
     );
@@ -574,7 +650,9 @@ export function buildSystemStringEditModal(
   definition: SettingDefinition,
   currentValue: any,
   currentHardLimits: HardLimitOverride,
-  schemaValidation: ValidationRules | undefined
+  schemaValidation: ValidationRules | undefined,
+  /** Whether a hard limit shortened currentValue, so that it is only the start of the default value */
+  shortened = false
 ): ModalBuilder {
   const v = schemaValidation || {};
 
@@ -589,35 +667,44 @@ export function buildSystemStringEditModal(
     maxPlaceholder = `Max allowed: ${v.absoluteMaxLength}`;
   }
 
-  return new ModalBuilder()
-    .setCustomId(`panel_${panelId}_modal_sysedit_${settingKey}_${moduleName}_${category}`)
-    .setTitle(`System: ${definition.label}`.substring(0, 45))
-    .addComponents(
-      new ActionRowBuilder<TextInputBuilder>().addComponents(
+  const valueStr = String(currentValue ?? '');
+  // Without the value field a submit leaves the saved text as it is
+  const tooLongFor = shortened
+    ? `its hard limit of ${valueStr.length} characters`
+    : valueStr.length > DISCORD_LIMITS.inputValue ? `Discord can edit (at most ${DISCORD_LIMITS.inputValue} characters)` : '';
+  const valueField = tooLongFor
+    ? new TextDisplayBuilder().setContent(`The default value is longer than ${tooLongFor}, so it is not shown here. Change it with Upload.`)
+    : new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('value')
           .setLabel('Default Value')
           .setStyle(TextInputStyle.Paragraph)
-          .setPlaceholder(definition.placeholder || 'Enter value...')
-          .setValue(String(currentValue ?? ''))
+          .setPlaceholder(cutText(definition.placeholder || 'Enter value...', DISCORD_LIMITS.inputPlaceholder))
+          .setValue(valueStr)
           .setRequired(false)
-      ),
+      );
+
+  return new ModalBuilder()
+    .setCustomId(`panel_${panelId}_modal_sysedit_${settingKey}_${moduleName}_${category}`)
+    .setTitle(cutText(`System: ${definition.label || settingKey}`, DISCORD_LIMITS.modalTitle))
+    .addComponents(
+      valueField,
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('hard_min_length')
-          .setLabel(`Hard Limit: Min Length${v.minLength !== undefined ? ` (Schema: ${v.minLength})` : ''}`)
+          .setLabel(cutText(`Hard Limit: Min Length${v.minLength !== undefined ? ` (Schema: ${v.minLength})` : ''}`, DISCORD_LIMITS.inputLabel))
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder(minPlaceholder)
-          .setValue(currentHardLimits.minLength !== undefined ? String(currentHardLimits.minLength) : '')
+          .setPlaceholder(cutText(minPlaceholder, DISCORD_LIMITS.inputPlaceholder))
+          .setValue(currentHardLimits.minLength !== undefined ? cutText(String(currentHardLimits.minLength), DISCORD_LIMITS.inputValue) : '')
           .setRequired(false)
       ),
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('hard_max_length')
-          .setLabel(`Hard Limit: Max Length${v.maxLength !== undefined ? ` (Schema: ${v.maxLength})` : ''}`)
+          .setLabel(cutText(`Hard Limit: Max Length${v.maxLength !== undefined ? ` (Schema: ${v.maxLength})` : ''}`, DISCORD_LIMITS.inputLabel))
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder(maxPlaceholder)
-          .setValue(currentHardLimits.maxLength !== undefined ? String(currentHardLimits.maxLength) : '')
+          .setPlaceholder(cutText(maxPlaceholder, DISCORD_LIMITS.inputPlaceholder))
+          .setValue(currentHardLimits.maxLength !== undefined ? cutText(String(currentHardLimits.maxLength), DISCORD_LIMITS.inputValue) : '')
           .setRequired(false)
       )
     );
@@ -651,24 +738,24 @@ export function buildSystemMultiSelectEditModal(
 
   return new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_sysedit_${settingKey}_${moduleName}_${category}`)
-    .setTitle(`System: ${definition.label}`.substring(0, 45))
+    .setTitle(cutText(`System: ${definition.label || settingKey}`, DISCORD_LIMITS.modalTitle))
     .addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('hard_min_items')
-          .setLabel(`Hard Limit: Min Items${v.minItems !== undefined ? ` (Schema: ${v.minItems})` : ''}`)
+          .setLabel(cutText(`Hard Limit: Min Items${v.minItems !== undefined ? ` (Schema: ${v.minItems})` : ''}`, DISCORD_LIMITS.inputLabel))
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder(minPlaceholder)
-          .setValue(currentHardLimits.minItems !== undefined ? String(currentHardLimits.minItems) : '')
+          .setPlaceholder(cutText(minPlaceholder, DISCORD_LIMITS.inputPlaceholder))
+          .setValue(currentHardLimits.minItems !== undefined ? cutText(String(currentHardLimits.minItems), DISCORD_LIMITS.inputValue) : '')
           .setRequired(false)
       ),
       new ActionRowBuilder<TextInputBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId('hard_max_items')
-          .setLabel(`Hard Limit: Max Items${v.maxItems !== undefined ? ` (Schema: ${v.maxItems})` : ''}`)
+          .setLabel(cutText(`Hard Limit: Max Items${v.maxItems !== undefined ? ` (Schema: ${v.maxItems})` : ''}`, DISCORD_LIMITS.inputLabel))
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder(maxPlaceholder)
-          .setValue(currentHardLimits.maxItems !== undefined ? String(currentHardLimits.maxItems) : '')
+          .setPlaceholder(cutText(maxPlaceholder, DISCORD_LIMITS.inputPlaceholder))
+          .setValue(currentHardLimits.maxItems !== undefined ? cutText(String(currentHardLimits.maxItems), DISCORD_LIMITS.inputValue) : '')
           .setRequired(false)
       )
     );

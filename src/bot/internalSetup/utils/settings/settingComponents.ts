@@ -3,9 +3,10 @@
  */
 
 import { SectionBuilder, TextDisplayBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import type { SettingDefinition, SettingValue, HardLimitOverride } from '@bot/types/settingsTypes';
+import type { SettingDefinition, SettingValue, SelectOption, HardLimitOverride } from '@bot/types/settingsTypes';
 import { COLOR_PRESETS } from '@bot/types/settingsTypes';
 import { getEffectiveLimits } from './settingsValidation';
+import { DISCORD_LIMITS, cutText, selectValueProblem } from './settingsText';
 
 export type SettingComponent = SectionBuilder;
 
@@ -29,6 +30,8 @@ export interface SettingComponentOptions {
    * guild admin sees both the saved value and what's actually being used.
    */
   clampedInfo?: { stored: SettingValue; effective: SettingValue };
+  /** Length the row's text is cut to; the text display's own limit when absent */
+  textLimit?: number;
 }
 
 function buildCustomId(panelId: string, action: string, key: string, moduleName?: string, category?: string): string {
@@ -56,7 +59,7 @@ function formatDisplayValue(value: SettingValue, type: string): string {
     case 'string':
       if (typeof value === 'string') {
         if (value.length === 0) return '_Empty_';
-        return value.length > 30 ? `\`${value.substring(0, 30)}...\`` : `\`${value}\``;
+        return `\`${cutText(value, 33)}\``;
       }
       return String(value);
     case 'color':
@@ -201,21 +204,64 @@ function buildInfoLine(options: SettingComponentOptions): string {
   return parts.join(' ');
 }
 
+const LIMIT_EDITING_TYPES = ['number', 'string', 'multiSelect', 'multiChannel', 'multiRole'];
+const PICKER_TYPES = ['select', 'multiSelect', 'channel', 'multiChannel', 'role', 'multiRole', 'color'];
+
+function buttonAction(definition: SettingDefinition, isSystemPanel?: boolean): string {
+  if (definition.type === 'boolean') return 'toggle';
+  // System panel uses 'sysedit' for types with limit editing
+  return isSystemPanel && LIMIT_EDITING_TYPES.includes(definition.type) ? 'sysedit' : 'edit';
+}
+
+/** The custom ids a setting's row needs: its button's, and the id of the pop-up that button opens. */
+export function settingCustomIds(
+  panelId: string, key: string, definition: SettingDefinition,
+  moduleName: string, category: string, isSystemPanel?: boolean
+): string[] {
+  const action = buttonAction(definition, isSystemPanel);
+  const button = buildCustomId(panelId, action, key, moduleName, category);
+  if (action === 'toggle') return [button];
+  const popup = action === 'edit' && PICKER_TYPES.includes(definition.type) ? definition.type.toLowerCase() : action;
+  return [button, `panel_${panelId}_modal_${popup}_${key}_${moduleName}_${category}`];
+}
+
+/** The options of a setting; none when the schema wrote something else than a list. */
+export function settingOptions(definition: SettingDefinition): SelectOption[] {
+  return Array.isArray(definition.options) ? definition.options : [];
+}
+
+function editPicksOptions(definition: SettingDefinition, isSystemPanel?: boolean): boolean {
+  return definition.type === 'select' || (definition.type === 'multiSelect' && !isSystemPanel);
+}
+
+/** Whether a setting's Edit pop-up picks from options the schema does not list. */
+export function lacksOptions(definition: SettingDefinition, isSystemPanel?: boolean): boolean {
+  return editPicksOptions(definition, isSystemPanel) && settingOptions(definition).length === 0;
+}
+
+/** The options of a setting that its Edit pop-up cannot list, because Discord refuses their value. */
+export function unlistableOptions(definition: SettingDefinition, isSystemPanel?: boolean): SelectOption[] {
+  if (!editPicksOptions(definition, isSystemPanel)) return [];
+  return settingOptions(definition).filter(option => selectValueProblem('value', option?.value) !== undefined);
+}
+
+/** The text of a setting's row, uncut. */
+export function buildSettingText(options: SettingComponentOptions): string {
+  const { definition } = options;
+  const text = `**${definition.label || options.settingKey}**\n${buildInfoLine(options)}`;
+  return definition.description ? `${text}\n-# ${definition.description}` : text;
+}
+
 /** Build a setting component - generic for all types */
 export function buildSettingComponent(options: SettingComponentOptions): SettingComponent[] {
   const { panelId, settingKey, definition, value, disabled, moduleName, category, isSystemPanel } = options;
-  const infoLine = buildInfoLine(options);
   const isBoolean = definition.type === 'boolean';
 
-  // Build content (errors are shown via ephemeral messages, not inline)
-  let content = `**${definition.label}**\n${infoLine}`;
-  if (definition.description) {
-    content += `\n-# ${definition.description}`;
-  }
+  // Errors are shown via ephemeral messages, not inline
+  const content = cutText(buildSettingText(options), options.textLimit ?? DISCORD_LIMITS.textDisplay);
 
-  // Determine edit action: System panel uses 'sysedit' for types with limit editing
-  const hasLimitEditing = ['number', 'string', 'multiSelect', 'multiChannel', 'multiRole'].includes(definition.type);
-  const editAction = isSystemPanel && hasLimitEditing ? 'sysedit' : 'edit';
+  const nothingToPick = editPicksOptions(definition, isSystemPanel)
+    && unlistableOptions(definition, isSystemPanel).length === settingOptions(definition).length;
 
   const section = new SectionBuilder()
     .addTextDisplayComponents(
@@ -223,10 +269,10 @@ export function buildSettingComponent(options: SettingComponentOptions): Setting
     )
     .setButtonAccessory(
       new ButtonBuilder()
-        .setCustomId(buildCustomId(panelId, isBoolean ? 'toggle' : editAction, settingKey, moduleName, category))
+        .setCustomId(buildCustomId(panelId, buttonAction(definition, isSystemPanel), settingKey, moduleName, category))
         .setLabel(isBoolean ? (value ? 'Disable' : 'Enable') : 'Edit')
         .setStyle(isBoolean ? (value ? ButtonStyle.Secondary : ButtonStyle.Primary) : ButtonStyle.Secondary)
-        .setDisabled(disabled || false)
+        .setDisabled(disabled || nothingToPick)
     );
 
   return [section];

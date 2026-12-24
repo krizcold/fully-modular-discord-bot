@@ -38,6 +38,8 @@ import {
   getMergedHardLimits,
   loadGlobalModuleConfig,
 } from './settingsStorage';
+import { unlistableOptions } from './settingComponents';
+import { DISCORD_LIMITS } from './settingsText';
 import { getPremiumManager } from '../premiumManager';
 import { parseSettingValue, parseWholeNumber, validateSettingValue, validateValueWithEffectiveLimits, validateHardLimits, getEffectiveLimits } from './settingsValidation';
 
@@ -155,6 +157,12 @@ function sameEntityValue(a: SettingValue | undefined, b: SettingValue | undefine
   return left.length === right.length && left.every(id => right.includes(id));
 }
 
+/** The saved text a hard limit shortened on read, when the editor would show only its start. */
+function shortenedText(settings: ReturnType<typeof loadModuleSettings>, state: SettingsPanelState, key: string): string | undefined {
+  const stored = settings?.clamped?.[key]?.stored;
+  return typeof stored === 'string' && !Object.prototype.hasOwnProperty.call(state.pendingChanges, key) ? stored : undefined;
+}
+
 /** The stored guild ids of an entity list that the read-time clamp hid from the editor. */
 function clampHiddenIds(settings: ReturnType<typeof loadModuleSettings>, key: string): string[] {
   const clamped = settings?.clamped?.[key];
@@ -265,7 +273,7 @@ export async function handleSettingsButton(
         case 'role':
         case 'multiRole':
           if (Array.isArray(currentValue) && currentValue.length > DISCORD_SELECT_MAX) {
-            return createV2Response(buildErrorPanel(`**${definition.label}** holds more entries than Discord can edit (at most ${DISCORD_SELECT_MAX}). Change it with Upload.`));
+            return createV2Response(buildErrorPanel(`**${definition.label || settingKey}** holds more entries than Discord can edit (at most ${DISCORD_SELECT_MAX}). Change it with Upload.`));
           }
           modal = definition.type === 'channel' || definition.type === 'multiChannel'
             ? buildChannelEditModal(panelId, settingKey, moduleName, category, definition, currentValue)
@@ -274,8 +282,16 @@ export async function handleSettingsButton(
         case 'color':
           modal = buildColorEditModal(panelId, settingKey, moduleName, category, definition, currentValue);
           break;
-        default:
+        default: {
+          const saved = settings?.sources[settingKey] === 'guild' ? shortenedText(settings, state, settingKey) : undefined;
+          if (saved !== undefined) {
+            return createV2Response(buildErrorPanel(`**${definition.label || settingKey}** is saved with ${saved.length} characters, more than its limit of ${String(currentValue).length}. An edit here would lose the rest. Change it with Upload.`));
+          }
+          if (String(currentValue ?? '').length > DISCORD_LIMITS.inputValue) {
+            return createV2Response(buildErrorPanel(`**${definition.label || settingKey}** is longer than Discord can edit (at most ${DISCORD_LIMITS.inputValue} characters). Change it with Upload.`));
+          }
           modal = buildEditModal(panelId, settingKey, moduleName, category, definition, currentValue);
+        }
       }
       return { modal } as any;
     }
@@ -303,7 +319,8 @@ export async function handleSettingsButton(
         case 'string':
           modal = buildSystemStringEditModal(
             panelId, settingKey, moduleName, category,
-            definition, currentValue, currentHardLimits, definition.validation
+            definition, currentValue, currentHardLimits, definition.validation,
+            shortenedText(settings, state, settingKey) !== undefined
           );
           break;
         case 'multiSelect':
@@ -343,7 +360,7 @@ export async function handleSettingsButton(
         if (definition) {
           const result = validateValueWithEffectiveLimits(value, definition, mergedLimits[key]);
           if (!result.valid && result.error) {
-            errorMessages.push(`**${definition.label}**: ${result.error}`);
+            errorMessages.push(`**${definition.label || key}**: ${result.error}`);
           }
         }
       }
@@ -475,14 +492,14 @@ export async function handleSettingsModal(
       // shown in the modal label is also enforced on submit.
       const mergedLimits = getMergedHardLimits(moduleName, context.guildId);
       if (definition.type === 'number' && rawValue.trim() !== '' && parsed === null) {
-        await sendEphemeralError(context, `**${definition.label}**: "${rawValue.trim()}" is not a number${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`);
+        await sendEphemeralError(context, `**${definition.label || settingKey}**: "${rawValue.trim()}" is not a number${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`);
         return render(state);
       }
       const result = validateValueWithEffectiveLimits(parsed, definition, mergedLimits[settingKey]);
 
       if (!result.valid && result.error) {
         await sendEphemeralError(context, definition.type === 'number'
-          ? `**${definition.label}**: "${rawValue.trim()}" refused: ${result.error}${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`
+          ? `**${definition.label || settingKey}**: "${rawValue.trim()}" refused: ${result.error}${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`
           : result.error);
       } else {
         state.pendingChanges[settingKey] = parsed;
@@ -608,7 +625,7 @@ export async function handleSettingsModal(
         for (const [key, value] of Object.entries(parsedSettings)) {
           const definition = schema.settings[key];
           if (definition && isEntityList(definition.type) && Array.isArray(value) && value.length > DISCORD_SELECT_MAX) {
-            return createV2Response(buildErrorPanel(`Upload refused: **${definition.label}** lists ${value.length} entries; Discord allows at most ${DISCORD_SELECT_MAX}. Nothing was changed.`));
+            return createV2Response(buildErrorPanel(`Upload refused: **${definition.label || key}** lists ${value.length} entries; Discord allows at most ${DISCORD_SELECT_MAX}. Nothing was changed.`));
           }
         }
 
@@ -649,7 +666,15 @@ export async function handleSettingsModal(
     case 'multiselect': {
       const settingKey = parts[1];
       const values = getModalSelectValues(context, 'value');
-      state.pendingChanges[settingKey] = action === 'select' ? (values[0] || null) : values;
+      const definition = schema.settings[settingKey];
+      // A schema may hold a bare text or number where an option object belongs
+      const unlistable: unknown[] = action === 'multiselect' && definition ? unlistableOptions(definition).map(option => option?.value ?? option) : [];
+      const current = Object.prototype.hasOwnProperty.call(state.pendingChanges, settingKey)
+        ? state.pendingChanges[settingKey]
+        : unlistable.length > 0 ? loadModuleSettings(moduleName, context.guildId)?.values[settingKey] : undefined;
+      // The pop-up could not show these, so its submit says nothing about them
+      const kept = Array.isArray(current) ? current.filter(value => typeof value === 'string' && unlistable.includes(value)) : [];
+      state.pendingChanges[settingKey] = action === 'select' ? (values[0] || null) : [...values, ...kept];
       setState(state);
       return render(state);
     }
