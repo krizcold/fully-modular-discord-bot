@@ -218,7 +218,7 @@ describe('NB24 test 7: step 3, the tie found in the first read', () => {
     const res = await post(call);
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({ posted: false, present: true, pinned: true });
-    expect(res.body.note).toBe(REFUSED_NOTE('Discord refused it: HTTP 429 (rate limited, retry after 1 s)'));
+    expect(res.body.note).toBe(REFUSED_NOTE('HTTP 429 (rate limited, retry after 1 s)'));
     expect(rest.pinned.get(DM)!.has(mine.id)).toBe(true);
   });
 
@@ -275,7 +275,7 @@ describe('NB24 test 7: step 3, the tie found in the first read', () => {
     const res = await post(call);
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({ posted: false, present: false, tie: { generation: 2, machines: ['M', 'O'], named: ['M', 'O'] } });
-    expect(res.body.error).toBe(tieError(['M', 'O'], 'The notice for M was not posted (Discord refused it: HTTP 429 (rate limited, retry after 1 s)).', EVERY));
+    expect(res.body.error).toBe(tieError(['M', 'O'], 'The notice for M was not posted (HTTP 429 (rate limited, retry after 1 s)).', EVERY));
   });
 
   it("(j2) O1's ordinary and O2's tie notice naming O1, the create answering 403: named O1 and O2", async () => {
@@ -337,7 +337,7 @@ describe('NB24 test 7: step 3, the tie found in the first read', () => {
     expect(res.status).toBe(409);
     expect(rest.creates()).toHaveLength(0);
     expect(res.body).toMatchObject({ posted: false, present: false });
-    expect(res.body.error).toBe(tieError(['M', 'O'], `The notice for M was not posted (a timeout)${tail('O')}`, ONE('O')));
+    expect(res.body.error).toBe(tieError(['M', 'O'], `The notice for M was not posted (the bot's owner could not be looked up: a timeout)${tail('O')}`, ONE('O')));
   });
 
   it("(k) the copy channel holding O's ordinary copy: the tie copy with its nonce, channel posted", async () => {
@@ -432,6 +432,7 @@ describe('NB24 test 7: step 4, the read after the post', () => {
   it.each([
     ['403', () => discordError(403, 50007, 'Cannot send messages to this user'), REFUSED_NOTE('Discord refused it: 50007 Cannot send messages to this user')],
     ['500', () => httpError(500, 'Internal Server Error'), UNCONFIRMED_NOTE('HTTP 500 (Internal Server Error)')],
+    ['401', () => httpError(401, 'Unauthorized'), REFUSED_NOTE('Discord refused the bot token')],
   ])('(g) as (f), the tie create answering %s: posted true, present true, the note, M\'s ordinary pinned before any unpin', async (_n, error, note) => {
     rest.seed(DM, noticeMessage(1, 'OLD'), true);
     oPostsDuringMyCreate();
@@ -515,7 +516,7 @@ describe('NB24 test 7: step 4, the read after the post', () => {
     rest.on('post', dmCreate, answer);
     expect(await post(call)).toEqual({
       status: 502,
-      body: { success: false, error: "Discord refused the switch notice to the bot's owner (Discord returned another message instead). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again." },
+      body: { success: false, error: "The switch notice to the bot's owner was not posted (Discord returned another message instead). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again." },
     });
   });
 
@@ -645,7 +646,7 @@ describe('NB24 test 7: step 4, the read after the post', () => {
     expect(rest.creates()).toHaveLength(0);
     expect(res).toEqual({
       status: 502,
-      body: { success: false, error: "The switch notice to the bot's owner was not sent (a timeout); nothing was posted. A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again." },
+      body: { success: false, error: "The switch notice to the bot's owner was not sent (the bot's owner could not be looked up: a timeout); nothing was posted. A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again." },
     });
   });
 

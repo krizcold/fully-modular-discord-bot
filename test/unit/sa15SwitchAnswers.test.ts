@@ -254,7 +254,7 @@ describe('sa15: the notice posted with no tie', () => {
     const res = await post();
     expect(res.status).toBe(502);
     expect(res.body.success).toBe(false);
-    expect(res.body.error).toContain('Discord refused the switch notice to the bot\'s owner (Discord returned another message instead)');
+    expect(res.body.error).toContain('The switch notice to the bot\'s owner was not posted (Discord returned another message instead)');
     expect(res.body.tie).toBeUndefined();
   });
 

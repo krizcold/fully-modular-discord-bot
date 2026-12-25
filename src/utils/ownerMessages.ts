@@ -111,6 +111,10 @@ export interface RequestFailureInfo {
   tokenMissing?: true;
   /** No request was sent: discord.js dropped the configured token at an earlier 401. */
   tokenRefused?: true;
+  /** No request was sent: /data/.env cannot be read, so whether a token is set is not known. */
+  tokenUnread?: true;
+  /** The step before the message that failed: the lookup of the bot's owner, or the opening of the DM. */
+  step?: 'owner' | 'dm';
 }
 
 class RequestFailure extends Error {
@@ -123,6 +127,7 @@ class RequestFailure extends Error {
 }
 
 const TOKEN_REFUSED = 'Discord refused the bot token';
+const TOKEN_UNREAD = 'the bot token could not be read from /data/.env';
 
 const configuredToken = (): string => loadCredentials({ quiet: true }).DISCORD_TOKEN ?? '';
 
@@ -162,6 +167,7 @@ function failureOf(error: unknown, signal?: AbortSignal): RequestFailure {
     if (signal?.aborted) return new RequestFailure({ cause: 'a timeout', timeout: true });
     if (restToken !== '') return new RequestFailure({ cause: TOKEN_REFUSED, tokenRefused: true });
     if (credentialsReadError() === null) return new RequestFailure({ cause: 'DISCORD_TOKEN is not set', tokenMissing: true });
+    return new RequestFailure({ cause: `a network error (${e.message})`, tokenUnread: true });
   }
   return new RequestFailure({ cause: `a network error (${code ?? e?.message ?? String(error)})` });
 }
@@ -187,15 +193,24 @@ async function request<T>(deadline: number, send: (signal: AbortSignal) => Promi
 async function ownerIds(deadline: number): Promise<{ botId: string; dmChannel: string }> {
   const asked = client();
   if (ids) return ids;
-  const app = await request<{ owner?: { id?: string }; team?: { owner_user_id?: string } | null; bot?: { id?: string } }>(
-    deadline, signal => client().get('/applications/@me', { signal }));
-  const owner = app.team?.owner_user_id ?? app.owner?.id;
-  const botId = app.bot?.id;
-  if (!owner || !botId) throw new RequestFailure({ cause: 'the application has no owner or bot user' });
-  const channel = await request<{ id?: string }>(deadline, signal => client().post('/users/@me/channels', { signal, body: { recipient_id: owner } }));
-  if (!channel.id) throw new RequestFailure({ cause: 'the DM channel has no id' });
+  let step: 'owner' | 'dm' = 'owner';
+  let found: { botId: string; dmChannel: string };
+  try {
+    const app = await request<{ owner?: { id?: string }; team?: { owner_user_id?: string } | null; bot?: { id?: string } }>(
+      deadline, signal => client().get('/applications/@me', { signal }));
+    const owner = app.team?.owner_user_id ?? app.owner?.id;
+    const botId = app.bot?.id;
+    if (!owner || !botId) throw new RequestFailure({ cause: 'the application has no owner or bot user' });
+    step = 'dm';
+    const channel = await request<{ id?: string }>(deadline, signal => client().post('/users/@me/channels', { signal, body: { recipient_id: owner } }));
+    if (!channel.id) throw new RequestFailure({ cause: 'the DM channel has no id' });
+    found = { botId, dmChannel: channel.id };
+  } catch (error) {
+    const failure = failureOf(error);
+    throw new RequestFailure({ ...failure.info, step }, failure.retryAfterMs);
+  }
   if (asked !== rest) throw new RequestFailure({ cause: "the bot token was changed while the bot's owner was looked up" });
-  ids = { botId, dmChannel: channel.id };
+  ids = found;
   return ids;
 }
 
@@ -371,6 +386,16 @@ export function discordWords(failure: RequestFailureInfo): string {
   return failure.cause;
 }
 
+/** Why a message was not sent, with the step before it that failed. */
+export function unsentWords(failure: RequestFailureInfo): string {
+  if (failure.lapsed) return 'the request ran out of time';
+  if (failure.tokenRefused || failure.status === 401) return TOKEN_REFUSED;
+  if (failure.tokenMissing || failure.tokenUnread) return failure.cause;
+  if (failure.step === 'owner') return `the bot's owner could not be looked up: ${discordWords(failure)}`;
+  if (failure.step === 'dm') return `the DM with the bot's owner could not be opened: ${discordWords(failure)}`;
+  return failure.cause;
+}
+
 /** Decision 23's channel cause for a refusal in a channel. */
 export function channelCause(failure: RequestFailureInfo): string {
   if (failure.code === 10003 || failure.status === 404) return 'the channel does not exist, or the bot is not in its server';
@@ -402,8 +427,9 @@ export async function postInPlace(place: OwnerPlace, body: Record<string, unknow
     const posted = { ok: true as const, channelId: String(answer?.channel_id ?? ''), messageId: String(answer?.id ?? ''), askedChannel: channel };
     return botId === null ? posted : { ...posted, notice: noticeOf(answer, botId) };
   } catch (error) {
-    const info = failureOf(error).info;
-    if (info.tokenMissing || info.tokenRefused) sent = false;
+    const failed = failureOf(error).info;
+    const info = failed.tokenUnread ? { ...failed, cause: TOKEN_UNREAD } : failed;
+    if (info.tokenMissing || info.tokenRefused || info.tokenUnread) sent = false;
     const unconfirmed = sent && !info.timeout && (info.status === undefined || info.status >= 500);
     return { ok: false, failure: unconfirmed ? { ...info, unconfirmed: true } : info, sent };
   }

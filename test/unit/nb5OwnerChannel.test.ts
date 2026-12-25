@@ -49,7 +49,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import type { NoticeRead, ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
-import { FakeOwnerRest, discordError, DM, httpError, networkError } from '../helpers/fakeOwnerRest';
+import { FakeOwnerRest, discordError, DM, httpError, networkError, rateLimitError } from '../helpers/fakeOwnerRest';
 import { forks, forkLogin } from '../helpers/forkMock';
 import { FakeDb } from '../helpers/fakePg';
 import { FakeHost, JOURNAL, PG_URL, freshJsonBot, readJson, serviceFor, useDatabaseUrl } from '../helpers/migrationRig';
@@ -225,6 +225,19 @@ describe('decision 23: PUT checks and the test post', () => {
     expect(await put(C)).toEqual({ status: 502, body: { success: false, unknown: true, error: `can't confirm whether the test message was posted: ${cause}; nothing was changed` } });
     expect(writes()).toHaveLength(0);
     expect((await get()).lastRefusal).toBeNull();
+  });
+
+  it.each([
+    ['a 401', () => httpError(401, 'Unauthorized'), 'The test message was not sent (Discord refused the bot token); nothing was changed'],
+    ['a 429', () => rateLimitError(2_500), 'The test message was not posted (HTTP 429 (rate limited, retry after 3 s)); nothing was changed'],
+  ])('NB108: a test post failing with %s answers 502 without blaming the channel, keeps no refusal and writes nothing', async (_name, error, text) => {
+    await primeOwnChoice();
+    fake.row = JSON.stringify(C);
+    rest.fail('post', new RegExp(`^/channels/${C}/messages$`), error());
+    expect(await put(C)).toEqual({ status: 502, body: { success: false, error: text } });
+    expect(rest.creates(C)).toHaveLength(1);
+    expect(writes()).toHaveLength(0);
+    expect(await get()).toEqual({ readable: true, channelId: C, lastRefusal: null });
   });
 
   it('a write answered with an error answers 502 not saved', async () => {

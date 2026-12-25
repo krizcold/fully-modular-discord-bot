@@ -1,7 +1,7 @@
 import { resolveDataBackend } from '../../utils/envLoader';
 import { atomicWriteFileSync } from '../../bot/internalSetup/utils/atomicWrite';
 import { FolderSyncError, writeErrorText } from '../../bot/internalSetup/utils/folderChain';
-import { channelCause, discordWords, hashNonce, placeWords, postInPlace, type OwnerPlace } from '../../utils/ownerMessages';
+import { channelCause, discordWords, hashNonce, placeWords, postInPlace, unsentWords, type OwnerPlace } from '../../utils/ownerMessages';
 import {
   noteChannelPosted, noteChannelRefusal, ownerMessagesFile, readOwnerChannelSetting, readOwnerMessageKey, recordOwnerMessageKey,
 } from './ownerChannel';
@@ -107,14 +107,18 @@ async function notifyOwner(text: string, key: string, deadline: number): Promise
   const nonce = hashNonce(place.kind === 'dm' ? `dm:${key}` : `channel:${place.id}:${key}`);
   const post = await postInPlace(place, { content: text }, nonce, deadline);
   if (!post.ok) {
+    if (!post.sent || post.failure.status === 401) {
+      return { status: 502, body: { success: false, error: `The message was not sent (${unsentWords(post.failure)}); nothing was posted` } };
+    }
     if (post.failure.timeout) {
-      return { status: 502, body: { success: false, unknown: true, error: "can't confirm whether the message was posted: Discord did not answer within 20 s" } };
+      return { status: 502, body: { success: false, unknown: true, error: "can't confirm whether the message was posted: Discord did not answer in time" } };
     }
     if (post.failure.unconfirmed) {
       return { status: 502, body: { success: false, unknown: true, error: `can't confirm whether the message was posted: ${post.failure.cause}` } };
     }
-    if (post.failure.tokenMissing || post.failure.tokenRefused) {
-      return { status: 502, body: { success: false, error: `The message was not sent (${post.failure.cause}); nothing was posted` } };
+    // discord.js raises the same error for Discord's 429 and for a limit it keeps itself before sending.
+    if (post.failure.status === 429) {
+      return { status: 502, body: { success: false, error: `The message was not posted (${post.failure.cause})` } };
     }
     if (place.kind === 'channel') {
       const cause = channelCause(post.failure);

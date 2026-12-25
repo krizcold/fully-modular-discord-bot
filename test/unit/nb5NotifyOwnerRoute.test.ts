@@ -11,7 +11,7 @@ import type { NoticeRead, ProbeAnswer } from '../../src/bot/internalSetup/utils/
 import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
-import { DM, FakeOwnerRest, discordError, httpError, networkError } from '../helpers/fakeOwnerRest';
+import { DM, FakeOwnerRest, discordError, httpError, networkError, rateLimitError } from '../helpers/fakeOwnerRest';
 import { NOTIFY_MS } from '../helpers/time.mjs';
 
 // NB5 section 8 test 10 (decision 14 with decision 23's place), on createManagedRoutes over a fake REST.
@@ -141,13 +141,13 @@ describe('decision 14: notify-owner', () => {
     expect(fs.existsSync(ownerMessagesFile())).toBe(false);
   });
 
-  it('a REST that never answers gives 502 unknown within the budget, the call aborted, nothing recorded', async () => {
+  it('a create that never answers gives 502 unknown within the budget, the call aborted, nothing recorded', async () => {
     _setManagedTiming({ notifyMs: 600, switchMs: 750 });
-    rest.answering = false;
+    rest.hang('post', /^\/channels\/\d+\/messages$/);
     const started = Date.now();
     const res = await notify({ text: 'one', key: 'k4' });
     expect(Date.now() - started).toBeLessThan(600 + 200);
-    expect(res).toEqual({ status: 502, body: { success: false, unknown: true, error: "can't confirm whether the message was posted: Discord did not answer within 20 s" } });
+    expect(res).toEqual({ status: 502, body: { success: false, unknown: true, error: "can't confirm whether the message was posted: Discord did not answer in time" } });
     expect(rest.aborted.length).toBeGreaterThan(0);
     expect(fs.existsSync(ownerMessagesFile())).toBe(false);
   });
@@ -257,6 +257,77 @@ describe('review round 1, lane D: notify-owner', () => {
     expect(Date.now() - started).toBeLessThan(50 + 600 + 200);
     expect((await first).body.unknown).toBe(true);
     expect(rest.creates()).toHaveLength(1);
+  });
+});
+
+describe('NB108: a message Discord never received is not told as one it refused', () => {
+  const LOOKUP = ['get', /^\/applications\/@me$/] as const;
+  const OPENING = ['post', /^\/users\/@me\/channels$/] as const;
+  const NO_LOOKUP = "the bot's owner could not be looked up";
+  const NO_DM = "the DM with the bot's owner could not be opened";
+  const notSent = (cause: string) => ({ status: 502, body: { success: false, error: `The message was not sent (${cause}); nothing was posted` } });
+  const nothingKept = () => {
+    expect(fs.existsSync(ownerMessagesFile())).toBe(false);
+    expect(ownerChannelState().lastRefusal).toBeNull();
+  };
+
+  it.each([
+    ['the lookup', LOOKUP, NO_LOOKUP],
+    ['the opening of the DM', OPENING, NO_DM],
+  ] as const)('%s failing on the network, a time limit, a 5xx, a rate limit or a 4xx: not sent, with the step named', async (_what, [method, route], step) => {
+    const failures: Array<[string, () => unknown, string]> = [
+      ['network', () => { throw networkError(); }, 'a network error (fetch failed)'],
+      ['5xx', () => { throw httpError(503, 'Service Unavailable'); }, 'HTTP 503 (Service Unavailable)'],
+      ['429', () => { throw rateLimitError(2_500); }, 'HTTP 429 (rate limited, retry after 3 s)'],
+      ['4xx', () => { throw discordError(403, 50007, 'Cannot send messages to this user'); }, '50007 Cannot send messages to this user'],
+      ['time limit', () => 'hang', 'a timeout'],
+    ];
+    for (const [name, answer, cause] of failures) {
+      rest = new FakeOwnerRest(300);
+      rest.on(method, route, answer);
+      expect.soft(await notify({ text: 'one', key: `nb108-${name}` }), name).toEqual(notSent(`${step}: ${cause}`));
+      expect.soft(rest.creates(), name).toHaveLength(0);
+    }
+    nothingKept();
+  });
+
+  it('an application with no owner, and a DM channel with no id, name their step', async () => {
+    rest.on(...LOOKUP, () => ({}));
+    expect(await notify({ text: 'one', key: 'nb108-owner' })).toEqual(notSent(`${NO_LOOKUP}: the application has no owner or bot user`));
+    rest = new FakeOwnerRest(300);
+    rest.on(...OPENING, () => ({}));
+    expect(await notify({ text: 'one', key: 'nb108-dm' })).toEqual(notSent(`${NO_DM}: the DM channel has no id`));
+    nothingKept();
+  });
+
+  it('a request whose time ran out before the create was due: not sent', async () => {
+    let late = 0;
+    const now = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + late);
+    rest.on(...OPENING, () => { late = NOTIFY_MS + 1_000; return undefined; });
+    expect(await notify({ text: 'one', key: 'nb108-late' })).toEqual(notSent('the request ran out of time'));
+    expect(rest.creates()).toHaveLength(0);
+    nothingKept();
+  });
+
+  it.each([["the owner's DMs", DM], ['the chosen channel', C]])('the create in %s: a 401 is the token, a rate limit is no refusal, an answer that never came is unknown', async (_what, place) => {
+    if (place === C) channelFile(C);
+    const create = new RegExp(`^/channels/${place}/messages$`);
+    const cases: Array<[string, () => unknown, unknown]> = [
+      ['401', () => { throw discordError(401, 0, '401: Unauthorized'); }, notSent('Discord refused the bot token')],
+      ['429', () => { throw rateLimitError(2_500); }, { status: 502, body: { success: false, error: 'The message was not posted (HTTP 429 (rate limited, retry after 3 s))' } }],
+      ['network', () => { throw networkError(); }, { status: 502, body: { success: false, unknown: true, error: "can't confirm whether the message was posted: a network error (fetch failed)" } }],
+      ['5xx', () => { throw httpError(503, 'Service Unavailable'); }, { status: 502, body: { success: false, unknown: true, error: "can't confirm whether the message was posted: HTTP 503 (Service Unavailable)" } }],
+      ['time limit', () => 'hang', { status: 502, body: { success: false, unknown: true, error: "can't confirm whether the message was posted: Discord did not answer in time" } }],
+    ];
+    for (const [name, answer, expected] of cases) {
+      rest = new FakeOwnerRest(300);
+      rest.on('post', create, answer);
+      expect.soft(await notify({ text: 'one', key: `nb108-create-${name}` }), name).toEqual(expected);
+      expect.soft(rest.creates(place), name).toHaveLength(1);
+      expect.soft(ownerChannelState().lastRefusal, name).toBeNull();
+    }
+    nothingKept();
   });
 });
 

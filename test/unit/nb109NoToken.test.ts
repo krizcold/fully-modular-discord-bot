@@ -309,6 +309,34 @@ describe('NB109: an owner message with no token set was not sent', () => {
     expect(ownerChannelState().lastRefusal).toBeNull();
     expect(requests).toEqual([]);
   });
+
+  describe('NB108: with a /data/.env that cannot be read, so no token is known', () => {
+    const UNREAD_TOKEN = 'the bot token could not be read from /data/.env';
+    beforeEach(() => { fs.mkdirSync(dataPath('.env')); });
+    afterEach(() => {
+      expect(ownerChannelState().lastRefusal).toBeNull();
+      expect(requests).toEqual([]);
+    });
+
+    it.each([["the owner's DMs", null], ['the chosen channel', OWNER_CHANNEL]])('notify-owner to %s', async (_what, channelId) => {
+      if (channelId) fs.writeFileSync(ownerChannelFile(), JSON.stringify({ channelId }));
+      expect(await route(createManagedRoutes(manager), '/notify-owner', { body: { text: 'hi', key: 'nb108' } }, 'post'))
+        .toEqual({ status: 502, body: { success: false, error: `The message was not sent (${UNREAD_TOKEN}); nothing was posted` } });
+      expect(fs.existsSync(ownerMessagesFile())).toBe(false);
+    });
+
+    it('the switch notice', async () => {
+      setBackendKind('postgres');
+      expect(await route(createManagedRoutes(manager), '/switch-notice', { body: { machine: 'M', generation: 1, date: '2026-12-23T10:00:00.000Z' } }, 'post'))
+        .toMatchObject({ status: 502, body: { success: false, error: expect.stringMatching(`^The switch notice to the bot's owner was not sent \\(${UNREAD_TOKEN}\\); nothing was posted\\.`) } });
+    });
+
+    it('the test post of the owner channel setting', async () => {
+      expect(await route(createSetupRoutes(manager), '/owner-channel', { body: { channelId: OWNER_CHANNEL } }, 'put'))
+        .toEqual({ status: 502, body: { success: false, error: `The test message was not sent (${UNREAD_TOKEN}); nothing was changed` } });
+      expect(fs.existsSync(ownerChannelFile())).toBe(false);
+    });
+  });
 });
 
 describe('NB112: an owner message the library refused unsent for the refused token was not sent', () => {

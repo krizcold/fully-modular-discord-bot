@@ -249,12 +249,13 @@ describe('the key and the fates of the message', () => {
   });
 
   it('a 502 with unknown is unknown and is never sent again', async () => {
-    rest.answering = false;
+    let answering = false;
+    rest.on('post', /^\/channels\/\d+\/messages$/, () => (answering ? undefined : 'hang'));
     await updateAlerts({ now: T0, state: failing(), snapshots: list });
     expect(onDisk().alerts['snapshot-failed'].message).toEqual({
-      state: 'unknown', at: T0, error: "can't confirm whether the message was posted: Discord did not answer within 20 s",
+      state: 'unknown', at: T0, error: "can't confirm whether the message was posted: Discord did not answer in time",
     });
-    rest.answering = true;
+    answering = true;
     const calls = rest.calls.length;
     const s = onDisk();
     for (const later of [T0 + H, T0 + 5 * H, T0 + 30 * H]) await updateAlerts({ now: later, state: s, snapshots: list });
@@ -275,6 +276,18 @@ describe('the key and the fates of the message', () => {
     expect(rest.creates(DM)).toHaveLength(1);
     expect(rest.creates(DM)[0].options.body.nonce).toBe(hashNonce(`dm:${first.key}`));
     expect(onDisk().alerts['snapshot-failed']).toMatchObject({ key: first.key, since: T0, message: { state: 'sent', at: T0 + RETRY_MS } });
+  });
+
+  it('NB108: a lookup of the owner that never answers is failed, not unknown, and the alert is sent an hour later', async () => {
+    rest.answering = false;
+    await updateAlerts({ now: T0, state: failing(), snapshots: list });
+    expect(onDisk().alerts['snapshot-failed'].message).toEqual({
+      state: 'failed', at: T0, error: "The message was not sent (the bot's owner could not be looked up: a timeout); nothing was posted",
+    });
+    rest.answering = true;
+    await updateAlerts({ now: T0 + RETRY_MS, state: onDisk(), snapshots: list });
+    expect(rest.creates(DM)).toHaveLength(1);
+    expect(onDisk().alerts['snapshot-failed'].message).toMatchObject({ state: 'sent', at: T0 + RETRY_MS });
   });
 
   it('a 502 without unknown (the record of posted messages cannot be read) is failed with its error', async () => {

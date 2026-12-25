@@ -9,7 +9,7 @@ import { atomicWriteFileSync } from '../../bot/internalSetup/utils/atomicWrite';
 import { FolderSyncError, writeErrorText } from '../../bot/internalSetup/utils/folderChain';
 import { shortLivedClient } from '../../bot/internalSetup/utils/pgClient';
 import { ownerChannelFromFile, ownerChannelOf, type OwnerChannelValue } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
-import { channelCause, postInPlace } from '../../utils/ownerMessages';
+import { channelCause, postInPlace, unsentWords } from '../../utils/ownerMessages';
 import { OWNER_KEY_PREFIX, OWNER_KEYS_DAYS, OWNER_KEYS_MAX } from '../../bot/internalSetup/utils/ownerMessageRecord';
 import { rowBackend } from '../../bot/internalSetup/utils/sharedStore';
 import type { SharedStatement } from '../../bot/internalSetup/utils/dataBackends/postgresBackend';
@@ -305,7 +305,8 @@ async function putOnce(host: OwnerChannelHost, value: unknown): Promise<RouteAns
       if (post.failure.unconfirmed) {
         return { status: 502, body: { success: false, unknown: true, error: `can't confirm whether the test message was posted: ${post.failure.cause}; nothing was changed` } };
       }
-      if (post.failure.tokenMissing || post.failure.tokenRefused) return refused(502, `The test message was not sent (${post.failure.cause}); nothing was changed`);
+      if (!post.sent || post.failure.status === 401) return refused(502, `The test message was not sent (${unsentWords(post.failure)}); nothing was changed`);
+      if (post.failure.status === 429) return refused(502, `The test message was not posted (${post.failure.cause}); nothing was changed`);
       const cause = channelCause(post.failure);
       noteChannelRefusal(channelId, cause);
       return refused(400, `The bot cannot post in channel ${channelId}: ${cause}; nothing was changed`);

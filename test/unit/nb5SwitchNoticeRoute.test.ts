@@ -9,7 +9,7 @@ import { parseAddressList } from '../../src/utils/databaseAddress';
 import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
-import { BOT, DM, FakeOwnerRest, discordError, httpError, networkError } from '../helpers/fakeOwnerRest';
+import { BOT, DM, FakeOwnerRest, discordError, httpError, networkError, rateLimitError } from '../helpers/fakeOwnerRest';
 import { ownerChannelState } from '../../src/webui/utils/ownerChannel';
 import fs from 'fs';
 import { MARKER_FILE, writeFileMarker } from '../../src/bot/internalSetup/utils/dataBackends/recognitionGuard';
@@ -166,10 +166,22 @@ describe('decision 15: switch-notice', () => {
     expect(await post(ok)).toEqual({ status: 502, body: { success: false, error: "Discord refused the switch notice to the bot's owner (50007 Cannot send messages to this user). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again." } });
   });
 
+  it.each([
+    ['the create, a 401', 'post', /^\/channels\/\d+\/messages$/, () => httpError(401, 'Unauthorized'), 'was not sent (Discord refused the bot token); nothing was posted.', 1],
+    ['the create, a 429', 'post', /^\/channels\/\d+\/messages$/, () => rateLimitError(2_500), 'was not posted (HTTP 429 (rate limited, retry after 3 s)).', 1],
+    ['the owner lookup, a 503', 'get', /^\/applications\/@me$/, () => httpError(503, 'Service Unavailable'), "was not sent (the bot's owner could not be looked up: HTTP 503 (Service Unavailable)); nothing was posted.", 0],
+    ['the owner lookup, a 429', 'get', /^\/applications\/@me$/, () => rateLimitError(2_500), "was not sent (the bot's owner could not be looked up: HTTP 429 (rate limited, retry after 3 s)); nothing was posted.", 0],
+    ['the DM opening, a 403', 'post', /^\/users\/@me\/channels$/, () => discordError(403, 50007, 'Cannot send messages to this user'), "was not sent (the DM with the bot's owner could not be opened: 50007 Cannot send messages to this user); nothing was posted.", 0],
+  ] as Array<[string, 'get' | 'post', RegExp, () => Error, string, number]>)('NB108: a failure that is no refusal of the notice is not told as one: %s', async (_name, method, route, error, words, creates) => {
+    rest.fail(method, route, error());
+    expect(await post(ok)).toEqual({ status: 502, body: { success: false, error: `The switch notice to the bot's owner ${words} A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.` } });
+    expect(rest.creates()).toHaveLength(creates);
+  });
+
   it('a budget that lapses during the post aborts the call and answers unknown', async () => {
     rest.hang('post', /^\/channels\/\d+\/messages$/);
     const res = await post(ok);
-    expect(res).toEqual({ status: 502, body: { success: false, unknown: true, error: "can't confirm whether the notice was posted: Discord did not answer within 25 s" } });
+    expect(res).toEqual({ status: 502, body: { success: false, unknown: true, error: "can't confirm whether the notice was posted: Discord did not answer in time" } });
     expect(rest.aborted.length).toBeGreaterThan(0);
   });
 });
@@ -272,7 +284,7 @@ describe("decision 15 with decision 23: the copy in the chosen channel", () => {
   it('a DM create answered with a message in C answers the DM refusal and posts no copy', async () => {
     rest.on('post', new RegExp(`^/channels/${DM}/messages$`), () => ({ id: 'cMsg', channel_id: C }));
     const res = await post(ok);
-    expect(res).toEqual({ status: 502, body: { success: false, error: `Discord refused the switch notice to the bot's owner (Discord returned a message in channel ${C} instead). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.` } });
+    expect(res).toEqual({ status: 502, body: { success: false, error: `The switch notice to the bot's owner was not posted (Discord returned a message in channel ${C} instead). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.` } });
     expect(rest.creates(C)).toHaveLength(0);
   });
 });

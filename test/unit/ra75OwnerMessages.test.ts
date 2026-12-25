@@ -165,7 +165,7 @@ describe('ra75: postInPlace', () => {
   it('a DM post whose owner lookup failed was never sent and is not unconfirmed', async () => {
     fakeRest({ appFail: networkError() });
     const answer = await postInPlace({ kind: 'dm' }, { content: 'hi' }, 'n1', FAR());
-    expect(answer).toStrictEqual({ ok: false, failure: { cause: 'a network error (ECONNRESET)' }, sent: false });
+    expect(answer).toStrictEqual({ ok: false, failure: { cause: 'a network error (ECONNRESET)', step: 'owner' }, sent: false });
   });
 
   it('a sent post that timed out is not marked unconfirmed', async () => {

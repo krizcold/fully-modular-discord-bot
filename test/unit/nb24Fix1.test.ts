@@ -133,7 +133,7 @@ describe("NB24-B-2 / NB24-RUN-5: a returned notice of M's own", () => {
     rest.on('post', dmCreate, () => ({ id: 'mTie', channel_id: DM, author: { id: BOT }, ...noticeMessage(2, 'M', ['O']) }));
     expect(await post(call)).toEqual({
       status: 502,
-      body: { success: false, error: `Discord refused the switch notice to the bot's owner (${ANOTHER}). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.` },
+      body: { success: false, error: `The switch notice to the bot's owner was not posted (${ANOTHER}). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.` },
     });
   });
 

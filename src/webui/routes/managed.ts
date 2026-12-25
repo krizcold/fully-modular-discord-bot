@@ -11,7 +11,7 @@ import { FolderSyncError, writeErrorText } from '../../bot/internalSetup/utils/f
 import { decideMain } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import {
   channelCause, discordWords, hashNonce, machineList, machinesAt, namesOf, noticeEmbed, pinMessage, placeWords, postInPlace,
-  readNoticesIn, sortedMachines, unpinMessages,
+  readNoticesIn, sortedMachines, unpinMessages, unsentWords,
   type FoundNotice, type Notice, type RequestFailureInfo,
 } from '../../utils/ownerMessages';
 import { noteChannelPosted, noteChannelRefusal } from '../utils/ownerChannel';
@@ -84,13 +84,19 @@ function switchBody(body: any): { notice: Notice; repeat: boolean } | null {
 }
 
 const SWITCH_NOT_SENT = (cause: string) => `The switch notice to the bot's owner was not sent (${cause}); nothing was posted. A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.`;
+const SWITCH_NOT_POSTED = (cause: string) => `The switch notice to the bot's owner was not posted (${cause}). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.`;
 const SWITCH_REFUSED = (words: string) => `Discord refused the switch notice to the bot's owner (${words}). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.`;
 const BUDGET_GONE = "the route's budget of 25 s ran out";
 const ANOTHER_MESSAGE = 'Discord returned another message instead';
 const PIN_LATER = 'a machine that comes back after more than 100 later messages in that conversation will not find it';
 
-/** The cause of a create that was never sent (NB24 decision 7). */
+/** The cause of a failed request; a budget that ran out is named as the route's (NB24 decision 7). */
 const unsentCause = (failure: RequestFailureInfo) => (failure.lapsed ? BUDGET_GONE : failure.cause);
+/** Null for Discord's refusal of the notice and for an unknown end. */
+function notPostedCause(post: { failure: RequestFailureInfo; sent: boolean }): string | null {
+  if (post.failure.lapsed) return BUDGET_GONE;
+  return !post.sent || post.failure.status === 401 || post.failure.status === 429 ? unsentWords(post.failure) : null;
+}
 
 type ChannelOutcome = 'posted' | 'already' | 'none' | 'failed';
 
@@ -135,7 +141,8 @@ async function copyStep(ownerChannel: OwnerChannel, notice: Notice, others: stri
   const parts = others === null ? ['copy', id, notice.generation, notice.machine] : ['copy', id, notice.generation, notice.machine, 'tie'];
   const copy = await postInPlace({ kind: 'channel', id }, { embeds: [noticeEmbed(notice, others ?? undefined)] }, hashNonce(JSON.stringify(parts)), deadline);
   if (!copy.ok) {
-    if (!copy.sent) return failed(unsentCause(copy.failure));
+    const notPosted = notPostedCause(copy);
+    if (notPosted !== null) return failed(notPosted);
     if (copy.failure.timeout) {
       notes.push(`can't confirm whether the copy in channel ${id} was posted: Discord did not answer in time`);
       return 'failed';
@@ -249,7 +256,8 @@ async function switchNotice(notice: Notice, repeat: boolean, deadline: number): 
     if (!tie) {
       const post = await postInPlace({ kind: 'dm' }, { embeds: [noticeEmbed(notice, others)] }, hashNonce(JSON.stringify(['main', g, machine, 'tie'])), deadline);
       if (!post.ok) {
-        if (!post.sent) create = { kind: 'refused', cause: unsentCause(post.failure) };
+        const notPosted = notPostedCause(post);
+        if (notPosted !== null) create = { kind: 'refused', cause: notPosted };
         else if (post.failure.timeout || post.failure.unconfirmed) create = { kind: 'unconfirmed', cause: post.failure.cause };
         else create = { kind: 'refused', cause: `Discord refused it: ${discordWords(post.failure)}` };
       } else {
@@ -332,9 +340,12 @@ async function switchNotice(notice: Notice, repeat: boolean, deadline: number): 
   if (Date.now() >= deadline) return lapsedAnswer(SWITCH_LAPSED);
   const post = await postInPlace({ kind: 'dm' }, { embeds: [noticeEmbed(notice)] }, hashNonce(JSON.stringify(['main', g, machine])), deadline);
   if (!post.ok) {
-    if (!post.sent) return { status: 502, body: { success: false, error: SWITCH_NOT_SENT(unsentCause(post.failure)) } };
+    const notPosted = notPostedCause(post);
+    if (notPosted !== null) {
+      return { status: 502, body: { success: false, error: (post.failure.status === 429 && post.sent ? SWITCH_NOT_POSTED : SWITCH_NOT_SENT)(notPosted) } };
+    }
     if (post.failure.timeout) {
-      return { status: 502, body: { success: false, unknown: true, error: "can't confirm whether the notice was posted: Discord did not answer within 25 s" } };
+      return { status: 502, body: { success: false, unknown: true, error: "can't confirm whether the notice was posted: Discord did not answer in time" } };
     }
     if (post.failure.unconfirmed) {
       return { status: 502, body: { success: false, unknown: true, error: `can't confirm whether the notice was posted: ${post.failure.cause}` } };
@@ -342,7 +353,7 @@ async function switchNotice(notice: Notice, repeat: boolean, deadline: number): 
     return { status: 502, body: { success: false, error: SWITCH_REFUSED(discordWords(post.failure)) } };
   }
   if (post.channelId !== post.askedChannel) {
-    return { status: 502, body: { success: false, error: SWITCH_REFUSED(`Discord returned a message in channel ${post.channelId} instead`) } };
+    return { status: 502, body: { success: false, error: SWITCH_NOT_POSTED(`Discord returned a message in channel ${post.channelId} instead`) } };
   }
   const returned = post.notice ?? null;
   if (returned && returned.generation === g && returned.machine !== machine) {
@@ -351,7 +362,7 @@ async function switchNotice(notice: Notice, repeat: boolean, deadline: number): 
       { posted: false, present: false, pinned: false, channel: tieCopySkipped(false) });
   }
   if (!returned || returned.generation !== g || returned.machine !== machine || returned.tie) {
-    return { status: 502, body: { success: false, error: SWITCH_REFUSED(ANOTHER_MESSAGE) } };
+    return { status: 502, body: { success: false, error: SWITCH_NOT_POSTED(ANOTHER_MESSAGE) } };
   }
 
   // Decision 8: the DM read again before any pin, so two machines that posted at once find each other.

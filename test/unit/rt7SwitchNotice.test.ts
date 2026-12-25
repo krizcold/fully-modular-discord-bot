@@ -9,7 +9,7 @@ import { parseAddressList } from '../../src/utils/databaseAddress';
 import type { ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { setBackendKind } from '../helpers/backendKind';
 import { startApp } from '../helpers/configRig';
-import { DM, FakeOwnerRest, discordError } from '../helpers/fakeOwnerRest';
+import { DM, FakeOwnerRest, discordError, httpError, rateLimitError } from '../helpers/fakeOwnerRest';
 import { NOTIFY_MS } from '../helpers/time.mjs';
 
 const TOKEN = 'rt7-token';
@@ -188,6 +188,23 @@ describe('rt7: the copy in the chosen channel', () => {
     const res = await post(ok);
     expect(res.body.channel).toBe('failed');
     expect(ownerChannelState().lastRefusal).toMatchObject({ channelId: C, text: 'the bot cannot see that channel' });
+  });
+
+  it.each([
+    ['a 401', () => httpError(401, 'Unauthorized'), 'Discord refused the bot token'],
+    ['a 429', () => rateLimitError(2_500), 'HTTP 429 (rate limited, retry after 3 s)'],
+  ])('NB108: a copy failing with %s names that cause and keeps no refusal', async (_name, error, cause) => {
+    rest.fail('post', new RegExp(`^/channels/${C}/messages$`), error());
+    const res = await post(ok);
+    expect(res).toEqual({
+      status: 200,
+      body: {
+        success: true, posted: true, pinned: true, channel: 'failed',
+        note: `The notice is in the owner's DMs, but its copy in channel ${C} was not posted (${cause})`,
+      },
+    });
+    expect(rest.creates(C)).toHaveLength(1);
+    expect(ownerChannelState().lastRefusal).toBeNull();
   });
 
   it('a posted copy clears an earlier refusal of the channel', async () => {
