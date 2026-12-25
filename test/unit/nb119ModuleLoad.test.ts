@@ -4,8 +4,8 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // NB119: what the real ModuleLoader makes of a module folder at the start of the bot. A panel that an index file of its
-// folder exports again is one panel, and the handlers a module's onLoad and onReady register are filed under it, so its
-// unload takes them off the client.
+// folder exports again is one panel, and the handlers a module's onLoad and onReady register belong to it, so its unload
+// takes them off the client.
 
 const h = vi.hoisted(() => ({ manifests: [] as string[] }));
 
@@ -15,7 +15,7 @@ import { registerButtonHandler } from '../../src/bot/internalSetup/events/intera
 import { registerModalHandler } from '../../src/bot/internalSetup/events/interactionCreate/modalSubmitHandler';
 import { registerDropdownHandler } from '../../src/bot/internalSetup/events/interactionCreate/dropdownHandler';
 import { registerReactionHandler } from '../../src/bot/internalSetup/events/messageReactionAdd/reactionHandler';
-import { createHandlerMaps, dropFiledHandlers } from '../../src/bot/internalSetup/utils/moduleHandlers';
+import { createHandlerMaps, dropModuleHandlers } from '../../src/bot/internalSetup/utils/moduleHandlers';
 import { runLoadHooks, runReadyHooks } from '../../src/bot/internalSetup/utils/moduleHooks';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry, resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
@@ -98,7 +98,7 @@ describe('the handlers a load hook registers', () => {
     return { client, loaded };
   }
 
-  it('are filed under their own module, named after it, and leave with it', async () => {
+  it('are named after their own module and leave with it', async () => {
     const noop = async () => undefined;
     const { client, loaded } = await load({
       nb119c: {
@@ -107,10 +107,11 @@ describe('the handlers a load hook registers', () => {
       },
       nb119d: { onLoad: ctx => { registerButtonHandler(ctx.client, 'd_button', noop); } },
     });
-    const c = loaded.find(m => m.manifest.name === 'nb119c')!;
-    expect(c.registeredInteractionIds).toEqual({ buttons: ['c_button'], modals: ['c_form'], dropdowns: ['c_menu'] });
-    expect(c.registeredReactionIds).toEqual({ reactions: ['c_x'], reactionRemoves: [] });
+    expect(loaded).toHaveLength(2);
     expect(client.buttonHandlers.get('c_button')._moduleName).toBe('nb119c');
+    expect(client.modalHandlers.get('c_form')._moduleName).toBe('nb119c');
+    expect(client.dropdownHandlers.get('c_menu')._moduleName).toBe('nb119c');
+    expect(client.reactionHandlers.get('c_x')._moduleName).toBe('nb119c');
     expect(client.buttonHandlers.get('d_button')._moduleName).toBe('nb119d');
     expect(errorTagged).toEqual([]);
 
@@ -119,12 +120,12 @@ describe('the handlers a load hook registers', () => {
     expect(ids(client)).toEqual(['d_button']);
   });
 
-  it('a hook that throws after a registration is logged as an error, and what it registered is filed', async () => {
-    const { client, loaded } = await load({
+  it('a hook that throws after a registration is logged as an error, and what it registered belongs to the module', async () => {
+    const { client } = await load({
       nb119e: { onLoad: ctx => { registerButtonHandler(ctx.client, 'e_button', async () => undefined); throw new Error('boom'); } },
     });
     expect(errorTagged).toEqual(['[ModuleLoader] onLoad hook failed for nb119e: Error: boom']);
-    expect(dropFiledHandlers(client, loaded[0])).toEqual({ interactions: 1, reactions: 0 });
+    expect(dropModuleHandlers(client, 'nb119e')).toEqual({ interactions: 1, reactions: 0 });
     expect(ids(client)).toEqual([]);
   });
 });

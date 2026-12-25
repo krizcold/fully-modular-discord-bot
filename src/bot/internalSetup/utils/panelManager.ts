@@ -2,6 +2,7 @@ import { ButtonBuilder, ButtonStyle, Client } from 'discord.js';
 import { getConfigProperty } from './configManager';
 import { getPremiumManager } from './premiumManager';
 import { userGateText } from './panel/panelUserGate';
+import { runAsModule } from './moduleHandlers';
 import { getModuleRegistry } from './moduleRegistry';
 import {
   PanelOptions,
@@ -169,7 +170,7 @@ export class PanelManager {
 
     if (typeof panel.initialize === 'function') {
       try {
-        panel.initialize(this.client);
+        runAsModule(extractModuleNameFromPanel(panel), () => panel.initialize!(this.client));
       } catch (error) {
         console.error(`[PanelManager] Error initializing panel ${panel.id}:`, error);
       }
@@ -264,7 +265,7 @@ export class PanelManager {
     }
 
     try {
-      let response = await panel.callback(context);
+      let response = await runAsModule(extractModuleNameFromPanel(panel), () => panel.callback(context));
 
       if (shouldBePersistent(panel, context) && context.interaction) {
         await createPersistentPanel(context, panel, response);
@@ -306,13 +307,11 @@ export class PanelManager {
     }
 
     try {
-      let response: PanelResponse | null;
-
-      if (panel.persistent && context.accessMethod !== 'web_ui') {
-        response = await handlePersistentPanelButton(context, panel, buttonId);
-      } else {
-        response = await panel.handleButton(context, buttonId);
-      }
+      const response = await runAsModule(extractModuleNameFromPanel(panel), () =>
+        panel.persistent && context.accessMethod !== 'web_ui'
+          ? handlePersistentPanelButton(context, panel, buttonId)
+          : panel.handleButton!(context, buttonId)
+      );
 
       // null means the handler handled the interaction directly (e.g., file download/upload)
       if (!response) {
@@ -354,7 +353,7 @@ export class PanelManager {
     }
 
     try {
-      const response = await panel.handleDropdown(context, values, dropdownId);
+      const response = await runAsModule(extractModuleNameFromPanel(panel), () => panel.handleDropdown!(context, values, dropdownId));
 
       return injectReturnButtonIfNeeded(response, context);
     } catch (error) {
@@ -392,13 +391,11 @@ export class PanelManager {
     }
 
     try {
-      let response: PanelResponse | null;
-
-      if (panel.persistent && context.accessMethod !== 'web_ui') {
-        response = await handlePersistentPanelModal(context, panel, modalId);
-      } else {
-        response = await panel.handleModal(context, modalId);
-      }
+      const response = await runAsModule(extractModuleNameFromPanel(panel), () =>
+        panel.persistent && context.accessMethod !== 'web_ui'
+          ? handlePersistentPanelModal(context, panel, modalId)
+          : panel.handleModal!(context, modalId)
+      );
 
       // null means the handler handled the interaction directly (e.g., file download/upload)
       if (!response) {
@@ -455,6 +452,11 @@ export class PanelManager {
    * Web-UI Methods - Delegated to PanelWebUIAdapter
    */
 
+  private asPanelModule<T>(panelId: string, run: () => T): T {
+    const panel = this.panels.get(panelId);
+    return runAsModule(panel && extractModuleNameFromPanel(panel), run);
+  }
+
   public getWebUIPanelList(): PanelListItem[] {
     return this.webUIAdapter.getWebUIPanelList();
   }
@@ -466,7 +468,7 @@ export class PanelManager {
     navigationStack?: string[],
     channelId?: string | null
   ): Promise<WebUIResponse<SerializedPanelResponse>> {
-    return await this.webUIAdapter.executePanelForWebUI(panelId, userId, guildId, navigationStack, channelId);
+    return await this.asPanelModule(panelId, () => this.webUIAdapter.executePanelForWebUI(panelId, userId, guildId, navigationStack, channelId));
   }
 
   public async handleWebUIButton(
@@ -477,7 +479,7 @@ export class PanelManager {
     navigationStack?: string[],
     channelId?: string | null
   ): Promise<WebUIResponse<SerializedPanelResponse>> {
-    return await this.webUIAdapter.handleWebUIButton(panelId, buttonId, userId, guildId, navigationStack, channelId);
+    return await this.asPanelModule(panelId, () => this.webUIAdapter.handleWebUIButton(panelId, buttonId, userId, guildId, navigationStack, channelId));
   }
 
   public async handleWebUIDropdown(
@@ -489,7 +491,7 @@ export class PanelManager {
     navigationStack?: string[],
     channelId?: string | null
   ): Promise<WebUIResponse<SerializedPanelResponse>> {
-    return await this.webUIAdapter.handleWebUIDropdown(panelId, values, userId, guildId, dropdownId, navigationStack, channelId);
+    return await this.asPanelModule(panelId, () => this.webUIAdapter.handleWebUIDropdown(panelId, values, userId, guildId, dropdownId, navigationStack, channelId));
   }
 
   public async handleWebUIModal(
@@ -501,7 +503,7 @@ export class PanelManager {
     navigationStack?: string[],
     channelId?: string | null
   ): Promise<WebUIResponse<SerializedPanelResponse>> {
-    return await this.webUIAdapter.handleWebUIModal(panelId, modalId, fields, userId, guildId, navigationStack, channelId);
+    return await this.asPanelModule(panelId, () => this.webUIAdapter.handleWebUIModal(panelId, modalId, fields, userId, guildId, navigationStack, channelId));
   }
 }
 

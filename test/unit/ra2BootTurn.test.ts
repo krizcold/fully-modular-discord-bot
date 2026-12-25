@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { WAIT_MS } from '../helpers/time.mjs';
 
-// clientInitializer.ts's runInitializers: the handler ids each module's turn files under it (fileNewHandlers), a
-// module's boot turn in its start's window (bootTurn: the 60 s and 10 minute bounds, the error lines, how the start
+// clientInitializer.ts's runInitializers: the owner of the handlers each module's turn registers, a module's boot turn in its start's window (bootTurn: the 60 s and 10 minute bounds, the error lines, how the start
 // ends) and the initializers no loaded module owns. Fake modules come from a stubbed ModuleLoader; a boot start is
 // opened and handed to the turn as the boot loop does.
 
@@ -28,6 +27,7 @@ import os from 'os';
 import path from 'path';
 import type { Client } from 'discord.js';
 import { _resetBootModules, loadModules, registerModuleComponents, runInitializers } from '../../src/bot/internalSetup/clientInitializer';
+import { registerButtonHandler } from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
 import { resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import {
   _resetModuleCrashes, handToBootTurn, openStarts, startFailureOf, starting, startModule, type ModuleStart,
@@ -103,43 +103,30 @@ afterEach(() => {
   fs.rmSync(storeRecordPath(), { force: true });
 });
 
-describe('the handler ids a module turn files', () => {
-  it('files exactly the new ids of every kind under a module that had none, and names every info', async () => {
+describe('the handlers a module turn registers', () => {
+  it.each([['with a boot start', true], ['with none', false]])('are named after the module %s, also those it registers after an await', async (_what, handed) => {
     const client = newClient();
-    const infos: Record<string, any> = {};
+    let registered!: () => void;
+    const done = new Promise<void>(resolve => { registered = resolve; });
     const mod = fakeModule('alpha', [{
       name: 'alpha-cmd',
-      initialize: (c: any) => {
-        for (const kind of ['buttonHandlers', 'modalHandlers', 'dropdownHandlers', 'reactionHandlers']) {
-          infos[kind] = { label: kind };
-          c[kind].set(`new-${kind}`, infos[kind]);
-        }
-        infos.reactionRemoveHandlers = [{ label: 'rr-1' }, { label: 'rr-2' }];
-        c.reactionRemoveHandlers.set('new-reactionRemoveHandlers', infos.reactionRemoveHandlers);
+      initialize: async (c: any) => {
+        registerButtonHandler(c, 'early', async () => undefined);
+        await new Promise(resolve => setImmediate(resolve));
+        registerButtonHandler(c, 'late', async () => undefined);
+        registered();
       },
     }]);
     await prepare(client, [mod]);
+    if (handed) hand('alpha');
     await runInitializers(client as Client);
-    expect(mod.registeredInteractionIds).toEqual({
-      buttons: ['new-buttonHandlers'], modals: ['new-modalHandlers'], dropdowns: ['new-dropdownHandlers'],
-    });
-    expect(mod.registeredReactionIds).toEqual({ reactions: ['new-reactionHandlers'], reactionRemoves: ['new-reactionRemoveHandlers'] });
-    for (const kind of ['buttonHandlers', 'modalHandlers', 'dropdownHandlers', 'reactionHandlers']) expect(infos[kind]._moduleName, kind).toBe('alpha');
-    expect(infos.reactionRemoveHandlers.map((i: any) => i._moduleName)).toEqual(['alpha', 'alpha']);
-  });
-
-  it('a new reaction-remove id with no infos is filed and the turn completes with no error', async () => {
-    const client = newClient();
-    const mod = fakeModule('beta', [{ name: 'beta-cmd', initialize: (c: any) => { c.reactionRemoveHandlers.set('rr-empty', undefined); } }]);
-    await prepare(client, [mod]);
-    await expect(runInitializers(client as Client)).resolves.toBeUndefined();
-    expect(mod.registeredReactionIds).toEqual({ reactions: [], reactionRemoves: ['rr-empty'] });
-    expect(errorLines()).toEqual([]);
+    await done;
+    expect([...client.buttonHandlers].map(([id, info]: any) => [id, info._moduleName])).toEqual([['early', 'alpha'], ['late', 'alpha']]);
   });
 });
 
 describe('a module boot turn', () => {
-  it('a module with no initializer ends its start at once, opens no window and files nothing', async () => {
+  it('a module with no initializer ends its start at once and opens no window', async () => {
     const client = newClient();
     const mod = fakeModule('empty', []);
     await prepare(client, [mod]);
@@ -148,8 +135,6 @@ describe('a module boot turn', () => {
     expect(starting.has(start)).toBe(false);
     expect(openStarts.has('empty')).toBe(false);
     await run;
-    expect(mod.registeredInteractionIds).toBeUndefined();
-    expect(mod.registeredReactionIds).toBeUndefined();
     expect(startFailureOf(start)).toBeUndefined();
   });
 
@@ -217,15 +202,18 @@ describe('a module boot turn', () => {
     expect(errors.mock.calls).toEqual([[LINE('Unnamed Module'), thrown]]);
   });
 
-  it('a throw while filing the handler ids closes the window, logs the module and ends the start rejected', async () => {
+  /** A command whose initialize throws and whose name cannot be read for the line about it. */
+  const nameless = (): Cmd => ({ get name(): string { throw new Error('no name to read'); }, initialize: () => { throw new Error('the initializer broke'); } });
+
+  it('a throw outside the initializers closes the window, logs the module and ends the start rejected', async () => {
     const client = newClient();
-    await prepare(client, [fakeModule('bad', [{ name: 'bad-cmd', initialize: (c: any) => { c.reactionRemoveHandlers.set('rr-bad', {}); } }])]);
+    await prepare(client, [fakeModule('bad', [nameless()])]);
     const start = hand('bad');
     await runInitializers(client as Client);
     expect(starting.has(start)).toBe(false);
     expect(errorLines()).toEqual([LINE('bad')]);
     expect(openStarts.has('bad')).toBe(false);
-    expect(startFailureOf(start)).toMatch(/not iterable/);
+    expect(startFailureOf(start)).toMatch(/no name to read/);
   });
 
   it("the same throw in an apply's start leaves the line to the apply", async () => {
@@ -236,12 +224,12 @@ describe('a module boot turn', () => {
       modules: { app: { applying: { from: 'absent', to: sha, backup: null, displaced: 'backups', tag: null, version: '1.0.0', updatedBy: null } } as any },
     });
     const client = newClient();
-    await prepare(client, [fakeModule('app', [{ name: 'app-cmd', initialize: (c: any) => { c.reactionRemoveHandlers.set('rr-bad', {}); } }])]);
+    await prepare(client, [fakeModule('app', [nameless()])]);
     const start = hand('app', { sha, boot: false });
     await runInitializers(client as Client);
     expect(errorLines().filter(l => l.startsWith('[Initializer]'))).toEqual([]);
     expect(openStarts.has('app')).toBe(false);
-    expect(startFailureOf(start)).toMatch(/not iterable/);
+    expect(startFailureOf(start)).toMatch(/no name to read/);
   });
 
   it('initializers that settle within 60 s close the window before the start ends', async () => {

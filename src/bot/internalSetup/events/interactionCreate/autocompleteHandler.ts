@@ -2,6 +2,7 @@ import { Client, Interaction } from 'discord.js';
 import getLocalCommands from '../../utils/getLocalCommands';
 import { getPremiumManager } from '../../utils/premiumManager';
 import { instrument } from '../../utils/metrics/instrument';
+import { runAsModule } from '../../utils/moduleHandlers';
 
 /** Whether the module's user gate names this command, as handleCommands reads it. */
 function userGated(commandObject: any): boolean {
@@ -80,7 +81,7 @@ export default async function handleAutocomplete(client: Client, interaction: In
 
   try {
     const choices = await instrument('autocomplete', interaction.guildId, commandObject._moduleName, interaction.commandName, () =>
-      commandObject.autocomplete(client, interaction)
+      runAsModule(commandObject._moduleName, () => commandObject.autocomplete(client, interaction))
     );
     if (!interaction.responded) {
       await interaction.respond(Array.isArray(choices) ? choices.slice(0, 25) : []);

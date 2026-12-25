@@ -242,12 +242,13 @@ describe('NB119: the handlers a module registers while it loads', () => {
     const { registerModalHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/modalSubmitHandler');
     const { registerDropdownHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/dropdownHandler');
     const { registerReactionHandler } = await import('../../src/bot/internalSetup/events/messageReactionAdd/reactionHandler');
+    const { registerReactionRemoveHandler } = await import('../../src/bot/internalSetup/events/messageReactionRemove/reactionRemoveHandler');
     const onLoad = async ({ client }: any) => {
       registerButtonHandler(client, 'nb119_button', async () => undefined);
       registerModalHandler(client, 'nb119_form', async () => undefined);
       registerDropdownHandler(client, 'nb119_menu', async () => undefined);
       registerReactionHandler(client, 'nb119', 'x', async () => undefined);
-      client.reactionRemoveHandlers.set('nb119_removed', []);
+      registerReactionRemoveHandler(client, 'nb119_removed', 'x', async () => undefined);
     };
     h.modules = [{ ...panelModule('nb119', 'NB119', []), hooks: { onLoad } }];
     await run(promoted ? { client: fakeClient(1) } : {});

@@ -19,6 +19,7 @@ import { getConfigProperty } from '../configManager';
 import { commitOwed, confirmWrite, isStopping } from '../dataManager';
 import { parseButtonCustomId, parseDropdownCustomId, parseModalCustomId } from '../panel/panelCustomIds';
 import { logUnopenedConnection } from '../discordAgent';
+import { runAsModule } from '../moduleHandlers';
 import { declaresOwnOutcomes } from './dataContract';
 import { droppedByDeposition, fileTicketState } from './fileBackend';
 import { currentLedger, currentModule, installInteractionLedgers, landed, ledgerKeyOf, ledgerOf, openLedger, runInLedger, type LedgerCause, type LedgerTicket, type WriteLedger } from './writeLedger';
@@ -881,7 +882,8 @@ export function gateCommandCallback(command: { callback?: unknown; _moduleName?:
   if (typeof callback !== 'function' || gatedCallbacks.has(callback)) return;
   const wrapped = async function gatedCallback(this: unknown, ...args: unknown[]): Promise<unknown> {
     const target = args[1] as Record<string, unknown> | null | undefined;
-    if (!target || typeof target !== 'object' || ledgerOf(target) || currentLedger()) return callback.apply(this, args);
+    const run = () => runAsModule(command._moduleName, () => callback.apply(this, args));
+    if (!target || typeof target !== 'object' || ledgerOf(target) || currentLedger()) return run();
     const ledger = openLedger('message');
     const module = command._moduleName ?? null;
     const name = command.name ?? 'unknown';
@@ -936,7 +938,7 @@ export function gateCommandCallback(command: { callback?: unknown; _moduleName?:
       };
     }
     try {
-      return await runInLedger(ledger, module, () => callback.apply(this, args));
+      return await runInLedger(ledger, module, run);
     } finally {
       for (const [method, descriptor] of saved) {
         if (descriptor) Object.defineProperty(target, method, descriptor);

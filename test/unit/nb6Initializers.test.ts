@@ -53,6 +53,7 @@ import { bootRig, moduleFiles } from '../helpers/nb6BootRig';
 import {
   _resetModuleCrashes, bootStartOf, closeWindow, countCrash, lateStarts, openStarts, openWindow, startEnds, starting, startModule,
 } from '../../src/bot/internalSetup/utils/moduleCrashes';
+import { registerButtonHandler } from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
 import { getModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { reloadModule } from '../../src/bot/internalSetup/utils/moduleReloader';
 
@@ -252,16 +253,17 @@ describe('a module not applied this boot', () => {
 });
 
 describe('the turns themselves', () => {
-  it("310: a handler another module's late initializer registers while this module's promises are awaited is not filed under this module", async () => {
+  it("310: a handler another module's late initializer registers while this module's promises are awaited belongs to that other module", async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const buttons = new Map<string, { _moduleName?: string }>();
     (rig.client as any).buttonHandlers = buttons;
+    const register = (id: string) => registerButtonHandler(rig.client as any, id, async () => undefined);
     const aLate = deferred();
     const bWait = deferred();
     await rig.inPlace('a', '1.0.0');
     await rig.inPlace('b', '1.0.0');
-    rig.code.set('a@1.0.0', { initialize: [() => { buttons.set('a-own', {}); return aLate.promise.then(() => { buttons.set('a-late', {}); }); }] });
-    rig.code.set('b@1.0.0', { initialize: [() => { buttons.set('b-own', {}); return bWait.promise; }] });
+    rig.code.set('a@1.0.0', { initialize: [() => { register('a-own'); return aLate.promise.then(() => { register('a-late'); }); }] });
+    rig.code.set('b@1.0.0', { initialize: [() => { register('b-own'); return bWait.promise; }] });
     await rig.boot();
     const turns = rig.turns();
     await vi.advanceTimersByTimeAsync(60_001);
@@ -270,43 +272,36 @@ describe('the turns themselves', () => {
     bWait.resolve();
     await turns;
     const reg = getModuleRegistry();
-    expect(reg.getModule('a')!.registeredInteractionIds!.buttons).toEqual(['a-own']);
-    expect(reg.getModule('b')!.registeredInteractionIds!.buttons).toEqual(['b-own']);
+    expect([...buttons].map(([id, info]) => [id, info._moduleName])).toEqual([['a-own', 'a'], ['b-own', 'b'], ['a-late', 'a']]);
+    reg.setClient(rig.client as any);
     await reg.unloadModule('b');
-    expect(buttons.has('a-late')).toBe(true);
+    expect([...buttons.keys()]).toEqual(['a-own', 'a-late']);
     delete (rig.client as any).buttonHandlers;
   });
 
   it("367: a throw in a module's turn outside its initializers ends its start { rejected }: an applied one takes 67's failure path; another stays loaded; the next turn runs", async () => {
-    const boom = { on: false };
-    const map = new Map<string, unknown>();
-    Object.defineProperty(rig.client, 'buttonHandlers', {
-      configurable: true,
-      get() {
-        if (boom.on) {
-          boom.on = false;
-          throw new Error('the bookkeeping failed');
-        }
-        return map;
-      },
-    });
+    /** An initialize that throws and whose command's name cannot be read, once, for the line about it. */
+    const outside = function (this: any): void {
+      const name = this.name;
+      Object.defineProperty(this, 'name', { configurable: true, get() { Object.defineProperty(this, 'name', { value: name }); throw new Error('no name to read'); } });
+      throw new Error('the initializer broke');
+    };
     const s = await rig.inPlace('m', '1.0.0');
     const u = await rig.publish('m', '2.0.0');
     await rig.inPlace('n', '1.0.0');
     await rig.inPlace('z', '1.0.0');
     const ran: string[] = [];
-    rig.code.set('m@2.0.0', { initialize: [() => { boom.on = true; }] });
-    rig.code.set('n@1.0.0', { initialize: [() => { boom.on = true; }] });
+    rig.code.set('m@2.0.0', { initialize: [outside] });
+    rig.code.set('n@1.0.0', { initialize: [outside] });
     rig.code.set('z@1.0.0', { initialize: [() => { ran.push('z'); }] });
     await rig.boot();
     await rig.turns();
     await vi.waitFor(() => expect(rig.apply.entry('m')?.applying ?? null).toBeNull());
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, failedSha: u });
-    expect(rig.apply.state.lines.some(l => /^\[Shared\] m 2\.0\.0 from .+ failed to load on this machine \(the bookkeeping failed\)/.test(l))).toBe(true);
+    expect(rig.apply.state.lines.some(l => /^\[Shared\] m 2\.0\.0 from .+ failed to load on this machine \(no name to read\)/.test(l))).toBe(true);
     expect(rig.apply.state.lines.some(l => l.startsWith(TODAY('n')))).toBe(true);
     expect(getModuleRegistry().getModule('n')).toBeDefined();
     expect(ran).toEqual(['z']);
-    delete (rig.client as any).buttonHandlers;
   });
 
   it('368: no module collected an initializer: every loaded module gets its empty turn and every boot start ends; an applied one gets step 6 there', async () => {

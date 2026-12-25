@@ -41,7 +41,7 @@ import { installReplyGate } from './utils/dataBackends/replyGate';
 import { ModuleLoader } from './utils/moduleLoader';
 import { getModuleRegistry } from './utils/moduleRegistry';
 import { getModuleEventManager } from './utils/moduleEventManager';
-import { createHandlerMaps, fileNewHandlers, handlerSnapshot } from './utils/moduleHandlers';
+import { createHandlerMaps, runAsModule } from './utils/moduleHandlers';
 import { noteClientReady, runLoadHooks, runReadyHooks } from './utils/moduleHooks';
 import { LoadedModule } from '../types/moduleTypes';
 import { ensureConfigPopulated } from './utils/configManager';
@@ -158,7 +158,7 @@ export async function loadModules(): Promise<number[]> {
       if (!module.hooks?.requiredIntents) continue;
       try {
         const extra = await Promise.race([
-          Promise.resolve(module.hooks.requiredIntents()),
+          Promise.resolve(runAsModule(module.manifest.name, () => module.hooks!.requiredIntents!())),
           new Promise<string[]>(resolve => { setTimeout(() => resolve([]), 10_000).unref(); }),
         ]);
         for (const intentName of Array.isArray(extra) ? extra : []) {
@@ -430,10 +430,9 @@ const initializerLine = (name: string) => `[Initializer] Error running initializ
 const commandName = (command: any): string => command?.name || 'Unnamed Module';
 
 /**
- * A module's boot turn (decisions 67, 78, 82, 89, 99 and 105) in its start's window: the snapshot, each initializer
- * called with its promise kept, the bookkeeping, then the promises awaited up to 60 s. All settled: the start ends
- * there. Past 60 s: T27, the next turn begins, and a task nothing awaits ends the start when they settle or at 10
- * minutes from the turn's begin (T29).
+ * A module's boot turn (decisions 67, 78, 82, 89, 99 and 105) in its start's window: each initializer called with its
+ * promise kept, then the promises awaited up to 60 s. All settled: the start ends there. Past 60 s: T27, the next turn
+ * begins, and a task nothing awaits ends the start when they settle or at 10 minutes from the turn's begin (T29).
  */
 async function bootTurn(client: Client, mod: LoadedModule, cmds: any[], start: ModuleStart): Promise<void> {
   const name = mod.manifest.name;
@@ -444,17 +443,15 @@ async function bootTurn(client: Client, mod: LoadedModule, cmds: any[], start: M
   const kept: Array<{ command: string; promise: Promise<unknown> }> = [];
   openWindow(start);
   try {
-    const before = handlerSnapshot(client);
     for (const command of cmds) {
       if (start.turnAt === null) start.turnAt = Date.now();
       try {
-        const returned: unknown = command.initialize(client);
+        const returned: unknown = runAsModule(name, () => command.initialize(client));
         if (returned && typeof (returned as PromiseLike<unknown>).then === 'function') kept.push({ command: commandName(command), promise: Promise.resolve(returned) });
       } catch (error) {
         console.error(initializerLine(commandName(command)), error);
       }
     }
-    fileNewHandlers(client, mod, before);
   } catch (error) {
     closeWindow(start);
     if (!applyOfStart(start)) console.error(initializerLine(name), error);
@@ -556,15 +553,13 @@ export async function runInitializers(client: Client): Promise<void> {
       continue;
     }
     if (cmds.length === 0) continue;
-    const before = handlerSnapshot(client);
     for (const command of cmds) {
       try {
-        command.initialize(client);
+        runAsModule(mod.manifest.name, () => command.initialize(client));
       } catch (error) {
         console.error(initializerLine(commandName(command)), error);
       }
     }
-    fileNewHandlers(client, mod, before);
   }
 
   console.log(`[Initializer] Initialization complete.`);
@@ -762,13 +757,6 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
     for (const module of loadedModules) {
       if (module.panels.length === 0) continue;
 
-      const c = client as any;
-      const bBefore = new Set(Array.from(c.buttonHandlers?.keys() ?? []));
-      const mBefore = new Set(Array.from(c.modalHandlers?.keys() ?? []));
-      const dBefore = new Set(Array.from(c.dropdownHandlers?.keys() ?? []));
-      const rBefore = new Set(Array.from(c.reactionHandlers?.keys() ?? []));
-      const rrBefore = new Set(Array.from(c.reactionRemoveHandlers?.keys() ?? []));
-
       const handed = bootStartOf(module.manifest.name);
       const start = handed && openStarts.get(module.manifest.name) === handed ? handed : null;
       if (start) openWindow(start);
@@ -781,33 +769,6 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
       } finally {
         if (start) closeWindow(start);
       }
-
-      const bAfter = Array.from(c.buttonHandlers?.keys() ?? []) as string[];
-      const mAfter = Array.from(c.modalHandlers?.keys() ?? []) as string[];
-      const dAfter = Array.from(c.dropdownHandlers?.keys() ?? []) as string[];
-      const rAfter = Array.from(c.reactionHandlers?.keys() ?? []) as string[];
-      const rrAfter = Array.from(c.reactionRemoveHandlers?.keys() ?? []) as string[];
-      const bNew = bAfter.filter(k => !bBefore.has(k));
-      const mNew = mAfter.filter(k => !mBefore.has(k));
-      const dNew = dAfter.filter(k => !dBefore.has(k));
-      const rNew = rAfter.filter(k => !rBefore.has(k));
-      const rrNew = rrAfter.filter(k => !rrBefore.has(k));
-      for (const id of bNew) { const info = c.buttonHandlers.get(id); if (info) info._moduleName = module.manifest.name; }
-      for (const id of mNew) { const info = c.modalHandlers.get(id); if (info) info._moduleName = module.manifest.name; }
-      for (const id of dNew) { const info = c.dropdownHandlers.get(id); if (info) info._moduleName = module.manifest.name; }
-      for (const id of rNew) { const info = c.reactionHandlers.get(id); if (info) info._moduleName = module.manifest.name; }
-      for (const id of rrNew) { const infos = c.reactionRemoveHandlers.get(id); if (infos) for (const info of infos) info._moduleName = module.manifest.name; }
-      const existing = module.registeredInteractionIds ?? { buttons: [], modals: [], dropdowns: [] };
-      module.registeredInteractionIds = {
-        buttons: [...existing.buttons, ...bNew],
-        modals: [...existing.modals, ...mNew],
-        dropdowns: [...existing.dropdowns, ...dNew]
-      };
-      const existingReactions = (module as any).registeredReactionIds ?? { reactions: [], reactionRemoves: [] };
-      (module as any).registeredReactionIds = {
-        reactions: [...existingReactions.reactions, ...rNew],
-        reactionRemoves: [...existingReactions.reactionRemoves, ...rrNew]
-      };
     }
     console.log(`[Bot] Registered ${modulePanelCount} module panels`);
 

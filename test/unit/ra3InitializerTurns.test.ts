@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // clientInitializer.ts's runInitializers for a module the boot handed no start: a module with no initializer gets no
-// turn and no filing, an initializer that throws is logged under its command's name, the handler ids its initializer
-// registered are filed under it; and _resetBootModules empties what loadModules and registerModuleComponents collected.
+// turn, an initializer that throws is logged under its command's name, the handlers its initializer registers are named
+// after it; and _resetBootModules empties what loadModules and registerModuleComponents collected.
 
 const h = vi.hoisted(() => ({ modules: [] as any[] }));
 
@@ -23,6 +23,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleLoader', async orig => {
 
 import type { Client } from 'discord.js';
 import { _resetBootModules, loadModules, registerModuleComponents, runInitializers } from '../../src/bot/internalSetup/clientInitializer';
+import { registerButtonHandler } from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
 import { resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 
 function fakeModule(name: string, commands: any[]) {
@@ -63,14 +64,14 @@ afterEach(() => {
 });
 
 describe('runInitializers for a module with no boot start', () => {
-  it('a module with no initializer logs no error and files nothing under itself', async () => {
+  it('a module with no initializer logs no error and takes no handler that is there for its own', async () => {
     const client = fakeClient();
+    registerButtonHandler(client, 'older', async () => undefined);
     const quiet = fakeModule('quiet', [{ name: 'quiet-cmd' }]);
     await collect(client, quiet);
     await runInitializers(client as Client);
     expect(errors).toEqual([]);
-    expect(quiet.registeredInteractionIds).toBeUndefined();
-    expect(quiet.registeredReactionIds).toBeUndefined();
+    expect(client.buttonHandlers.get('older')._moduleName).toBeUndefined();
     expect(logs).toContain('[Initializer] Initialization complete.');
   });
 
@@ -88,15 +89,12 @@ describe('runInitializers for a module with no boot start', () => {
     expect(errors).toEqual([['[Initializer] Error running initialize function for module: first-cmd', failure]]);
   });
 
-  it("the button its initializer registered is filed under the module and named after it", async () => {
+  it("the button its initializer registered is named after the module", async () => {
     const client = fakeClient();
-    const info: any = { label: 'b' };
-    const mod = fakeModule('filer', [{ name: 'filer-cmd', initialize: (c: any) => { c.buttonHandlers.set('filer-button', info); } }]);
+    const mod = fakeModule('filer', [{ name: 'filer-cmd', initialize: (c: any) => { registerButtonHandler(c, 'filer-button', async () => undefined); } }]);
     await collect(client, mod);
     await runInitializers(client as Client);
-    expect(mod.registeredInteractionIds).toEqual({ buttons: ['filer-button'], modals: [], dropdowns: [] });
-    expect(mod.registeredReactionIds).toEqual({ reactions: [], reactionRemoves: [] });
-    expect(info._moduleName).toBe('filer');
+    expect([...client.buttonHandlers].map(([id, info]: any) => [id, info._moduleName])).toEqual([['filer-button', 'filer']]);
   });
 });
 

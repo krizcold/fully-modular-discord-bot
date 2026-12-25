@@ -220,17 +220,6 @@ export interface LoadedModule {
 
   /** All file paths that were imported for this module (for cache invalidation) */
   importedFiles: string[];
-
-  registeredInteractionIds?: {
-    buttons: string[];
-    modals: string[];
-    dropdowns: string[];
-  };
-
-  registeredReactionIds?: {
-    reactions: string[];
-    reactionRemoves: string[];
-  };
 }
 
 /**

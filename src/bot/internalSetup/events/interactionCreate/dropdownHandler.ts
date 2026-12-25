@@ -9,6 +9,7 @@ import {
 import { RegisteredDropdownInfo } from '../../../types/commandTypes'; // Import the type
 import { getConfigPropertyForGuild } from '../../utils/configManager';
 import { instrument } from '../../utils/metrics/instrument';
+import { runAsModule, runningModule } from '../../utils/moduleHandlers';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 
@@ -98,7 +99,7 @@ async function handleDropdownInteraction(client: Client, interaction: Interactio
   // Execute the Handler
   try {
     await instrument('dropdown', interaction.guildId, dropdownInfo._moduleName ?? matchedKey, matchedKey, () =>
-      handler(client, interaction as AnySelectMenuInteraction)
+      runAsModule(dropdownInfo._moduleName, () => handler(client, interaction as AnySelectMenuInteraction))
     );
   } catch (error) {
     // Log error with the specific customId
@@ -144,7 +145,7 @@ function registerDropdownHandler<TInteraction extends AnySelectMenuInteraction =
      console.warn(`[!] Overwriting existing dropdown handler for customId/prefix: ${customIdOrPrefix}`);
   }
 
-  registeredDropdowns.set(customIdOrPrefix, { handler: handler as any, timeoutMs });
+  registeredDropdowns.set(customIdOrPrefix, { handler: handler as any, timeoutMs, _moduleName: runningModule() });
   const timeoutDesc = timeoutMs === null ? 'never expires' : `${timeoutMs}ms`;
   console.log(`[i] Registered dropdown handler for customId/prefix: ${customIdOrPrefix} (Timeout: ${timeoutDesc})`);
 }

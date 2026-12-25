@@ -19,6 +19,7 @@ vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({ ...(aw
 import fs from 'fs';
 import path from 'path';
 import { bootRig } from '../helpers/nb6BootRig';
+import { registerButtonHandler } from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
 import { createHandlerMaps } from '../../src/bot/internalSetup/utils/moduleHandlers';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { beginBootApplies, bootCompileModules, bootLoadCheck, recoverModuleApplies } from '../../src/bot/internalSetup/utils/moduleApply';
@@ -99,14 +100,14 @@ describe('which load failures fail a module the boot swapped in', () => {
     expect(shared().some(l => T1('m', '2.0.0', 'm recorded a load failure').test(l))).toBe(true);
   });
 
-  it('NB120: no hook of the failed version runs; the version put back gets the client that serves, and its handlers are filed', async () => {
+  it('NB120: no hook of the failed version runs; the version put back gets the client that serves, and its handlers belong to it', async () => {
     await rig.inPlace('m', '1.0.0');
     await rig.publish('m', '2.0.0');
     const client = rig.client as any;
     createHandlerMaps(client);
     const ran: unknown[][] = [];
     const hooksOf = (version: string) => ({
-      onLoad: (ctx: any) => { ran.push(['onLoad', version, ctx.client === client]); ctx.client.buttonHandlers.set(`m_${version}`, {}); },
+      onLoad: (ctx: any) => { ran.push(['onLoad', version, ctx.client === client]); registerButtonHandler(ctx.client, `m_${version}`, async () => undefined); },
       onReady: (ctx: any) => { ran.push(['onReady', version, ctx.client === client]); },
     });
     rig.code.set('m@1.0.0', hooksOf('1.0.0'));
@@ -115,7 +116,7 @@ describe('which load failures fail a module the boot swapped in', () => {
     await rig.turns();
     expect(rig.loaded()).toEqual(['m@1.0.0']);
     expect(ran).toEqual([['onLoad', '1.0.0', true], ['onReady', '1.0.0', true]]);
-    expect([...client.buttonHandlers]).toEqual([['m_1.0.0', { _moduleName: 'm' }]]);
+    expect([...client.buttonHandlers].map(([id, info]) => [id, info._moduleName])).toEqual([['m_1.0.0', 'm']]);
   });
 
   it('rm3 own name: registered, but a failure naming the module: put back and the previous version loaded', async () => {

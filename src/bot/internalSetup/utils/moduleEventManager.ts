@@ -21,6 +21,7 @@ import { getMetricsCollector } from './metrics/metricsCollector';
 import { instrument } from './metrics/instrument';
 import { gateEventDispatch, eventGuildId, extractGuildId, runAsAdmitted } from './dataBackends/boot';
 import { runTracked } from './maintenanceGate';
+import { runAsModule } from './moduleHandlers';
 
 interface TrackedListener {
   eventName: string;
@@ -77,7 +78,7 @@ class ModuleEventManager {
         // only a Guild passes.
         if (!(await gateEventDispatch(eventName, args, () => void wrappedHandler(...args)))) return;
 
-        await runTracked(() => runAsAdmitted(args, () => instrument('event', eventGuildId(args), moduleName, eventName, () => handler(this.client!, ...args))));
+        await runTracked(() => runAsAdmitted(args, () => instrument('event', eventGuildId(args), moduleName, eventName, () => runAsModule(moduleName, () => handler(this.client!, ...args)))));
       } catch (error) {
         console.error(`[ModuleLoader] Error in ${moduleName} ${eventName} handler:`, error);
       }

@@ -12,6 +12,7 @@ import { checkPanelPermissions, isFromRequest, webMemberRefusal } from './panelP
 import { noteLiveChange } from '../../fleet/panelLive';
 import type { RegisteredButtonInfo } from '../../../types/commandTypes';
 import { withModule } from '../dataBackends/writeLedger';
+import { runAsModule } from '../moduleHandlers';
 
 /** Core's own panel button keys: panel.handleButton has already handled their custom ids. */
 const CORE_PANEL_KEYS = new Set(['panel', 'persistent_warning']);
@@ -587,7 +588,8 @@ export class PanelWebUIAdapter {
 
       // Execute the handler; its writes carry its own module
       const { handler } = handlerInfo;
-      await withModule(handlerInfo._moduleName, () => handler(this.client, mockInteraction as unknown as ButtonInteraction, -1));
+      const owner = handlerInfo._moduleName;
+      await withModule(owner, () => runAsModule(owner, () => handler(this.client, mockInteraction as unknown as ButtonInteraction, -1)));
 
       // Check if a modal was captured
       if (modalCapture.modal) {

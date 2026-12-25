@@ -124,7 +124,7 @@ export function onLoad(ctx: any) {
   kept = ctx.client;
   g.hooks.push(['onLoad', ctx.manifest.name, ctx.client]);
   g.order.push('${name} onLoad');
-  ctx.client.buttonHandlers.set('${name}_button', {});
+  g.registerButtonHandler(ctx.client, '${name}_button', async () => undefined);
   g.servers['${name}'] = () => kept.guilds.cache.size;
 }
 export function onReady(ctx: any) {
@@ -169,6 +169,8 @@ function gate(): { promise: Promise<void>; open: () => void } {
 
 async function run(opts: Record<string, unknown> = {}): Promise<void> {
   const ci = await import('../../src/bot/internalSetup/clientInitializer');
+  const { registerButtonHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/buttonHandler');
+  (globalThis as any).__nb120.registerButtonHandler = registerButtonHandler;
   await ci.runBot(opts as any);
 }
 
@@ -218,7 +220,7 @@ describe('the client a hook gets at a start of the bot', () => {
     await login();
     expect(servers.nb120a()).toBe(1);
     expect(given()).toEqual([['onLoad', 'nb120a', 'the client that serves'], ['onReady', 'nb120a', 'the client that serves']]);
-    expect([...h.client.buttonHandlers]).toEqual([['nb120a_button', { _moduleName: 'nb120a' }]]);
+    expect([...h.client.buttonHandlers].map(([id, info]) => [id, info._moduleName])).toEqual([['nb120a_button', 'nb120a']]);
   });
 
   it('a promoted standby gives its modules the client it adopted', async () => {

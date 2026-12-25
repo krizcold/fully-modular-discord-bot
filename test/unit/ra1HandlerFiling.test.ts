@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// clientInitializer.ts's runInitializers files under each module the handler ids its own initializers registered
-// (fileNewHandlers): the ids that were not in the client's maps before its turn, each one's info named after the
-// module; ids registered before the turn stay unfiled and unnamed.
+// clientInitializer.ts's runInitializers runs each module's initializers as that module: the handlers they register are
+// named after it, handlers registered before the turn keep no name, and the module's unload takes its own only.
 
 const h = vi.hoisted(() => ({ modules: [] as any[] }));
 
@@ -23,10 +22,24 @@ vi.mock('../../src/bot/internalSetup/utils/moduleLoader', async orig => {
 
 import type { Client } from 'discord.js';
 import { _resetBootModules, loadModules, registerModuleComponents, runInitializers } from '../../src/bot/internalSetup/clientInitializer';
+import { registerButtonHandler } from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
+import { registerDropdownHandler } from '../../src/bot/internalSetup/events/interactionCreate/dropdownHandler';
+import { registerModalHandler } from '../../src/bot/internalSetup/events/interactionCreate/modalSubmitHandler';
+import { registerReactionHandler } from '../../src/bot/internalSetup/events/messageReactionAdd/reactionHandler';
+import { registerReactionRemoveHandler } from '../../src/bot/internalSetup/events/messageReactionRemove/reactionRemoveHandler';
+import { createHandlerMaps, dropModuleHandlers } from '../../src/bot/internalSetup/utils/moduleHandlers';
 import { resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 
-const KINDS = ['buttonHandlers', 'modalHandlers', 'dropdownHandlers', 'reactionHandlers', 'reactionRemoveHandlers'] as const;
-type Kind = typeof KINDS[number];
+const noop = async () => undefined;
+
+/** Each map, how one id is registered in it, and the key that id gets. */
+const KINDS: Array<[string, (client: any, id: string) => void, (id: string) => string]> = [
+  ['buttonHandlers', (c, id) => registerButtonHandler(c, id, noop), id => id],
+  ['modalHandlers', (c, id) => registerModalHandler(c, id, noop), id => id],
+  ['dropdownHandlers', (c, id) => registerDropdownHandler(c, id, noop), id => id],
+  ['reactionHandlers', (c, id) => registerReactionHandler(c, id, 'x', noop), id => `${id}_x`],
+  ['reactionRemoveHandlers', (c, id) => { for (const emoji of ['x', 'y']) registerReactionRemoveHandler(c, id, emoji, noop); }, id => id],
+];
 
 function fakeModule(name: string, initialize: (client: any) => unknown) {
   return {
@@ -36,7 +49,9 @@ function fakeModule(name: string, initialize: (client: any) => unknown) {
   } as any;
 }
 
-const valueOf = (kind: Kind, label: string) => (kind === 'reactionRemoveHandlers' ? [{ label }, { label: `${label}-2` }] : { label });
+const fakeClient = (): any => ({ options: { intents: 0 }, on: () => undefined });
+/** The names on the handlers of each id of a map. */
+const names = (client: any, kind: string) => Object.fromEntries([...client[kind]].map(([id, info]) => [id, [info].flat().map((i: any) => i._moduleName)]));
 
 async function boot(client: any, ...modules: any[]): Promise<void> {
   h.modules = modules;
@@ -56,59 +71,28 @@ afterEach(() => {
   _resetBootModules();
 });
 
-describe('the handler ids a module registered in its turn', () => {
-  it('files only the new ids of every kind under the module and names their infos; older ids stay unnamed', async () => {
-    const client: any = { options: { intents: 0 }, on: () => undefined };
-    const old: Record<string, any> = {};
-    for (const kind of KINDS) {
-      old[kind] = valueOf(kind, `old-${kind}`);
-      client[kind] = new Map([[`old-${kind}`, old[kind]]]);
-    }
-    const fresh: Record<string, any> = {};
-    const mod = fakeModule('alpha', (c: any) => {
-      for (const kind of KINDS) {
-        fresh[kind] = valueOf(kind, `new-${kind}`);
-        c[kind].set(`new-${kind}`, fresh[kind]);
-      }
-    });
-    await boot(client, mod);
+describe('the handlers a module registers in its turn', () => {
+  it.each(KINDS)('%s: the new ones are named after the module and leave with it; older ones stay, with no name', async (kind, register, key) => {
+    const client = fakeClient();
+    createHandlerMaps(client);
+    register(client, 'old');
+    const count = kind === 'reactionRemoveHandlers' ? 2 : 1;
+    await boot(client, fakeModule('alpha', c => register(c, 'new')));
+    expect(names(client, kind)).toEqual({ [key('old')]: Array(count).fill(undefined), [key('new')]: Array(count).fill('alpha') });
 
-    expect(mod.registeredInteractionIds).toEqual({
-      buttons: ['new-buttonHandlers'], modals: ['new-modalHandlers'], dropdowns: ['new-dropdownHandlers'],
-    });
-    expect(mod.registeredReactionIds).toEqual({ reactions: ['new-reactionHandlers'], reactionRemoves: ['new-reactionRemoveHandlers'] });
-    for (const kind of ['buttonHandlers', 'modalHandlers', 'dropdownHandlers', 'reactionHandlers'] as const) {
-      expect(fresh[kind]._moduleName, kind).toBe('alpha');
-      expect(old[kind]._moduleName, kind).toBeUndefined();
-    }
-    expect(fresh.reactionRemoveHandlers.map((i: any) => i._moduleName)).toEqual(['alpha', 'alpha']);
-    expect(old.reactionRemoveHandlers.map((i: any) => i._moduleName)).toEqual([undefined, undefined]);
+    const { interactions, reactions } = dropModuleHandlers(client, 'alpha');
+    expect(interactions + reactions).toBe(count);
+    expect([...client[kind].keys()]).toEqual([key('old')]);
   });
 
-  it('a new id whose map holds no info is filed and the turn completes', async () => {
-    const client: any = { options: { intents: 0 }, on: () => undefined };
-    for (const kind of KINDS) client[kind] = new Map();
-    const mod = fakeModule('beta', (c: any) => {
-      for (const kind of KINDS) c[kind].set(`empty-${kind}`, undefined);
-    });
-    await expect(boot(client, mod)).resolves.toBeUndefined();
-    expect(mod.registeredInteractionIds).toEqual({
-      buttons: ['empty-buttonHandlers'], modals: ['empty-modalHandlers'], dropdowns: ['empty-dropdownHandlers'],
-    });
-    expect(mod.registeredReactionIds).toEqual({ reactions: ['empty-reactionHandlers'], reactionRemoves: ['empty-reactionRemoveHandlers'] });
+  it.each(KINDS)('%s: a client with no map gets one, and the handler is named after the module', async (kind, register, key) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const client = fakeClient();
+    await boot(client, fakeModule('gamma', c => register(c, 'one')));
+    expect([...new Set(names(client, kind)[key('one')])]).toEqual(['gamma']);
   });
 
-  for (const kind of KINDS) {
-    it(`a ${kind} map the module's initializer creates files every id in it, whatever its name`, async () => {
-      const client: any = { options: { intents: 0 }, on: () => undefined };
-      const id = 'Stryker was here';
-      const mod = fakeModule('gamma', (c: any) => { c[kind] = new Map([[id, valueOf(kind, id)]]); });
-      await boot(client, mod);
-      const filed = [
-        ...mod.registeredInteractionIds.buttons, ...mod.registeredInteractionIds.modals, ...mod.registeredInteractionIds.dropdowns,
-        ...mod.registeredReactionIds.reactions, ...mod.registeredReactionIds.reactionRemoves,
-      ];
-      expect(filed).toEqual([id]);
-    });
-  }
+  it('a client with no maps at all has nothing to take', () => {
+    expect(dropModuleHandlers(fakeClient(), 'alpha')).toEqual({ interactions: 0, reactions: 0 });
+  });
 });

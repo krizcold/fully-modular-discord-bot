@@ -11,6 +11,7 @@ import {
 import getLocalCommands from './getLocalCommands';
 import { isCommandRunnable } from './commandGate';
 import { getConfigProperty } from './configManager';
+import { runAsModule } from './moduleHandlers';
 
 export const MOD_TOOLS_NAME = 'Mod Tools';
 export const MOD_TOOLS_PANEL_ID = 'mod_tools';
@@ -98,7 +99,7 @@ export async function fittingTools(client: Client, interaction: any, type: ToolT
   const fits = await Promise.all(candidates.map(async tool => {
     if (typeof tool.fitsTarget !== 'function') return true;
     try {
-      return (await tool.fitsTarget(client, interaction)) === true;
+      return (await runAsModule(tool._moduleName, () => tool.fitsTarget(client, interaction))) === true;
     } catch (error) {
       console.warn(`[ModTools] "${tool.name}" was left out of the list: its check of the target failed:`, error);
       return false;

@@ -4,7 +4,7 @@
 import type { Client } from 'discord.js';
 import type { LoadedModule } from '../../types/moduleTypes';
 import { bootStartOf, closeWindow, openStarts, openWindow } from './moduleCrashes';
-import { fileNewHandlers, handlerSnapshot } from './moduleHandlers';
+import { runAsModule } from './moduleHandlers';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleDataPath } from './pathHelpers';
 
@@ -43,23 +43,21 @@ export function endHotLoad(client: Client, module: LoadedModule): boolean {
   return !starting.has(client) && takeReadyHook(module);
 }
 
-/** Runs a hook inside the module's boot start window while that start is open; the handlers it registers are filed under the module. */
+/** Runs a hook inside the module's boot start window while that start is open; the handlers it registers belong to the module. */
 async function runHook(client: Client, module: LoadedModule, hook: 'onLoad' | 'onReady'): Promise<void> {
   const fn = module.hooks?.[hook];
   if (!fn) return;
   const name = module.manifest.name;
   const handed = bootStartOf(name);
   const start = handed && openStarts.get(name) === handed ? handed : null;
-  const before = handlerSnapshot(client);
   if (start) openWindow(start);
   try {
-    await fn({ client, manifest: module.manifest, modulePath: module.path, dataPath: getModuleDataPath(name) });
+    await runAsModule(name, () => fn({ client, manifest: module.manifest, modulePath: module.path, dataPath: getModuleDataPath(name) }));
   } catch (error) {
     console.error(`[ModuleLoader] ${hook} hook failed for ${name}:`, error);
   } finally {
     if (start) closeWindow(start);
   }
-  fileNewHandlers(client, module, before);
 }
 
 /** The onLoad of each module the start loaded, in load order, before their commands and events are registered. */

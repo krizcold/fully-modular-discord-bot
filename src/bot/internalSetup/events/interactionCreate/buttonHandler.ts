@@ -2,6 +2,7 @@ import { Client, ButtonInteraction, MessageFlags, Interaction, PermissionsBitFie
 import { RegisteredButtonInfo, SpecialUserRule } from '../../../types/commandTypes';
 import { getConfigPropertyForGuild } from '../../utils/configManager';
 import { instrument } from '../../utils/metrics/instrument';
+import { runAsModule, runningModule } from '../../utils/moduleHandlers';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 
@@ -127,7 +128,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
   // Execute the Handler
   try {
     await instrument('button', interaction.guildId, buttonInfo._moduleName ?? matchedKey, matchedKey, () =>
-      handler(client, interaction, userLevel)
+      runAsModule(buttonInfo._moduleName, () => handler(client, interaction, userLevel))
     );
   } catch (error) {
     console.error(`Error executing button handler for customId "${incomingCustomId}" (registered as ${matchedKey}, UserLevel: ${userLevel}):`, error);
@@ -177,7 +178,7 @@ function registerButtonHandler(
      console.warn(`[!] Overwriting existing button handler for customId/prefix: ${customIdOrPrefix}`);
   }
 
-  registeredButtons.set(customIdOrPrefix, { handler, timeoutMs, permissionsRequired, specialUsers });
+  registeredButtons.set(customIdOrPrefix, { handler, timeoutMs, permissionsRequired, specialUsers, _moduleName: runningModule() });
 
   const timeoutDesc = timeoutMs === null ? 'never expires' : `${timeoutMs}ms`;
   const permsDesc = permissionsRequired ? ` (Requires: ${permissionsRequired.join(', ')})` : '';

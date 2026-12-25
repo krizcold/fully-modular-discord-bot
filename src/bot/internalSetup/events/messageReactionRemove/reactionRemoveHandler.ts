@@ -1,6 +1,7 @@
 import { Client, MessageReaction, User, PartialUser, PartialMessageReaction, GatewayIntentBits } from 'discord.js';
 import { RegisteredReactionRemoveInfo } from '@bot/types/commandTypes';
 import { instrument } from '../../utils/metrics/instrument';
+import { runAsModule, runningModule } from '../../utils/moduleHandlers';
 
 export const requiredIntents = [
     GatewayIntentBits.GuildMessageReactions,
@@ -47,7 +48,7 @@ async function handleReactionRemove(client: Client, reaction: MessageReaction | 
 
         try {
             await instrument('reaction', reaction.message.guildId, info._moduleName, info.emojiIdentifier, () =>
-                info.handler(client, reaction as MessageReaction, user as User)
+                runAsModule(info._moduleName, () => info.handler(client, reaction as MessageReaction, user as User))
             );
         } catch (error) {
             console.error(`[ReactionRemoveHandler] Error executing handler for message ${messageId}:`, error);
@@ -70,6 +71,7 @@ export function registerReactionRemoveHandler(
         handler,
         emojiIdentifier,
         guildId: options.guildId,
+        _moduleName: runningModule(),
     };
 
     const existing = client.reactionRemoveHandlers.get(messageId) || [];

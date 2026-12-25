@@ -1,6 +1,7 @@
 import { Client, MessageReaction, User, PartialUser, PartialMessageReaction, GatewayIntentBits } from 'discord.js';
 import { RegisteredReactionInfo } from '../../../types/commandTypes';
 import { instrument } from '../../utils/metrics/instrument';
+import { runAsModule, runningModule } from '../../utils/moduleHandlers';
 
 export const requiredIntents = [
     GatewayIntentBits.GuildMessageReactions,
@@ -71,7 +72,7 @@ async function handleReaction(client: Client, reaction: MessageReaction | Partia
     try {
         // Ensure full types are passed to the handler
         await instrument('reaction', reaction.message.guildId, reactionInfo._moduleName, emojiIdentifier, () =>
-            handler(client, reaction as MessageReaction, user as User, reactionInfo)
+            runAsModule(reactionInfo._moduleName, () => handler(client, reaction as MessageReaction, user as User, reactionInfo))
         );
         if (reactionInfo.trackCollectedUsers !== false) {
             collectedUsers.add(user.id); // Mark as collected after successful handler execution
@@ -106,6 +107,7 @@ export function registerReactionHandler(
         maxEntries: options.maxEntries,
         allowBots: options.allowBots || false,
         trackCollectedUsers: options.trackCollectedUsers !== false,
+        _moduleName: runningModule(),
     };
     const handlerKey = `${messageId}_${emojiIdentifier}`;
     client.reactionHandlers.set(handlerKey, info);

@@ -16,6 +16,7 @@ import fs from 'fs';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
 import { filesThatDidNotLoad, ModuleLoader, hotLoadRefusal, waitsForRestart } from './moduleLoader';
+import { runAsModule } from './moduleHandlers';
 import { beginHotLoad, endHotLoad } from './moduleHooks';
 import type { LeftOut } from '../fleet/discordState';
 import { dataPath } from '../../../utils/dataRoot';
@@ -405,14 +406,6 @@ async function registerReloadedModule(client: Client, module: LoadedModule, star
     }
   }
 
-  // Snapshot BEFORE panel registration, since panels call panel.initialize(client)
-  // which may register interaction handlers too.
-  const bBefore = new Set(Array.from(((client as any).buttonHandlers ?? new Map()).keys()));
-  const mBefore = new Set(Array.from(((client as any).modalHandlers ?? new Map()).keys()));
-  const dBefore = new Set(Array.from(((client as any).dropdownHandlers ?? new Map()).keys()));
-  const rBefore = new Set(Array.from(((client as any).reactionHandlers ?? new Map()).keys()));
-  const rrBefore = new Set(Array.from(((client as any).reactionRemoveHandlers ?? new Map()).keys()));
-
   // Register module-defined panels
   try {
     const panelManager = getPanelManager();
@@ -440,13 +433,13 @@ async function registerReloadedModule(client: Client, module: LoadedModule, star
   }
 
   // Run command initializers (button/dropdown/modal handlers). Their promises are settled together from the calls on
-  // (decision 99), so one that rejects while onLoad runs has a handler; the turn awaits them after the bookkeeping.
+  // (decision 99), so one that rejects while onLoad runs has a handler; the turn awaits them after the hooks.
   const initializing: Promise<unknown>[] = [];
   for (const command of module.commands) {
     if (typeof command.initialize === 'function') {
       if (start.turnAt === null) start.turnAt = Date.now();
       try {
-        const returned: unknown = command.initialize(client);
+        const returned: unknown = runAsModule(module.manifest.name, () => command.initialize(client));
         if (returned && typeof (returned as PromiseLike<unknown>).then === 'function') initializing.push(Promise.resolve(returned));
       } catch (error) {
         console.error(`[Reloader] Command initialize failed for ${module.manifest.name}:`, error);
@@ -458,12 +451,12 @@ async function registerReloadedModule(client: Client, module: LoadedModule, star
   // Call onLoad hook
   if (module.hooks?.onLoad) {
     try {
-      await module.hooks.onLoad({
+      await runAsModule(module.manifest.name, () => module.hooks!.onLoad!({
         client,
         manifest: module.manifest,
         modulePath: module.path,
         dataPath: getModuleDataPath(module.manifest.name)
-      });
+      }));
     } catch (error) {
       console.error(`[Reloader] onLoad hook failed for ${module.manifest.name}:`, error);
     }
@@ -473,41 +466,16 @@ async function registerReloadedModule(client: Client, module: LoadedModule, star
   // Call onReady hook; one that comes before the first login waits for runReadyHooks
   if (endHotLoad(client, module)) {
     try {
-      await module.hooks!.onReady!({
+      await runAsModule(module.manifest.name, () => module.hooks!.onReady!({
         client,
         manifest: module.manifest,
         modulePath: module.path,
         dataPath: getModuleDataPath(module.manifest.name)
-      });
+      }));
     } catch (error) {
       console.error(`[Reloader] onReady hook failed for ${module.manifest.name}:`, error);
     }
   }
-
-  const bAfter = Array.from(((client as any).buttonHandlers ?? new Map()).keys()) as string[];
-  const mAfter = Array.from(((client as any).modalHandlers ?? new Map()).keys()) as string[];
-  const dAfter = Array.from(((client as any).dropdownHandlers ?? new Map()).keys()) as string[];
-  const rAfter = Array.from(((client as any).reactionHandlers ?? new Map()).keys()) as string[];
-  const rrAfter = Array.from(((client as any).reactionRemoveHandlers ?? new Map()).keys()) as string[];
-  const bNew = bAfter.filter(k => !bBefore.has(k));
-  const mNew = mAfter.filter(k => !mBefore.has(k));
-  const dNew = dAfter.filter(k => !dBefore.has(k));
-  const rNew = rAfter.filter(k => !rBefore.has(k));
-  const rrNew = rrAfter.filter(k => !rrBefore.has(k));
-  for (const id of bNew) { const info = (client as any).buttonHandlers.get(id); if (info) info._moduleName = module.manifest.name; }
-  for (const id of mNew) { const info = (client as any).modalHandlers.get(id); if (info) info._moduleName = module.manifest.name; }
-  for (const id of dNew) { const info = (client as any).dropdownHandlers.get(id); if (info) info._moduleName = module.manifest.name; }
-  for (const id of rNew) { const info = (client as any).reactionHandlers.get(id); if (info) info._moduleName = module.manifest.name; }
-  for (const id of rrNew) { const infos = (client as any).reactionRemoveHandlers.get(id); if (infos) for (const info of infos) info._moduleName = module.manifest.name; }
-  module.registeredInteractionIds = {
-    buttons: bNew,
-    modals: mNew,
-    dropdowns: dNew
-  };
-  (module as any).registeredReactionIds = {
-    reactions: rNew,
-    reactionRemoves: rrNew
-  };
 
   // Re-apply component toggle state (keep disabled components off after reload)
   await applyComponentToggleState(client, module);
