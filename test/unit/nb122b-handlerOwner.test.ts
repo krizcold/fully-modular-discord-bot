@@ -686,6 +686,22 @@ describe('NB125: code of a module that still waits when its copy goes', () => {
     expect(refused()).toBe(5);
   });
 
+  it('NB140: code its files started, the load failed meanwhile: registers none, also after the next good load', async () => {
+    const wait = gate();
+    code.a = { imported: () => { void wait.passed.then(() => every('failed')(client)); } };
+    folder('a');
+    // A file in place of the folder: the load throws after the commands were imported.
+    fs.writeFileSync(path.join(root, 'a', 'events'), 'x');
+    expect(await loadModuleUnmarked(client, 'a')).toMatchObject({ success: false, notRunning: true });
+    fs.rmSync(path.join(root, 'a', 'events'));
+    await hotLoad('a', {});
+    wait.open();
+    await turn();
+    expect(standing()).toEqual([]);
+    expect(await answers()).toEqual([]);
+    expect(refused()).toBe(5);
+  });
+
   it('a command, unloaded or reloaded while it runs: registers none', async () => {
     for (const next of [() => unload('a'), () => hotLoad('a', {})]) {
       const wait = gate();

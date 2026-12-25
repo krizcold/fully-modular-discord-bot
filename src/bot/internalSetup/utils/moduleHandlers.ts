@@ -71,12 +71,17 @@ export function runAsModule<T>(module: string | null | undefined, fn: () => T, c
   return module ? running.run({ owner: { _moduleName: module }, copy }, fn) : fn();
 }
 
-/** Loads a module as runAsModule runs its code; what the files start belongs to the copy that is being loaded. */
+/** Loads a module as runAsModule runs its code; what the files start belongs to the copy that is being loaded, and ends with a load that fails. */
 export async function loadAsModule<T extends object>(module: string, load: () => Promise<T>): Promise<T> {
   const copy: ModuleCopy = { ended: false };
-  const loaded = await running.run({ owner: { _moduleName: module }, copy }, load);
-  copyOfLoaded.set(loaded, copy);
-  return loaded;
+  try {
+    const loaded = await running.run({ owner: { _moduleName: module }, copy }, load);
+    copyOfLoaded.set(loaded, copy);
+    return loaded;
+  } catch (error) {
+    copy.ended = true;
+    throw error;
+  }
 }
 
 /** The registry holds this loaded module under the name from now on; the copy before it is ended. */
