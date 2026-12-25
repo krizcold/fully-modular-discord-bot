@@ -5,6 +5,7 @@
  */
 
 import {
+  type Client,
   ContainerBuilder,
   TextDisplayBuilder,
   SeparatorBuilder,
@@ -32,9 +33,10 @@ import type {
 } from '@bot/types/settingsTypes';
 import { COLOR_PRESETS } from '@bot/types/settingsTypes';
 import { V2Colors } from '../panel/v2';
-import { buildSettingComponent, buildSettingText, lacksOptions, settingCustomIds, settingOptions, unlistableOptions, SettingComponentOptions } from './settingComponents';
+import { buildSettingComponent, buildSettingText, lacksOptions, listedOptions, overflowOptions, settingCustomIds, settingOptions, unlistableOptions, SettingComponentOptions } from './settingComponents';
 import { DISCORD_LIMITS, cutText, selectValueProblem, sharedTextLimit } from './settingsText';
 import { evaluateConditions } from './settingsValidation';
+import { isComponentEmoji } from '../emojiHandler';
 import { paginate, PAGINATION_DEFAULTS, PaginatedResult } from '../panel/paginationUtils';
 
 /** Max settings per page under Discord's 40 component limit.
@@ -64,6 +66,8 @@ export interface SettingsPanelOptions {
    * panel.
    */
   moduleEnabled?: boolean;
+  /** Tells which custom emojis the bot can use as a section icon; without it none is shown */
+  client?: Client;
 }
 
 function getSortedSections(schema: SettingsSchema): SectionDefinition[] {
@@ -87,8 +91,14 @@ const MAX_NOTICES = 5;
 
 const fitsCustomId = (id: string) => id.length <= DISCORD_LIMITS.customId;
 
-function quoted(name: string): string {
-  return `\`${cutText(name.replace(/[`\r\n]/g, ' '), 100)}\``;
+export function quoted(name: string, limit = 100): string {
+  return `\`${cutText(name.replace(/[`\r\n]/g, ' '), limit)}\``;
+}
+
+const LEFT_OUT_NAMES_LIMIT = 200;
+
+function overflowNotice(noun: string, owner: string, list: string, names: string[]): string {
+  return `${names.length} ${noun}${names.length === 1 ? '' : 's'} of ${owner} cannot be picked, because ${list} holds at most ${DISCORD_LIMITS.selectOptions}: ${quoted(names.join(', '), LEFT_OUT_NAMES_LIMIT)}.`;
 }
 
 function optionName(option: unknown, position: number): string {
@@ -117,7 +127,7 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
     schema, settings, currentSection, currentPage,
     moduleName, category, panelId,
     isDirty = false, isSystemPanel = false, hardLimits = {},
-    moduleEnabled = true,
+    moduleEnabled = true, client,
   } = options;
 
   // Determine color based on state:
@@ -151,6 +161,7 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
   });
 
   const moduleControlsLeftOut: string[] = [];
+  const overflowNotices: string[] = [];
   const sectionNotices: string[] = [];
   const settingNotices: string[] = [];
   const optionNotices: string[] = [];
@@ -179,6 +190,10 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
       const name = optionName(option, settingOptions(definition).indexOf(option) + 1);
       optionNotices.push(`Option ${name} of setting ${quoted(key)} of module ${quoted(moduleName)} cannot be picked: ${selectValueProblem('value', option?.value)} in the module's settingsSchema.json.`);
     }
+    const overflow = overflowOptions(definition, isSystemPanel);
+    if (overflow.length > 0) {
+      overflowNotices.push(overflowNotice('option', `setting ${quoted(key)} of module ${quoted(moduleName)}`, 'its list', overflow.map(option => String(option.label || option.value))));
+    }
     return {
       panelId, settingKey: key, definition,
       value: settings.values[key],
@@ -203,6 +218,10 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
         const problem = selectValueProblem('id', s.id);
         if (problem) sectionNotices.push(`Section ${s.id || s.name ? quoted(String(s.id || s.name)) : `number ${schema.sections.indexOf(s) + 1}`} of module ${quoted(moduleName)} is not in the section list: ${problem} in the module's settingsSchema.json.`);
         else listedSections.push(s);
+      }
+      const overflow = listedSections.splice(DISCORD_LIMITS.selectOptions);
+      if (overflow.length > 0) {
+        overflowNotices.unshift(overflowNotice('section', `module ${quoted(moduleName)}`, 'the section list', overflow.map(s => String(s.name || s.id))));
       }
     } else {
       moduleControlsLeftOut.push('the section list');
@@ -236,10 +255,15 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
   const moduleNotices = moduleControlsLeftOut.length > 0
     ? [`The name of module ${quoted(moduleName)} is too long for Discord, so this panel is missing ${moduleControlsLeftOut.join(', ')}. Shorten the module's name.`]
     : [];
-  const notices = noticeLines([...moduleNotices, ...sectionNotices, ...settingNotices, ...optionNotices]);
+  const listsNoSettings = Object.keys(schema.settings).length === 0;
+  const emptyNotices = allSectionSettings.length === 0 && (listsNoSettings || schema.sections.length === 0)
+    ? [`Module ${quoted(moduleName)} has no settings to show: its settingsSchema.json lists no ${listsNoSettings ? 'settings' : 'sections'}.`]
+    : [];
+  const notices = noticeLines([...moduleNotices, ...emptyNotices, ...overflowNotices, ...sectionNotices, ...settingNotices, ...optionNotices]);
 
   const headerText = `## ${schema.name} Settings\n-# ${schema.description || 'Configure module settings'}`;
-  const sectionText = sectionInfo ? `**${sectionInfo.icon || ''} ${sectionInfo.name || sectionInfo.id}**`.trim() : '';
+  const iconOf = (section: SectionDefinition) => (isComponentEmoji(section.icon, client) ? section.icon : '');
+  const sectionText = sectionInfo ? `**${iconOf(sectionInfo)} ${sectionInfo.name || sectionInfo.id}**`.trim() : '';
   const dirtyText = isDirty ? '-# *Unsaved changes*' : '';
   const textLimit = sharedTextLimit(
     [headerText, sectionText, ...rows.map(buildSettingText)].map(text => text.length),
@@ -258,7 +282,8 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
       const opt = new StringSelectMenuOptionBuilder()
         .setLabel(cutText(s.name || s.id, DISCORD_LIMITS.optionLabel)).setValue(s.id).setDefault(s.id === currentSection);
       if (s.description) opt.setDescription(cutText(s.description, DISCORD_LIMITS.optionDescription));
-      if (s.icon) opt.setEmoji(s.icon);
+      const icon = iconOf(s);
+      if (icon) opt.setEmoji(icon);
       return opt;
     });
     container.addActionRowComponents(
@@ -321,6 +346,11 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
   return [container];
 }
 
+/** The text a pop-up's value field starts with. */
+export function valueFieldText(currentValue: unknown): string {
+  return cutText(String(currentValue ?? ''), DISCORD_LIMITS.inputValue);
+}
+
 export function buildEditModal(
   panelId: string, settingKey: string, moduleName: string, category: string,
   definition: SettingDefinition, currentValue: any
@@ -337,7 +367,7 @@ export function buildEditModal(
           .setLabel(cutText(definition.label || settingKey, DISCORD_LIMITS.inputLabel))
           .setStyle(style)
           .setPlaceholder(cutText(definition.placeholder || `Enter ${definition.type}...`, DISCORD_LIMITS.inputPlaceholder))
-          .setValue(cutText(valueStr, DISCORD_LIMITS.inputValue))
+          .setValue(valueFieldText(currentValue))
           .setRequired(definition.validation?.required ?? false)
       )
     );
@@ -394,8 +424,7 @@ export function buildSelectEditModal(
   definition: SettingDefinition, currentValue: any
 ): ModalBuilder {
   const isMulti = definition.type === 'multiSelect';
-  const unlistable = unlistableOptions(definition);
-  const options = settingOptions(definition).filter(option => !unlistable.includes(option));
+  const options = listedOptions(definition);
   const currentValues = isMulti
     ? (Array.isArray(currentValue) ? currentValue : [])
     : (currentValue ? [currentValue] : []);
@@ -509,6 +538,15 @@ export function buildRoleEditModal(
 
 const CUSTOM_HEX_LENGTH = 8;
 
+export const CUSTOM_COLOR = '__custom__';
+
+/** What a color pop-up starts with: the preset the value matches, or the value in the hex field. */
+export function colorFields(currentValue: unknown): { preset: string; customHex: string } {
+  const currentHex = String(currentValue || '').toUpperCase();
+  const preset = findColorPreset(currentHex);
+  return preset ? { preset: preset.hex, customHex: '' } : { preset: CUSTOM_COLOR, customHex: cutText(currentHex, CUSTOM_HEX_LENGTH) };
+}
+
 /**
  * Build a color edit modal with preset dropdown + custom hex input
  */
@@ -516,10 +554,7 @@ export function buildColorEditModal(
   panelId: string, settingKey: string, moduleName: string, category: string,
   definition: SettingDefinition, currentValue: any
 ): ModalBuilder {
-  const currentHex = String(currentValue || '').toUpperCase();
-
-  // Check if current value matches a preset
-  const matchingPreset = COLOR_PRESETS.find(p => p.hex.toUpperCase() === currentHex);
+  const shown = colorFields(currentValue);
 
   const modal = new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_color_${settingKey}_${moduleName}_${category}`)
@@ -529,16 +564,16 @@ export function buildColorEditModal(
   const selectOptions = [
     new StringSelectMenuOptionBuilder()
       .setLabel('Custom Hex')
-      .setValue('__custom__')
+      .setValue(CUSTOM_COLOR)
       .setDescription('Use the custom hex input below')
       .setEmoji('🎨')
-      .setDefault(!matchingPreset),
+      .setDefault(shown.preset === CUSTOM_COLOR),
     ...COLOR_PRESETS.map(preset => {
       return new StringSelectMenuOptionBuilder()
         .setLabel(`${preset.hex} - ${preset.name}`)
         .setValue(preset.hex)
         .setEmoji(preset.emoji)
-        .setDefault(matchingPreset?.hex === preset.hex);
+        .setDefault(shown.preset === preset.hex);
     }),
   ];
 
@@ -559,10 +594,10 @@ export function buildColorEditModal(
     new ActionRowBuilder<TextInputBuilder>().addComponents(
       new TextInputBuilder()
         .setCustomId('custom_hex')
-        .setLabel('Custom Hex (overrides preset)')
+        .setLabel('Custom Hex (a change overrides the preset)')
         .setStyle(TextInputStyle.Short)
         .setPlaceholder('0xRRGGBB')
-        .setValue(matchingPreset ? '' : cutText(currentHex, CUSTOM_HEX_LENGTH))
+        .setValue(shown.customHex)
         .setRequired(false)
         .setMaxLength(CUSTOM_HEX_LENGTH)
     )
@@ -614,7 +649,7 @@ export function buildSystemNumberEditModal(
           .setLabel('Default Value')
           .setStyle(TextInputStyle.Short)
           .setPlaceholder(cutText(definition.placeholder || `Enter ${definition.type}...`, DISCORD_LIMITS.inputPlaceholder))
-          .setValue(cutText(String(currentValue ?? ''), DISCORD_LIMITS.inputValue))
+          .setValue(valueFieldText(currentValue))
           .setRequired(false)
       ),
       new ActionRowBuilder<TextInputBuilder>().addComponents(

@@ -319,6 +319,17 @@ export function isValidEmojiFormat(emoji: string | undefined | null): boolean {
   return false;
 }
 
+const STANDARD_EMOJI = /^\p{RGI_Emoji}$/v;
+
+/** Whether Discord takes this emoji on a button or a select option: one standard emoji, or a custom one the bot can use. */
+export function isComponentEmoji(emoji: unknown, client?: Client): emoji is string {
+  if (typeof emoji !== 'string') return false;
+  const custom = emoji.match(/^<a?:\w{2,32}:(\d{17,20})>$/);
+  if (custom) return client?.emojis?.cache.get(custom[1])?.available === true;
+  // Discord also takes a standard emoji written without its variation selector
+  return STANDARD_EMOJI.test(emoji) || STANDARD_EMOJI.test(`${emoji}\uFE0F`);
+}
+
 // Regex patterns for emoji detection
 const CUSTOM_EMOJI_PATTERN = /<a?:[a-zA-Z0-9_]+:\d+>/g;
 const UNICODE_EMOJI_PATTERN = /\p{Emoji_Presentation}|\p{Emoji}\uFE0F/gu;

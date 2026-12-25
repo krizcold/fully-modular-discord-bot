@@ -7,7 +7,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { SettingsSchema, ModuleWithSettings } from '@bot/types/settingsTypes';
+import { SectionDefinition, SettingsSchema, ModuleWithSettings } from '@bot/types/settingsTypes';
 import { getModulesDir, getModulesDevDir, getModuleInfo, getModulePath } from '../pathHelpers';
 
 /** Cache for loaded schemas */
@@ -90,6 +90,23 @@ function getCategoryFromManifest(modulePath: string): string {
   return 'misc';
 }
 
+const isObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The schema with a list of sections and a map of settings, whatever the file wrote in their place. */
+function withSectionsAndSettings(schema: SettingsSchema, schemaPath: string): SettingsSchema {
+  const sections = Array.isArray(schema.sections) ? schema.sections : [];
+  const settings = Object.entries(isObject(schema.settings) ? schema.settings : {});
+  return {
+    ...schema,
+    sections: sections.map(section => (isObject(section) ? section : {} as SectionDefinition)),
+    settings: Object.fromEntries(settings.filter(([key, definition]) => {
+      if (isObject(definition)) return true;
+      console.error(`[SettingsDiscovery] Setting "${key}" in ${schemaPath} is left out: its definition is not an object`);
+      return false;
+    })),
+  };
+}
+
 /**
  * Load a settings schema from a file path
  * @param schemaPath - Absolute path to settingsSchema.json
@@ -106,7 +123,7 @@ export function loadSchemaFromPath(schemaPath: string): SettingsSchema | null {
       return null;
     }
 
-    return schema;
+    return withSectionsAndSettings(schema, schemaPath);
   } catch (error) {
     console.error(`[SettingsDiscovery] Failed to load schema at ${schemaPath}:`, error);
     return null;

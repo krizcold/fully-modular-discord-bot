@@ -7,6 +7,7 @@
  */
 
 import {
+  type Client,
   PermissionFlagsBits,
   GatewayIntentBits,
 } from 'discord.js';
@@ -115,7 +116,7 @@ export function createSettingsPanel(options: CreatePanelOptions): PanelOptions {
   const createRenderFn = (context: PanelContext): RenderFunction => {
     return (state: SettingsPanelState): PanelResponse => {
       const effectiveGuildId = getEffectiveGuildId(context);
-      return renderSettingsPanel(effectiveGuildId, moduleName, category, schema, state, panelId, isSystemScope);
+      return renderSettingsPanel(effectiveGuildId, moduleName, category, schema, state, panelId, isSystemScope, context.client);
     };
   };
 
@@ -165,7 +166,7 @@ export function createSettingsPanel(options: CreatePanelOptions): PanelOptions {
     callback: async (context: PanelContext): Promise<PanelResponse> => {
       const effectiveGuildId = getEffectiveGuildId(context);
       const state = getStoredState(effectiveGuildId, context.userId, panelId, defaultSection);
-      return renderSettingsPanel(effectiveGuildId, moduleName, category, schema, state, panelId, isSystemScope);
+      return renderSettingsPanel(effectiveGuildId, moduleName, category, schema, state, panelId, isSystemScope, context.client);
     },
 
     handleButton: async (context: PanelContext, buttonId: string): Promise<PanelResponse | null> => {
@@ -194,7 +195,8 @@ function renderSettingsPanel(
   schema: SettingsSchema,
   state: SettingsPanelState,
   panelId: string,
-  isGlobal: boolean
+  isGlobal: boolean,
+  client?: Client
 ): PanelResponse {
   const settings = loadModuleSettings(moduleName, guildId);
 
@@ -255,6 +257,7 @@ function renderSettingsPanel(
     isSystemPanel: isGlobal,
     hardLimits,
     moduleEnabled,
+    client,
   });
 
   return createV2Response(containers);

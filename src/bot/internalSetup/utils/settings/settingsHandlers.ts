@@ -11,7 +11,7 @@ import {
   MessageFlags,
 } from 'discord.js';
 import type { PanelContext, PanelResponse } from '@bot/types/panelTypes';
-import type { SettingsSchema, SettingValue, HardLimitOverride } from '@bot/types/settingsTypes';
+import type { SettingsSchema, SettingDefinition, SettingValue, SingleValidationResult, HardLimitOverride } from '@bot/types/settingsTypes';
 import { createV2Response } from '../panel/v2';
 import { parsePageFromCustomId } from '../panel/paginationUtils';
 import { validateAndSanitizeJson } from '../json';
@@ -27,6 +27,10 @@ import {
   buildSystemNumberEditModal,
   buildSystemStringEditModal,
   buildSystemMultiSelectEditModal,
+  CUSTOM_COLOR,
+  colorFields,
+  quoted,
+  valueFieldText,
 } from './settingsBuilder';
 import {
   loadModuleSettings,
@@ -37,9 +41,10 @@ import {
   saveHardLimit,
   getMergedHardLimits,
   loadGlobalModuleConfig,
+  clampValueByHardLimit,
 } from './settingsStorage';
-import { unlistableOptions } from './settingComponents';
-import { DISCORD_LIMITS } from './settingsText';
+import { listedOptions } from './settingComponents';
+import { DISCORD_LIMITS, cutText } from './settingsText';
 import { getPremiumManager } from '../premiumManager';
 import { parseSettingValue, parseWholeNumber, validateSettingValue, validateValueWithEffectiveLimits, validateHardLimits, getEffectiveLimits } from './settingsValidation';
 
@@ -48,6 +53,8 @@ export interface SettingsPanelState {
   currentSection: string;
   currentPage: number;
   pendingChanges: Record<string, SettingValue>;
+  /** What each setting's pop-up started from when it was last opened */
+  shown?: Map<string, { value: SettingValue | undefined; limits?: HardLimitOverride }>;
 }
 
 const SYSTEM_CAP_FIELDS: Record<string, Array<{ id: string; key: keyof HardLimitOverride; label: string; integer: boolean }>> = {
@@ -68,6 +75,44 @@ SYSTEM_CAP_FIELDS.multiChannel = SYSTEM_CAP_FIELDS.multiSelect;
 SYSTEM_CAP_FIELDS.multiRole = SYSTEM_CAP_FIELDS.multiSelect;
 
 export type RenderFunction = (state: SettingsPanelState) => PanelResponse;
+
+/** The setting a custom id names: what stands between its action and the module name, underscores included. */
+function settingKeyOf(ctx: HandlerContext, id: string): string {
+  const rest = id.slice(id.indexOf('_') + 1);
+  const suffix = `_${ctx.moduleName}_${ctx.category}`;
+  if (rest.endsWith(suffix)) return rest.slice(0, -suffix.length);
+  // A panel posted before the module changed its category
+  const end = rest.lastIndexOf(`_${ctx.moduleName}_`);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+/** The value a setting's pop-up starts from: the unsaved change, or else the value in effect. */
+function currentValueOf(ctx: HandlerContext, state: SettingsPanelState, key: string): SettingValue | undefined {
+  return Object.prototype.hasOwnProperty.call(state.pendingChanges, key)
+    ? state.pendingChanges[key]
+    : loadModuleSettings(ctx.moduleName, ctx.context.guildId)?.values[key];
+}
+
+/** Keeps what a pop-up starts from, because the saved value can change before the submit. */
+function rememberShown(ctx: HandlerContext, state: SettingsPanelState, key: string, value: SettingValue | undefined, limits?: HardLimitOverride): void {
+  (state.shown ??= new Map()).set(key, { value, limits });
+  ctx.setState(state);
+}
+
+/** The value a submitted pop-up started from: the remembered one, or after a restart the current one. */
+function shownValueOf(ctx: HandlerContext, state: SettingsPanelState, key: string): SettingValue | undefined {
+  const shown = state.shown?.get(key);
+  return shown ? shown.value : currentValueOf(ctx, state, key);
+}
+
+/** Whether a submitted value field still holds what the pop-up showed. */
+function leftAsShown(submitted: string, shownValue: SettingValue | undefined, type: string): boolean {
+  const lines = (text: string) => text.replace(/\r\n?/g, '\n');
+  const shown = valueFieldText(shownValue);
+  if (lines(submitted) === lines(shown)) return true;
+  const number = type === 'number' ? parseWholeNumber(submitted) : null;
+  return number !== null && number === parseWholeNumber(shown);
+}
 
 /**
  * Parse hex color from various formats and normalize to 0xRRGGBB
@@ -145,8 +190,7 @@ function getModalEntityValues(context: PanelContext, fieldId: string): string[] 
   }
 }
 
-/** Discord's limit on the entries one select menu can hold or show as defaults. */
-const DISCORD_SELECT_MAX = 25;
+const DISCORD_SELECT_MAX = DISCORD_LIMITS.selectOptions;
 
 const isEntityList = (type: string) => type === 'multiRole' || type === 'multiChannel';
 
@@ -163,13 +207,30 @@ function shortenedText(settings: ReturnType<typeof loadModuleSettings>, state: S
   return typeof stored === 'string' && !Object.prototype.hasOwnProperty.call(state.pendingChanges, key) ? stored : undefined;
 }
 
-/** The stored guild ids of an entity list that the read-time clamp hid from the editor. */
+/** The stored guild entries of a list that the read-time clamp hid from the editor. */
 function clampHiddenIds(settings: ReturnType<typeof loadModuleSettings>, key: string): string[] {
   const clamped = settings?.clamped?.[key];
   if (!clamped || settings?.sources[key] !== 'guild') return [];
   if (!Array.isArray(clamped.stored) || !Array.isArray(clamped.effective)) return [];
   const shown = clamped.effective.map(String);
   return clamped.stored.map(String).filter(id => !shown.includes(id));
+}
+
+/** The picks in a multiSelect value that its pop-up can list. */
+function listedPicks(value: string[], definition: SettingDefinition): string[] {
+  const listed = listedOptions(definition).map(option => option.value);
+  return value.filter(pick => listed.includes(pick));
+}
+
+/** Validates an unsaved value; saved values a pop-up could not list refuse a pick only when they would take effect over the limit. */
+function validateUnsaved(value: SettingValue, definition: SettingDefinition, limit: HardLimitOverride | undefined): SingleValidationResult {
+  const whole = validateValueWithEffectiveLimits(value, definition, limit);
+  if (whole.valid || definition.type !== 'multiSelect' || !Array.isArray(value)) return whole;
+  const picks = listedPicks(value, definition);
+  const own = validateValueWithEffectiveLimits(picks, definition, limit);
+  if (!own.valid || validateValueWithEffectiveLimits(clampValueByHardLimit(value, definition.type, limit), definition, limit).valid) return own;
+  const unlisted = value.filter(entry => !picks.includes(entry));
+  return { valid: false, error: `${whole.error}, counting ${unlisted.length} saved value${unlisted.length === 1 ? '' : 's'} the pop-up cannot list: ${quoted(unlisted.join(', '))}. Change the list with Upload to remove ${unlisted.length === 1 ? 'it' : 'them'}.` };
 }
 
 export interface HandlerContext {
@@ -210,7 +271,7 @@ async function sendEphemeralError(context: PanelContext, message: string): Promi
       await interaction.deferUpdate();
     }
     // Send error as ephemeral followUp
-    await interaction.followUp({ content: `❌ ${message}`, flags: MessageFlags.Ephemeral });
+    await interaction.followUp({ content: cutText(`❌ ${message}`, DISCORD_LIMITS.messageContent), flags: MessageFlags.Ephemeral });
   } catch {
     // Ignore errors - ephemeral message is best-effort
   }
@@ -225,8 +286,7 @@ export async function handleSettingsButton(
 ): Promise<PanelResponse | null> {
   const { context, moduleName, category, schema, panelId, getState, setState, render } = ctx;
   const state = getState();
-  const parts = buttonId.split('_');
-  const action = parts[0];
+  const action = buttonId.split('_')[0];
 
   switch (action) {
     case 'nav': {
@@ -240,7 +300,8 @@ export async function handleSettingsButton(
     }
 
     case 'toggle': {
-      const settingKey = parts[1];
+      const settingKey = settingKeyOf(ctx, buttonId);
+      if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
       const settings = loadModuleSettings(moduleName, context.guildId);
       if (!settings) return createV2Response(buildErrorPanel('Failed to load settings.'));
 
@@ -253,7 +314,7 @@ export async function handleSettingsButton(
     }
 
     case 'edit': {
-      const settingKey = parts[1];
+      const settingKey = settingKeyOf(ctx, buttonId);
       const definition = schema.settings[settingKey];
       if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
 
@@ -293,12 +354,13 @@ export async function handleSettingsButton(
           modal = buildEditModal(panelId, settingKey, moduleName, category, definition, currentValue);
         }
       }
+      rememberShown(ctx, state, settingKey, currentValue);
       return { modal } as any;
     }
 
     // System panel edit with hard limit editing
     case 'sysedit': {
-      const settingKey = parts[1];
+      const settingKey = settingKeyOf(ctx, buttonId);
       const definition = schema.settings[settingKey];
       if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
 
@@ -335,6 +397,7 @@ export async function handleSettingsButton(
           // Fall back to regular edit modal for other types
           modal = buildEditModal(panelId, settingKey, moduleName, category, definition, currentValue);
       }
+      rememberShown(ctx, state, settingKey, currentValue, currentHardLimits);
       return { modal } as any;
     }
 
@@ -351,14 +414,17 @@ export async function handleSettingsButton(
       const updates: Record<string, SettingValue> = { ...state.pendingChanges };
       const errorMessages: string[] = [];
       for (const [key, value] of Object.entries(state.pendingChanges)) {
-        const listed = schema.settings[key];
-        if (listed && isEntityList(listed.type) && Array.isArray(value) && value.length > 0) {
-          const kept = clampHiddenIds(stored, key).filter(id => !value.includes(id));
+        const definition = schema.settings[key];
+        if (definition && Array.isArray(value)) {
+          const hidden = clampHiddenIds(stored, key).filter(id => !value.includes(id));
+          // Emptying a multiSelect says nothing about the entries its pop-up cannot list
+          const kept = isEntityList(definition.type)
+            ? (value.length > 0 ? hidden : [])
+            : listedPicks(value, definition).length > 0 ? hidden : hidden.filter(id => !listedPicks(hidden, definition).includes(id));
           if (kept.length > 0) updates[key] = [...value, ...kept];
         }
-        const definition = schema.settings[key];
         if (definition) {
-          const result = validateValueWithEffectiveLimits(value, definition, mergedLimits[key]);
+          const result = validateUnsaved(value, definition, mergedLimits[key]);
           if (!result.valid && result.error) {
             errorMessages.push(`**${definition.label || key}**: ${result.error}`);
           }
@@ -443,13 +509,12 @@ export async function handleSettingsDropdown(
   values: string[],
   dropdownId: string | undefined
 ): Promise<PanelResponse> {
-  const { defaultSection, getState, setState, render } = ctx;
+  const { schema, defaultSection, getState, setState, render } = ctx;
   const state = getState();
 
   if (!dropdownId) return createV2Response(buildErrorPanel('Missing dropdown ID'));
 
-  const parts = dropdownId.split('_');
-  const type = parts[0];
+  const type = dropdownId.split('_')[0];
 
   // Section selector
   if (type === 'section') {
@@ -460,7 +525,8 @@ export async function handleSettingsDropdown(
   }
 
   // Setting value selectors
-  const settingKey = parts[1];
+  const settingKey = settingKeyOf(ctx, dropdownId);
+  if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
   const isSingleValue = ['select', 'channel', 'role'].includes(type);
 
   state.pendingChanges[settingKey] = isSingleValue ? (values[0] || null) : values;
@@ -477,16 +543,16 @@ export async function handleSettingsModal(
 ): Promise<PanelResponse> {
   const { context, moduleName, category, schema, getState, setState, render } = ctx;
   const state = getState();
-  const parts = modalId.split('_');
-  const action = parts[0];
+  const action = modalId.split('_')[0];
 
   switch (action) {
     case 'edit': {
-      const settingKey = parts[1];
+      const settingKey = settingKeyOf(ctx, modalId);
       const definition = schema.settings[settingKey];
       if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
 
       const rawValue = getModalFieldValue(context, 'value');
+      if (leftAsShown(rawValue, shownValueOf(ctx, state, settingKey), definition.type)) return render(state);
       const parsed = parseSettingValue(rawValue, definition.type);
       // Validate against effective limits (schema + system + tier) so the cap
       // shown in the modal label is also enforced on submit.
@@ -510,7 +576,7 @@ export async function handleSettingsModal(
 
     // System edit modal - handles value + hard limits
     case 'sysedit': {
-      const settingKey = parts[1];
+      const settingKey = settingKeyOf(ctx, modalId);
       const definition = schema.settings[settingKey];
       if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
 
@@ -525,7 +591,7 @@ export async function handleSettingsModal(
 
       if (definition.type === 'number' || definition.type === 'string') {
         const rawValue = getModalFieldValue(context, 'value');
-        if (rawValue.trim() !== '') {
+        if (rawValue.trim() !== '' && !leftAsShown(rawValue, shownValueOf(ctx, state, settingKey), definition.type)) {
           const parsed = definition.type === 'number' ? parseWholeNumber(rawValue) : rawValue;
           if (parsed === null) {
             errors.push(`Value: "${rawValue.trim()}" is not a number${rangeText(getEffectiveLimits(definition, loadHardLimits(moduleName)[settingKey]))}; the value was not changed`);
@@ -542,10 +608,16 @@ export async function handleSettingsModal(
         }
       }
 
+      const savedLimits = loadHardLimits(moduleName)[settingKey] ?? {};
+      const shownLimits = state.shown?.get(settingKey)?.limits;
       const newHardLimits: HardLimitOverride = {};
       let capsParsed = true;
       for (const field of capFields) {
         const raw = getModalFieldValue(context, field.id).trim();
+        if (shownLimits && raw === String(shownLimits[field.key] ?? '')) {
+          if (savedLimits[field.key] !== undefined) newHardLimits[field.key] = savedLimits[field.key];
+          continue;
+        }
         if (raw === '') continue;
         const parsed = parseWholeNumber(raw);
         const whole = field.integer || definition.validation?.integer === true;
@@ -564,7 +636,7 @@ export async function handleSettingsModal(
         if (hardLimitError) {
           errors.push(hardLimitError);
           notes.push('Hard limits were not changed.');
-        } else if (!sameHardLimits(newHardLimits, loadHardLimits(moduleName)[settingKey] ?? {}) && !saveHardLimit(moduleName, settingKey, newHardLimits)) {
+        } else if (!sameHardLimits(newHardLimits, savedLimits) && !saveHardLimit(moduleName, settingKey, newHardLimits)) {
           errors.push('Hard limits not saved: the settings could not be written now; try again shortly.');
         }
       }
@@ -664,17 +736,22 @@ export async function handleSettingsModal(
     // Select menus from modals
     case 'select':
     case 'multiselect': {
-      const settingKey = parts[1];
-      const values = getModalSelectValues(context, 'value');
+      const settingKey = settingKeyOf(ctx, modalId);
       const definition = schema.settings[settingKey];
-      // A schema may hold a bare text or number where an option object belongs
-      const unlistable: unknown[] = action === 'multiselect' && definition ? unlistableOptions(definition).map(option => option?.value ?? option) : [];
-      const current = Object.prototype.hasOwnProperty.call(state.pendingChanges, settingKey)
-        ? state.pendingChanges[settingKey]
-        : unlistable.length > 0 ? loadModuleSettings(moduleName, context.guildId)?.values[settingKey] : undefined;
+      if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
+
+      const values = getModalSelectValues(context, 'value');
+      const listed = listedOptions(definition).map(option => option.value);
+      const current = currentValueOf(ctx, state, settingKey);
+      const currentValues = Array.isArray(current) ? current : [current];
+      const shown = shownValueOf(ctx, state, settingKey);
+      const shownValues = Array.isArray(shown) ? shown : [shown];
+      const submitted = action === 'select' ? values.slice(0, 1) : values;
+      if (sameEntityValue(submitted, listed.filter(value => shownValues.includes(value)))) return render(state);
+
       // The pop-up could not show these, so its submit says nothing about them
-      const kept = Array.isArray(current) ? current.filter(value => typeof value === 'string' && unlistable.includes(value)) : [];
-      state.pendingChanges[settingKey] = action === 'select' ? (values[0] || null) : [...values, ...kept];
+      const kept = currentValues.filter((value): value is string => typeof value === 'string' && !listed.includes(value));
+      state.pendingChanges[settingKey] = action === 'select' ? (submitted[0] || null) : [...submitted, ...kept];
       setState(state);
       return render(state);
     }
@@ -683,11 +760,13 @@ export async function handleSettingsModal(
     case 'multichannel':
     case 'role':
     case 'multirole': {
-      const settingKey = parts[1];
+      const settingKey = settingKeyOf(ctx, modalId);
+      if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
       const values = getModalEntityValues(context, 'value');
       if (values === null) return render(state);
       const isSingle = action === 'channel' || action === 'role';
       const submitted = isSingle ? (values[0] || null) : values;
+      if (sameEntityValue(submitted, shownValueOf(ctx, state, settingKey))) return render(state);
       if (sameEntityValue(submitted, loadModuleSettings(moduleName, context.guildId)?.values[settingKey])) {
         delete state.pendingChanges[settingKey];
       } else {
@@ -698,7 +777,9 @@ export async function handleSettingsModal(
     }
 
     case 'color': {
-      const settingKey = parts[1];
+      const settingKey = settingKeyOf(ctx, modalId);
+      if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
+      const shown = colorFields(shownValueOf(ctx, state, settingKey));
       const customHex = getModalFieldValue(context, 'custom_hex').trim().toUpperCase();
       const presetValues = getModalSelectValues(context, 'color_preset');
       const presetHex = presetValues[0] || '';
@@ -706,15 +787,18 @@ export async function handleSettingsModal(
       // Determine final hex value
       let finalHex: string | null = null;
 
-      // Custom hex input takes priority if filled
-      if (customHex !== '') {
+      const presetPicked = presetHex !== '' && presetHex !== CUSTOM_COLOR;
+      // The hex field opens filled with a custom color, so it takes priority over a picked preset only when it was changed
+      if (customHex !== '' && (customHex !== shown.customHex || !presetPicked)) {
+        if (customHex === shown.customHex) return render(state);
         const normalized = parseHexColor(customHex);
         if (!normalized) {
           await sendEphemeralError(context, 'Invalid hex color format');
           return render(state);
         }
         finalHex = normalized;
-      } else if (presetHex && presetHex !== '__custom__') {
+      } else if (presetPicked) {
+        if (presetHex === shown.preset) return render(state);
         // Use preset if selected and not the "Custom" placeholder
         finalHex = parseHexColor(presetHex);
         if (!finalHex) {

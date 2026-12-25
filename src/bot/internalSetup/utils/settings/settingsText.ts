@@ -8,6 +8,8 @@ export const DISCORD_LIMITS = {
   optionLabel: 100,
   optionDescription: 100,
   selectPlaceholder: 150,
+  /** Options one select menu holds, and the entries it shows as defaults */
+  selectOptions: 25,
   inputLabel: 45,
   inputPlaceholder: 100,
   inputValue: 4000,
@@ -17,6 +19,8 @@ export const DISCORD_LIMITS = {
   textDisplay: 4000,
   /** All text displays of one message together */
   messageText: 4000,
+  /** The content of a plain message */
+  messageContent: 2000,
 } as const;
 
 /** Cut a text to a limit, ending in "..." when it was cut; never splits a surrogate pair. */

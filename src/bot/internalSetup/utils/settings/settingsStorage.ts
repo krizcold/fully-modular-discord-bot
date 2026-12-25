@@ -101,7 +101,7 @@ export function loadModuleSettings(moduleName: string, guildId?: string | null):
  * Storage is unchanged on read - this is purely a view-time clamp so a
  * later tier upgrade returns the original saved value automatically.
  */
-function clampValueByHardLimit(
+export function clampValueByHardLimit(
   value: SettingValue,
   type: string,
   limit: HardLimitOverride | undefined

@@ -245,6 +245,20 @@ export function unlistableOptions(definition: SettingDefinition, isSystemPanel?:
   return settingOptions(definition).filter(option => selectValueProblem('value', option?.value) !== undefined);
 }
 
+function pickableOptions(definition: SettingDefinition): SelectOption[] {
+  return settingOptions(definition).filter(option => selectValueProblem('value', option?.value) === undefined);
+}
+
+/** The options a setting's Edit pop-up lists: the first ones Discord can take. */
+export function listedOptions(definition: SettingDefinition): SelectOption[] {
+  return pickableOptions(definition).slice(0, DISCORD_LIMITS.selectOptions);
+}
+
+/** The options past the number one select menu holds. */
+export function overflowOptions(definition: SettingDefinition, isSystemPanel?: boolean): SelectOption[] {
+  return editPicksOptions(definition, isSystemPanel) ? pickableOptions(definition).slice(DISCORD_LIMITS.selectOptions) : [];
+}
+
 /** The text of a setting's row, uncut. */
 export function buildSettingText(options: SettingComponentOptions): string {
   const { definition } = options;
