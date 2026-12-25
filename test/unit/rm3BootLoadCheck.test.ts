@@ -47,14 +47,14 @@ async function bootAnswer(): Promise<string[]> {
   const answer = await bootShared();
   if (answer !== 'done') throw new Error(`bootShared answered ${answer}`);
   await bootCompileModules();
-  const loaded = await new ModuleLoader(rig.client, { onModuleCode }).loadAllModules();
-  const out = await bootLoadCheck(rig.client, loaded);
+  const loaded = await new ModuleLoader({ onModuleCode }).loadAllModules();
+  const out = await bootLoadCheck(loaded);
   return out.map(m => `${m.manifest.name}@${m.manifest.version}`);
 }
 
 /** The swapped-in version registers, and its load records a failure naming `what`. */
 function registersWithFailure(module: string, version: string, what: () => string): void {
-  rig.code.set(`${module}@${version}`, { onLoad: () => recordLoadFailure(what()) });
+  rig.code.set(`${module}@${version}`, { loads: () => recordLoadFailure(what()) });
 }
 
 /** The live folder of the module changed outside the bot, so the next swap moves it aside and has no version to put back. */
@@ -82,7 +82,7 @@ describe('which load failures fail a module the boot swapped in', () => {
     await rig.inPlace('m', '1.0.0');
     await rig.inPlace('n', '1.0.0');
     await rig.publish('m', '2.0.0');
-    rig.code.set('n@1.0.0', { onLoad: () => recordLoadFailure(underDist('n')) });
+    rig.code.set('n@1.0.0', { loads: () => recordLoadFailure(underDist('n')) });
     expect(await bootAnswer()).toEqual(['m@2.0.0', 'n@1.0.0']);
     expect(rig.apply.entry('m')?.failedSha).toBeNull();
   });
@@ -99,15 +99,23 @@ describe('which load failures fail a module the boot swapped in', () => {
     expect(shared().some(l => T1('m', '2.0.0', 'm recorded a load failure').test(l))).toBe(true);
   });
 
-  it('NB119: the handlers the failed version registered are taken off the client, and those of the version put back are filed', async () => {
+  it('NB120: no hook of the failed version runs; the version put back gets the client that serves, and its handlers are filed', async () => {
     await rig.inPlace('m', '1.0.0');
     await rig.publish('m', '2.0.0');
     const client = rig.client as any;
     createHandlerMaps(client);
-    rig.code.set('m@1.0.0', { onLoad: () => { client.buttonHandlers.set('m_old', {}); } });
-    rig.code.set('m@2.0.0', { onLoad: () => { client.buttonHandlers.set('m_new', {}); recordLoadFailure(underDist('m')); } });
-    expect(await bootAnswer()).toEqual(['m@1.0.0']);
-    expect([...client.buttonHandlers]).toEqual([['m_old', { _moduleName: 'm' }]]);
+    const ran: unknown[][] = [];
+    const hooksOf = (version: string) => ({
+      onLoad: (ctx: any) => { ran.push(['onLoad', version, ctx.client === client]); ctx.client.buttonHandlers.set(`m_${version}`, {}); },
+      onReady: (ctx: any) => { ran.push(['onReady', version, ctx.client === client]); },
+    });
+    rig.code.set('m@1.0.0', hooksOf('1.0.0'));
+    rig.code.set('m@2.0.0', { ...hooksOf('2.0.0'), loads: () => recordLoadFailure(underDist('m')) });
+    await rig.boot();
+    await rig.turns();
+    expect(rig.loaded()).toEqual(['m@1.0.0']);
+    expect(ran).toEqual([['onLoad', '1.0.0', true], ['onReady', '1.0.0', true]]);
+    expect([...client.buttonHandlers]).toEqual([['m_1.0.0', { _moduleName: 'm' }]]);
   });
 
   it('rm3 own name: registered, but a failure naming the module: put back and the previous version loaded', async () => {

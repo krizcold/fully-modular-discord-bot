@@ -4,6 +4,8 @@ import { vi } from 'vitest';
 import type { Client } from 'discord.js';
 import { applyRig, fakeLoader } from './nb6ApplyRig';
 import { reloaderFakes } from './nb6FakeLoader';
+import { runReadyHooks } from '../../src/bot/internalSetup/utils/moduleHooks';
+import type { ModuleContext } from '../../src/bot/types/moduleTypes';
 import type { CompileResult } from '../../src/bot/internalSetup/utils/moduleReloader';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry, resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
@@ -12,21 +14,23 @@ import { _resetModuleCrashes } from '../../src/bot/internalSetup/utils/moduleCra
 import { beginIntents } from '../../src/bot/internalSetup/utils/privilegedIntents';
 import { _resetSharedMirror, bootShared, setSharedModulePassStep } from '../../src/bot/internalSetup/utils/sharedMirror';
 import { modulePassStep } from '../../src/bot/internalSetup/utils/moduleApply';
-import { _resetBootModules, loadModules, registerModuleComponents, runInitializers } from '../../src/bot/internalSetup/clientInitializer';
+import { _resetBootModules, loadModules, registerModuleComponents, runInitializers, runModuleLoadHooks } from '../../src/bot/internalSetup/clientInitializer';
 import { dataPath } from '../../src/utils/dataRoot';
 
 // NB6 part 18's boot rig: the apply rig (a Postgres bot over scripted shared tables, production's three module trees as
 // temp folders) plus the boot of clientInitializer.ts in runBot's order: the recovery, bootShared with its module step,
-// the boot compile, loadModules with the real ModuleLoader and its load check, the components and the initializer
-// turns. A test file mocks pathHelpers' findModuleManifests with `manifests()` and moduleReloader with nb6FakeLoader's
-// fakes; the fake modules' code comes from `code`, keyed by "<name>@<version>".
+// the boot compile, loadModules with the real ModuleLoader and its load check, the onLoad hooks, the components and the
+// onReady hooks with the initializer turns. A test file mocks pathHelpers' findModuleManifests with `manifests()` and
+// moduleReloader with nb6FakeLoader's fakes; the fake modules' code comes from `code`, keyed by "<name>@<version>".
 
 export interface FakeCode {
   /** One command per entry: what its initialize returns or throws. */
   initialize?: Array<() => unknown>;
   loadThrows?: Error;
-  onLoad?: () => unknown;
-  onReady?: () => unknown;
+  /** Runs while the module's files load. */
+  loads?: () => unknown;
+  onLoad?: (ctx: ModuleContext) => unknown;
+  onReady?: (ctx: ModuleContext) => unknown;
 }
 
 export const manifestOf = (name: string, version: string) =>
@@ -52,8 +56,9 @@ export function bootRig() {
   const installLoader = () => {
     vi.spyOn(ModuleLoader.prototype, 'loadModule').mockImplementation(async (manifest: any, modulePath: string) => {
       const c = code.get(`${manifest.name}@${manifest.version}`) ?? {};
+      c.loads?.();
       if (c.loadThrows) throw c.loadThrows;
-      const hooks: Record<string, () => unknown> = {};
+      const hooks: Pick<FakeCode, 'onLoad' | 'onReady'> = {};
       if (c.onLoad) hooks.onLoad = c.onLoad;
       if (c.onReady) hooks.onReady = c.onReady;
       return {
@@ -134,12 +139,16 @@ export function bootRig() {
       const shared = await bootShared();
       if (shared !== 'done') throw new Error(`bootShared answered ${shared}`);
       await bootCompileModules();
-      rig.requested = await loadModules(client);
+      rig.requested = await loadModules();
+      await runModuleLoadHooks(client);
       registerModuleComponents(client);
       setModuleApplyClient(client);
     },
     /** The clientReady handler's turns. */
-    turns: () => runInitializers(client),
+    async turns(): Promise<void> {
+      await runReadyHooks(client);
+      await runInitializers(client);
+    },
     loaded: () => getModuleRegistry().getAllModules().map(m => `${m.manifest.name}@${m.manifest.version}`).sort(),
     /** A version in place on this machine, published and applied live by the real apply (the fake live load). */
     async inPlace(name: string, version: string): Promise<string> {

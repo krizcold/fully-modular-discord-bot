@@ -98,7 +98,7 @@ describe('hot-load passes the boot gates', () => {
   it('NB110: on a JSON bot the refused reload leaves the files where the next start loads them, with no intent asked of the session', async () => {
     state.manifests = [writeModule(path.join(root, 'modules', 'halloffame3'), { name: 'halloffame3', requiredIntents: ['MessageContent'] })];
     expect((await reloadModule(client([GatewayIntentBits.Guilds]), 'halloffame3')).success).toBe(false);
-    const loaded = await new ModuleLoader(client([GatewayIntentBits.Guilds])).loadAllModules();
+    const loaded = await new ModuleLoader().loadAllModules();
     expect(loaded.map(m => [m.manifest.name, m.manifest.requiredIntents])).toEqual([['halloffame3', ['MessageContent']]]);
   });
 

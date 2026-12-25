@@ -34,7 +34,7 @@ function loaded(name: string, fields: Record<string, unknown> = {}): LoadedModul
 }
 
 const validate = (fields: Record<string, unknown>) =>
-  (new ModuleLoader({} as Client) as any).validateManifest(loaded('bt5-validate', fields).manifest) as { valid: boolean; errors: string[]; warnings: string[] };
+  (new ModuleLoader() as any).validateManifest(loaded('bt5-validate', fields).manifest) as { valid: boolean; errors: string[]; warnings: string[] };
 
 describe('the registry is where the flag is read', () => {
   it('a module registered with dataContract 2 is flagged, through the reader moduleRegistry.ts installs', () => {

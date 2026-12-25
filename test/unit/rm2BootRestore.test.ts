@@ -215,7 +215,7 @@ describe('the restored version does not load either after a failed load at boot'
 });
 
 describe('the restored version loads after a failed load at boot', () => {
-  it('in its start window, with its onLoad and onReady hooks run and a hook throw logged', async () => {
+  it('in its start window, with its onLoad and onReady hooks run in that window and a hook throw logged', async () => {
     await rig.inPlace('m', '1.0.0');
     await rig.publish('m', '2.0.0');
     rig.code.set('m@2.0.0', { loadThrows: new Error('index.js threw: boom') });
@@ -223,14 +223,16 @@ describe('the restored version loads after a failed load at boot', () => {
     let inWindow: boolean | null = null;
     before.set('m@1.0.0', () => { inWindow = [...starting].some(s => s.module === 'm'); });
     rig.code.set('m@1.0.0', {
-      onLoad: () => { seen.push('onLoad'); },
-      onReady: () => { seen.push('onReady'); throw new Error('hook boom'); },
+      onLoad: () => { seen.push(`onLoad ${[...starting].some(s => s.module === 'm')}`); },
+      onReady: () => { seen.push(`onReady ${[...starting].some(s => s.module === 'm')}`); throw new Error('hook boom'); },
     });
     await rig.boot();
+    expect(seen).toEqual(['onLoad true']);
+    await rig.turns();
     expect(rig.loaded()).toEqual(['m@1.0.0']);
     expect(inWindow).toBe(true);
     expect([...starting].some(s => s.module === 'm')).toBe(false);
-    expect(seen).toEqual(['onLoad', 'onReady']);
+    expect(seen).toEqual(['onLoad true', 'onReady true']);
     expect(rig.apply.state.lines).toContain('[ModuleLoader] onReady hook failed for m: Error: hook boom');
   });
 
@@ -254,7 +256,7 @@ describe('the load check takes the boot applies once', () => {
     expect(rig.loaded()).toEqual(['m@2.0.0']);
     recordLoadFailure('m');
     const loaded = getModuleRegistry().getAllModules();
-    const out = await bootLoadCheck(rig.client, loaded);
+    const out = await bootLoadCheck(loaded);
     expect(out).toBe(loaded);
     expect(rig.loaded()).toEqual(['m@2.0.0']);
     expect(rig.apply.entry('m')?.applying).toMatchObject({ to: u });

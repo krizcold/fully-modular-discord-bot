@@ -51,7 +51,7 @@ export class IngestService {
     this.hook.onOpen = onInteraction;
     installInteractionLedgers(this.client, this.hook);
     this.restoreRestToken();
-    this.client.once('clientReady', () => { this.hasBeenReady = true; });
+    this.client.on('clientReady', () => { this.hasBeenReady = true; });
     return this.client;
   }
 
@@ -143,8 +143,11 @@ export class IngestService {
     }
   }
 
-  /** Destroys all gateway sessions and leaves the Client re-loginable for a future grant. */
-  async stop(reason: string): Promise<void> {
+  /**
+   * Destroys all gateway sessions and leaves the Client re-loginable for a future grant. readyAgain: the next login emits
+   * clientReady although an earlier one did, for a promoted standby that was ready before the bot's start used its Client.
+   */
+  async stop(reason: string, opts: { readyAgain?: boolean } = {}): Promise<void> {
     // An earlier stop still tearing down is this stop's work too: a revoke
     // acknowledged before it finishes would free shards still connected.
     while (this.stopping) await this.stopping;
@@ -153,7 +156,7 @@ export class IngestService {
       return;
     }
     this.started = false;
-    const run = this.destroySessions(reason);
+    const run = this.destroySessions(reason, opts.readyAgain === true);
     this.stopping = run;
     try {
       await run;
@@ -168,7 +171,7 @@ export class IngestService {
     await this.stop(reason);
   }
 
-  private async destroySessions(reason: string): Promise<void> {
+  private async destroySessions(reason: string, readyAgain: boolean): Promise<void> {
     console.log(`[Ingest] Destroying gateway sessions (${reason})`);
     // A login still fetching the gateway information (no shard wrappers yet)
     // reads the ws manager when the fetch returns and would connect through
@@ -183,6 +186,7 @@ export class IngestService {
     } catch (error) {
       console.error('[Ingest] Error destroying client:', error);
     }
+    if (readyAgain) this.hasBeenReady = false;
     this.resetGateway();
   }
 

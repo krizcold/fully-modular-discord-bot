@@ -40,7 +40,7 @@ const valueOf = (kind: Kind, label: string) => (kind === 'reactionRemoveHandlers
 
 async function boot(client: any, ...modules: any[]): Promise<void> {
   h.modules = modules;
-  await loadModules(client as Client);
+  await loadModules();
   registerModuleComponents(client as Client);
   await runInitializers(client as Client);
 }

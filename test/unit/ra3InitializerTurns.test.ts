@@ -42,7 +42,7 @@ function fakeClient(): any {
 
 async function collect(client: any, ...modules: any[]): Promise<void> {
   h.modules = modules;
-  await loadModules(client as Client);
+  await loadModules();
   registerModuleComponents(client as Client);
 }
 

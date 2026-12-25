@@ -12,15 +12,6 @@ export function createHandlerMaps(client: Client): void {
   client.reactionRemoveHandlers = new Map();
 }
 
-/** The client that logs in takes the maps of the one the modules loaded with, so a handler a load hook registered answers. */
-export function takeHandlerMaps(client: Client, from: Client): void {
-  client.buttonHandlers = from.buttonHandlers;
-  client.dropdownHandlers = from.dropdownHandlers;
-  client.modalHandlers = from.modalHandlers;
-  client.reactionHandlers = from.reactionHandlers;
-  client.reactionRemoveHandlers = from.reactionRemoveHandlers;
-}
-
 export type HandlerMaps = { b: Set<unknown>; m: Set<unknown>; d: Set<unknown>; r: Set<unknown>; rr: Set<unknown> };
 
 export function handlerSnapshot(client: Client): HandlerMaps {

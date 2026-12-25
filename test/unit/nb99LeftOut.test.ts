@@ -33,7 +33,7 @@ function write(name: string, files: Record<string, string>): void {
 }
 
 async function load(name: string, manifest: object = {}): Promise<void> {
-  const loader = new ModuleLoader({} as any);
+  const loader = new ModuleLoader();
   getModuleRegistry().register(await loader.loadModule({ name, version: '1.0.0', ...manifest } as any, path.join(dirs.modules, name)));
 }
 

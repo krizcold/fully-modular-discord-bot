@@ -201,7 +201,7 @@ describe('runBot: a boot whose data layer serves', () => {
       recoverModuleApplies: () => { ctl.order.push('recovery'); },
       beginBootApplies: () => { ctl.order.push('bootApplies'); },
       bootCompileModules: async () => { ctl.order.push('compile'); },
-      bootLoadCheck: async (_client: unknown, loaded: unknown[]) => { ctl.order.push('loadCheck'); return loaded; },
+      bootLoadCheck: async (loaded: unknown[]) => { ctl.order.push('loadCheck'); return loaded; },
       setModuleApplyClient: () => undefined,
     })],
     [`${R}utils/writerLock`, () => ({ reportWriterStage: () => undefined })],

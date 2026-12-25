@@ -164,7 +164,7 @@ describe("the framework's clientReady once-handler", () => {
     let barrier: (value: string) => void = () => undefined;
     let recovered: () => void = () => undefined;
     const lines: string[] = [];
-    const calls = { runInitializers: 0, recoverPanels: 0, startModuleAutoUpdater: 0 };
+    const calls = { runReadyHooks: 0, runInitializers: 0, recoverPanels: 0, startModuleAutoUpdater: 0 };
     const client = Object.assign(new EventEmitter(), { user: { tag: 'bot#0001' } });
     const install = onceHandlerFromSource({
       client,
@@ -173,6 +173,8 @@ describe("the framework's clientReady once-handler", () => {
       isMaintenanceGateClosed,
       awaitDataStartupBarrier: () => new Promise<string>(resolve => { barrier = resolve; }),
       runInitializers: () => { calls.runInitializers += 1; },
+      noteClientReady: () => undefined,
+      runReadyHooks: async () => { calls.runReadyHooks += 1; },
       getModuleRegistry: () => ({ getStats: () => ({ total: 0, byCategory: {} }) }),
       getPanelManager: () => ({ recoverPanels: () => { calls.recoverPanels += 1; return new Promise<void>(resolve => { recovered = resolve; }); } }),
       startModuleAutoUpdater: () => { calls.startModuleAutoUpdater += 1; },
@@ -195,7 +197,7 @@ describe("the framework's clientReady once-handler", () => {
     await r.stop();
     r.barrier(answer);
     await tick(0);
-    expect(r.calls).toEqual({ runInitializers: 0, recoverPanels: 0, startModuleAutoUpdater: 0 });
+    expect(r.calls).toEqual({ runReadyHooks: 0, runInitializers: 0, recoverPanels: 0, startModuleAutoUpdater: 0 });
     expect(r.lines).toContain(NOT_STARTED);
     await r.end();
   });
@@ -206,7 +208,7 @@ describe("the framework's clientReady once-handler", () => {
     await tick(0);
     r.barrier('ready');
     await tick(0);
-    expect(r.calls).toEqual({ runInitializers: 1, recoverPanels: 1, startModuleAutoUpdater: 0 });
+    expect(r.calls).toEqual({ runReadyHooks: 1, runInitializers: 1, recoverPanels: 1, startModuleAutoUpdater: 0 });
     await r.stop();
     r.recovered();
     await tick(0);
@@ -224,7 +226,7 @@ describe("the framework's clientReady once-handler", () => {
     await tick(0);
     r.recovered();
     await tick(0);
-    expect(r.calls).toEqual({ runInitializers: 1, recoverPanels: 1, startModuleAutoUpdater: 1 });
+    expect(r.calls).toEqual({ runReadyHooks: 1, runInitializers: 1, recoverPanels: 1, startModuleAutoUpdater: 1 });
     await r.end();
   });
 });

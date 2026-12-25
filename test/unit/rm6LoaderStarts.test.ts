@@ -10,6 +10,7 @@ vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => {
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { runLoadHooks, runReadyHooks } from '../../src/bot/internalSetup/utils/moduleHooks';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import {
@@ -36,7 +37,7 @@ function manifestOf(name: string): void {
 }
 
 function loaderWithStarts(made: ModuleStart[]): ModuleLoader {
-  return new ModuleLoader({} as any, {
+  return new ModuleLoader({
     onModuleCode: m => {
       const start = startModule(m.name, null, m.version, m.path);
       if (typeof start === 'string') throw new Error(`start refused: ${start}`);
@@ -90,7 +91,8 @@ describe("rm6 onReady runs inside the window of the boot loop's start only while
     loadsAs({ onReady: () => { during.push(starting.has(bootStartOf('rm6-open')!)); } });
     const made: ModuleStart[] = [];
 
-    await loaderWithStarts(made).loadAllModules();
+    await runLoadHooks({} as any, await loaderWithStarts(made).loadAllModules());
+    await runReadyHooks({} as any);
 
     expect(bootStartOf('rm6-open')).toBe(made[0]);
     expect(openStarts.get('rm6-open')).toBe(made[0]);
@@ -107,7 +109,8 @@ describe("rm6 onReady runs inside the window of the boot loop's start only while
     });
     const made: ModuleStart[] = [];
 
-    await loaderWithStarts(made).loadAllModules();
+    await runLoadHooks({} as any, await loaderWithStarts(made).loadAllModules());
+    await runReadyHooks({} as any);
 
     expect(bootStartOf('rm6-ended')).toBe(made[0]);
     expect(openStarts.has('rm6-ended')).toBe(false);

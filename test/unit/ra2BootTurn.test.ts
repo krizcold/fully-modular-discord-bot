@@ -56,7 +56,7 @@ function newClient(): any {
 async function prepare(client: any, modules: any[], unregistered: any[] = []): Promise<void> {
   h.modules = modules;
   h.unregistered = unregistered;
-  await loadModules(client as Client);
+  await loadModules();
   registerModuleComponents(client as Client);
 }
 

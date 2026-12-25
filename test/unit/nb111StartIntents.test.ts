@@ -311,7 +311,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     beginIntents(null);
     beginBootApplies();
     fs.writeFileSync(storeRecordPath(), 'not a record');
-    await loadModules(rig.client);
+    await loadModules();
     expect(rig.loaded()).toEqual(['n@1.0.0']);
     expect(row()).toEqual(before);
     expect(linesWith('Could not record why m is not loaded on this machine')).toHaveLength(1);
@@ -323,7 +323,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     rig.newProcess();
     beginIntents(null);
     beginBootApplies();
-    await loadModules(rig.client);
+    await loadModules();
     expect(rig.loaded()).toEqual([]);
     expect(row()).toEqual([['applied', s, null]]);
     expect(rig.apply.entry('m')!.waiting).toBeUndefined();
@@ -440,7 +440,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     rig.apply.writeTree(path.join(rig.apply.state.dist, 'n'), moduleFiles('n', '1.0.0'));
     rig.newProcess();
     beginIntents(null);
-    await loadModules(rig.client);
+    await loadModules();
     expect(rig.loaded()).toContain('n@1.0.0');
     expect(asked).toBe(0);
   });
@@ -521,7 +521,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     rig.newProcess();
     beginIntents(null);
     beginBootApplies();
-    await loadModules(rig.client);
+    await loadModules();
     expect(rig.loaded()).toEqual([]);
     expect(rig.apply.entry('m')).toBeUndefined();
     expect(linesWith('Could not record why')).toEqual([]);
@@ -713,7 +713,7 @@ describe('a module the database does not hold (a JSON bot, a module of the image
     rig.apply.writeTree(dir, needing('1.0.0', ['GuildMembers']));
     rig.newProcess();
     beginIntents(null);
-    expect(await loadModules(rig.client)).toEqual([]);
+    expect(await loadModules()).toEqual([]);
     expect(rig.loaded()).toEqual([]);
     const reason = OFF.replace('MessageContent', 'GuildMembers').replace('Message Content', 'Server Members');
     expect(linesWith('is not loaded')).toEqual([`[ModuleLoader] m 1.0.0 is not loaded on this machine yet: ${reason}`]);
@@ -725,7 +725,7 @@ describe('a module the database does not hold (a JSON bot, a module of the image
     rig.apply.writeTree(dir, needing('1.0.0', ['GuildMembers']));
     switches(F.GatewayGuildMembers);
     beginIntents(null);
-    expect(await loadModules(rig.client)).toEqual([GuildMembers]);
+    expect(await loadModules()).toEqual([GuildMembers]);
   });
 
   it('a boot whose applies did not begin (a refused database) writes nothing for a module of the store', async () => {
@@ -734,7 +734,7 @@ describe('a module the database does not hold (a JSON bot, a module of the image
     const rowBefore = row();
     rig.newProcess();
     beginIntents(null);
-    await loadModules(rig.client);
+    await loadModules();
     expect(rig.loaded()).toEqual([]);
     expect(rig.apply.entry('m')).toEqual(before);
     expect(row()).toEqual(rowBefore);
@@ -747,7 +747,7 @@ describe("the manager's report", () => {
     rig.apply.writeTree(path.join(rig.apply.state.dist, 'b'), { 'module.json': JSON.stringify({ ...JSON.parse(manifestOf('b', '1.0.0')), requiredIntents: ['MessageContent'] }) });
     rig.newProcess();
     beginIntents(null);
-    await loadModules(rig.client);
+    await loadModules();
     const sent = discordStateOf(JSON.parse(JSON.stringify({ state: 'online', leftOut: leftOutModules() })));
     expect(leftOutText(sent!.leftOut)).toBe(`Left out: a, b. a and b: ${OFF.slice(0, -1)}`);
   });

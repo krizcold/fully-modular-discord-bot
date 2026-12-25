@@ -70,6 +70,7 @@ import { closeMaintenanceGate, guardUncaught, _resetMaintenance } from '../../sr
 import { DataBackendUnavailableError } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { writeStoreRecord, type ModuleEntry } from '../../src/bot/internalSetup/utils/sharedRecords';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
+import { runLoadHooks } from '../../src/bot/internalSetup/utils/moduleHooks';
 import { getModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { checkWriterLock, releaseWriterLock, takeWriterLock, writerLockDepth, writerLockPath } from '../../src/bot/internalSetup/utils/writerLock';
 import { reopenSharedWrites } from '../../src/bot/internalSetup/utils/dataManager';
@@ -193,7 +194,8 @@ describe('the count through guardUncaught (66, 100)', () => {
       hooks: { onLoad: () => { guardUncaught(thrownIn('m-boot', 'onLoad failed')); } },
     }) as any);
 
-    const loaded = await new ModuleLoader({} as any, { onModuleCode }).loadAllModules();
+    const loaded = await new ModuleLoader({ onModuleCode }).loadAllModules();
+    await runLoadHooks({} as any, loaded);
 
     expect(loaded.map(m => m.manifest.name)).toEqual(['m-boot']);
     expect(exit).toHaveBeenCalledWith(1);
@@ -219,7 +221,7 @@ describe('the count through guardUncaught (66, 100)', () => {
     const ended: unknown[] = [];
     removeEndListeners.push(onStartEnded((start, result) => { ended.push([start.module, start.sha, result]); }));
 
-    const loaded = await new ModuleLoader({} as any, { onModuleCode }).loadAllModules();
+    const loaded = await new ModuleLoader({ onModuleCode }).loadAllModules();
 
     expect(loaded).toEqual([]);
     expect(crashLines()['m-bad']).toBeUndefined();

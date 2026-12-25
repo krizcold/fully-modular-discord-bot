@@ -272,10 +272,17 @@ export interface ModuleContext {
  * Module lifecycle hooks
  */
 export interface ModuleHooks {
-  /** Called after module is loaded, before commands/events are registered */
+  /**
+   * Called after the module is loaded, before its commands/events are registered. The client is the one that serves, so
+   * the module may keep it; at a start of the bot it has usually not logged in yet (client.isReady()).
+   */
   onLoad?: (context: ModuleContext) => void | Promise<void>;
 
-  /** Called after all modules are loaded and registered */
+  /**
+   * Called once the bot has logged in and every module is loaded and registered; at a later load, right after onLoad.
+   * A module with a clientReady event of its own starts from that event when the bot logs in, and gets onReady only at a
+   * later load, which that event does not reach.
+   */
   onReady?: (context: ModuleContext) => void | Promise<void>;
 
   /** Called when module is being unloaded (hot-reload) */
@@ -283,7 +290,7 @@ export interface ModuleHooks {
 
   /**
    * Gateway intents the module needs beyond its manifest's requiredIntents, worked out at
-   * boot (for example from saved data). Read once before login, like the manifest's.
+   * boot (for example from saved data). Read once before login, like the manifest's, and before onLoad.
    */
   requiredIntents?: () => string[] | Promise<string[]>;
 }

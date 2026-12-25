@@ -168,7 +168,7 @@ function finish(result) {
 const client = { options: { intents: 0 }, on: () => undefined };
 
 // runBot's order (clientInitializer.ts): the recovery and the boot's swaps, bootShared, the boot compile, loadModules with
-// its load check, the components, and the clientReady handler's turns unless NB6_TURNS is 0.
+// its load check, the onLoad hooks, the components, and the clientReady handler's turns unless NB6_TURNS is 0.
 async function boot() {
   const ci = require(path.join(dist, 'bot', 'internalSetup', 'clientInitializer.js'));
   apply.recoverModuleApplies();
@@ -176,10 +176,14 @@ async function boot() {
   const shared = await mirror.bootShared();
   if (shared !== 'done') throw new Error(`bootShared answered ${shared}`);
   await apply.bootCompileModules();
-  await ci.loadModules(client);
+  await ci.loadModules();
+  await ci.runModuleLoadHooks(client);
   ci.registerModuleComponents(client);
   apply.setModuleApplyClient(client);
-  if (process.env.NB6_TURNS !== '0') await ci.runInitializers(client);
+  if (process.env.NB6_TURNS !== '0') {
+    await require(path.join(utils, 'moduleHooks.js')).runReadyHooks(client);
+    await ci.runInitializers(client);
+  }
   return getModuleRegistry().getAllModules().map(m => m.manifest.name).sort();
 }
 

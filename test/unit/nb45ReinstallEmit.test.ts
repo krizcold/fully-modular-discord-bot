@@ -69,7 +69,7 @@ describe('a module uninstalled, then installed again with the same files', () =>
     expect(Object.keys(rig.dist('m') ?? {}).sort()).toEqual(['commands/ping.js', 'panels/main.js']);
 
     vi.stubEnv('NODE_ENV', 'production');
-    const loaded = await new ModuleLoader({} as never).loadModule(JSON.parse(FILES['module.json']), path.join(rig.state.dist, 'm'));
+    const loaded = await new ModuleLoader().loadModule(JSON.parse(FILES['module.json']), path.join(rig.state.dist, 'm'));
     expect(loaded.commands.map(c => c.name)).toEqual(['ping']);
     expect(loaded.panels.map(p => p.id)).toEqual(['m_main']);
   });

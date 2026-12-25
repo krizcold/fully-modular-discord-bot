@@ -79,7 +79,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleApply', async orig => ({
   recoverModuleApplies: () => undefined,
   beginBootApplies: () => undefined,
   bootCompileModules: async () => undefined,
-  bootLoadCheck: async (_client: unknown, loaded: unknown) => loaded,
+  bootLoadCheck: async (loaded: unknown) => loaded,
   setModuleApplyClient: () => undefined,
 }));
 vi.mock('../../src/bot/internalSetup/utils/maintenance', async orig => ({

@@ -5,14 +5,12 @@ import {
   ModuleManifest,
   LoadedModule,
   ModuleValidationResult,
-  ModuleDependencyGraph,
-  ModuleContext
+  ModuleDependencyGraph
 } from '../../types/moduleTypes';
 import { getModuleRegistry } from './moduleRegistry';
 import { clearLoadFailures, recordHeldBack, recordLoadFailure } from './loadFailures';
-import { fileNewHandlers, handlerSnapshot } from './moduleHandlers';
 import {
-  bootStartOf, closeWindow, endStart, handToBootTurn, isHeld, openStarts, openWindow, startShaOf, type ModuleStart,
+  closeWindow, endStart, handToBootTurn, isHeld, openWindow, startShaOf, type ModuleStart,
 } from './moduleCrashes';
 import { adoptedSession, isPrivileged, namesOf, noteIntentLeftOut, switchedOff, switchOnStep } from './privilegedIntents';
 import {
@@ -40,16 +38,14 @@ export function filesThatDidNotLoad(moduleName: string): string[] {
 }
 
 /**
- * ModuleLoader - Discovers, loads, and initializes bot modules
+ * ModuleLoader - Discovers and loads bot modules. It has no client and runs no hook: moduleHooks.ts does.
  */
 export class ModuleLoader {
-  private client: Client;
   private isProd: boolean;
   private onModuleCode: ModuleLoaderOptions['onModuleCode'];
   private onLeftOut: ModuleLoaderOptions['onLeftOut'];
 
-  constructor(client: Client, options: ModuleLoaderOptions = {}) {
-    this.client = client;
+  constructor(options: ModuleLoaderOptions = {}) {
     this.isProd = process.env.NODE_ENV !== 'development';
     this.onModuleCode = options.onModuleCode;
     this.onLeftOut = options.onLeftOut;
@@ -187,9 +183,6 @@ export class ModuleLoader {
         // Register in module registry
         getModuleRegistry().register(module);
 
-        // Call onLoad hook
-        await this.runLoadHook(module, 'onLoad');
-
         console.log(
           `[ModuleLoader] Loaded module: ${module.manifest.displayName} v${module.manifest.version}`
         );
@@ -209,48 +202,9 @@ export class ModuleLoader {
       }
     }
 
-    // Call onReady hooks on all modules (all modules are now loaded)
-    for (const module of loadedModules) {
-      if (module.hooks?.onReady) {
-        const handedStart = this.onModuleCode ? bootStartOf(module.manifest.name) : undefined;
-        const start = handedStart && openStarts.get(module.manifest.name) === handedStart ? handedStart : null;
-        if (start) openWindow(start);
-        try {
-          await this.runLoadHook(module, 'onReady');
-        } finally {
-          if (start) closeWindow(start);
-        }
-      }
-    }
-
     console.log(`[ModuleLoader] Successfully loaded ${loadedModules.length} modules`);
 
     return loadedModules;
-  }
-
-  /** Runs a module's hook at the start of the bot; the handlers it registers are filed under the module. */
-  async runLoadHook(module: LoadedModule, hook: 'onLoad' | 'onReady'): Promise<void> {
-    const fn = module.hooks?.[hook];
-    if (!fn) return;
-    const before = handlerSnapshot(this.client);
-    try {
-      await fn(this.createModuleContext(module));
-    } catch (hookError) {
-      console.error(`[ModuleLoader] ${hook} hook failed for ${module.manifest.name}:`, hookError);
-    }
-    fileNewHandlers(this.client, module, before);
-  }
-
-  /**
-   * Create a ModuleContext for lifecycle hook calls
-   */
-  createModuleContext(module: LoadedModule): ModuleContext {
-    return {
-      client: this.client,
-      manifest: module.manifest,
-      modulePath: module.path,
-      dataPath: getModuleDataPath(module.manifest.name)
-    };
   }
 
   /**
@@ -606,7 +560,7 @@ export class ModuleLoader {
  * manifest, enabled, and every required intent already requested by this session.
  */
 export function hotLoadRefusal(manifest: ModuleManifest, client: Client): string | null {
-  const validation = new ModuleLoader(client).validateManifest(manifest);
+  const validation = new ModuleLoader().validateManifest(manifest);
   if (!validation.valid) return `Manifest is invalid: ${validation.errors.join('; ')}`;
   if (manifest.enabled === false) return 'Module is disabled in its manifest (enabled: false)';
   return sessionLacks(manifest, new IntentsBitField(client.options.intents));

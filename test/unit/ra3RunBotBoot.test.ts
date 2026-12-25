@@ -11,7 +11,6 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   backend: null as unknown,
   modules: [] as any[],
-  onLoad: null as ((client: any) => Promise<void>) | null,
   context: {} as Record<string, unknown>,
   client: null as any,
   buildOptions: null as any,
@@ -55,9 +54,7 @@ vi.mock('../../src/bot/internalSetup/utils/premiumManager', async orig => ({ ...
 vi.mock('../../src/bot/internalSetup/utils/moduleAutoUpdater', () => ({ startModuleAutoUpdater: () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({
   ModuleLoader: class {
-    constructor(private readonly client: unknown) {}
     async loadAllModules() {
-      await h.onLoad?.(this.client);
       return h.modules;
     }
   },
@@ -91,7 +88,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleApply', async orig => ({
   recoverModuleApplies: () => undefined,
   beginBootApplies: () => undefined,
   bootCompileModules: async () => undefined,
-  bootLoadCheck: async (_client: unknown, loaded: unknown) => loaded,
+  bootLoadCheck: async (loaded: unknown) => loaded,
   setModuleApplyClient: (client: unknown) => { h.order.push('applyClient'); h.applyClients.push(client); },
 }));
 vi.mock('../../src/bot/internalSetup/utils/moduleCrashes', async orig => ({
@@ -168,7 +165,6 @@ beforeEach(() => {
   h.order.length = 0;
   h.backend = null;
   h.modules = [];
-  h.onLoad = null;
   h.context = {};
   h.client = null;
   h.buildOptions = null;
@@ -246,17 +242,15 @@ describe('NB119: the handlers a module registers while it loads', () => {
     const { registerModalHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/modalSubmitHandler');
     const { registerDropdownHandler } = await import('../../src/bot/internalSetup/events/interactionCreate/dropdownHandler');
     const { registerReactionHandler } = await import('../../src/bot/internalSetup/events/messageReactionAdd/reactionHandler');
-    let loadedWith: any;
-    h.onLoad = async client => {
-      loadedWith = client;
+    const onLoad = async ({ client }: any) => {
       registerButtonHandler(client, 'nb119_button', async () => undefined);
       registerModalHandler(client, 'nb119_form', async () => undefined);
       registerDropdownHandler(client, 'nb119_menu', async () => undefined);
       registerReactionHandler(client, 'nb119', 'x', async () => undefined);
       client.reactionRemoveHandlers.set('nb119_removed', []);
     };
+    h.modules = [{ ...panelModule('nb119', 'NB119', []), hooks: { onLoad } }];
     await run(promoted ? { client: fakeClient(1) } : {});
-    expect(h.client).not.toBe(loadedWith);
     expect([...h.client.buttonHandlers.keys()]).toEqual(['nb119_button']);
     expect([...h.client.modalHandlers.keys()]).toEqual(['nb119_form']);
     expect([...h.client.dropdownHandlers.keys()]).toEqual(['nb119_menu']);

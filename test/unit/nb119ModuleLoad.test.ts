@@ -16,6 +16,7 @@ import { registerModalHandler } from '../../src/bot/internalSetup/events/interac
 import { registerDropdownHandler } from '../../src/bot/internalSetup/events/interactionCreate/dropdownHandler';
 import { registerReactionHandler } from '../../src/bot/internalSetup/events/messageReactionAdd/reactionHandler';
 import { createHandlerMaps, dropFiledHandlers } from '../../src/bot/internalSetup/utils/moduleHandlers';
+import { runLoadHooks, runReadyHooks } from '../../src/bot/internalSetup/utils/moduleHooks';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry, resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { PanelManager } from '../../src/bot/internalSetup/utils/panelManager';
@@ -39,7 +40,7 @@ function moduleFolder(name: string, files: Record<string, string>): { manifest: 
 
 async function registered(name: string, files: Record<string, string>): Promise<string[]> {
   const { manifest, dir } = moduleFolder(name, files);
-  const module = await new ModuleLoader({} as any).loadModule(manifest, dir);
+  const module = await new ModuleLoader().loadModule(manifest, dir);
   const manager = new PanelManager({} as any);
   for (const panel of module.panels) manager.registerPanel(panel);
   return module.panels.map((p: { id: string }) => p.id);
@@ -91,7 +92,9 @@ describe('the handlers a load hook registers', () => {
     }) as any);
     const client: any = {};
     createHandlerMaps(client);
-    const loaded = await new ModuleLoader(client).loadAllModules();
+    const loaded = await new ModuleLoader().loadAllModules();
+    await runLoadHooks(client, loaded);
+    await runReadyHooks(client);
     return { client, loaded };
   }
 

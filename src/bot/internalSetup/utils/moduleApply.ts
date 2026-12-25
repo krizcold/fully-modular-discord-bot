@@ -21,7 +21,6 @@ import {
   openWindow, pruneCrashLines, startEndFailed, startFailureOf, startModule, startShaOf, startStateOf, type ModuleStart, type StartResult,
   type StartState,
 } from './moduleCrashes';
-import { dropFiledHandlers } from './moduleHandlers';
 import { ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
@@ -1760,8 +1759,8 @@ async function restoredOne(
   if (r.swapped) logAside(r.swapped, T11_APPLY_FAILED);
 }
 
-/** 45 (6)'s f: the restored version loaded, registered and its hooks run in its boot start's window. */
-async function loadRestoredAtBoot(client: Client, module: string): Promise<{ module: LoadedModule; start: ModuleStart } | NotLoaded> {
+/** 45 (6)'s f: the restored version loaded in its boot start's window and registered; its hooks run with those of the other modules. */
+async function loadRestoredAtBoot(module: string): Promise<{ module: LoadedModule; start: ModuleStart } | NotLoaded> {
   let found: { manifest: ModuleManifest; dir: string } | null = null;
   for (const manifestPath of findModuleManifests()) {
     try {
@@ -1785,14 +1784,13 @@ async function loadRestoredAtBoot(client: Client, module: string): Promise<{ mod
   }
   const opened = startModule(module, startShaOf(module), found.manifest.version, found.dir, { boot: true });
   if (typeof opened === 'string') return { error: `${module} was not loaded` };
-  const loader = new ModuleLoader(client);
+  const loader = new ModuleLoader();
   let done = false;
   let failure: unknown;
   openWindow(opened);
   try {
     const loadedModule = await loader.loadModule(found.manifest, found.dir);
     getModuleRegistry().register(loadedModule);
-    for (const hook of ['onLoad', 'onReady'] as const) await loader.runLoadHook(loadedModule, hook);
     done = true;
     return { module: loadedModule, start: opened };
   } catch (error) {
@@ -1810,9 +1808,10 @@ async function loadRestoredAtBoot(client: Client, module: string): Promise<{ mod
  * 45 step (6), right after `loadAllModules`: each module this boot applied is registered and no load failure names it
  * or a path under its dist folder. A success writes nothing here (its start's end does, 78). A failure: unregistered,
  * its start ended `{ failed }`, put back, one compile for all of them, and the restored version loaded in its place
- * (f), its start handed to its turn. Answers the loaded modules with each failed one replaced.
+ * (f), its start handed to its turn. Answers the loaded modules with each failed one replaced. No hook has run yet, so
+ * the failed version leaves nothing behind.
  */
-export async function bootLoadCheck(client: Client, loaded: LoadedModule[]): Promise<LoadedModule[]> {
+export async function bootLoadCheck(loaded: LoadedModule[]): Promise<LoadedModule[]> {
   const applied = takeBootApplied();
   bootApplied.clear();
   if (applied.length === 0) return loaded;
@@ -1829,12 +1828,7 @@ export async function bootLoadCheck(client: Client, loaded: LoadedModule[]): Pro
   const out = [...loaded];
   const restores: BootRestore[] = [];
   for (const { module, swapped } of failed) {
-    const failedModule = registry.getModule(module);
-    if (failedModule) {
-      await registry.unloadModule(module);
-      // The registry has no client yet at this point of the start.
-      dropFiledHandlers(client, failedModule);
-    }
+    await registry.unloadModule(module);
     const handed = bootStartOf(module);
     const error = startFailureOf(module) ?? `${module} recorded a load failure`;
     if (handed && openStarts.get(module) === handed) await endStart(handed, { failed: new Error(error) });
@@ -1843,7 +1837,7 @@ export async function bootLoadCheck(client: Client, loaded: LoadedModule[]): Pro
   }
   const starts = new Map<string, ModuleStart>();
   const replaced = await restoredAtBoot(restores, async module => {
-    const result = await loadRestoredAtBoot(client, module);
+    const result = await loadRestoredAtBoot(module);
     if ('error' in result) return result;
     starts.set(module, result.start);
     return result.module;

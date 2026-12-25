@@ -16,6 +16,7 @@ import fs from 'fs';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
 import { filesThatDidNotLoad, ModuleLoader, hotLoadRefusal, waitsForRestart } from './moduleLoader';
+import { beginHotLoad, endHotLoad } from './moduleHooks';
 import type { LeftOut } from '../fleet/discordState';
 import { dataPath } from '../../../utils/dataRoot';
 import { LoadedModule, ModuleManifest } from '../../types/moduleTypes';
@@ -374,6 +375,7 @@ async function registerReloadedModule(client: Client, module: LoadedModule, star
   // NB4 decision 6: a compile or load that ran across the deadline or a loss registers nothing and calls no module code.
   if (stoppedServing()) throw new Error(STOPPED_SERVING_TEXT);
   const registry = getModuleRegistry();
+  beginHotLoad(module);
   registry.register(module);
 
   // Register event listeners via EventManager
@@ -451,10 +453,10 @@ async function registerReloadedModule(client: Client, module: LoadedModule, star
   }
 
   if (stoppedServing()) throw new Error(STOPPED_SERVING_TEXT);
-  // Call onReady hook
-  if (module.hooks?.onReady) {
+  // Call onReady hook; one that comes before the first login waits for runReadyHooks
+  if (endHotLoad(client, module)) {
     try {
-      await module.hooks.onReady({
+      await module.hooks!.onReady!({
         client,
         manifest: module.manifest,
         modulePath: module.path,
@@ -590,7 +592,7 @@ export async function loadModuleUnmarked(client: Client, moduleName: string): Pr
     start = opened;
     openWindow(start);
     try {
-      const loader = new ModuleLoader(client);
+      const loader = new ModuleLoader();
       const newModule = await loader.loadModule(manifest, modulePath);
       if (existingModule) {
         await registry.unloadModule(moduleName);
@@ -778,7 +780,7 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
     }
 
     // 3. Reload each module via ModuleLoader
-    const loader = new ModuleLoader(client);
+    const loader = new ModuleLoader();
     for (const name of accepted) {
       const { manifest, modulePath, start: begun } = targets.get(name)!;
       openWindow(begun);

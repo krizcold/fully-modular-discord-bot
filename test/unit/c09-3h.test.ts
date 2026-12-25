@@ -242,7 +242,7 @@ describe('the loader records its own failures (C09-3h)', () => {
     });
     recordLoadFailure('from an earlier boot');
 
-    const loaded = await new ModuleLoader({} as any).loadAllModules();
+    const loaded = await new ModuleLoader().loadAllModules();
 
     const failures = getLoadFailures();
     expect(failures).not.toContain('from an earlier boot');
@@ -278,7 +278,7 @@ describe('the loader records its own failures (C09-3h)', () => {
     }) as any);
 
     expect(findModuleManifests()).toEqual([openManifest]);
-    const loaded = await new ModuleLoader({} as any).loadAllModules();
+    const loaded = await new ModuleLoader().loadAllModules();
 
     expect(loaded.map(m => m.manifest.name)).toEqual(['open-mod']);
     expect(getLoadFailures()).toEqual(['locked-mod']);

@@ -261,7 +261,7 @@ describe('the load check after the boot load', () => {
     await bootCompileModules();
     expect(rig.entry('m')?.applying).toMatchObject({ to: u });
     const calls = fakeLoader.compileCalls;
-    await bootLoadCheck({} as Client, []);
+    await bootLoadCheck([]);
     expect(fakeLoader.compileCalls).toBe(calls);
     expect(rig.entry('m')).toMatchObject({ sha: 'absent', failedSha: u, applying: null });
     expect(linesOf('m').some(l => l.includes('(m recorded a load failure); this machine keeps no copy of it'))).toBe(true);

@@ -133,7 +133,7 @@ describe('the boot loop skips a held version (87, 89)', () => {
     setInstalled(['held', 'plain']);
     recordHeldBack('left from a boot before');
 
-    const loaded = await new ModuleLoader({} as any, { onModuleCode }).loadAllModules();
+    const loaded = await new ModuleLoader({ onModuleCode }).loadAllModules();
 
     expect(loaded.map(m => m.manifest.name)).toEqual(['plain']);
     expect((ModuleLoader.prototype.loadModule as any).mock.calls.map((c: any[]) => c[0].name)).toEqual(['plain']);
@@ -157,7 +157,7 @@ describe('the boot loop skips a held version (87, 89)', () => {
     const open = startModule('busy', 'B1', '1.0.0', path.join(tmp, 'busy'));
     if (typeof open === 'string') throw new Error(open);
 
-    const loaded = await new ModuleLoader({} as any, { onModuleCode }).loadAllModules();
+    const loaded = await new ModuleLoader({ onModuleCode }).loadAllModules();
 
     expect(loaded).toEqual([]);
     expect(getHeldBack()).toEqual([]);

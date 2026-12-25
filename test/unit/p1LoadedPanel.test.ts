@@ -40,7 +40,7 @@ async function loadAndRegister(name: string, tierRequirement?: Record<string, un
   const manifest = { name, displayName: name, version: '1.0.0', ...(tierRequirement ? { tierRequirement } : {}) };
   fs.writeFileSync(path.join(dir, 'module.json'), JSON.stringify(manifest));
   fs.writeFileSync(path.join(dir, 'panels', 'main.ts'), PANEL_FILE(`${name}_main`));
-  const module = await new ModuleLoader({} as any).loadModule(manifest as any, dir);
+  const module = await new ModuleLoader().loadModule(manifest as any, dir);
   getModuleRegistry().register(module);
   const manager = new PanelManager({} as any);
   for (const panel of module.panels) manager.registerPanel(panel);

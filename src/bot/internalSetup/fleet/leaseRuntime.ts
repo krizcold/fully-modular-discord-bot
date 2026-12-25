@@ -90,7 +90,9 @@ export class LeaseRuntime {
     this.ingest.setShardPlan(shardIds, grant.shardCount);
     this.notifyDataLayer(this.current);
     if (!sameShape && this.ingest.isStarted()) {
-      // A gateway is already running the old set: coalesce into one rebuild.
+      // A gateway is already running the old set: coalesce into one rebuild. Its login waits for the start's setToken,
+      // which comes after the start's handlers, so its clientReady runs the start's ready work.
+      this.token = undefined;
       this.scheduleGatewaySync();
     } else {
       this.maybeStart();
@@ -133,7 +135,7 @@ export class LeaseRuntime {
   }
 
   private async syncGateway(): Promise<void> {
-    await this.ingest.stop('lease changed');
+    await this.ingest.stop('lease changed', { readyAgain: true });
     this.maybeStart();
   }
 

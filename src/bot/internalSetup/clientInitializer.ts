@@ -41,7 +41,8 @@ import { installReplyGate } from './utils/dataBackends/replyGate';
 import { ModuleLoader } from './utils/moduleLoader';
 import { getModuleRegistry } from './utils/moduleRegistry';
 import { getModuleEventManager } from './utils/moduleEventManager';
-import { createHandlerMaps, fileNewHandlers, handlerSnapshot, takeHandlerMaps } from './utils/moduleHandlers';
+import { createHandlerMaps, fileNewHandlers, handlerSnapshot } from './utils/moduleHandlers';
+import { noteClientReady, runLoadHooks, runReadyHooks } from './utils/moduleHooks';
 import { LoadedModule } from '../types/moduleTypes';
 import { ensureConfigPopulated } from './utils/configManager';
 import { decideBoot, installMaintenanceGate, markDiscordStarted, runMaintenanceBoot, setupMaintenanceIPCAtBoot, watchDataBackend } from './utils/maintenance';
@@ -123,19 +124,20 @@ const modulesToInitialize: any[] = [];
 let loadedModules: LoadedModule[] = [];
 
 /**
- * Load all modules using ModuleLoader and extract intents
+ * Load all modules using ModuleLoader and extract intents. No module gets a client here: the one that serves is built
+ * from these intents, and runModuleLoadHooks hands it over.
  */
-export async function loadModules(client: Client): Promise<number[]> {
+export async function loadModules(): Promise<number[]> {
   console.log('[ModuleLoader] Loading modules...');
 
   // Module auto-update is now handled by the periodic scheduler (moduleAutoUpdater)
   // started after the client is ready. No one-shot sync on boot.
 
   try {
-    const moduleLoader = new ModuleLoader(client, { onModuleCode, onLeftOut: (name, reason) => noteLeftOutInPlace(name, reason) });
+    const moduleLoader = new ModuleLoader({ onModuleCode, onLeftOut: (name, reason) => noteLeftOutInPlace(name, reason) });
     const loaded = await moduleLoader.loadAllModules();
     // NB6 45 (6): on Postgres each module this boot applied is checked before its intents are read.
-    loadedModules = getGuildDataBackend() instanceof PostgresBackend ? await bootLoadCheck(client, loaded) : loaded;
+    loadedModules = getGuildDataBackend() instanceof PostgresBackend ? await bootLoadCheck(loaded) : loaded;
 
     // Extract intents from all loaded modules
     const moduleIntents = new Set<number>();
@@ -179,6 +181,11 @@ export async function loadModules(client: Client): Promise<number[]> {
     console.error('[ModuleLoader] Error loading modules:', error);
     return [];
   }
+}
+
+/** Runs the onLoad of the loaded modules with the client that serves. */
+export async function runModuleLoadHooks(client: Client): Promise<void> {
+  await runLoadHooks(client, loadedModules);
 }
 
 /**
@@ -656,12 +663,8 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
     ensureConfigPopulated();
   }
 
-  // Create a temporary client for module loading (intents will be determined after)
-  const tempClient = new Client({ intents: [GatewayIntentBits.Guilds] });
-  createHandlerMaps(tempClient);
-
   // PHASE 1: Load modules and extract intents
-  const moduleIntents = await loadModules(tempClient);
+  const moduleIntents = await loadModules();
 
   // PHASE 2: Collect intents from internal framework events
   const internalEventsDirRelative = path.join(scanRoot, 'bot', 'internalSetup', 'events');
@@ -728,10 +731,11 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
   client.on('shardReady', () => noteShardReconnect());
   client.on('shardResume', () => noteShardReconnect());
 
-  takeHandlerMaps(client, tempClient);
+  createHandlerMaps(client);
 
   // Set client on registry for unload context
   getModuleRegistry().setClient(client);
+  await runModuleLoadHooks(client);
   if (backend instanceof PostgresBackend) {
     setModuleApplyClient(client);
     // An apply of the pass with no client to load the module with marks the version as failed for good.
@@ -819,6 +823,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
   const NOT_STARTED = '[Shards] Module initializers, panel recovery and the module auto-updater do not start: this process stopped serving its shards';
   client.once('clientReady', async () => {
     console.log(`Logged in as ${client.user?.tag}!`);
+    noteClientReady(client);
     if (stoppedServing()) {
       console.log(NOT_STARTED);
       return;
@@ -840,6 +845,7 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
       return;
     }
 
+    await runReadyHooks(client);
     // Run all module initializers (after client is ready), one module at a time
     await runInitializers(client);
 

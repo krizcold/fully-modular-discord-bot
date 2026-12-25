@@ -58,7 +58,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleApply', () => ({
   recoverModuleApplies: () => { h.order.push('recovery'); },
   beginBootApplies: () => { h.order.push('bootApplies'); },
   bootCompileModules: async () => { h.order.push('compile'); },
-  bootLoadCheck: async (_client: unknown, loaded: unknown[]) => { h.order.push('loadCheck'); return loaded; },
+  bootLoadCheck: async (loaded: unknown[]) => { h.order.push('loadCheck'); return loaded; },
   setModuleApplyClient: () => undefined,
 }));
 vi.mock('../../src/bot/internalSetup/utils/writerLock', () => ({ reportWriterStage: () => undefined }));
