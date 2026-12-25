@@ -46,6 +46,7 @@ import {
 import { listedOptions } from './settingComponents';
 import { DISCORD_LIMITS, cutText } from './settingsText';
 import { getPremiumManager } from '../premiumManager';
+import { logLostAnswer } from '../lostAnswer';
 import { parseSettingValue, parseWholeNumber, validateSettingValue, validateValueWithEffectiveLimits, validateHardLimits, getEffectiveLimits } from './settingsValidation';
 
 // Types duplicated here to avoid circular dependency with settingsPanelFactory
@@ -268,7 +269,12 @@ async function sendEphemeralError(context: PanelContext, message: string): Promi
   try {
     // Defer the update first so the panel can be updated afterward
     if (!interaction.deferred && !interaction.replied) {
-      await interaction.deferUpdate();
+      try {
+        await interaction.deferUpdate();
+      } catch (error) {
+        logLostAnswer(interaction, error);
+        return;
+      }
     }
     // Send error as ephemeral followUp
     await interaction.followUp({ content: cutText(`❌ ${message}`, DISCORD_LIMITS.messageContent), flags: MessageFlags.Ephemeral });

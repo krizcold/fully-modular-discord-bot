@@ -3,6 +3,7 @@ import getLocalCommands from '../../utils/getLocalCommands';
 import { getConfigProperty } from '../../utils/configManager';
 import { getPremiumManager } from '../../utils/premiumManager';
 import { instrument } from '../../utils/metrics/instrument';
+import { logLostAnswer } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 import { isCommandRunnable } from '../../utils/commandGate';
@@ -12,7 +13,7 @@ import { getPanelManager } from '../../utils/panelManager';
 
 /** A gate's ephemeral refusal, unawaited as before; on the console it is also the invoke's outcome. */
 function refuse(interaction: CommandInteraction, payload: { content: string; components?: any[] }): void {
-  interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+  interaction.reply({ ...payload, flags: MessageFlags.Ephemeral }).catch(error => logLostAnswer(interaction, error));
   noteConsoleOutcome(interaction, { refusal: payload.content });
 }
 
@@ -198,7 +199,7 @@ export async function runCommand(client: Client, interaction: CommandInteraction
         if (interaction.replied || interaction.deferred) {
           await interaction.followUp({ content, flags: MessageFlags.Ephemeral }).catch(() => { });
         } else {
-          await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => { });
+          await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(lost => logLostAnswer(interaction, lost));
         }
       } catch { /* interaction expired */ }
     }

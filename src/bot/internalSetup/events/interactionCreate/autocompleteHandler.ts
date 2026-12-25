@@ -1,8 +1,9 @@
-import { Client, Interaction } from 'discord.js';
+import { AutocompleteInteraction, Client, Interaction } from 'discord.js';
 import getLocalCommands from '../../utils/getLocalCommands';
 import { getPremiumManager } from '../../utils/premiumManager';
 import { instrument } from '../../utils/metrics/instrument';
 import { runAsModule } from '../../utils/moduleHandlers';
+import { logLostAnswer } from '../../utils/lostAnswer';
 
 /** Whether the module's user gate names this command, as handleCommands reads it. */
 function userGated(commandObject: any): boolean {
@@ -10,6 +11,17 @@ function userGated(commandObject: any): boolean {
   if (!gate || typeof gate.minPriority !== 'number') return false;
   const listed = Array.isArray(gate.gatedCommands) && gate.gatedCommands.length > 0;
   return !listed || gate.gatedCommands.includes(commandObject.name);
+}
+
+/** Whether Discord took the list; a failure is logged. */
+async function sendChoices(interaction: AutocompleteInteraction, choices: any[]): Promise<boolean> {
+  try {
+    await interaction.respond(choices);
+    return true;
+  } catch (error) {
+    logLostAnswer(interaction, error);
+    return false;
+  }
 }
 
 /**
@@ -36,7 +48,7 @@ export default async function handleAutocomplete(client: Client, interaction: In
   const commandObject = localCommands.find((cmd) => cmd.name === interaction.commandName);
   if (!commandObject || typeof commandObject.autocomplete !== 'function') {
     if (!interaction.responded) {
-      try { await interaction.respond([]); } catch { /* interaction may have expired */ }
+      await sendChoices(interaction, []);
     }
     return;
   }
@@ -49,12 +61,12 @@ export default async function handleAutocomplete(client: Client, interaction: In
       const tierOverrides = pm.getTierOverrides(interaction.guildId, commandObject._moduleName);
 
       if (tierOverrides._moduleEnabled === false) {
-        try { await interaction.respond([]); } catch {}
+        await sendChoices(interaction, []);
         return;
       }
 
       if (Array.isArray(tierOverrides._disabledCommands) && tierOverrides._disabledCommands.includes(commandObject.name)) {
-        try { await interaction.respond([]); } catch {}
+        await sendChoices(interaction, []);
         return;
       }
 
@@ -63,7 +75,7 @@ export default async function handleAutocomplete(client: Client, interaction: In
         const gatedByCommands = Array.isArray(tr.gatedCommands) && tr.gatedCommands.length > 0;
         const commandIsGated = !gatedByCommands || tr.gatedCommands.includes(commandObject.name);
         if (commandIsGated && !pm.hasFeatureAccess(interaction.guildId, tr.minPriority)) {
-          try { await interaction.respond([]); } catch {}
+          await sendChoices(interaction, []);
           return;
         }
       }
@@ -73,23 +85,20 @@ export default async function handleAutocomplete(client: Client, interaction: In
   if (commandObject._moduleName && userGated(commandObject)) {
     try {
       if (!getPremiumManager().hasUserFeatureAccess(interaction.user.id, commandObject._tierRequirement.user.minPriority)) {
-        try { await interaction.respond([]); } catch {}
+        await sendChoices(interaction, []);
         return;
       }
     } catch { /* premium manager not available; allow autocomplete */ }
   }
 
+  let choices: unknown;
   try {
-    const choices = await instrument('autocomplete', interaction.guildId, commandObject._moduleName, interaction.commandName, () =>
+    choices = await instrument('autocomplete', interaction.guildId, commandObject._moduleName, interaction.commandName, () =>
       runAsModule(commandObject._moduleName, () => commandObject.autocomplete(client, interaction))
     );
-    if (!interaction.responded) {
-      await interaction.respond(Array.isArray(choices) ? choices.slice(0, 25) : []);
-    }
   } catch (error) {
     console.error('[Autocomplete] Error in autocomplete handler:', error);
-    if (!interaction.responded) {
-      try { await interaction.respond([]); } catch { /* expired */ }
-    }
   }
+  if (interaction.responded) return;
+  if (!(await sendChoices(interaction, Array.isArray(choices) ? choices.slice(0, 25) : []))) await sendChoices(interaction, []);
 }

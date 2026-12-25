@@ -9,6 +9,7 @@ import {
 import { getPersistentPanel, updatePersistentPanelState, isActiveInstance } from './persistentPanelStorage';
 import { createTitledContainer, createText, V2Colors } from './v2';
 import { parseButtonCustomId } from './panelCustomIds';
+import { logLostAnswer } from '../lostAnswer';
 import { tellLateForm, withAutoDefer } from './panelAutoDefer';
 import { refusedOnSharedPanel } from './panelUserGate';
 import { PanelReturnTarget, findReturnTargetInMessage, parsePersistentWarningId } from './adminPanelReturn';
@@ -347,7 +348,7 @@ async function handleButtonFromButtonHandler(
     if (!interaction.deferred && !interaction.replied) {
       try {
         await interaction.deferUpdate();
-      } catch {}
+      } catch (lost) { logLostAnswer(interaction, lost); }
     }
 
     const errorResponse = {

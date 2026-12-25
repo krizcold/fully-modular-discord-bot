@@ -21,6 +21,7 @@ import {
   User,
 } from 'discord.js';
 import { ledgerOf } from '@internal/utils/dataBackends/writeLedger';
+import { logLostAnswer } from '@internal/utils/lostAnswer';
 import { buildForm, messageMatches, parseButtonCustomId, parseLocalCustomId, PatternTimeout, RunInput, runTrigger } from '../engine/executor';
 import { DRAFT_PREFIX, FORM_PREFIX, MENU_PREFIX } from '../engine/limits';
 import { TemplateData } from '../engine/template';
@@ -136,7 +137,7 @@ async function execute(client: Client, plugin: PluginDef, trigger: Trigger, guil
         if (host.state.answered) return;
         const content = 'This plugin ran into a problem. The bot owner can see why in Plugin Studio.';
         if (host.state.deferred) await interaction.editReply({ content }).catch(() => undefined);
-        else if (!interaction.replied) await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => undefined);
+        else if (!interaction.replied) await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(error => logLostAnswer(interaction, error));
         host.state.answered = true;
       });
     }
@@ -218,7 +219,7 @@ export async function runButton(client: Client, interaction: ButtonInteraction):
   const plugin = parsed ? getPlugin(parsed.pluginId) : undefined;
   const trigger = plugin?.triggers.find(t => t.type === 'button' && t.buttonId === parsed!.buttonId);
   if (!plugin || !plugin.enabled || !trigger || !interaction.inCachedGuild()) {
-    await interaction.deferUpdate().catch(() => undefined);
+    await interaction.deferUpdate().catch(error => logLostAnswer(interaction, error));
     return;
   }
   const data = {
@@ -239,7 +240,7 @@ export async function runMenu(client: Client, interaction: StringSelectMenuInter
   const plugin = parsed ? getPlugin(parsed.pluginId) : undefined;
   const trigger = plugin?.triggers.find(t => t.type === 'menu' && t.menuId === parsed!.localId);
   if (!plugin || !plugin.enabled || !trigger || !interaction.inCachedGuild()) {
-    await interaction.deferUpdate().catch(() => undefined);
+    await interaction.deferUpdate().catch(error => logLostAnswer(interaction, error));
     return;
   }
   const options = (interaction.component as { options?: Array<{ label: string; value: string }> }).options ?? [];
@@ -259,7 +260,7 @@ export async function runForm(client: Client, interaction: ModalSubmitInteractio
   const plugin = parsed ? getPlugin(parsed.pluginId) : undefined;
   const trigger = plugin?.triggers.find(t => t.type === 'form' && t.formId === parsed!.localId);
   if (!plugin || !plugin.enabled || !trigger || trigger.type !== 'form' || !interaction.inCachedGuild()) {
-    await interaction.reply({ content: 'This form is not active right now.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    await interaction.reply({ content: 'This form is not active right now.', flags: MessageFlags.Ephemeral }).catch(error => logLostAnswer(interaction, error));
     return;
   }
   const data: TemplateData = baseData(interaction.guild, interaction.user, interaction.member, channelOf(interaction));
@@ -273,7 +274,7 @@ export async function runDraftButton(client: Client, interaction: ButtonInteract
   const plugin = parsed ? getPlugin(parsed.pluginId) : undefined;
   const trigger = plugin?.triggers.find(t => t.type === 'form' && t.formId === parsed!.localId);
   if (!plugin || !plugin.enabled || !trigger || !interaction.inCachedGuild()) {
-    await interaction.reply({ content: 'This form is not active right now.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    await interaction.reply({ content: 'This form is not active right now.', flags: MessageFlags.Ephemeral }).catch(error => logLostAnswer(interaction, error));
     return;
   }
   const data = baseData(interaction.guild, interaction.user, interaction.member, channelOf(interaction));
@@ -283,7 +284,7 @@ export async function runDraftButton(client: Client, interaction: ButtonInteract
     await interaction.showModal(toModal(form));
   } catch (error) {
     console.error(`[PluginRuntime] ${plugin.id}: could not open the form ${parsed!.localId} again:`, error);
-    await interaction.reply({ content: 'This form could not be opened again. Please start over.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    await interaction.reply({ content: 'This form could not be opened again. Please start over.', flags: MessageFlags.Ephemeral }).catch(lost => logLostAnswer(interaction, lost));
   }
 }
 

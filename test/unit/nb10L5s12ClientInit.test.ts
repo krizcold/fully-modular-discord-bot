@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { lostLines, unknownInteraction } from '../helpers/lostAnswer';
+
 // NB10 stop order (the bot's stop step): it stops the samplers, closes the gateway (bounded, and a failed close is
 // logged), and only then flushes the metric totals while the maintenance gate is open. clientInitializer runs its real
 // main(); every module it starts is a stand-in, and the stop step it adds is captured and run.
@@ -10,6 +12,7 @@ const ctl = vi.hoisted(() => ({
   close: (async () => undefined) as (reason: string) => Promise<void>,
   reported: [] as string[],
   client: null as unknown,
+  listeners: new Map<string, (...args: unknown[]) => unknown>(),
   patreonClients: [] as unknown[],
 }));
 
@@ -54,7 +57,7 @@ vi.mock('../../src/bot/internalSetup/fleet/shardBoot', () => ({ bootShards: asyn
 vi.mock('../../src/bot/internalSetup/ingest/ingestService', () => ({
   getIngestService: () => ({
     buildClient: () => {
-      ctl.client = { once: () => undefined, on: () => undefined, user: null };
+      ctl.client = { once: () => undefined, on: (event: string, listener: (...args: unknown[]) => unknown) => { ctl.listeners.set(event, listener); }, user: null };
       return ctl.client;
     },
     close: (reason: string) => { ctl.order.push(`close ${reason}`); return ctl.close(reason); },
@@ -89,6 +92,8 @@ function stopStep(): Promise<() => Promise<void>> {
     const realSend = process.send;
     const role = process.env.BOT_PROCESS_ROLE;
     process.env.BOT_PROCESS_ROLE = 'bot';
+    // Its event handlers are then the .ts files of src, which are there without a build.
+    vi.stubEnv('NODE_ENV', 'development');
     (process as any).send = (message: any) => {
       if (message?.type === 'data:writer') ctl.reported.push(message.data.stage);
       return true;
@@ -100,6 +105,7 @@ function stopStep(): Promise<() => Promise<void>> {
       await vi.waitFor(() => expect(ctl.steps).toHaveLength(2), { interval: 5 });
     } finally {
       (process as any).send = realSend;
+      vi.unstubAllEnvs();
       if (role === undefined) delete process.env.BOT_PROCESS_ROLE;
       else process.env.BOT_PROCESS_ROLE = role;
     }
@@ -116,6 +122,22 @@ async function runWithin(step: () => Promise<void>, ms: number): Promise<void> {
   clearTimeout(timer);
   expect(outcome).toBe('done');
 }
+
+it('NB123: an interaction whose handlers threw and whose member could not be told leaves one line', async () => {
+  await stopStep();
+  await vi.waitFor(() => expect(ctl.listeners.has('interactionCreate')).toBe(true), { interval: 5 });
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const lines = lostLines();
+  let tries = 0;
+  await ctl.listeners.get('interactionCreate')!({
+    commandName: 'ping', isRepliable: () => true, replied: false, deferred: false,
+    reply: async () => { tries += 1; throw unknownInteraction(); },
+  });
+  expect(tries).toBeGreaterThan(0);
+  expect(lines()).toEqual(['[Interaction] Discord refused the answer to an interaction (command ping): Unknown interaction (10062)']);
+  error.mockRestore();
+  vi.mocked(console.warn).mockRestore();
+});
 
 describe('the bot stop step', () => {
   it('stops the samplers, closes the gateway shutting down, then flushes the metric totals', async () => {

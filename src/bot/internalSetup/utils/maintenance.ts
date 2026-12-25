@@ -33,7 +33,8 @@ import { unsavedFilePaths } from './dataBackends/fileBackend';
 import { isLoginRefused } from './dataBackends/postgresBackend';
 import { guardRefusal } from './dataBackends/recognitionGuard';
 import { shortLivedClient } from './pgClient';
-import { discordAgent, logUnopenedConnection } from './discordAgent';
+import { discordRest } from './discordAgent';
+import { logLostAnswer } from './lostAnswer';
 import { attachEntitlementBridge } from './entitlementBridge';
 import { getPremiumManager } from './premiumManager';
 import { getSubscriptionNotifier } from './subscriptionNotifier';
@@ -524,11 +525,11 @@ function applyPassRead(read: PassRead): LeaveRead {
 export async function answerInMaintenance(interaction: any): Promise<void> {
   try {
     if (typeof interaction?.isAutocomplete === 'function' && interaction.isAutocomplete()) {
-      if (typeof interaction.respond === 'function') await interaction.respond([]).catch(() => { /* expired */ });
+      if (typeof interaction.respond === 'function') await interaction.respond([]).catch((error: unknown) => logLostAnswer(interaction, error, 'maintenance mode'));
       return;
     }
     if (typeof interaction?.isRepliable === 'function' && interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
-      await interaction.reply({ content: maintenanceText(), flags: MessageFlags.Ephemeral }).catch((error: unknown) => logUnopenedConnection(error)); // otherwise expired or already answered
+      await interaction.reply({ content: maintenanceText(), flags: MessageFlags.Ephemeral }).catch((error: unknown) => logLostAnswer(interaction, error, 'maintenance mode'));
     }
   } catch { /* the gate never throws into the gateway */ }
 }
@@ -1215,7 +1216,7 @@ export async function runMaintenanceBoot(
     shardCount = await retry('Could not fetch the shard count from Discord', deps.shards ?? defaultShardCount);
     shardIds = Array.from({ length: shardCount }, (_, i) => i);
   }
-  const options: ConstructorParameters<typeof Client>[0] = { intents: [GatewayIntentBits.Guilds], presence: MAINTENANCE_PRESENCE, rest: { agent: discordAgent() } };
+  const options: ConstructorParameters<typeof Client>[0] = { intents: [GatewayIntentBits.Guilds], presence: MAINTENANCE_PRESENCE, rest: discordRest() };
   Object.assign(options, { shards: shardIds, shardCount });
   const built = new Client(options);
   // The constructor copies SHARD_COUNT: a valid one is overwritten here, an invalid one throws before this.

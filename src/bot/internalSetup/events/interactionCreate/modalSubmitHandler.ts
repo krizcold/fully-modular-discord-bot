@@ -2,6 +2,7 @@ import { Client, Interaction, ModalSubmitInteraction, MessageFlags } from 'disco
 import { RegisteredModalInfo } from '../../../types/commandTypes'; // Import type
 import { instrument } from '../../utils/metrics/instrument';
 import { runAsModule, runningModule } from '../../utils/moduleHandlers';
+import { logLostAnswer } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 
@@ -58,7 +59,7 @@ async function handleModalSubmit(client: Client, interaction: Interaction) {
     try {
       if (!interaction.replied && !interaction.deferred) {
         // It's good practice to acknowledge, deferReply is safer if unsure about immediate response
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {}); // Catch potential errors
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(error => logLostAnswer(interaction, error));
         await interaction.editReply({ content: 'This interaction is not currently handled.' }).catch(() => {});
       }
     } catch (ackError) {

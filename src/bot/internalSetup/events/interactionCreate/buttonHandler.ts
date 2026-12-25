@@ -3,6 +3,7 @@ import { RegisteredButtonInfo, SpecialUserRule } from '../../../types/commandTyp
 import { getConfigPropertyForGuild } from '../../utils/configManager';
 import { instrument } from '../../utils/metrics/instrument';
 import { runAsModule, runningModule } from '../../utils/moduleHandlers';
+import { logLostAnswer } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 
@@ -75,7 +76,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
             if (!interaction.replied && !interaction.deferred) {
                 await interaction.reply({ content: 'This button cannot be used here.', flags: MessageFlags.Ephemeral });
             }
-         } catch (replyError) { /* Ignore */ }
+         } catch (replyError) { logLostAnswer(interaction, replyError); }
         return;
     }
     for (const permission of buttonInfo.permissionsRequired) {
@@ -85,7 +86,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
           if (!interaction.replied && !interaction.deferred) {
             await interaction.reply({ content: 'You do not have permission to use this button.', flags: MessageFlags.Ephemeral });
           }
-        } catch (replyError) { /* Ignore */ }
+        } catch (replyError) { logLostAnswer(interaction, replyError); }
         return;
       }
     }
@@ -120,7 +121,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
       console.log(`Button interaction expired and ignored: ${incomingCustomId}`);
       try {
         if (!interaction.replied && !interaction.deferred) { await interaction.deferUpdate(); }
-      } catch (error) { /* Ignore */ }
+      } catch (error) { logLostAnswer(interaction, error); }
       return;
     }
   }
@@ -137,7 +138,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
       : 'There was an error processing this button click.';
     try {
       if (!interaction.replied && !interaction.deferred) {
-        await interaction.reply({ content, flags: MessageFlags.Ephemeral });
+        await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(lost => logLostAnswer(interaction, lost));
       } else if (!interaction.replied) {
         await interaction.editReply({ content });
       } else {

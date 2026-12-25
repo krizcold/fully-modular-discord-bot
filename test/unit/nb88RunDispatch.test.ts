@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { messageMatches, PatternTimeout, regexTimeoutSeam } from '../../src/bot/modules/plugin-runtime/engine/executor';
 import { MessageTrigger, PluginDef } from '../../src/bot/modules/plugin-runtime/engine/types';
 import { validatePlugin } from '../../src/bot/modules/plugin-runtime/engine/validate';
+import { lostLines, unknownInteraction } from '../helpers/lostAnswer';
 
 // NB88 fixes in the dispatch: a slow run defers its interaction in time, a regex trigger has a time bound,
 // and Member changed triggers are capped only after they match.
@@ -17,7 +18,7 @@ vi.mock('../../src/bot/modules/plugin-runtime/runtime/store', () => ({
 vi.mock('../../src/bot/modules/plugin-runtime/runtime/runLog', () => ({ recordRun: (pluginId: string, run: any) => { state.runs.push({ pluginId, ...run }); } }));
 vi.mock('../../src/bot/modules/plugin-runtime/runtime/panels', () => ({ openPanelFor: (...args: any[]) => state.openPanel(...args) }));
 
-import { patternMatches, runButton, runMemberUpdate, runSlashCommand } from '../../src/bot/modules/plugin-runtime/runtime/dispatch';
+import { patternMatches, runButton, runDraftButton, runForm, runMemberUpdate, runMenu, runSlashCommand } from '../../src/bot/modules/plugin-runtime/runtime/dispatch';
 
 const GUILD = '100000000000000001';
 const CHANNEL = '200000000000000002';
@@ -82,6 +83,7 @@ const announce = () => plugin('news', [{ id: 'cmd', type: 'slashCommand', name: 
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   state.plugins = [];
   state.runs = [];
   state.openPanel = async () => false;
@@ -107,6 +109,75 @@ function fakeButton(guild: any, customId: string) {
   };
   return { i, calls };
 }
+
+describe('NB123: a first answer Discord refused leaves one line, and the handler goes on', () => {
+  const lost = async () => { throw unknownInteraction(); };
+  const LINE = /^\[Interaction\] Discord refused the answer to an interaction \(.+\): Unknown interaction \(10062\)$/;
+  const press = (customId: string, over: Record<string, unknown> = {}) => {
+    const { client, guild } = fakeClient(0, []);
+    const { i, calls } = fakeButton(guild, customId);
+    Object.assign(i, { client: { buttonHandlers: new Map([['plg', {}]]) }, isButton: () => true, ...over });
+    return { client, i, calls };
+  };
+
+  it.each<[string, (client: any, i: any) => Promise<void>, string]>([
+    ['button', runButton, 'plg_gone_b'],
+    ['menu', runMenu, 'plgm_gone_m'],
+    ['form', runForm, 'plgf_gone_f'],
+    ['draft button', runDraftButton, 'plgd_gone_f'],
+  ])('a %s of a plugin that is not there', async (_what, run, customId) => {
+    const { client, i } = press(customId, { deferUpdate: lost, reply: lost });
+    const lines = lostLines();
+    await run(client, i);
+    expect(lines()).toEqual([expect.stringMatching(LINE)]);
+    expect(state.runs).toEqual([]);
+  });
+
+  it('a form that could not be opened again, and neither could that be told', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    state.plugins = [plugin('desk', [{ id: 'f', type: 'form', formId: 'ask', title: 'Ask', fields: [{ id: 'q', label: 'Q' }], actions: [{ type: 'reply', content: 'Thanks' }] }])];
+    const { client, i } = press('plgd_desk_ask', { showModal: lost, reply: lost });
+    const lines = lostLines();
+    await runDraftButton(client, i);
+    expect(lines()).toEqual([expect.stringMatching(LINE)]);
+  });
+
+  it.each([
+    ['a button run that answered nothing', 'button'],
+    ['a command run that answered nothing', 'command'],
+  ])('%s, and the run is recorded', async (_what, kind) => {
+    const { client, guild } = fakeClient(0, []);
+    const quiet = [{ type: 'sendMessage', channelId: CHANNEL, content: 'x' }];
+    const lines = lostLines();
+    if (kind === 'button') {
+      state.plugins = [plugin('news', [{ id: 'b', type: 'button', buttonId: 'go', actions: quiet }])];
+      const { i } = fakeButton(guild, 'plg_news_go');
+      i.deferUpdate = lost;
+      await runButton(client, i);
+    } else {
+      state.plugins = [plugin('news', [{ id: 'cmd', type: 'slashCommand', name: 'announce', description: 'd', actions: quiet }])];
+      const { i, calls } = fakeCommand(guild);
+      i.deferReply = lost;
+      await runSlashCommand(client, i, 'news', 'cmd');
+      expect(calls).toEqual(['deleteReply']);
+    }
+    expect(lines()).toEqual([expect.stringMatching(LINE)]);
+    expect(state.runs).toEqual([expect.objectContaining({ pluginId: 'news', ok: true })]);
+  });
+
+  it('a failed run whose member could not be told, and the run is recorded', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { client, guild } = fakeClient(0, []);
+    client.channels.fetch = async () => null;
+    state.plugins = [announce()];
+    const { i } = fakeCommand(guild);
+    i.reply = lost;
+    const lines = lostLines();
+    await runSlashCommand(client, i, 'news', 'cmd');
+    expect(lines()).toEqual([expect.stringMatching(LINE)]);
+    expect(state.runs).toEqual([expect.objectContaining({ pluginId: 'news', ok: false })]);
+  });
+});
 
 describe('a run whose slow work does not answer the interaction', () => {
   it('defers a command on time while Open a panel runs a slow panel', async () => {

@@ -32,6 +32,7 @@ import {
   ThumbnailBuilder,
 } from 'discord.js';
 import { parseEmoji, resolveEmojisInText } from '@internal/utils/emojiHandler';
+import { logLostAnswer } from '@internal/utils/lostAnswer';
 import { MessageRef, OutButton, OutEmbed, OutMenu, OutMessage, OutPart, OutRow, PanelPermission, VariableDef } from '../engine/types';
 import { settingsFor } from './settings';
 import { RunHost } from '../engine/executor';
@@ -567,7 +568,7 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
     finish: () => turn(async () => {
       if (!interaction) return;
       if (isComponent(origin)) {
-        if (!state.answered && !interaction.replied && !interaction.deferred) await (interaction as ButtonInteraction | StringSelectMenuInteraction).deferUpdate().catch(() => undefined);
+        if (!state.answered && !interaction.replied && !interaction.deferred) await (interaction as ButtonInteraction | StringSelectMenuInteraction).deferUpdate().catch(error => logLostAnswer(interaction, error));
         return;
       }
       if (state.answered) return;
@@ -576,7 +577,7 @@ export function createDiscordHost(client: Client, pluginId: string, guild: Guild
         return;
       }
       if (!interaction.replied && !interaction.deferred) {
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => undefined);
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(error => logLostAnswer(interaction, error));
         await interaction.deleteReply().catch(() => undefined);
       }
     }),

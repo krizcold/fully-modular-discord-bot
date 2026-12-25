@@ -7,6 +7,7 @@
 
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, MessageFlags } from 'discord.js';
 import { getConfigProperty } from './configManager';
+import { logLostAnswer } from './lostAnswer';
 import { onIpcMessage } from '../../../utils/ipcRouter';
 
 const BTN_SHUTDOWN_BOT = 'seclog:shutdown-bot';
@@ -79,16 +80,16 @@ export function setupAccessLogChannel(client: Client): void {
     if (!interaction.isButton()) return;
     if (interaction.customId !== BTN_SHUTDOWN_BOT && interaction.customId !== BTN_STOP_WEBUI) return;
     if (!isDev(interaction.user.id)) {
-      await interaction.reply({ content: 'Only developers can use this control.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+      await interaction.reply({ content: 'Only developers can use this control.', flags: MessageFlags.Ephemeral }).catch((error: unknown) => logLostAnswer(interaction, error));
       return;
     }
     if (interaction.customId === BTN_SHUTDOWN_BOT) {
-      await interaction.reply({ content: 'Shutting down the bot...', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+      await interaction.reply({ content: 'Shutting down the bot...', flags: MessageFlags.Ephemeral }).catch((error: unknown) => logLostAnswer(interaction, error));
       process.send?.({ type: 'control:shutdown-bot' });
     } else {
       await interaction
         .reply({ content: STOP_LISTENER_TEXT, flags: MessageFlags.Ephemeral })
-        .catch(() => undefined);
+        .catch((error: unknown) => logLostAnswer(interaction, error));
       process.send?.({ type: 'control:stop-webui' });
     }
   });

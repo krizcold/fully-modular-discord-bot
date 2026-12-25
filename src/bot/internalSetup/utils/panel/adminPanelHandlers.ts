@@ -6,6 +6,7 @@
 import { Client, ButtonInteraction } from 'discord.js';
 import { registerButtonHandler } from '../../events/interactionCreate/buttonHandler';
 import { getPanelManager } from '../panelManager';
+import { logLostAnswer } from '../lostAnswer';
 import { PanelContext } from '../../../types/panelTypes';
 import { storeNavigationContext, getNavigationContext } from './panelButtonHandler';
 import { parseBackId, parseOpenId, parseCategoryId, parseCategoryAction, buildCategoryAction, parseTrailingPage } from './adminPanelReturn';
@@ -110,8 +111,11 @@ export function registerAdminPanelCloseHandler(client: Client) {
   registerButtonHandler(client, 'admin_panel_close', async (client, interaction) => {
     try {
       await interaction.deferUpdate();
-      await interaction.deleteReply();
-    } catch {}
+    } catch (error) {
+      logLostAnswer(interaction, error);
+      return;
+    }
+    await interaction.deleteReply().catch(() => undefined);
   }, { timeoutMs: null });
 }
 

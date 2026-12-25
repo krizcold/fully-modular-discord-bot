@@ -36,6 +36,7 @@ import {
 import { stoppedServing } from './utils/servingGate';
 import { beginBootApplies, bootCompileModules, bootLoadCheck, noteLeftOutInPlace, recoverModuleApplies, setModuleApplyClient } from './utils/moduleApply';
 import { beginIntents, isPrivileged, switchedOff, switchesUnread, switchOnStep } from './utils/privilegedIntents';
+import { logLostAnswer } from './utils/lostAnswer';
 import { getIngestService } from './ingest/ingestService';
 import { installReplyGate } from './utils/dataBackends/replyGate';
 import { ModuleLoader } from './utils/moduleLoader';
@@ -403,7 +404,7 @@ async function loadEventHandlers(client: Client) {
               if ((interactionOrEvent as Interaction & { replied: boolean; deferred: boolean }).replied || (interactionOrEvent as Interaction & { replied: boolean; deferred: boolean }).deferred) {
                 await (interactionOrEvent as Interaction & { followUp: Function }).followUp({ content, flags: MessageFlags.Ephemeral }).catch(() => { });
               } else {
-                await (interactionOrEvent as Interaction & { reply: Function }).reply({ content, flags: MessageFlags.Ephemeral }).catch(() => { });
+                await (interactionOrEvent as Interaction & { reply: Function }).reply({ content, flags: MessageFlags.Ephemeral }).catch((lost: unknown) => logLostAnswer(interactionOrEvent, lost));
               }
             } catch (replyError) {
               // Ignore

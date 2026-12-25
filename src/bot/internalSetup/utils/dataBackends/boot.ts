@@ -20,6 +20,7 @@ import { evaluateRecognitionGuard, verifyStoreIdentity, readFileMarker, readMark
 import { setGuildDataBackend, isClosedForExit, closeGuildWrites, noteGuildDataServing, guildDataOpOf, bufferRestoreEvent, retiresToSettle, settledRetire } from '../dataManager';
 import { getConfigProperty } from '../configManager';
 import { ACK_MS, sweepLateWrites } from './replyGate';
+import { logLostAnswer } from '../lostAnswer';
 import { saveMark, type SaveMark } from './scopeRecord';
 import { ledgerOf, runAdmitted } from './writeLedger';
 import { isMaintenanceGateClosed, maintenanceText, runTracked } from '../maintenanceGate';
@@ -512,11 +513,11 @@ export function dataUnavailableMessage(causeKey: DataUnavailableCause): string {
 async function politeReject(interaction: any, content: string): Promise<void> {
   try {
     if (typeof interaction.isAutocomplete === 'function' && interaction.isAutocomplete()) {
-      if (typeof interaction.respond === 'function') await interaction.respond([]).catch(() => { /* expired */ });
+      if (typeof interaction.respond === 'function') await interaction.respond([]).catch((error: unknown) => logLostAnswer(interaction, error));
       return;
     }
     if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
-      await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => { /* expired or already handled */ });
+      await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch((error: unknown) => logLostAnswer(interaction, error));
     }
   } catch { /* the gate must never throw into dispatch */ }
 }

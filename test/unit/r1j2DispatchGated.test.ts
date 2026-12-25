@@ -1,4 +1,4 @@
-import { Events } from 'discord.js';
+import { Events, InteractionType } from 'discord.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // The internal dispatcher's listener (boot.ts dispatchGated, clientInitializer.ts's one call): the gate, the dispatch
@@ -16,8 +16,10 @@ import { currentSince, ledgerOf } from '../../src/bot/internalSetup/utils/dataBa
 import { saveData } from '../../src/bot/internalSetup/utils/dataManager';
 import { rawCommand, rig, tick } from '../helpers/gateRig';
 import { readinessRig, stopDrivers } from '../helpers/readinessRig';
+import { lostLines, unknownInteraction } from '../helpers/lostAnswer';
 
 afterEach(() => {
+  vi.restoreAllMocks();
   stopDrivers();
   spy.swept.length = 0;
 });
@@ -68,6 +70,25 @@ describe('the internal dispatcher', () => {
     await tick(20);
     expect(dispatch).not.toHaveBeenCalled();
     expect(spy.swept).toEqual([]);
+    expect(ended).toHaveLength(1);
+  });
+
+  it.each([
+    ['command', {}],
+    ['autocomplete', { type: InteractionType.ApplicationCommandAutocomplete, data: { id: '12', name: 'ping', type: 1, options: [] } }],
+  ])('NB123: a refused %s whose answer is lost leaves one line, and the listener ends', async (kind, over) => {
+    const r = readinessRig();
+    const guildId = await r.ready();
+    r.store.mode = 'deposed';
+    saveData('x.json', { guildId, category: 'm' }, { v: 1 });
+    await r.ws.flushGuildNow(guildId, 1000);
+    const { client, control } = rig();
+    const ended = listen(client, async () => undefined);
+    const lines = lostLines();
+    control.failNext = unknownInteraction();
+    (client as any).actions.InteractionCreate.handle({ ...rawCommand(`dg-${++ids}`), guild_id: guildId, ...over });
+    await tick(20);
+    expect(lines()).toEqual([`[Interaction] Discord refused the answer to an interaction (${kind} ping): Unknown interaction (10062)`]);
     expect(ended).toHaveLength(1);
   });
 

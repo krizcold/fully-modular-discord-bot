@@ -17,8 +17,8 @@ import {
 import { getNodeName } from '../../fleet/nodeName';
 import { getConfigProperty } from '../configManager';
 import { commitOwed, confirmWrite, isStopping } from '../dataManager';
-import { parseButtonCustomId, parseDropdownCustomId, parseModalCustomId } from '../panel/panelCustomIds';
-import { logUnopenedConnection } from '../discordAgent';
+import { connectionNeverOpened } from '../discordAgent';
+import { logLostAnswer, siteOf } from '../lostAnswer';
 import { runAsModule } from '../moduleHandlers';
 import { declaresOwnOutcomes } from './dataContract';
 import { droppedByDeposition, fileTicketState } from './fileBackend';
@@ -347,33 +347,6 @@ function wroteSince(mark: Mark): boolean {
     || ledger.refusedDocs().some(({ doc, seq }) => seq > (mark.stamps.get(doc) ?? 0)));
 }
 
-/** The key a component or modal was dispatched by, as the internal handlers match it; never its custom id, which carries ids. */
-function handlerKey(handlers: unknown, customId: string): string {
-  if (!(handlers instanceof Map)) return 'unregistered';
-  if (handlers.has(customId)) return customId;
-  for (const key of handlers.keys()) {
-    if (customId.startsWith(key) && (customId.length === key.length || customId.charAt(key.length) === '_')) return key;
-  }
-  return 'unregistered';
-}
-
-const PANEL_IDS = { button: parseButtonCustomId, dropdown: parseDropdownCustomId, modal: parseModalCustomId };
-
-/** Core's panel dispatcher holds every panel's components under one key, so a panel's site is its panel id instead. */
-function componentSite(kind: keyof typeof PANEL_IDS, handlers: unknown, customId: string): { kind: string; name: string } {
-  const key = handlerKey(handlers, customId);
-  return { kind, name: (key === 'panel' && PANEL_IDS[kind](customId)?.panelId) || key };
-}
-
-function siteOf(interaction: Record<string, any>): { kind: string; name: string } {
-  if (typeof interaction.commandName === 'string') return { kind: 'command', name: interaction.commandName };
-  const client = interaction.client ?? {};
-  if (interaction.isButton?.()) return componentSite('button', client.buttonHandlers, interaction.customId);
-  if (interaction.isAnySelectMenu?.()) return componentSite('dropdown', client.dropdownHandlers, interaction.customId);
-  if (interaction.isModalSubmit?.()) return componentSite('modal', client.modalHandlers, interaction.customId);
-  return { kind: 'interaction', name: 'unknown' };
-}
-
 const reported = new Set<string>();
 
 /** The verdict by the deadline, or undefined once it passes. A verdict already in (a refusal) wins even past it. */
@@ -476,9 +449,25 @@ const GATED = new Set(['reply', 'update', 'editReply', 'followUp']);
 /** The calls discord.js sends to the interaction's callback; the others go to its webhook, after an answer. */
 const FIRST_ANSWERS = new Set(['reply', 'update', 'showModal', 'deferReply', 'deferUpdate']);
 
-/** Installs the gate on one interaction, before any listener sees it. */
+/** A first answer no connection opened for is logged here; any other failure is for the caller to log or to use. */
+function logUnopened(interaction: object, error: unknown): void {
+  if (connectionNeverOpened(error)) logLostAnswer(interaction, error);
+}
+
+/** Installs the gate on one interaction, before any listener sees it. An autocomplete has nothing to hold back. */
 export function installReplyGate(interaction: object, ledger: WriteLedger): void {
   const target = interaction as Record<string, unknown> & { message?: { id?: string; flags?: unknown } | null };
+  if (typeof target.respond === 'function') {
+    const respond = target.respond as Method;
+    target.respond = async (...args: unknown[]): Promise<unknown> => {
+      try {
+        return await respond.apply(target, args);
+      } catch (error) {
+        logUnopened(target, error);
+        throw error;
+      }
+    };
+  }
   if (typeof target.reply !== 'function') return;
   const original: Record<string, Method> = {};
   for (const name of Object.keys(SETS)) {
@@ -535,10 +524,7 @@ export function installReplyGate(interaction: object, ledger: WriteLedger): void
       result = await call;
     } catch (error) {
       // With fetchReply the call also reads the message back, after Discord took the answer.
-      if (FIRST_ANSWERS.has(name) && !real.deferred && !real.replied) {
-        const { kind, name: site } = siteOf(target);
-        logUnopenedConnection(error, `${kind} ${site}`);
-      }
+      if (FIRST_ANSWERS.has(name) && !real.deferred && !real.replied) logUnopened(target, error);
       throw error;
     }
     const options = optionsOf(args[0]);

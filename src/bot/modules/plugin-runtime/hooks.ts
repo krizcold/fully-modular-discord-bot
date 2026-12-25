@@ -2,6 +2,7 @@ import { Client } from 'discord.js';
 import { registerButtonHandler } from '@internal/events/interactionCreate/buttonHandler';
 import { registerDropdownHandler } from '@internal/events/interactionCreate/dropdownHandler';
 import { registerModalHandler } from '@internal/events/interactionCreate/modalSubmitHandler';
+import { logLostAnswer } from '@internal/utils/lostAnswer';
 import { ModuleContext } from '../../types/moduleTypes';
 import { BUTTON_PREFIX, DRAFT_PREFIX, FORM_PREFIX, MENU_PREFIX } from './engine/limits';
 import { installCommands } from './runtime/commands';
@@ -50,7 +51,7 @@ export async function onLoad(context: ModuleContext): Promise<void> {
   registerButtonHandler(context.client, DRAFT_PREFIX, (client: Client, interaction) => runDraftButton(client, interaction), { timeoutMs: null });
   registerDropdownHandler(context.client, MENU_PREFIX, async (client: Client, interaction) => {
     if (interaction.isStringSelectMenu()) await runMenu(client, interaction);
-    else await interaction.deferUpdate().catch(() => undefined);
+    else await interaction.deferUpdate().catch(error => logLostAnswer(interaction, error));
   }, null);
   registerModalHandler(context.client, FORM_PREFIX, (client: Client, interaction) => runForm(client, interaction));
   install('Load', context.client);
