@@ -263,6 +263,44 @@ describe('reloadModule', () => {
   });
 });
 
+describe("a module whose own file a compile could not copy to dist (NB127)", () => {
+  const root = () => dataPath('rm5cwd');
+  const build = () => path.join(process.env.DATA_DIR as string, 'rm5-no-build');
+  const NOT_COPIED = /^bot\/modules\/m\/style\.css could not be copied to dist: E[A-Z]+$/;
+  beforeEach(() => {
+    vi.spyOn(process, 'cwd').mockReturnValue(root());
+    fs.mkdirSync(path.join(build(), 'bot', 'modules', 'm'), { recursive: true });
+    fs.writeFileSync(path.join(build(), 'bot', 'modules', 'm', 'style.css'), 'a{}');
+    fs.mkdirSync(path.join(root(), 'dist', 'bot', 'modules', 'm', 'style.css'), { recursive: true });
+    manifestOf('m');
+    manifestOf('n');
+  });
+  afterEach(() => {
+    fs.rmSync(build(), { recursive: true, force: true });
+    fs.rmSync(root(), { recursive: true, force: true });
+  });
+
+  it('a reload answers a failure that names the file, records it, and keeps the loaded copy', async () => {
+    const old = fakeModule('m');
+    h.modules.set('m', old);
+    expect(await reloadModule(client, 'm')).toEqual({ success: false, moduleName: 'm', error: expect.stringMatching(NOT_COPIED), duration: expect.any(Number) });
+    expect(getLoadFailures()).toContain('m');
+    expect(h.loads).toEqual([]);
+    expect(h.modules.get('m')).toBe(old);
+  });
+
+  it('a reload of another module succeeds', async () => {
+    expect(await reloadModule(client, 'n')).toMatchObject({ success: true });
+  });
+
+  it('a bulk reload fails that module with the file named and loads the others', async () => {
+    const result = await reloadModules(client, ['m', 'n']);
+    expect(result).toMatchObject({ success: false, reloaded: ['n'], failed: [{ moduleName: 'm', error: expect.stringMatching(NOT_COPIED) }] });
+    expect(getLoadFailures()).toContain('m');
+    expect(h.loads).toEqual(['n']);
+  });
+});
+
 describe('unloadModuleFromMemory', () => {
   it('a module not being reloaded and not loaded: success', async () => {
     expect(await unloadModuleFromMemory(client, 'm')).toEqual({ success: true, moduleName: 'm', duration: 0 });

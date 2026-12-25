@@ -26,7 +26,7 @@ import fs from 'fs';
 import path from 'path';
 import { GatewayIntentBits } from 'discord.js';
 import { bootRig, manifestOf, moduleFiles } from '../helpers/nb6BootRig';
-import { otherError, ownError, reloaderFakes } from '../helpers/nb6FakeLoader';
+import { notCopied, notCopiedError, otherError, ownError, reloaderFakes } from '../helpers/nb6FakeLoader';
 import { pgError } from '../helpers/sharedRows';
 import { dataPath } from '../../src/utils/dataRoot';
 import { waitsForRestart } from '../../src/bot/internalSetup/utils/moduleLoader';
@@ -372,6 +372,15 @@ describe("the previous version's compile while a new version waits", () => {
     await rig.apply.apply('m', u);
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, built: null });
     expect(shared()[0]).toContain('[Shared] m: the previous version could not be compiled again on this machine (');
+  });
+
+  it('nb127: a file of its own that was not copied: logged by name, not marked built', async () => {
+    const s = await rig.inPlace('m', '1.0.0');
+    const u = await rig.publish('m', '2.0.0', needing('2.0.0'));
+    rig.compiles.results = [OK, notCopied('m')];
+    await rig.apply.apply('m', u);
+    expect(rig.apply.entry('m')).toMatchObject({ sha: s, built: null });
+    expect(shared()[0]).toBe(`[Shared] m: the previous version could not be compiled again on this machine (${notCopiedError('m')})`);
   });
 });
 

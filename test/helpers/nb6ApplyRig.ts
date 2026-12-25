@@ -21,7 +21,7 @@ import { scriptedBackend } from './scriptedPg';
 import { sharedRows } from './sharedRows';
 import { fakeLoader } from './nb6FakeLoader';
 
-export { fakeLoader, moduleShaOfFiles, noFile, otherError, ownError, reloaderFakes } from './nb6FakeLoader';
+export { fakeLoader, moduleShaOfFiles, noFile, notCopied, notCopiedError, otherError, ownError, reloaderFakes } from './nb6FakeLoader';
 
 // The module apply's rig (NB6 part 16): a Postgres bot whose data pool is the real PostgresBackend over scripted
 // clients answering as the shared tables do (sharedRows.ts), a temp /data, NB5's chooser view for the main tag, and

@@ -38,6 +38,7 @@ import { STOPPED_SERVING_TEXT, stoppedServing } from './servingGate';
 import { getMetricsCollector } from './metrics/metricsCollector';
 import { resolveClientApplication } from './clientApplication';
 import { beginReload, endReload, recordHeldBack, recordLoadFailure } from './loadFailures';
+import { buildMarkOf, errnoText, leaveBuildMarkOff, putBuildMarkBack, readBuildMark, syncWithin, takeBuildMark, type TakenMark } from './buildMark';
 import { compileEnded, compileStarted } from './compileRecord';
 import { forgetIntentLeftOut, intentLeftOut, namesOf } from './privilegedIntents';
 import {
@@ -213,30 +214,56 @@ const execAsync = promisify(exec);
  */
 const ASSET_EXTENSIONS = new Set(['.json', '.css', '.html', '.jsx', '.js']);
 
-function copyBuildAssetsToDist(): void {
+/** A file, or a folder that could not be read, that was not copied to dist: relative to the build root ('.' for the root), '/'-separated. */
+export interface AssetNotCopied {
+  file: string;
+  error: string;
+}
+
+function copyBuildAssetsToDist(): AssetNotCopied[] {
   const buildRoot = getBuildRoot();
   const distRoot = path.join(process.cwd(), 'dist');
-  if (!fs.existsSync(buildRoot) || buildRoot === distRoot) return;
+  const notCopied: AssetNotCopied[] = [];
+  if (!fs.existsSync(buildRoot) || buildRoot === distRoot) return notCopied;
 
-  const walk = (srcDir: string, dstDir: string) => {
-    const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  const walk = (rel: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(buildRoot, rel), { withFileTypes: true });
+    } catch (error) {
+      notCopied.push({ file: rel || '.', error: errnoText(error) });
+      return;
+    }
     for (const entry of entries) {
-      const srcPath = path.join(srcDir, entry.name);
-      const dstPath = path.join(dstDir, entry.name);
+      const file = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        walk(srcPath, dstPath);
+        walk(file);
       } else if (ASSET_EXTENSIONS.has(path.extname(entry.name))) {
-        fs.mkdirSync(path.dirname(dstPath), { recursive: true });
-        fs.copyFileSync(srcPath, dstPath);
+        const dstPath = path.join(distRoot, file);
+        try {
+          fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+          fs.copyFileSync(path.join(buildRoot, file), dstPath);
+        } catch (error) {
+          notCopied.push({ file, error: errnoText(error) });
+        }
       }
     }
   };
 
-  try {
-    walk(buildRoot, distRoot);
-  } catch (err) {
-    console.error('[Reloader] Asset copy failed:', err);
-  }
+  walk('');
+  if (notCopied.length > 0) console.error(`[Reloader] ${assetsText(notCopied)}`);
+  return notCopied;
+}
+
+function assetsText(list: AssetNotCopied[]): string {
+  return `${list[0].file} could not be copied to dist: ${list[0].error}${list.length > 1 ? `, and ${list.length - 1} more` : ''}`;
+}
+
+/** The module's own files a compile did not copy to dist, as a text; null when it copied them all. */
+export function notCopiedText(compile: CompileResult, module: string): string | null {
+  const dir = `bot/modules/${module}/`;
+  const own = (compile.notCopied ?? []).filter(({ file }) => file === '.' || file.startsWith(dir) || dir.startsWith(`${file}/`));
+  return own.length > 0 ? assetsText(own) : null;
 }
 
 /** One tsc error: `file` relative to the working directory, '/'-separated (decision 46). */
@@ -252,6 +279,8 @@ export interface CompileResult {
   error?: string;
   duration: number;
   diagnostics: CompileDiagnostic[];
+  /** What was not copied beside the compiled files; absent when everything was. */
+  notCopied?: AssetNotCopied[];
 }
 
 const DIAGNOSTIC_LINE = /^(.+)\((\d+),(\d+)\): error TS(\d+): (.*)$/;
@@ -270,52 +299,116 @@ export function parseDiagnostics(output: string, cwd: string = process.cwd()): C
 
 // A compile with no incremental record (after any module's dist folder is deleted) is a full one: the boot's bound.
 const COMPILE_TIMEOUT_MS = 600_000;
-const SYNC_WAIT_MS = 60_000;
 
 // exec's own time limit answers only once the process has ended, and one that waits for the disk cannot be killed.
-async function syncDist(): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<string>(resolve => {
-    timer = setTimeout(() => resolve(`the disk did not finish within ${SYNC_WAIT_MS / 1000} s`), SYNC_WAIT_MS);
-  });
-  const synced = Promise.resolve().then(() => execAsync('sync -f dist', { cwd: process.cwd() })).then(
-    () => null,
-    (error: any) => (error.stderr?.toString() || error.message || String(error)).trim()
-  );
-  const why = await Promise.race([synced, late]);
-  clearTimeout(timer);
+const syncDist = (onLate: (answer: Promise<string | null>) => void): Promise<string | null> =>
+  syncWithin(() => execAsync('sync -f dist', { cwd: process.cwd() }).then(() => null), onLate);
+
+let compilesBegun = 0;
+let lateMark: Promise<void> | null = null;
+
+/** Writes the mark back once a sync that outlasted its wait ends well, unless another compile has begun by then. */
+async function markWhenSynced(mark: TakenMark, synced: Promise<string | null>, compile: number): Promise<void> {
+  const why = await synced;
+  if (compile !== compilesBegun) return;
   if (why !== null) {
-    console.warn(`[Reloader] The compile succeeded, but can't confirm that its files in ${path.join(process.cwd(), 'dist')} are on disk (${why}); a power cut now can leave some of them incomplete`);
+    leaveBuildMarkOff(mark, `the sync of the compiled files failed (${why})`);
+    return;
   }
+  lateMark = putBuildMarkBack(mark).then(onDisk => {
+    lateMark = null;
+    if (onDisk) console.log(`[Reloader] The compiled files are on disk now and ${mark.file} was written back; the container's next start uses them`);
+  });
 }
 
 async function compileOnce(timeoutMs: number): Promise<CompileResult> {
-  compileStarted();
+  const start = Date.now();
+  const compile = ++compilesBegun;
+  if (lateMark) await lateMark;
+  const dist = path.join(process.cwd(), 'dist');
+  const onWindows = process.platform === 'win32';
+  let mark: TakenMark | null = null;
   try {
-    return await compileTsc(timeoutMs);
+    const text = onWindows ? null : readBuildMark(dist);
+    if (text !== null) mark = await takeBuildMark(dist, text);
+  } catch (error) {
+    const why = `nothing was compiled, because ${buildMarkOf(dist)} could not be removed first: ${errnoText(error)}`;
+    console.error(`[Reloader] ${why}`);
+    return { success: false, error: why, duration: Date.now() - start, diagnostics: [] };
+  }
+
+  compileStarted();
+  let run: TscRun;
+  try {
+    run = await compileTsc(timeoutMs);
   } finally {
     compileEnded();
   }
+  const { result } = run;
+  let unsure = run.unfinished;
+  const late: { sync?: Promise<string | null> } = {};
+  if (unsure === null && !onWindows) {
+    const why = await syncDist(answer => { late.sync = answer; });
+    if (why !== null) {
+      console.warn(`[Reloader] The compile ${result.success ? 'succeeded' : 'ended with type errors'}, but can't confirm that its files in ${dist} are on disk (${why}); a power cut now can leave some of them incomplete`);
+      unsure = "can't confirm that the compiled files are on disk";
+    }
+  }
+  if (mark) {
+    const [first] = result.diagnostics;
+    if (first) mark.typeError = `${first.file}(${first.line}): error TS${first.code}: ${first.text}`;
+    const synced = result.notCopied || mark.unsynced !== null ? undefined : late.sync;
+    if (unsure === null && result.notCopied) unsure = assetsText(result.notCopied);
+    if (unsure === null && mark.unsynced !== null) unsure = "can't confirm that its removal is on disk";
+    if (unsure === null) await putBuildMarkBack(mark);
+    else {
+      leaveBuildMarkOff(mark, unsure, synced !== undefined);
+      if (synced) void markWhenSynced(mark, synced, compile);
+    }
+  }
+  return { ...result, duration: Date.now() - start };
 }
 
-async function compileTsc(timeoutMs: number): Promise<CompileResult> {
-  const start = Date.now();
+interface TscRun {
+  result: Omit<CompileResult, 'duration'>;
+  /** Why the compiler may not have written all its files; null when it did. */
+  unfinished: string | null;
+}
+
+async function compileTsc(timeoutMs: number): Promise<TscRun> {
   try {
     const tscBin = path.join(process.cwd(), 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.cmd' : 'tsc');
     await execAsync(`"${tscBin}" -p tsconfig.json`, {
       cwd: process.cwd(),
       timeout: timeoutMs
     });
-    copyBuildAssetsToDist();
-    if (process.platform !== 'win32') await syncDist();
-    return { success: true, duration: Date.now() - start, diagnostics: [] };
+    const notCopied = copyBuildAssetsToDist();
+    return { result: { success: true, diagnostics: [], ...(notCopied.length > 0 ? { notCopied } : {}) }, unfinished: null };
   } catch (error: any) {
     const stderr = error.stderr?.toString() || error.message || 'Unknown compilation error';
-    const diagnostics = parseDiagnostics(`${error.stdout?.toString() ?? ''}\n${error.stderr?.toString() ?? ''}`);
+    const output = `${error.stdout?.toString() ?? ''}\n${error.stderr?.toString() ?? ''}`;
+    const diagnostics = parseDiagnostics(output);
     // tsconfigprod.json has no noEmitOnError: with type errors the JS is still emitted, and its assets go beside it.
-    if (diagnostics.length > 0) copyBuildAssetsToDist();
-    return { success: false, error: stderr, duration: Date.now() - start, diagnostics };
+    const notCopied = diagnostics.length > 0 ? copyBuildAssetsToDist() : [];
+    return {
+      result: { success: false, error: stderr, diagnostics, ...(notCopied.length > 0 ? { notCopied } : {}) },
+      unfinished: unfinishedText(error, output, diagnostics, timeoutMs),
+    };
   }
+}
+
+/** An error tsc gives no file for, such as TS5033 for an output it could not write. */
+const FILELESS_ERROR = /^error TS\d+: .*$/m;
+
+function unfinishedText(error: any, output: string, diagnostics: CompileDiagnostic[], timeoutMs: number): string | null {
+  if (error.killed) return `the compiler was stopped at its limit of ${timeoutMs / 1000} s`;
+  const fileless = FILELESS_ERROR.exec(output);
+  if (fileless) return `the compiler may not have written all its files (${fileless[0].trim()})`;
+  // A string code is Node's own (a start that failed, an output over its limit); tsc's exit code is a number.
+  if (diagnostics.length === 0 || error.signal || typeof error.code === 'string') {
+    return `the compiler did not finish (${String(error.message ?? error).split('\n')[0]})`;
+  }
+  return null;
 }
 
 let compileRun: Promise<CompileResult> | null = null;
@@ -667,6 +760,11 @@ async function reloadModuleBody(client: Client, moduleName: string): Promise<Rel
       recordLoadFailure(moduleName);
       return { success: false, moduleName, error: `Compilation failed: ${compile.error}`, duration: Date.now() - start };
     }
+    const missing = notCopiedText(compile, moduleName);
+    if (missing !== null) {
+      recordLoadFailure(moduleName);
+      return { success: false, moduleName, error: missing, duration: Date.now() - start };
+    }
     const loaded = await loadModuleUnmarked(client, moduleName);
     return { success: loaded.success, moduleName, ...(loaded.error === undefined ? {} : { error: loaded.error }), duration: Date.now() - start };
   } finally {
@@ -737,6 +835,12 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
       const unfinished = unfinishedChange(name);
       if (unfinished) {
         result.failed.push({ moduleName: name, error: unfinished });
+        continue;
+      }
+      const missing = notCopiedText(compile, name);
+      if (missing !== null) {
+        recordLoadFailure(name);
+        result.failed.push({ moduleName: name, error: missing });
         continue;
       }
       const target = resolveHotLoad(client, name);

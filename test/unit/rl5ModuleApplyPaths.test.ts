@@ -8,7 +8,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
 
 import fs from 'fs';
 import path from 'path';
-import { applyRig, fakeLoader, noFile, otherError, ownError, reloaderFakes } from '../helpers/nb6ApplyRig';
+import { applyRig, fakeLoader, noFile, notCopied, notCopiedError, otherError, ownError, reloaderFakes } from '../helpers/nb6ApplyRig';
 import { readStoreRecord, writeStoreRecord } from '../../src/bot/internalSetup/utils/sharedRecords';
 import {
   applyModuleChange, beginBootApplies, finishApply, publisherAnswer, setModuleApplyClient, type ApplyResult,
@@ -213,6 +213,36 @@ describe('the previous version after a failed apply', () => {
     expect(result).toMatchObject({ outcome: 'failed', kept: 'failed-too', previousError: 'Command failed: tsc (killed)' });
     const answer = publisherAnswer('update', 'm', '2.0.0', result);
     expect(answer.text).toContain('the previous version did not load either (Command failed: tsc (killed))');
+  });
+
+  it('nb127: a previous version whose own file was not copied is not loaded, with the file in the answer', async () => {
+    const result = await failThenCompile(notCopied('m'));
+    expect(result).toMatchObject({ outcome: 'failed', kept: 'failed-too', previousError: notCopiedError('m') });
+    expect(rig.entry('m')).toMatchObject({ built: null });
+  });
+
+  it("nb127: another module's file that was not copied does not keep the previous version from loading", async () => {
+    expect(await failThenCompile(notCopied('other'))).toMatchObject({ outcome: 'failed', kept: 'previous' });
+  });
+
+  it('nb127: a new version whose own file was not copied is not loaded or called failed for good: the answer names the file and a later pass tries again', async () => {
+    await rig.inPlace('m', S_FILES);
+    const loads = fakeLoader.loads.length;
+    const u = await rig.publish('m', U_FILES, '2.0.0');
+    fakeLoader.compiles = [notCopied('m')];
+    const result = await rig.apply('m', u);
+    expect(result).toMatchObject({ outcome: 'failed', error: notCopiedError('m'), kept: 'previous' });
+    expect(fakeLoader.loads).toHaveLength(loads + 1);
+    expect(rig.live('m')).toEqual(S_FILES);
+    expect(rig.entry('m')).toMatchObject({ failedSha: null, retryAt: expect.any(Number) });
+    expect(publisherAnswer('update', 'm', '2.0.0', result).text).toContain(`m 2.0.0 was updated, but it failed to load on this machine (${notCopiedError('m')}), so this machine keeps the previous version.`);
+    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, error: notCopiedError('m') })]);
+  });
+
+  it("nb127: another module's file that was not copied leaves the apply applied", async () => {
+    const u = await rig.publish('m', U_FILES, '2.0.0');
+    fakeLoader.compiles = [notCopied('other')];
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'applied', loaded: true });
   });
 
   it('an entry gone while the previous version compiles still loads it', async () => {

@@ -8,7 +8,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
 
 import fs from 'fs';
 import path from 'path';
-import { applyRig, fakeLoader, noFile, ownError, reloaderFakes } from '../helpers/nb6ApplyRig';
+import { applyRig, fakeLoader, noFile, notCopied, notCopiedError, ownError, reloaderFakes } from '../helpers/nb6ApplyRig';
 import { readStoreRecord, writeStoreRecord, type ModuleEntry } from '../../src/bot/internalSetup/utils/sharedRecords';
 import {
   BOOT_COMPILE_MS, _setModuleDirs, beginBootApplies, bootCompileModules, builtCurrent,
@@ -172,6 +172,51 @@ describe('the modules this boot swapped', () => {
     const calls = fakeLoader.compileCalls;
     await bootCompileModules();
     expect(fakeLoader.compileCalls).toBe(calls);
+  });
+});
+
+describe('NB127: a boot compile that could not copy a file of a module', () => {
+  const FILES = { ...S_FILES };
+
+  it('a module in place is not loaded or marked built, its log and row name the file, and the others are built', async () => {
+    const s = await rig.inPlace('m', FILES);
+    await rig.inPlace('n', { ...FILES, 'module.json': '{"name":"n","version":"1.0.0"}' });
+    newBuild();
+    compileWith(() => notCopied('m'));
+    await bootCompileModules();
+    expect(shared()).toEqual([`[Shared] m 1.0.0 could not be compiled on this machine at this start (${notCopiedError('m')}); this machine does not load it, and compiles it again at the next start`]);
+    expect(rig.entry('m')).toMatchObject({ sha: s, built: null });
+    expect(rig.entry('m')!.noCompile ?? null).toBeNull();
+    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: notCopiedError('m') })]);
+    expect(rig.entry('n')).toMatchObject({ built: { buildId: 'image-2' } });
+  });
+
+  async function swapOver(compiles: CompileResult[]): Promise<{ s: string; u: string }> {
+    const s = await rig.inPlace('m', FILES);
+    const u = await rig.publish('m', U_FILES, '2.0.0');
+    beginBootApplies();
+    await rig.apply('m', u);
+    fakeLoader.compiles = compiles;
+    await bootCompileModules();
+    return { s, u };
+  }
+
+  it('a version this boot swapped in goes back to the previous one and is tried again later', async () => {
+    const { s } = await swapOver([notCopied('m')]);
+    expect(rig.live('m')).toEqual(FILES);
+    expect(rig.entry('m')).toMatchObject({ sha: s, failedSha: null, retryAt: expect.any(Number), built: { sha: s } });
+    expect(shared()[0]).toContain(`m 2.0.0 could not be compiled on this machine (${notCopiedError('m')})`);
+  });
+
+  it('a version with errors in its own files too is a failed version', async () => {
+    const { u } = await swapOver([{ ...ownError('m'), notCopied: notCopied('m').notCopied }]);
+    expect(rig.entry('m')).toMatchObject({ failedSha: u, retryAt: null });
+  });
+
+  it('a previous version whose file was not copied either is not marked built, and the row says so', async () => {
+    await swapOver([ownError('m'), notCopied('m')]);
+    expect(rig.entry('m')).toMatchObject({ built: null });
+    expect(rig.status('m')).toEqual([expect.objectContaining({ error: expect.stringContaining(`the previous version did not load either (${notCopiedError('m')})`) })]);
   });
 });
 

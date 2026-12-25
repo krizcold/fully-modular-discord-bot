@@ -93,6 +93,12 @@ export const otherError = (): CompileResult => ({
 
 export const noFile = (): CompileResult => ({ success: false, error: 'Command failed: tsc (killed)', duration: 0, diagnostics: [] });
 
+/** A compile that succeeded but could not copy one of the module's own files to dist, and that file's text. */
+export const notCopied = (module: string): CompileResult => ({
+  success: true, duration: 0, diagnostics: [], notCopied: [{ file: `bot/modules/${module}/style.css`, error: 'ENOSPC' }],
+});
+export const notCopiedError = (module: string): string => `bot/modules/${module}/style.css could not be copied to dist: ENOSPC`;
+
 /** What the vi.mock factory spreads: each call goes to `reloaderFakes` as it is then, so a row may swap one fake. */
 export const reloaderMock = {
   recompileTypeScript: (opts?: { timeoutMs?: number }) => reloaderFakes.recompileTypeScript(opts),

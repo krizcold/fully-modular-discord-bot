@@ -24,8 +24,9 @@ import {
 import { ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
-  heldBackText, isReloading, loadModuleUnmarked, markReloading, recompileTypeScript, unloadModuleUnmarked, unmarkReloading, type CompileResult,
+  heldBackText, isReloading, loadModuleUnmarked, markReloading, notCopiedText, recompileTypeScript, unloadModuleUnmarked, unmarkReloading, type CompileResult,
 } from './moduleReloader';
+import { takenBuildMark } from './buildMark';
 import { distDropped } from './compileRecord';
 import { forgetIntentLeftOut, noteIntentLeftOut } from './privilegedIntents';
 import { findModuleManifests, getBuildModulesDir, getModulesDir, getSourceModulesDir } from './pathHelpers';
@@ -341,9 +342,11 @@ function placeOf(displaced: ApplyingIntent['displaced'], module: string, at: num
   return freePath(path.join(d.backups, `${module}-${at}`));
 }
 
+/** The build this process runs, also while a compile has the mark off the disk or left it off. */
 function buildIdNow(): string | null {
+  const { buildFile } = dirs();
   try {
-    return fs.readFileSync(dirs().buildFile, 'utf8');
+    return takenBuildMark(buildFile) ?? fs.readFileSync(buildFile, 'utf8');
   } catch {
     return null;
   }
@@ -898,6 +901,8 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
   if (own.length > 0) {
     return failurePath(module, swapped, 'failed', `${own[0].file}:${own[0].line} ${own[0].text}`);
   }
+  const missing = notCopiedText(compile, module);
+  if (missing !== null) return failurePath(module, swapped, 'retry', missing);
   if (!applyClient) return failurePath(module, swapped, 'failed', 'this process has no Discord client to load the module with');
   if (stoppedServing()) return deferred('stopped-serving');
   const before = new Set(getLoadFailures());
@@ -1026,8 +1031,9 @@ async function waitForStart(module: string, swapped: Swapped, error: string): Pr
   noteIntentLeftOut(module, error, null);
   if (version !== 'absent' && !bootSwaps) {
     const compile = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
-    if (compile.success || (compile.diagnostics.length > 0 && !compile.diagnostics.some(diag => ownFile(diag.file, module)))) setBuilt(module, version);
-    else console.error(`[Shared] ${module}: the previous version could not be compiled again on this machine (${compile.error ?? 'the compile failed'})`);
+    const missing = notCopiedText(compile, module);
+    if (missing === null && (compile.success || (compile.diagnostics.length > 0 && !compile.diagnostics.some(diag => ownFile(diag.file, module))))) setBuilt(module, version);
+    else console.error(`[Shared] ${module}: the previous version could not be compiled again on this machine (${missing ?? compile.error ?? 'the compile failed'})`);
   }
   const previousRuns = !!getModuleRegistry().getModule(module);
   console.error(`[Shared] ${module} ${versionOf(intent)} from ${machineOf(intent)} ${waitingText(error, previousRuns)}`);
@@ -1059,12 +1065,13 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
   }
   const compile: CompileResult = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
   const own = compile.diagnostics.filter(diag => ownFile(diag.file, module));
-  const compiled = compile.success || (compile.diagnostics.length > 0 && own.length === 0);
+  const missing = notCopiedText(compile, module);
+  const compiled = missing === null && (compile.success || (compile.diagnostics.length > 0 && own.length === 0));
   const heldNow = (() => {
     const read = readStoreRecord();
     return read.ok && read.record.modules[module]?.heldSha === restored.version;
   })();
-  let second: string | null = compiled ? null : own.length > 0 ? `${own[0].file}:${own[0].line} ${own[0].text}` : compile.error ?? 'the compile failed';
+  let second: string | null = compiled ? null : own.length > 0 ? `${own[0].file}:${own[0].line} ${own[0].text}` : missing ?? compile.error ?? 'the compile failed';
   let forIntent = false;
   if (heldNow) {
     if (compiled) setBuilt(module, restored.version);
@@ -1635,7 +1642,7 @@ export async function bootCompileModules(): Promise<void> {
   const restores: BootRestore[] = [];
   for (const [module, swapped] of applied) {
     const own = compile.diagnostics.filter(diag => ownFile(diag.file, module));
-    const copyError = copyFailed.get(module);
+    const copyError = copyFailed.get(module) ?? (own.length === 0 ? notCopiedText(compile, module) ?? undefined : undefined);
     if (copyError === undefined && !noFile && own.length === 0) continue;
     const r = copyError !== undefined || noFile
       ? restoreAtBoot(module, 'retry', copyError ?? error, swapped)
@@ -1650,12 +1657,14 @@ export async function bootCompileModules(): Promise<void> {
   for (const module of judged) {
     const own = last.diagnostics.filter(diag => ownFile(diag.file, module));
     const copyError = copyFailed.get(module);
+    const missing = notCopiedText(last, module);
     try {
       if (copyError !== undefined) {
         leaveOutAtBoot(module);
         notCompiledAtBoot(module, copyError);
       } else if (lastNoFile) notCompiledAtBoot(module, last.error ?? 'the compile failed');
       else if (own.length > 0) doesNotCompile(module, own);
+      else if (missing !== null) notCompiledAtBoot(module, missing);
       else setBuilt(module, read.record.modules[module].sha);
     } catch (thrown) {
       bootStepFailed(module, thrown);
@@ -1719,7 +1728,8 @@ async function restoredOne(
     return;
   }
   const own = compile.diagnostics.filter(diag => ownFile(diag.file, module));
-  const compiled = compile.success || (compile.diagnostics.length > 0 && own.length === 0);
+  const missing = notCopiedText(compile, module);
+  const compiled = missing === null && (compile.success || (compile.diagnostics.length > 0 && own.length === 0));
   if (entryOf(module)?.heldSha === r.restored.version) {
     if (compiled) setBuilt(module, r.restored.version);
     if (load) {
@@ -1731,7 +1741,7 @@ async function restoredOne(
     if (r.swapped) logAside(r.swapped, T11_APPLY_FAILED);
     return;
   }
-  let second: string | null = compiled ? null : own.length > 0 ? diagnosticText(own[0]) : compile.error ?? 'the compile failed';
+  let second: string | null = compiled ? null : own.length > 0 ? diagnosticText(own[0]) : missing ?? compile.error ?? 'the compile failed';
   let forIntent = false;
   if (second === null && load) {
     const out = await load(module);
