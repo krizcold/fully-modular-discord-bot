@@ -8,7 +8,7 @@ import { credentialsReadError, loadCredentials } from './envLoader';
  */
 
 export const NOTICE_TITLE = 'Main database moved';
-const DEFAULT_REQUEST_MS = 10_000;
+export const DEFAULT_REQUEST_MS = 10_000;
 let requestMs = DEFAULT_REQUEST_MS;
 const PIN_LIMIT = 50;
 const RECENT_LIMIT = 100;
@@ -103,6 +103,8 @@ export interface RequestFailureInfo {
   code?: number;
   message?: string;
   timeout?: true;
+  /** With `timeout`: the caller's budget ended the request before the request's own limit. */
+  budgetEnded?: true;
   /** A message create that failed with no Discord status or with a 5xx: the message may have been posted. */
   unconfirmed?: true;
   /** No request was sent: the budget was gone when it was due. */
@@ -167,7 +169,7 @@ function failureOf(error: unknown, signal?: AbortSignal): RequestFailure {
     if (signal?.aborted) return new RequestFailure({ cause: 'a timeout', timeout: true });
     if (restToken !== '') return new RequestFailure({ cause: TOKEN_REFUSED, tokenRefused: true });
     if (credentialsReadError() === null) return new RequestFailure({ cause: 'DISCORD_TOKEN is not set', tokenMissing: true });
-    return new RequestFailure({ cause: `a network error (${e.message})`, tokenUnread: true });
+    return new RequestFailure({ cause: TOKEN_UNREAD, tokenUnread: true });
   }
   return new RequestFailure({ cause: `a network error (${code ?? e?.message ?? String(error)})` });
 }
@@ -184,6 +186,7 @@ async function request<T>(deadline: number, send: (signal: AbortSignal) => Promi
     return (await answer) as T;
   } catch (error) {
     const failure = failureOf(error, signal);
+    if (failure.info.timeout && left < requestMs) failure.info.budgetEnded = true;
     if (failure.status === 404 || failure.status === 403) ids = null;
     if ((failure.status === 401 || failure.info.tokenRefused) && asked === rest) tokenRefused = true;
     throw failure;
@@ -427,8 +430,7 @@ export async function postInPlace(place: OwnerPlace, body: Record<string, unknow
     const posted = { ok: true as const, channelId: String(answer?.channel_id ?? ''), messageId: String(answer?.id ?? ''), askedChannel: channel };
     return botId === null ? posted : { ...posted, notice: noticeOf(answer, botId) };
   } catch (error) {
-    const failed = failureOf(error).info;
-    const info = failed.tokenUnread ? { ...failed, cause: TOKEN_UNREAD } : failed;
+    const { info } = failureOf(error);
     if (info.tokenMissing || info.tokenRefused || info.tokenUnread) sent = false;
     const unconfirmed = sent && !info.timeout && (info.status === undefined || info.status >= 500);
     return { ok: false, failure: unconfirmed ? { ...info, unconfirmed: true } : info, sent };

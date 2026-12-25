@@ -3,7 +3,7 @@ import { RegisteredButtonInfo, SpecialUserRule } from '../../../types/commandTyp
 import { getConfigPropertyForGuild } from '../../utils/configManager';
 import { instrument } from '../../utils/metrics/instrument';
 import { runAsModule, runningModule } from '../../utils/moduleHandlers';
-import { logLostAnswer } from '../../utils/lostAnswer';
+import { logLostAnswer, siteOf } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 
@@ -57,7 +57,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
   }
 
   if (!buttonInfo || !matchedKey) {
-    console.error(`No handler found for button customId: ${incomingCustomId} (neither exact nor prefix match).`);
+    console.error('[ButtonHandler] No handler found for a button: its custom id matches no registered key.');
     try {
       if (!interaction.replied && !interaction.deferred) {
         await interaction.deferUpdate();
@@ -71,7 +71,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
   // --- Permission Check (Denial) ---
   if (buttonInfo.permissionsRequired?.length) {
     if (!interaction.inGuild() || !(interaction.member instanceof GuildMember)) {
-        console.warn(`Button ${incomingCustomId} (handler for ${matchedKey}) requires permissions, but interaction is not in a guild or member data is unavailable.`);
+        console.warn(`[ButtonHandler] Button ${siteOf(interaction).name} requires permissions, but interaction is not in a guild or member data is unavailable.`);
          try {
             if (!interaction.replied && !interaction.deferred) {
                 await interaction.reply({ content: 'This button cannot be used here.', flags: MessageFlags.Ephemeral });
@@ -81,7 +81,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
     }
     for (const permission of buttonInfo.permissionsRequired) {
       if (!interaction.member.permissions.has(permission)) {
-        console.log(`User ${interaction.user.tag} lacks permission '${permission}' for button ${incomingCustomId} (handler for ${matchedKey})`);
+        console.log(`[ButtonHandler] User ${interaction.user.tag} lacks permission '${permission}' for button ${siteOf(interaction).name}`);
         try {
           if (!interaction.replied && !interaction.deferred) {
             await interaction.reply({ content: 'You do not have permission to use this button.', flags: MessageFlags.Ephemeral });
@@ -118,7 +118,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
     const defaultTimeout = getConfigPropertyForGuild<number>('interaction.buttonTimeoutMs', interaction.guildId);
     const effectiveTimeout = timeoutMs > 0 ? timeoutMs : defaultTimeout;
     if (messageAge > effectiveTimeout) {
-      console.log(`Button interaction expired and ignored: ${incomingCustomId}`);
+      console.log(`[ButtonHandler] Button interaction expired and ignored: ${siteOf(interaction).name}`);
       try {
         if (!interaction.replied && !interaction.deferred) { await interaction.deferUpdate(); }
       } catch (error) { logLostAnswer(interaction, error); }
@@ -132,7 +132,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
       runAsModule(buttonInfo._moduleName, () => handler(client, interaction, userLevel))
     );
   } catch (error) {
-    console.error(`Error executing button handler for customId "${incomingCustomId}" (registered as ${matchedKey}, UserLevel: ${userLevel}):`, error);
+    console.error(`[ButtonHandler] Error executing the handler of button ${siteOf(interaction).name} (UserLevel: ${userLevel}):`, error);
     const content = error instanceof DataBackendUnavailableError
       ? dataUnavailableMessage(error.causeKey)
       : 'There was an error processing this button click.';

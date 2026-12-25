@@ -843,7 +843,9 @@ function checkEnd(w: World): void {
 
 // A drawn run reaches a refused flush only when a write, a cut-off past the expiry and a flush line up, which some seeds
 // never draw; this run always does, so (d) is judged on every seed. Likewise a queued item reaches its handler only on a
-// hydrated guild, which some seeds never draw for one kind; the second run queues each kind there, and one after D.
+// hydrated guild, which some seeds never draw for one kind; the second run queues each kind there, and one after D. A
+// login refused during a boot needs a take, the refusal and a login in that order; the last two runs each reach one, for a
+// process with a web UI and for one with none.
 const dropExample: [number, number[], boolean[], Cmd[]] = [2, [3, 3, 0, 0], [true, true, true, true], [
   { kind: 'tick', p: 0 }, { kind: 'tick', p: 1 }, { kind: 'take', p: 0 }, { kind: 'write', p: 0, shard: 0 }, { kind: 'flush', p: 0 },
   { kind: 'write', p: 0, shard: 1 }, { kind: 'cutoff', p: 0, rounds: 12 }, { kind: 'flush', p: 0 },
@@ -854,6 +856,12 @@ const queuedExample: [number, number[], boolean[], Cmd[]] = [2, [3, 0, 0, 0], [t
   { kind: 'queue', p: 0, shard: 0, what: 'hold', admitNow: true }, { kind: 'flush', p: 0 },
   { kind: 'queue', p: 0, shard: 0, what: 'event', admitNow: false }, { kind: 'frozen', p: 0, ms: 0 },
 ]];
+const bootRefusal = (after: Cmd[]): Cmd[] => [
+  { kind: 'tick', p: 0 }, { kind: 'tick', p: 1 }, { kind: 'take', p: 0 }, { kind: 'crash', p: 1 }, { kind: 'tick', p: 1 },
+  { kind: 'take', p: 1 }, { kind: 'refuseDuringBoot', p: 1 }, ...after,
+];
+const refusedLoginExample: [number, number[], boolean[], Cmd[]] = [2, [2, 1, 0, 0], [true, true, true, true], bootRefusal([{ kind: 'login', p: 1 }])];
+const refusedExitExample: [number, number[], boolean[], Cmd[]] = [2, [2, 1, 0, 0], [true, false, true, true], bootRefusal([])];
 
 describe('claims and saves under any order of commands', () => {
   it('(a) and (b) at every step; (c), (d), (e), (f) and (g) at the end', async () => {
@@ -893,7 +901,7 @@ describe('claims and saves under any order of commands', () => {
         stats.commits += w.db.commits.length;
         stats.drops += w.procs.reduce((k, p) => k + p.dropped.length, 0);
         stats.exits += w.procs.filter(p => p.exited).length;
-      }), { numRuns: RUNS, examples: [dropExample, queuedExample] });
+      }), { numRuns: RUNS, examples: [dropExample, queuedExample, refusedLoginExample, refusedExitExample] });
     // The runs reach both outcomes of a flush, and the new commands are drawn and reach their paths.
     expect(stats.commits).toBeGreaterThan(0);
     expect(stats.drops).toBeGreaterThan(0);

@@ -60,7 +60,7 @@ export async function inLine(key: string, deadline: number, busy: string, work: 
 }
 
 const KEY_BUSY = 'Another request for this key is still running; try again';
-const KEY_LAPSED = 'This request waited for an earlier request for this key and ran out of time; nothing was posted; try again';
+const KEY_LAPSED = "This request ran out of time while it waited for an earlier request for this key or for the bot's database; nothing was posted; try again";
 
 /** The step's answer, or 'lapsed' once the deadline set at the request's arrival passed first. */
 export async function beforeDeadline<T>(step: Promise<T>, deadline: number): Promise<T | 'lapsed'> {
@@ -123,11 +123,15 @@ async function notifyOwner(text: string, key: string, deadline: number): Promise
     if (place.kind === 'channel') {
       const cause = channelCause(post.failure);
       noteChannelRefusal(place.id, cause);
+      const refusal = `Discord refused the message in the chosen channel ${place.id} (${discordWords(post.failure)})`;
+      if (post.failure.status !== 403 && post.failure.status !== 404) {
+        return { status: 502, body: { success: false, error: `${refusal}; nothing was posted` } };
+      }
       return {
         status: 502,
         body: {
           success: false,
-          error: `Discord refused the message in the chosen channel ${place.id} (${discordWords(post.failure)}): ${cause}. Nothing was posted; give the bot access to that channel in Discord, or choose another place with \`smdb api PUT /api/setup/owner-channel\`.`,
+          error: `${refusal}: ${cause}. Nothing was posted; give the bot access to that channel in Discord, or choose another place with \`smdb api PUT /api/setup/owner-channel\`.`,
         },
       };
     }

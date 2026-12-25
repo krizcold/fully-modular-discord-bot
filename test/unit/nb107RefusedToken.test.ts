@@ -302,7 +302,7 @@ describe('NB107: a corrected token in a process that stays', () => {
     expect(release).not.toBeNull();
     expect(await ask(50)).toEqual(what === 'read'
       ? { kind: 'failed', cause: 'a timeout' }
-      : { ok: false, failure: { cause: 'a timeout', timeout: true }, sent: true });
+      : { ok: false, failure: { cause: 'a timeout', timeout: true, budgetEnded: true }, sent: true });
     expect(requests).toHaveLength(before + 1);
     hold = false;
     release!(json(200, []));

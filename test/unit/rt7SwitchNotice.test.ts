@@ -178,7 +178,7 @@ describe('rt7: the copy in the chosen channel', () => {
     const res = await post(ok);
     expect(res.body).toEqual({
       success: true, posted: true, pinned: true, channel: 'failed',
-      note: `can't confirm whether the copy in channel ${C} was posted: Discord did not answer in time`,
+      note: `can't confirm whether the copy in channel ${C} was posted: Discord did not answer within 10 s`,
     });
     expect(ownerChannelState().lastRefusal).toBeNull();
   });

@@ -325,7 +325,7 @@ describe('the key and the fates of the message', () => {
     _setAlertTimingForTests({ budgetMs: 100 });
     await updateAlerts({ now: T0, state: failing(), snapshots: list });
     expect(onDisk().alerts['snapshot-failed'].message).toEqual({
-      state: 'failed', at: T0, error: 'This request waited for an earlier request for this key and ran out of time; nothing was posted; try again',
+      state: 'failed', at: T0, error: "This request ran out of time while it waited for an earlier request for this key or for the bot's database; nothing was posted; try again",
     });
     expect(rest.creates()).toHaveLength(0);
     setBackendKind('file');

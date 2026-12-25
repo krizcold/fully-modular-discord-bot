@@ -10,6 +10,7 @@ import { RegisteredDropdownInfo } from '../../../types/commandTypes'; // Import 
 import { getConfigPropertyForGuild } from '../../utils/configManager';
 import { instrument } from '../../utils/metrics/instrument';
 import { runAsModule, runningModule } from '../../utils/moduleHandlers';
+import { siteOf } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 
@@ -65,8 +66,7 @@ async function handleDropdownInteraction(client: Client, interaction: Interactio
 
   // Check if handler exists for this customId
   if (!dropdownInfo || !matchedKey) {
-    // Log which specific customId wasn't found
-    console.error(`No handler found for dropdown customId: ${incomingCustomId} (neither exact nor prefix match).`);
+    console.error('[DropdownHandler] No handler found for a dropdown: its custom id matches no registered key.');
     try {
       if (!interaction.replied && !interaction.deferred) {
           await interaction.deferUpdate();
@@ -84,7 +84,7 @@ async function handleDropdownInteraction(client: Client, interaction: Interactio
     const defaultTimeout = getConfigPropertyForGuild<number>('interaction.dropdownTimeoutMs', interaction.guildId);
     const effectiveTimeout = timeoutMs > 0 ? timeoutMs : defaultTimeout;
     if (messageAge > effectiveTimeout) {
-      console.log(`Dropdown interaction expired and ignored: ${incomingCustomId} (handler for ${matchedKey})`);
+      console.log(`[DropdownHandler] Dropdown interaction expired and ignored: ${siteOf(interaction).name}`);
       try {
         if (!interaction.replied && !interaction.deferred) {
             await interaction.deferUpdate();
@@ -102,8 +102,7 @@ async function handleDropdownInteraction(client: Client, interaction: Interactio
       runAsModule(dropdownInfo._moduleName, () => handler(client, interaction as AnySelectMenuInteraction))
     );
   } catch (error) {
-    // Log error with the specific customId
-    console.error(`Error executing dropdown handler for customId "${incomingCustomId}" (registered as ${matchedKey}):`, error);
+    console.error(`[DropdownHandler] Error executing the handler of dropdown ${siteOf(interaction).name}:`, error);
     const content = error instanceof DataBackendUnavailableError
       ? dataUnavailableMessage(error.causeKey)
       : 'There was an error processing your selection.';

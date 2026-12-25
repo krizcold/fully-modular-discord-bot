@@ -16,7 +16,7 @@ const C = '500000000000000001';
 const X = '500000000000000777';
 const ENTRY = 'postgres://bot:pw@db.example:5432/bot';
 const KEY_BUSY = 'Another request for this key is still running; try again';
-const KEY_LAPSED = 'This request waited for an earlier request for this key and ran out of time; nothing was posted; try again';
+const KEY_LAPSED = "This request ran out of time while it waited for an earlier request for this key or for the bot's database; nothing was posted; try again";
 let app: { url: string; close: () => Promise<void> };
 let rest: FakeOwnerRest;
 const arrivals: string[] = [];

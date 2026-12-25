@@ -253,7 +253,7 @@ describe('review round 1, lane D: notify-owner', () => {
     const first = notify({ text: 'one', key: 'r2d1' });
     await new Promise(resolve => setTimeout(resolve, 50));
     const second = await notify({ text: 'one', key: 'r2d1' });
-    expect(second).toEqual({ status: 503, body: { success: false, error: 'This request waited for an earlier request for this key and ran out of time; nothing was posted; try again' } });
+    expect(second).toEqual({ status: 503, body: { success: false, error: "This request ran out of time while it waited for an earlier request for this key or for the bot's database; nothing was posted; try again" } });
     expect(Date.now() - started).toBeLessThan(50 + 600 + 200);
     expect((await first).body.unknown).toBe(true);
     expect(rest.creates()).toHaveLength(1);
@@ -371,6 +371,22 @@ describe('decision 14 with decision 23: the place', () => {
     expect(rest.creates(DM)).toHaveLength(0);
     expect(fs.existsSync(ownerMessagesFile())).toBe(false);
     expect(ownerChannelState().lastRefusal).toMatchObject({ channelId: C, text: cause });
+  });
+
+  it.each([
+    ['a 400 about the message', 400, 50035, 'Invalid Form Body', false],
+    ['a 403 with no known code', 403, 0, 'Forbidden', true],
+  ] as const)('NB128: %s: the access advice comes only with a refusal about access', async (_what, status, code, message, advice) => {
+    channelFile(C);
+    rest.fail('post', new RegExp(`^/channels/${C}/messages$`), discordError(status, code, message));
+    const refusal = `Discord refused the message in the chosen channel ${C} (${code} ${message})`;
+    expect(await notify({ text: 'one', key: `nb128-${status}` })).toEqual({ status: 502, body: {
+      success: false,
+      error: advice
+        ? `${refusal}: Discord answered ${code} ${message}. Nothing was posted; give the bot access to that channel in Discord, or choose another place with \`smdb api PUT /api/setup/owner-channel\`.`
+        : `${refusal}; nothing was posted`,
+    } });
+    expect(ownerChannelState().lastRefusal).toMatchObject({ channelId: C });
   });
 
   it.each([

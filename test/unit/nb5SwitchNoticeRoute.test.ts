@@ -167,10 +167,10 @@ describe('decision 15: switch-notice', () => {
   });
 
   it.each([
-    ['the create, a 401', 'post', /^\/channels\/\d+\/messages$/, () => httpError(401, 'Unauthorized'), 'was not sent (Discord refused the bot token); nothing was posted.', 1],
-    ['the create, a 429', 'post', /^\/channels\/\d+\/messages$/, () => rateLimitError(2_500), 'was not posted (HTTP 429 (rate limited, retry after 3 s)).', 1],
+    ['the create, a 401', 'post', /^\/channels\/\d+\/messages$/, () => httpError(401, 'Unauthorized'), 'was not sent (Discord refused the bot token); nothing was posted. The next switch-notice call for generation 2 tries again once the bot token is corrected.', 1],
+    ['the create, a 429', 'post', /^\/channels\/\d+\/messages$/, () => rateLimitError(2_500), 'was not posted (HTTP 429 (rate limited, retry after 3 s)). The next switch-notice call for generation 2 tries again.', 1],
     ['the owner lookup, a 503', 'get', /^\/applications\/@me$/, () => httpError(503, 'Service Unavailable'), "was not sent (the bot's owner could not be looked up: HTTP 503 (Service Unavailable)); nothing was posted.", 0],
-    ['the owner lookup, a 429', 'get', /^\/applications\/@me$/, () => rateLimitError(2_500), "was not sent (the bot's owner could not be looked up: HTTP 429 (rate limited, retry after 3 s)); nothing was posted.", 0],
+    ['the owner lookup, a 429', 'get', /^\/applications\/@me$/, () => rateLimitError(2_500), "was not sent (the bot's owner could not be looked up: HTTP 429 (rate limited, retry after 3 s)); nothing was posted. The next switch-notice call for generation 2 tries again.", 0],
     ['the DM opening, a 403', 'post', /^\/users\/@me\/channels$/, () => discordError(403, 50007, 'Cannot send messages to this user'), "was not sent (the DM with the bot's owner could not be opened: 50007 Cannot send messages to this user); nothing was posted.", 0],
   ] as Array<[string, 'get' | 'post', RegExp, () => Error, string, number]>)('NB108: a failure that is no refusal of the notice is not told as one: %s', async (_name, method, route, error, words, creates) => {
     rest.fail(method, route, error());
@@ -178,11 +178,27 @@ describe('decision 15: switch-notice', () => {
     expect(rest.creates()).toHaveLength(creates);
   });
 
-  it('a budget that lapses during the post aborts the call and answers unknown', async () => {
-    rest.hang('post', /^\/channels\/\d+\/messages$/);
-    const res = await post(ok);
-    expect(res).toEqual({ status: 502, body: { success: false, unknown: true, error: "can't confirm whether the notice was posted: Discord did not answer in time" } });
-    expect(rest.aborted.length).toBeGreaterThan(0);
+  it.each([
+    ["the request's own limit", 300, 'Discord did not answer within 10 s'],
+    ["the route's budget", 5_000, "Discord did not answer before the route's budget of 25 s ran out"],
+  ])('NB128: a post that hangs until %s is aborted and unknown, and that limit is named', async (_what, requestMs, words) => {
+    for (const place of [DM, C]) {
+      rest = new FakeOwnerRest(requestMs);
+      answers = [main(A, 2, 'M', { ownerChannel: { kind: 'id', id: C } })];
+      rest.hang('post', new RegExp(`^/channels/${place}/messages$`));
+      const res = await post(ok);
+      if (place === DM) expect(res).toEqual({ status: 502, body: { success: false, unknown: true, error: `can't confirm whether the notice was posted: ${words}` } });
+      else expect(res).toEqual({ status: 200, body: { success: true, posted: true, pinned: true, channel: 'failed', note: `can't confirm whether the copy in channel ${C} was posted: ${words}` } });
+      expect(rest.aborted).toHaveLength(1);
+    }
+  });
+
+  it('NB128: a notice that met a refused token or a rate limit is posted by the next call', async () => {
+    let refusal: Error | null = rateLimitError(2_500);
+    rest.on('post', /^\/channels\/\d+\/messages$/, () => { if (refusal) throw refusal; return undefined; });
+    expect((await post(ok)).body.success).toBe(false);
+    refusal = null;
+    expect((await post(ok)).body).toMatchObject({ success: true, posted: true });
   });
 });
 

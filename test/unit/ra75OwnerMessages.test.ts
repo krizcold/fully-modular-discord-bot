@@ -171,7 +171,7 @@ describe('ra75: postInPlace', () => {
   it('a sent post that timed out is not marked unconfirmed', async () => {
     fakeRest({ postFail: Object.assign(new Error('aborted'), { name: 'AbortError' }) });
     const answer = await postInPlace({ kind: 'channel', id: '500' }, { content: 'hi' }, 'n1', FAR());
-    expect(answer).toStrictEqual({ ok: false, failure: { cause: 'a timeout', timeout: true }, sent: true });
+    expect(answer).toStrictEqual({ ok: false, failure: { cause: 'a timeout', timeout: true, budgetEnded: true }, sent: true });
   });
 
   it('a sent post that failed on the network is unconfirmed', async () => {

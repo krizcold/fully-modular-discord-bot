@@ -2,7 +2,7 @@ import { Client, Interaction, ModalSubmitInteraction, MessageFlags } from 'disco
 import { RegisteredModalInfo } from '../../../types/commandTypes'; // Import type
 import { instrument } from '../../utils/metrics/instrument';
 import { runAsModule, runningModule } from '../../utils/moduleHandlers';
-import { logLostAnswer } from '../../utils/lostAnswer';
+import { logLostAnswer, siteOf } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
 
@@ -55,7 +55,7 @@ async function handleModalSubmit(client: Client, interaction: Interaction) {
   }
 
   if (!modalInfo || !matchedKey) {
-    console.error(`No handler found for modal customId: ${incomingCustomId} (neither exact nor prefix match).`);
+    console.error('[ModalHandler] No handler found for a modal: its custom id matches no registered key.');
     try {
       if (!interaction.replied && !interaction.deferred) {
         // It's good practice to acknowledge, deferReply is safer if unsure about immediate response
@@ -75,7 +75,7 @@ async function handleModalSubmit(client: Client, interaction: Interaction) {
       runAsModule(modalInfo._moduleName, () => handler(client, interaction as ModalSubmitInteraction))
     );
   } catch (error) {
-    console.error(`Error executing modal handler for customId "${incomingCustomId}" (registered as ${matchedKey}):`, error);
+    console.error(`[ModalHandler] Error executing the handler of modal ${siteOf(interaction).name}:`, error);
     const content = error instanceof DataBackendUnavailableError
       ? dataUnavailableMessage(error.causeKey)
       : 'There was an error processing your submission.';

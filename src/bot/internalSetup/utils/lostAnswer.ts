@@ -31,9 +31,10 @@ export function siteOf(interaction: Record<string, any>): { kind: string; name: 
   return { kind: 'interaction', name: 'unknown' };
 }
 
-/** The error's text on one line, with its code when the text does not hold it. */
+/** The error's text on one line, with its code when the text does not hold it. An AbortError is the REST client's own time limit. */
 function detailOf(error: unknown): string {
-  const { message, code, status } = (error ?? {}) as { message?: unknown; code?: unknown; status?: unknown };
+  const { name, message, code, status } = (error ?? {}) as { name?: unknown; message?: unknown; code?: unknown; status?: unknown };
+  if (name === 'AbortError') return 'Discord did not answer in time';
   const text = String(message ?? '').replace(/\s+/g, ' ').trim();
   const mark = code !== undefined ? String(code) : status !== undefined ? `HTTP ${status}` : '';
   if (!text) return mark || 'unknown';

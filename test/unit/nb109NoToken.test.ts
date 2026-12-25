@@ -166,8 +166,9 @@ describe('NB109: the read of the switch notices with no token set', () => {
   it('a /data/.env that cannot be read may hold a token, so it is not reported as not set', async () => {
     fs.mkdirSync(dataPath('.env'));
     const read = await readNewestNotice();
-    expect(read).toMatchObject({ kind: 'failed', cause: expect.stringMatching(/^a network error \(/) });
-    expect(read).not.toHaveProperty('tokenMissing');
+    expect(read).toEqual({ kind: 'failed', cause: 'the bot token could not be read from /data/.env' });
+    expect(await readNoticesIn({ kind: 'dm' }, Date.now() + 5_000)).toMatchObject({ ok: false, failure: { cause: 'the bot token could not be read from /data/.env' } });
+    expect(requests).toEqual([]);
     await nothingServed();
   });
 
@@ -409,7 +410,7 @@ describe('NB112: an owner message the library refused unsent for the refused tok
   it('the switch notice, with the warning to keep the old main off', async () => {
     setBackendKind('postgres');
     expect(await route(createManagedRoutes(manager), '/switch-notice', { body: { machine: 'M', generation: 1, date: '2026-12-23T10:00:00.000Z' } }, 'post'))
-      .toEqual({ status: 502, body: { success: false, error: `The switch notice to the bot's owner was not sent (${REFUSED}); nothing was posted. A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.` } });
+      .toEqual({ status: 502, body: { success: false, error: `The switch notice to the bot's owner was not sent (${REFUSED}); nothing was posted. The next switch-notice call for generation 1 tries again once the bot token is corrected. A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.` } });
   });
 });
 

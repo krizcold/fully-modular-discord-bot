@@ -10,7 +10,7 @@ import { checkMemoryReading, refusedLine } from '../../utils/memoryReading';
 import { FolderSyncError, writeErrorText } from '../../bot/internalSetup/utils/folderChain';
 import { decideMain, machinesOf } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import {
-  channelCause, discordWords, hashNonce, machineList, machinesAt, namesOf, noticeEmbed, pinMessage, placeWords, postInPlace,
+  channelCause, DEFAULT_REQUEST_MS, discordWords, hashNonce, machineList, machinesAt, namesOf, noticeEmbed, pinMessage, placeWords, postInPlace,
   readNewestNotice, readNoticesIn, sortedMachines, unpinMessages, unsentWords,
   type FoundNotice, type Notice, type RequestFailureInfo,
 } from '../../utils/ownerMessages';
@@ -54,13 +54,14 @@ function requireManagerToken(req: Request, res: Response, next: NextFunction): v
 // OWNER MESSAGES (NB5 decisions 14 and 15) AND THE ADDRESSES HOOK (decision 22)
 // ============================================================================
 
-const managedTiming = { notifyMs: 20_000, switchMs: 25_000 };
+const SWITCH_MS = 25_000;
+const managedTiming = { notifyMs: 20_000, switchMs: SWITCH_MS };
 
 /** Tests shorten the routes' budgets and the addresses ack bound; null restores them. Each call forgets the tie copies. */
 export function _setManagedTiming(over: { notifyMs?: number; switchMs?: number; addressesAckMs?: number } | null): void {
   tieCopies.clear();
   managedTiming.notifyMs = over?.notifyMs ?? 20_000;
-  managedTiming.switchMs = over?.switchMs ?? 25_000;
+  managedTiming.switchMs = over?.switchMs ?? SWITCH_MS;
   addressesTiming.ackMs = over?.addressesAckMs ?? 5_000;
 }
 
@@ -83,10 +84,10 @@ function switchBody(body: any): { notice: Notice; repeat: boolean } | null {
   return { notice: { machine, generation, date }, repeat: repeat === true };
 }
 
-const SWITCH_NOT_SENT = (cause: string) => `The switch notice to the bot's owner was not sent (${cause}); nothing was posted. A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.`;
-const SWITCH_NOT_POSTED = (cause: string) => `The switch notice to the bot's owner was not posted (${cause}). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.`;
+const SWITCH_NOT_SENT = (cause: string, again = '') => `The switch notice to the bot's owner was not sent (${cause}); nothing was posted.${again} A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.`;
+const SWITCH_NOT_POSTED = (cause: string, again = '') => `The switch notice to the bot's owner was not posted (${cause}).${again} A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.`;
 const SWITCH_REFUSED = (words: string) => `Discord refused the switch notice to the bot's owner (${words}). A machine whose database was the main will not learn from Discord that it was replaced: keep it off, or rejoin it as a live copy, before it starts again.`;
-const BUDGET_GONE = "the route's budget of 25 s ran out";
+const BUDGET_GONE = `the route's budget of ${SWITCH_MS / 1000} s ran out`;
 const ANOTHER_MESSAGE = 'Discord returned another message instead';
 const PIN_LATER = 'a machine that comes back after more than 100 later messages in that conversation will not find it';
 
@@ -97,6 +98,17 @@ function notPostedCause(post: { failure: RequestFailureInfo; sent: boolean }): s
   if (post.failure.lapsed) return BUDGET_GONE;
   return !post.sent || post.failure.status === 401 || post.failure.status === 429 ? unsentWords(post.failure) : null;
 }
+
+/** When a notice that met a refused token or a rate limit is tried again; '' for every other failure. */
+function triedAgain(failure: RequestFailureInfo, generation: number): string {
+  const next = ` The next switch-notice call for generation ${generation} tries again`;
+  if (failure.tokenRefused || failure.status === 401) return `${next} once the bot token is corrected.`;
+  return failure.status === 429 ? `${next}.` : '';
+}
+/** A post Discord did not answer, with the limit that ended the wait. */
+const noAnswer = (failure: RequestFailureInfo) => (failure.budgetEnded
+  ? `Discord did not answer before ${BUDGET_GONE}`
+  : `Discord did not answer within ${DEFAULT_REQUEST_MS / 1000} s`);
 
 type ChannelOutcome = 'posted' | 'already' | 'none' | 'failed';
 
@@ -144,7 +156,7 @@ async function copyStep(ownerChannel: OwnerChannel, notice: Notice, others: stri
     const notPosted = notPostedCause(copy);
     if (notPosted !== null) return failed(notPosted);
     if (copy.failure.timeout) {
-      notes.push(`can't confirm whether the copy in channel ${id} was posted: Discord did not answer in time`);
+      notes.push(`can't confirm whether the copy in channel ${id} was posted: ${noAnswer(copy.failure)}`);
       return 'failed';
     }
     if (copy.failure.unconfirmed) {
@@ -343,10 +355,10 @@ async function switchNotice(notice: Notice, repeat: boolean, deadline: number): 
   if (!post.ok) {
     const notPosted = notPostedCause(post);
     if (notPosted !== null) {
-      return { status: 502, body: { success: false, error: (post.failure.status === 429 && post.sent ? SWITCH_NOT_POSTED : SWITCH_NOT_SENT)(notPosted) } };
+      return { status: 502, body: { success: false, error: (post.failure.status === 429 && post.sent ? SWITCH_NOT_POSTED : SWITCH_NOT_SENT)(notPosted, triedAgain(post.failure, g)) } };
     }
     if (post.failure.timeout) {
-      return { status: 502, body: { success: false, unknown: true, error: "can't confirm whether the notice was posted: Discord did not answer in time" } };
+      return { status: 502, body: { success: false, unknown: true, error: `can't confirm whether the notice was posted: ${noAnswer(post.failure)}` } };
     }
     if (post.failure.unconfirmed) {
       return { status: 502, body: { success: false, unknown: true, error: `can't confirm whether the notice was posted: ${post.failure.cause}` } };
