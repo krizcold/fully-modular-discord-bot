@@ -463,7 +463,7 @@ export class ModuleLoader {
 
     const eventDirs = fs
       .readdirSync(eventsPath, { withFileTypes: true })
-      .filter(dirent => dirent.isDirectory())
+      .filter(dirent => dirent.isDirectory() && !dirent.name.startsWith('.'))
       .map(dirent => dirent.name);
 
     for (const eventName of eventDirs) {
@@ -546,8 +546,8 @@ export class ModuleLoader {
       const fullPath = path.join(dir, entry.name);
 
       if (entry.isDirectory()) {
-        // Skip disabled directories (named 'disabled' or ending with '.disabled')
-        if (entry.name === 'disabled' || entry.name.endsWith('.disabled')) continue;
+        // Skip disabled directories (named 'disabled' or ending with '.disabled') and hidden ones, which a cut rollback leaves
+        if (entry.name === 'disabled' || entry.name.endsWith('.disabled') || entry.name.startsWith('.')) continue;
         files.push(...this.getAllFiles(fullPath, extension));
       } else if (entry.isFile() && entry.name.endsWith(extension)) {
         // Skip disabled files

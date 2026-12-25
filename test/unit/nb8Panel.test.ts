@@ -511,7 +511,7 @@ describe('the header badge and the bot control texts (app.jsx)', () => {
       await reply(/^\/setup\/status$/, { success: true, configured: true });
       await reply(/^\/bot\/logs/, { success: true, logs: { current: [] } });
     };
-    return { app, toasts, control, section, load, rejectWith };
+    return { app, toasts, control, section, load, reply, rejectWith };
   }
 
   it.each([
@@ -539,6 +539,32 @@ describe('the header badge and the bot control texts (app.jsx)', () => {
     section.props.onBackupAlert(null);
     await settle();
     expect(badge()).toBeUndefined();
+  });
+
+  it("a stop shows the route's own words (NB126)", async () => {
+    const { toasts, control, load, reply } = openApp();
+    await load({ alert: null, restoring: false });
+    void control.props.onShutdown();
+    await reply(/^\/bot\/shutdown$/, { success: true, message: 'The bot was not running, so there was nothing to stop.' });
+    expect(toasts).toEqual([{ message: 'The bot was not running, so there was nothing to stop.', type: 'success' }]);
+  });
+
+  it("the update page's rollback names the container's restart before it begins, and shows the route's own words after it (NB126)", async () => {
+    const { calls, api } = held();
+    const shown: string[] = [];
+    const page = mount(PUBLIC('components/update/UpdateBackups.jsx'), 'UpdateBackups', { api, backups: [{ timestamp: 1, description: 'b', type: 'manual', version: '1', size: 1 }], onRefresh: () => undefined }, {
+      alert: (text: string) => shown.push(text),
+      confirm: (text: string) => { shown.push(text); return true; },
+      prompt: () => '',
+    });
+    page.button(/Restore/).props.onClick();
+    await settle();
+    calls[0].answer({ success: true, message: 'the answer' });
+    await settle();
+    expect(shown).toEqual([
+      "Are you sure you want to restore from this backup? Current source will be replaced and the bot stopped. Afterwards the bot's container must be restarted, which builds the bot from the restored files.",
+      'the answer',
+    ]);
   });
 
   it('no badge without an alert; the section sits under the bot controls on the Dashboard', async () => {

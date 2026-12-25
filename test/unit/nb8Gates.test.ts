@@ -331,7 +331,7 @@ describe("the restore op's helpers (decisions 27, 29, C19, E2, F1, F2)", () => {
     forks.holdExit = true;
     const stop = manager.shutdown(false);
     await vi.advanceTimersByTimeAsync(46_000);
-    expect(await stop).toEqual({ killed: true });
+    expect(await stop).toEqual({ killed: true, outcome: 'still-running' });
     expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
     let ran = false;
     const answer = await manager.runRestoreOp(async () => { ran = true; });
@@ -342,7 +342,7 @@ describe("the restore op's helpers (decisions 27, 29, C19, E2, F1, F2)", () => {
 
   it('shutdown answers killed false for a child that stopped by itself', async () => {
     const { manager } = await started();
-    expect(await manager.shutdown(false)).toEqual({ killed: false });
+    expect(await manager.shutdown(false)).toEqual({ killed: false, outcome: 'stopped' });
   });
 
   it('awaitNoChildren stops a standby, answers running while the bot runs, and gone once every child exited', async () => {

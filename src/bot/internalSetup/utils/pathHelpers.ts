@@ -220,7 +220,7 @@ export function findModuleManifests(): string[] {
       let devModules: string[];
       try {
         devModules = fs.readdirSync(repoModulesDir, { withFileTypes: true })
-          .filter(dirent => dirent.isDirectory() && !dirent.name.endsWith('.disabled'))
+          .filter(dirent => dirent.isDirectory() && !dirent.name.startsWith('.') && !dirent.name.endsWith('.disabled'))
           .map(dirent => dirent.name);
       } catch (error) {
         console.error(`[ModuleLoader] Cannot list ${repoModulesDir}; skipping ${repoWhat}:`, error);

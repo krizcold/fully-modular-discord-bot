@@ -231,6 +231,16 @@ describe('Dev tab names the copy that runs', () => {
   });
 });
 
+it('NB126: the Dev tab and the App Store leave out what a cut rollback left beside a dev module', async () => {
+  state.devDir = path.join(root, 'left', 'modulesDev');
+  const modules = path.join(state.devDir, 'repo', 'Modules');
+  for (const folder of ['.poll.rollback-new', '.quiz.rollback-old', 'mine']) writeModule(path.join(modules, folder), { name: folder.split('.')[1] ?? folder });
+  expect(scanDevModules([])[0].modules.map(m => m.name)).toEqual(['mine']);
+  const { findSettingsSchemas } = await vi.importActual<typeof import('@internal/utils/settings/settingsDiscovery')>('@internal/utils/settings/settingsDiscovery');
+  for (const folder of ['.poll.rollback-new', 'mine']) fs.writeFileSync(path.join(modules, folder, 'settingsSchema.json'), '{}');
+  expect(findSettingsSchemas().filter(p => p.startsWith(state.devDir))).toEqual([path.join(modules, 'mine', 'settingsSchema.json')]);
+});
+
 describe('an install whose load got no answer does not claim it failed', () => {
   it('botManager.loadModule marks a transport failure unconfirmed', async () => {
     const { BotManager } = await import('../../src/webui/botManager');

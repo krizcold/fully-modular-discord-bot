@@ -54,7 +54,7 @@ export function findSettingsSchemas(): string[] {
       const repoModulesDir = path.join(modulesDevDir, repoName, 'Modules');
       if (fs.existsSync(repoModulesDir)) {
         const devModules = fs.readdirSync(repoModulesDir, { withFileTypes: true })
-          .filter(dirent => dirent.isDirectory() && !dirent.name.endsWith('.disabled'))
+          .filter(dirent => dirent.isDirectory() && !dirent.name.startsWith('.') && !dirent.name.endsWith('.disabled'))
           .map(dirent => dirent.name);
 
         for (const moduleName of devModules) {

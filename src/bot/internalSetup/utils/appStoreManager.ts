@@ -50,7 +50,7 @@ function findDevModuleWithName(moduleName: string): boolean {
       const repoModulesDir = path.join(modulesDevDir, repoName, 'Modules');
       if (!fs.existsSync(repoModulesDir)) continue;
       const devModules = fs.readdirSync(repoModulesDir, { withFileTypes: true })
-        .filter(dirent => dirent.isDirectory() && !dirent.name.endsWith('.disabled'))
+        .filter(dirent => dirent.isDirectory() && !dirent.name.startsWith('.') && !dirent.name.endsWith('.disabled'))
         .map(dirent => dirent.name);
       for (const devModule of devModules) {
         const manifestPath = path.join(repoModulesDir, devModule, 'module.json');

@@ -195,7 +195,7 @@ function App() {
     try {
       setLoading(true);
       if (emergency) setContainerRestarting(true);
-      await api.post('/bot/shutdown', { emergency });
+      const res = await api.post('/bot/shutdown', { emergency });
       if (emergency) {
         showToast('Container restarting... page will reload when ready.', 'info', 15000);
         const poll = setInterval(async () => {
@@ -206,7 +206,7 @@ function App() {
           } catch (_) { /* still down, keep polling */ }
         }, 3000);
       } else {
-        showToast('Bot stopped successfully', 'success');
+        showToast(res.message, 'success');
         await loadData();
       }
     } catch (err) {

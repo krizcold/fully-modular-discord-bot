@@ -151,9 +151,13 @@ export function leftOutText(leftOut: LeftOut | undefined): string | null {
   return parts.length > 0 ? [`Left out: ${parts.join(', ')}`, ...(leftOut?.reasons ?? [])].join('. ') : null;
 }
 
+/** What a cut rollback leaves beside an entry; start.sh leaves these names out too. */
+const ROLLBACK_LEFT = /^\..*\.rollback-(new|old)$/;
+
 /** Whether /app/custom holds a file the image's seed does not, outside bot/internalSetup, which start.sh never merges. */
 function customAddsFile(rel = ''): boolean {
   for (const entry of fs.readdirSync(`${IMAGE_CUSTOM_DIR}${rel}`, { withFileTypes: true })) {
+    if (ROLLBACK_LEFT.test(entry.name)) continue;
     const next = `${rel}/${entry.name}`;
     if (entry.isDirectory()) {
       if (next !== '/bot/internalSetup' && customAddsFile(next)) return true;

@@ -30,8 +30,10 @@ function useAppRoot(root) {
   };
   for (const name of SYNC) patch(fs, name, 1);
   patch(fs, 'copyFileSync', 2);
+  patch(fs, 'renameSync', 2);
   for (const name of ASYNC) patch(fs.promises, name, 1);
   patch(fs.promises, 'cp', 2);
+  patch(fs.promises, 'rename', 2);
   return () => {
     for (const [owner, name, original] of saved.reverse()) owner[name] = original;
   };

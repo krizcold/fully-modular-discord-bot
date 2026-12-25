@@ -37,10 +37,12 @@ import type { RunningMigration } from '../bot/internalSetup/utils/dataMigration'
 import { standbyAskVerdict, untilSeconds } from '../bot/internalSetup/fleet/reshardRules';
 import { IDENTIFY_SPACING_MS } from '../bot/internalSetup/fleet/constants';
 import { isGuildWebUIEnabled } from './auth/oauthConfig';
+import { backupOperationRunning, rollbackRefusal, setRollbackRunning, storeOperationRunning } from './utils/rollbackGate';
 import { ChildStates, customFilesText, discordStateOf, lastErrorLine, leftOutText, type ManagerReport } from './managerReport';
 
 const MIGRATION_RUNNING = 'A data migration is running';
-const ROLLBACK_RUNNING = "A rollback of the bot's files is running; try again once it has ended";
+/** After a rollback the build is gone until the container's next start makes it again. */
+export const ROLLBACK_RESTART_TEXT = "The bot's container must be restarted, which builds the bot from the restored files.";
 
 // A crashed child is started again after this pause. The safety manager's
 // crash threshold (safe mode) bounds fast loops; a child that dies slower than
@@ -57,6 +59,8 @@ const CHILD_STOP_WAIT_MS = 40_000;
 const CHILD_KILL_WAIT_MS = 5_000;
 // Longer than shutdown()'s two waits, and inside the 60 s that `smdb api POST` waits for an answer.
 const ROLLBACK_STOP_MS = 50_000;
+// Docker kills the container 60 s after its stop began (stop_grace_period); the exit's later steps take up to 17 s.
+const ROLLBACK_EXIT_MS = 40_000;
 // The manager's hook call gives up after 30 s; the child bounds its own step to 18 s.
 const MAINTENANCE_IPC_TIMEOUT_MS = 20_000;
 // The child answers maintenance:leave within its 3 s read bound and saves behind its closed gate.
@@ -154,6 +158,8 @@ const GATE_CAUSE = 'a backup restore is running or did not finish';
 
 /** What awaitNoChildren() found: every child gone, one not exited, or every one exited with a channel still open. */
 export type ChildrenAnswer = 'gone' | 'running' | 'channel';
+/** What shutdown() found: the process ended, none ran, a start was under way so nothing was stopped, or the process outlived its kill. */
+export type StopOutcome = 'stopped' | 'not-running' | 'blocked' | 'still-running';
 /** What runRollback() did: ran fn, refused for the operation named or for the process's exit, or found a child still running at its deadline. */
 export type RollbackAnswer<T> = { ran: true; value: T } | { ran: false; busy: string } | { ran: false; childLeft: true } | { ran: false; exiting: true };
 export type RestoreOpAnswer<T> =
@@ -524,8 +530,11 @@ export class BotManager {
   private exiting = false;
   private wsManager: WebSocketManager | null = null;
   private operationInProgress: boolean = false; // Prevents race conditions
-  // Apart from operationInProgress, which would also block the stop at the container's exit.
-  private rollbackRunning = false;
+  // Settles once a rollback that began to replace files has ended; null while none does.
+  private rollbackFiles: Promise<void> | null = null;
+  // A rollback began to remove the build this container was started with.
+  private buildRolledBack = false;
+  private exitStop: Promise<void> | null = null;
   private safeMode: boolean = false;
   private safetyManager = getSafetyManager();
   private cleanupRun: { running: boolean; startedAt: number; finishedAt?: number; success?: boolean; error?: string; note?: string } | null = null;
@@ -766,13 +775,16 @@ export class BotManager {
     }
 
     // Check if another operation is in progress
-    if (this.operationInProgress || this.rollbackRunning) {
+    const rollback = rollbackRefusal();
+    if (this.operationInProgress || rollback) {
       return {
         success: false,
         reason: 'operation_in_progress',
-        error: this.rollbackRunning ? ROLLBACK_RUNNING : 'Another operation is in progress'
+        error: rollback ?? 'Another operation is in progress'
       };
     }
+
+    if (this.buildRolledBack) return { success: false, reason: 'container_restart_needed', error: ROLLBACK_RESTART_TEXT };
 
     // Check if bot is already running
     if (this.isRunning()) {
@@ -1430,6 +1442,24 @@ export class BotManager {
     this.stopStandby('the web UI is shutting down');
   }
 
+  /**
+   * The process's exit: a start under way ends first, then the bot process is stopped, then a rollback that began to
+   * replace files gets its time to end. Every exit of the web process waits for this, and the calls share one stop.
+   */
+  stopForExit(): Promise<void> {
+    this.beginExit();
+    this.exitStop ??= this.runExitStop();
+    return this.exitStop;
+  }
+
+  private async runExitStop(): Promise<void> {
+    while (this.operationInProgress) await this.sleep(RESTART_QUEUE_POLL_MS);
+    await this.shutdown(false);
+    if (this.rollbackFiles && !await this.within(this.rollbackFiles, ROLLBACK_EXIT_MS)) {
+      console.error("[BotManager] Exiting while a rollback of the bot's files is still running, which cuts it: the folders it restores can hold files of both versions. The backup is unchanged; run the rollback again.");
+    }
+  }
+
   /** The automatic start after a crash; under the migration lock it is recorded and run once at the release. */
   private runCrashRestart(): void {
     if (this.stopRequested || this.isInSafeMode()) {
@@ -1576,7 +1606,8 @@ export class BotManager {
    * Every other state answers the refusal the operator sees.
    */
   migrationBotState(): { ok: true } | { ok: false; error: string } {
-    if (this.rollbackRunning) return { ok: false, error: ROLLBACK_RUNNING };
+    const rollback = rollbackRefusal();
+    if (rollback) return { ok: false, error: rollback };
     if (this.operationInProgress || this.stoppingRestart || this.queuedRestart) {
       return { ok: false, error: 'A start or restart of the bot is in progress; try again once it ends' };
     }
@@ -1644,11 +1675,12 @@ export class BotManager {
     }
 
     // Check if another operation is in progress
-    if (this.operationInProgress || this.rollbackRunning) {
+    const rollback = rollbackRefusal();
+    if (this.operationInProgress || rollback) {
       return {
         success: false,
         reason: 'operation_in_progress',
-        error: this.rollbackRunning ? ROLLBACK_RUNNING : 'Another operation is in progress'
+        error: rollback ?? 'Another operation is in progress'
       };
     }
 
@@ -1744,11 +1776,11 @@ export class BotManager {
    * @param kind A restart's stop, or a stop; a stop sent while a restart drains makes it a stop
    * @param by Who asked for it; of two stops of one process the first is named, unless it was a restart's
    */
-  async shutdown(emergency: boolean = false, kind: 'stop' | 'restart' = 'stop', by: 'operator' | 'restore' | 'rollback' = 'operator'): Promise<{ killed: boolean }> {
+  async shutdown(emergency: boolean = false, kind: 'stop' | 'restart' = 'stop', by: 'operator' | 'restore' | 'rollback' = 'operator'): Promise<{ killed: boolean; outcome: StopOutcome }> {
     // Check if another operation is in progress (unless emergency)
     if (!emergency && this.operationInProgress) {
       console.warn('[BotManager] Another operation is in progress, shutdown blocked');
-      return { killed: false };
+      return { killed: false, outcome: 'blocked' };
     }
 
     if (!this.stopRequested || this.stopKind === 'restart') this.stoppedBy = by;
@@ -1758,7 +1790,8 @@ export class BotManager {
     if (!this.retiring || this.retiring.child !== this.botProcess) this.stopStandby(kind === 'restart' ? 'the bot is restarting' : 'the bot process stopped');
     if (!this.botProcess) {
       console.log('[BotManager] Bot is not running');
-      return { killed: false };
+      // An earlier stop dropped the handle of a process that outlived its kill.
+      return { killed: false, outcome: this.lastChild && !this.lastChildExited && !childGone(this.lastChild) ? 'still-running' : 'not-running' };
     }
 
     // Lock operations for emergency shutdowns
@@ -1803,7 +1836,7 @@ export class BotManager {
         // nothing, so requests still waiting on it fail here.
         this.failPendingIpc('bot process was stopped before replying');
       }
-      return { killed };
+      return { killed, outcome: gone ? 'stopped' : 'still-running' };
     } finally {
       // Release lock if emergency
       if (emergency) {
@@ -1827,13 +1860,14 @@ export class BotManager {
 
   /**
    * Stops the bot and runs fn, which replaces the bot's files, once every child this web UI forked has exited. Refuses
-   * in the caller's turn while another operation is under way; no start or restart passes until fn has ended.
+   * in the caller's turn while another operation is under way; no start or restart passes until fn has ended. fn calls
+   * buildGoing() before it removes the build: from then on only a new start of the container can start the bot.
    */
-  async runRollback<T>(fn: () => Promise<T>): Promise<RollbackAnswer<T>> {
+  async runRollback<T>(fn: (buildGoing: () => void) => Promise<T>): Promise<RollbackAnswer<T>> {
     if (this.exiting) return { ran: false, exiting: true };
     const busy = this.rollbackBlockedBy();
     if (busy) return { ran: false, busy };
-    this.rollbackRunning = true;
+    setRollbackRunning(true);
     try {
       const deadline = Date.now() + ROLLBACK_STOP_MS;
       // Unconditional: a crashed child may still be waiting on its automatic start, which the shutdown calls off.
@@ -1841,19 +1875,24 @@ export class BotManager {
       const children = await this.awaitNoChildren(deadline, 'a rollback is starting');
       if (this.exiting) return { ran: false, exiting: true };
       if (children === 'running') return { ran: false, childLeft: true };
-      return { ran: true, value: await fn() };
+      const files = fn(() => { this.buildRolledBack = true; });
+      this.rollbackFiles = files.then(() => undefined, () => undefined);
+      return { ran: true, value: await files };
     } finally {
-      this.rollbackRunning = false;
+      this.rollbackFiles = null;
+      setRollbackRunning(false);
     }
   }
 
   /** The refusal of a backup restore and of a data migration while a rollback runs; null otherwise. */
   rollbackRefusal(): string | null {
-    return this.rollbackRunning ? ROLLBACK_RUNNING : null;
+    return rollbackRefusal();
   }
 
   private rollbackBlockedBy(): string | null {
-    if (this.rollbackRunning) return 'Another rollback is running';
+    if (rollbackRefusal()) return 'Another rollback is running';
+    if (storeOperationRunning()) return 'An App Store install, update or uninstall is running';
+    if (backupOperationRunning()) return "A backup of the bot's files is being created or deleted";
     if (this.stoppingRestart || this.queuedRestart) return 'The bot is being restarted';
     if (this.operationInProgress) return 'The bot is being started';
     if (this.retiring) return 'The bot is handing over to its second bot process';

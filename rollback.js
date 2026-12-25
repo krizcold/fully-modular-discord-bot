@@ -79,19 +79,83 @@ function copyDirectory(src, dest) {
 }
 
 /**
- * Empty directory contents without removing the directory itself
+ * A name an unfinished rollback left beside an entry the backup holds itself: a backup taken after it has such names too,
+ * and they are not part of it. Where the entry is missing, the name can hold its only copy and stays.
  */
-function emptyDirectory(dirPath) {
-  if (!fs.existsSync(dirPath)) {
-    return;
-  }
+function isLeftover(name, held) {
+  const own = /^\.(.*)\.rollback-(?:new|old)$/.exec(name);
+  return own !== null && held.has(own[1]);
+}
 
-  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+/**
+ * Copy every entry of a backup folder over the live one: each is made whole beside its place, then renamed into it.
+ * The names beside it are those of the web panel's rollback (src/webui/routes/update.ts).
+ */
+function copyOver(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  const live = new Map(fs.readdirSync(to, { withFileTypes: true }).map(entry => [entry.name, entry]));
+
+  const entries = fs.readdirSync(from, { withFileTypes: true });
+  const held = new Set(entries.map(entry => entry.name));
 
   for (const entry of entries) {
-    const fullPath = path.join(dirPath, entry.name);
-    fs.rmSync(fullPath, { recursive: true, force: true });
+    if (isLeftover(entry.name, held)) continue;
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    const present = live.get(entry.name);
+
+    if (entry.isDirectory() && present && present.isDirectory()) {
+      copyOver(source, target);
+      continue;
+    }
+
+    const incoming = path.join(to, `.${entry.name}.rollback-new`);
+    const outgoing = path.join(to, `.${entry.name}.rollback-old`);
+    let aside = false;
+    try {
+      fs.rmSync(incoming, { recursive: true, force: true });
+      if (entry.isDirectory()) copyDirectory(source, incoming);
+      else fs.copyFileSync(source, incoming);
+      // A folder and a file do not replace each other by a rename.
+      const swap = present !== undefined && (entry.isDirectory() || present.isDirectory());
+      if (swap) {
+        fs.rmSync(outgoing, { recursive: true, force: true });
+        fs.renameSync(target, outgoing);
+        aside = true;
+      }
+      fs.renameSync(incoming, target);
+      aside = false;
+    } catch (error) {
+      try {
+        if (aside) fs.renameSync(outgoing, target);
+        fs.rmSync(incoming, { recursive: true, force: true });
+      } catch {
+        // the copy's own error is the one to report
+      }
+      throw error;
+    }
   }
+}
+
+/**
+ * Remove from the live folder what the backup folder does not hold
+ */
+function removeOthers(from, to) {
+  const held = new Map(fs.readdirSync(from, { withFileTypes: true }).map(entry => [entry.name, entry]));
+
+  for (const entry of fs.readdirSync(to, { withFileTypes: true })) {
+    const target = path.join(to, entry.name);
+    const kept = isLeftover(entry.name, held) ? undefined : held.get(entry.name);
+    if (!kept) fs.rmSync(target, { recursive: true, force: true });
+    else if (kept.isDirectory() && entry.isDirectory()) removeOthers(path.join(from, entry.name), target);
+  }
+}
+
+/**
+ * The error of a rollback that failed after it changed files; the command line does not call it refused
+ */
+function unfinished(text) {
+  return Object.assign(new Error(text), { unfinished: true });
 }
 
 /**
@@ -105,9 +169,16 @@ function restoreSubdir(backupSubdir, targetDir, label) {
   }
 
   console.log(`[Rollback] Restoring ${targetDir} from backup...`);
-  fs.mkdirSync(targetDir, { recursive: true });
-  emptyDirectory(targetDir);
-  copyDirectory(backupSubdir, targetDir);
+  try {
+    copyOver(backupSubdir, targetDir);
+  } catch (error) {
+    throw unfinished(`The rollback did not finish: not every file of ${targetDir} could be replaced (${error.message}). ${targetDir} can now hold files of both versions. The backup is unchanged; run the rollback again to complete it.`);
+  }
+  try {
+    removeOthers(backupSubdir, targetDir);
+  } catch (error) {
+    throw unfinished(`The rollback did not finish: ${targetDir} has every file of the backup, but not every file the backup does not hold could be removed from it (${error.message}). The backup is unchanged; run the rollback again to complete it.`);
+  }
   return true;
 }
 
@@ -166,12 +237,19 @@ function performRollback(snapshot) {
 
   // Clear ephemeral build outputs and the applied-version marker so the next
   // boot's buildId compare in start.sh rebuilds /app/build and /app/dist from
-  // the restored /app/custom + /app/src + /data/appstore-modules.
-  console.log('[Rollback] Clearing /app/build, /app/dist, /data/applied-version.json (next boot rebuilds)');
-  fs.rmSync(BUILD_PATH, { recursive: true, force: true });
-  fs.rmSync(DIST_PATH, { recursive: true, force: true });
-  if (fs.existsSync(APPLIED_VERSION_PATH)) {
-    fs.unlinkSync(APPLIED_VERSION_PATH);
+  // the restored /app/custom + /app/src + /data/appstore-modules. The marker
+  // goes first: without it a build that is only part removed is built again.
+  console.log('[Rollback] Clearing /data/applied-version.json, /app/build, /app/dist (next boot rebuilds)');
+  try {
+    fs.rmSync(APPLIED_VERSION_PATH, { force: true });
+  } catch (error) {
+    throw unfinished(`The backup's files are restored, but ${APPLIED_VERSION_PATH} could not be removed (${error.message}), so a restarted container still starts the build from before. Run the rollback again to complete it.`);
+  }
+  try {
+    fs.rmSync(BUILD_PATH, { recursive: true, force: true });
+    fs.rmSync(DIST_PATH, { recursive: true, force: true });
+  } catch (error) {
+    throw unfinished(`The backup's files are restored, but the build from before could not be removed (${error.message}). The bot's container must be restarted, which builds the bot from the restored files.`);
   }
 
   // Update backup metadata
@@ -379,7 +457,7 @@ function main(args) {
       try {
         if (!performRollback(chosen)) return 1;
       } catch (error) {
-        console.error(`[Rollback] Refused: ${error.message}`);
+        console.error(`[Rollback] ${error.unfinished ? '' : 'Refused: '}${error.message}`);
         return 1;
       }
       return 0;

@@ -442,7 +442,7 @@ describe('a maintenance child (decisions 11, 29, 51, 56)', () => {
     vi.spyOn(m, 'shutdown').mockImplementation(async () => {
       fs.writeFileSync(writerLockPath(), JSON.stringify({ pid: child.pid, start: null, role: 'bot', at: Date.now() }));
       exitChild(child, null);
-      return { killed: true };
+      return { killed: true, outcome: 'stopped' };
     });
     await postRestore(m, name);
     await settle();
@@ -482,7 +482,7 @@ describe('a maintenance child (decisions 11, 29, 51, 56)', () => {
     vi.spyOn(m, 'shutdown').mockImplementation(async () => {
       child.emit('error', err('EPIPE'));
       setTimeout(() => exitChild(child, 1), 50);
-      return { killed: false };
+      return { killed: false, outcome: 'stopped' };
     });
     await postRestore(m, name);
     await settle();
@@ -497,7 +497,7 @@ describe('a maintenance child (decisions 11, 29, 51, 56)', () => {
     const child = await maintenanceChild(m);
     vi.spyOn(m, 'shutdown').mockImplementation(async () => {
       child.emit('error', err('ESRCH'));
-      return { killed: false };
+      return { killed: false, outcome: 'stopped' };
     });
     await postRestore(m, name);
     await settle();

@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { BotManager } from '../botManager';
+import type { BotManager, StopOutcome } from '../botManager';
 import { endGuildRequests } from '../utils/guildRequests';
 import { getWebuiLogs, clearWebuiLogs } from '../utils/logCapture';
 import { drainForExit, exitProcess } from '../../bot/internalSetup/utils/dataManager';
@@ -9,6 +9,13 @@ import { drainForExit, exitProcess } from '../../bot/internalSetup/utils/dataMan
 async function flushBeforeExit(): Promise<void> {
   await drainForExit(5000);
 }
+
+const STOP_ANSWERS: Record<StopOutcome, { status: number; body: { success: boolean; message?: string; error?: string } }> = {
+  stopped: { status: 200, body: { success: true, message: 'The bot was stopped.' } },
+  'not-running': { status: 200, body: { success: true, message: 'The bot was not running, so there was nothing to stop.' } },
+  blocked: { status: 409, body: { success: false, error: 'The bot is being started, so nothing was stopped. Try again once that has ended.' } },
+  'still-running': { status: 500, body: { success: false, error: "The bot was told to stop, but its process has not ended. Try again; if the process still does not end, restart the bot's container." } },
+};
 
 export function createControlRoutes(botManager: BotManager): Router {
   const router = Router();
@@ -96,9 +103,8 @@ export function createControlRoutes(botManager: BotManager): Router {
         // Shutdown bot and exit cleanly - Docker will restart us
         setTimeout(async () => {
           console.log('[Control] Shutting down for container restart...');
-          botManager.beginExit();
           try {
-            await botManager.shutdown(false);
+            await botManager.stopForExit();
           } catch (err) {
             console.error('[Control] Error during bot shutdown:', err);
           }
@@ -112,11 +118,8 @@ export function createControlRoutes(botManager: BotManager): Router {
         return;
       } else {
         // Normal shutdown - just stop bot process
-        await botManager.shutdown(false);
-        res.json({
-          success: true,
-          message: 'Bot shutdown initiated'
-        });
+        const { status, body } = STOP_ANSWERS[(await botManager.shutdown(false)).outcome];
+        res.status(status).json(body);
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -145,9 +148,8 @@ export function createControlRoutes(botManager: BotManager): Router {
       // Give time for response to be sent
       setTimeout(async () => {
         // Stop bot first
-        botManager.beginExit();
         try {
-          await botManager.shutdown(false);
+          await botManager.stopForExit();
         } catch (err) {
           console.error('[Control] Error during bot shutdown:', err);
         }

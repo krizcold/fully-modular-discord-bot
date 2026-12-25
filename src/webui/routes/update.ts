@@ -1,7 +1,8 @@
 import express, { Router, Request, Response } from 'express';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { BotManager, ModuleApplyAnswer } from '../botManager';
+import { ROLLBACK_RESTART_TEXT, type BotManager, type ModuleApplyAnswer } from '../botManager';
+import { backupOperationStart, storeOperationStart } from '../utils/rollbackGate';
 import type { PublishedChange } from '../../bot/internalSetup/utils/appStoreManager';
 import { getSafetyManager } from '../../utils/updateSafety';
 import { dataPath } from '../../utils/dataRoot';
@@ -26,9 +27,25 @@ const AGO_SLACK_MS = 5_000;
 const COPY_OPTIONS = { recursive: true, force: true, preserveTimestamps: true, verbatimSymlinks: true } as const;
 
 const MODULES_ONLY_TEXT = "This backup holds only App Store modules. This bot keeps its modules in its database, so nothing was restored; an install from the App Store takes only the version each module's repository holds now.";
-const MODULES_KEPT_TEXT = "Rollback restored /app/custom. The App Store modules in this backup were not restored: this bot keeps its modules in its database, and an install from the App Store takes only the version each module's repository holds now. Please restart the bot.";
+const MODULES_KEPT_TEXT = `Rollback restored /app/custom. The App Store modules in this backup were not restored: this bot keeps its modules in its database, and an install from the App Store takes only the version each module's repository holds now. ${ROLLBACK_RESTART_TEXT}`;
+const ROLLED_BACK_TEXT = `Rollback successful. ${ROLLBACK_RESTART_TEXT}`;
 const ROLLBACK_CHILD_LEFT_TEXT = "The bot was told to stop, but its process did not end within 50 seconds, so no file was changed. Try again; if the process still does not end, restart the bot's container first.";
 const ROLLBACK_EXITING_TEXT = 'The web panel is shutting down, so no file was changed. Run the rollback again once it is back.';
+
+// Names beside an entry's place while it is exchanged, with a dot in front, so start.sh does not build what a cut
+// rollback leaves of them; that goes when it is run again.
+const INCOMING_SUFFIX = '.rollback-new';
+const OUTGOING_SUFFIX = '.rollback-old';
+/**
+ * A name an unfinished rollback left beside an entry the backup holds itself: a backup taken after it has such names too,
+ * and they are not part of it. Where the entry is missing, the name can hold its only copy and stays.
+ */
+const isLeftover = (name: string, held: { has(entry: string): boolean }): boolean => {
+  const own = /^\.(.*)\.rollback-(?:new|old)$/.exec(name);
+  return own !== null && held.has(own[1]);
+};
+
+const causeOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 type BackupLookup = { status: 400 | 404; error: string } | { dir: string };
 
@@ -44,10 +61,69 @@ function lookUpBackup(timestamp: string): BackupLookup {
   return { dir };
 }
 
-async function emptyDir(dir: string): Promise<void> {
-  await fs.promises.mkdir(dir, { recursive: true });
-  for (const name of await fs.promises.readdir(dir)) {
-    await fs.promises.rm(path.join(dir, name), { recursive: true, force: true });
+/**
+ * Copies every entry of a backup folder over the live one: each is made whole beside its place, then renamed into it. A
+ * folder that gave way to a file, or a file to a folder, stays beside it until removeOthers.
+ */
+async function copyOver(from: string, to: string): Promise<void> {
+  await fs.promises.mkdir(to, { recursive: true });
+  const live = new Map((await fs.promises.readdir(to, { withFileTypes: true })).map(entry => [entry.name, entry]));
+  const entries = await fs.promises.readdir(from, { withFileTypes: true });
+  const held = new Set(entries.map(entry => entry.name));
+  for (const entry of entries) {
+    if (isLeftover(entry.name, held)) continue;
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    const present = live.get(entry.name);
+    if (entry.isDirectory() && present?.isDirectory()) {
+      await copyOver(source, target);
+      continue;
+    }
+    const incoming = path.join(to, `.${entry.name}${INCOMING_SUFFIX}`);
+    const outgoing = path.join(to, `.${entry.name}${OUTGOING_SUFFIX}`);
+    let aside = false;
+    try {
+      await fs.promises.rm(incoming, { recursive: true, force: true });
+      await fs.promises.cp(source, incoming, COPY_OPTIONS);
+      // A folder and a file do not replace each other by a rename.
+      const swap = present !== undefined && (entry.isDirectory() || present.isDirectory());
+      if (swap) {
+        await fs.promises.rm(outgoing, { recursive: true, force: true });
+        await fs.promises.rename(target, outgoing);
+        aside = true;
+      }
+      await fs.promises.rename(incoming, target);
+      aside = false;
+    } catch (error) {
+      if (aside) await fs.promises.rename(outgoing, target).catch(() => undefined);
+      await fs.promises.rm(incoming, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+}
+
+/** Removes from the live folder what the backup folder does not hold. */
+async function removeOthers(from: string, to: string): Promise<void> {
+  const held = new Map((await fs.promises.readdir(from, { withFileTypes: true })).map(entry => [entry.name, entry]));
+  for (const entry of await fs.promises.readdir(to, { withFileTypes: true })) {
+    const target = path.join(to, entry.name);
+    const kept = isLeftover(entry.name, held) ? undefined : held.get(entry.name);
+    if (!kept) await fs.promises.rm(target, { recursive: true, force: true });
+    else if (kept.isDirectory() && entry.isDirectory()) await removeOthers(path.join(from, entry.name), target);
+  }
+}
+
+/** Makes the live folder hold what the backup's holds, with no moment at which a file of both is missing. */
+async function restoreDir(from: string, to: string, name: string): Promise<void> {
+  try {
+    await copyOver(from, to);
+  } catch (error) {
+    throw new Error(`The rollback did not finish: not every file of ${name} could be replaced (${causeOf(error)}). ${name} can now hold files of both versions. The backup is unchanged; run the rollback again to complete it.`);
+  }
+  try {
+    await removeOthers(from, to);
+  } catch (error) {
+    throw new Error(`The rollback did not finish: ${name} has every file of the backup, but not every file the backup does not hold could be removed from it (${causeOf(error)}). The backup is unchanged; run the rollback again to complete it.`);
   }
 }
 
@@ -92,6 +168,22 @@ async function dirSize(dir: string): Promise<number> {
   }
   return total;
 }
+
+/** A route that is refused while a rollback runs, and that refuses a rollback until it has answered. */
+const besideNoRollback = (begin: typeof storeOperationStart) => (handler: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response): Promise<void> => {
+  const operation = begin();
+  if (!operation.ok) {
+    res.status(409).json({ success: false, error: operation.error });
+    return;
+  }
+  try {
+    await handler(req, res);
+  } finally {
+    operation.end();
+  }
+};
+const storeUpdate = besideNoRollback(storeOperationStart);
+const backupChange = besideNoRollback(backupOperationStart);
 
 export function createUpdateRouter(botManager: BotManager): Router {
   const router = Router();
@@ -217,7 +309,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
    * POST /api/update/modules/:name
    * Update a specific module.
    */
-  router.post('/modules/:name', async (req: Request, res: Response) => {
+  router.post('/modules/:name', storeUpdate(async (req, res) => {
     try {
       const { name } = req.params;
 
@@ -271,13 +363,13 @@ export function createUpdateRouter(botManager: BotManager): Router {
         error: errorMessage
       });
     }
-  });
+  }));
 
   /**
    * POST /api/update/modules
    * Update all modules with available updates
    */
-  router.post('/modules', async (req: Request, res: Response) => {
+  router.post('/modules', storeUpdate(async (req, res) => {
     try {
       const result = await triggerAllModuleUpdates();
       const applies = await applyEach(botManager, result.updated);
@@ -301,7 +393,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
         error: errorMessage
       });
     }
-  });
+  }));
 
   // ============================================================================
   // COMBINED UPDATE + HOT-RELOAD ENDPOINTS
@@ -312,7 +404,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
    * Download module updates AND hot-reload them in one step.
    * Returns both the download results and the reload results.
    */
-  router.post('/modules-and-reload', async (req: Request, res: Response) => {
+  router.post('/modules-and-reload', storeUpdate(async (req, res) => {
     try {
       // Step 1: Download module updates via AppStoreManager
       const updateResult = await triggerAllModuleUpdates();
@@ -366,13 +458,13 @@ export function createUpdateRouter(botManager: BotManager): Router {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({ success: false, error: errorMessage });
     }
-  });
+  }));
 
   /**
    * POST /api/update/module-and-reload/:name
    * Download a single module update AND hot-reload it.
    */
-  router.post('/module-and-reload/:name', async (req: Request, res: Response) => {
+  router.post('/module-and-reload/:name', storeUpdate(async (req, res) => {
     try {
       const { name } = req.params;
 
@@ -432,7 +524,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({ success: false, error: errorMessage });
     }
-  });
+  }));
 
   // ============================================================================
   // MODULE HOT-RELOAD ENDPOINTS (standalone: reload without downloading)
@@ -511,7 +603,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
    * POST /api/update/backup
    * Create a manual backup
    */
-  router.post('/backup', async (req: Request, res: Response) => {
+  router.post('/backup', backupChange(async (req, res) => {
     try {
       const { description } = req.body;
       const timestamp = Date.now();
@@ -567,7 +659,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
         error: errorMessage
       });
     }
-  });
+  }));
 
   /**
    * POST /api/update/rollback/:timestamp
@@ -613,27 +705,29 @@ export function createUpdateRouter(botManager: BotManager): Router {
         return;
       }
 
-      const rollback = await botManager.runRollback(async () => {
+      const rollback = await botManager.runRollback(async buildGoing => {
         if (kinds[0] === 'dir') {
-          await emptyDir('/app/custom');
-          await fs.promises.cp(backupCustom, '/app/custom', COPY_OPTIONS);
+          await restoreDir(backupCustom, '/app/custom', '/app/custom');
         }
         if (kinds[1] === 'dir' && !modulesInDatabase) {
-          await emptyDir(dataPath('appstore-modules'));
-          await fs.promises.cp(backupAppstore, dataPath('appstore-modules'), COPY_OPTIONS);
+          await restoreDir(backupAppstore, dataPath('appstore-modules'), '/data/appstore-modules');
         }
 
         // Wipe ephemeral build outputs + the applied-version marker so the next
         // boot's buildId compare rebuilds /app/build and /app/dist from the
-        // restored sources. Mirrors performRollback in rollback.js.
-        await fs.promises.rm('/app/build', { recursive: true, force: true });
-        await fs.promises.rm('/app/dist', { recursive: true, force: true });
+        // restored sources. The marker goes first: without it a build that is
+        // only part removed is built again. Mirrors performRollback in rollback.js.
         try {
-          if (fs.existsSync(dataPath('applied-version.json'))) {
-            fs.unlinkSync(dataPath('applied-version.json'));
-          }
-        } catch {
-          // best-effort
+          await fs.promises.rm(dataPath('applied-version.json'), { force: true });
+        } catch (error) {
+          throw new Error(`The backup's files are restored, but /data/applied-version.json could not be removed (${causeOf(error)}), so a restarted container still starts the build from before. Run the rollback again to complete it.`);
+        }
+        buildGoing();
+        try {
+          await fs.promises.rm('/app/build', { recursive: true, force: true });
+          await fs.promises.rm('/app/dist', { recursive: true, force: true });
+        } catch (error) {
+          throw new Error(`The backup's files are restored, but the build from before could not be removed (${causeOf(error)}). ${ROLLBACK_RESTART_TEXT}`);
         }
       });
       if (!rollback.ran) {
@@ -649,7 +743,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
 
       res.json({
         success: true,
-        message: modulesInDatabase && kinds[1] === 'dir' ? MODULES_KEPT_TEXT : 'Rollback successful. Please restart the bot.'
+        message: modulesInDatabase && kinds[1] === 'dir' ? MODULES_KEPT_TEXT : ROLLED_BACK_TEXT
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -664,7 +758,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
    * DELETE /api/update/backup/:timestamp
    * Delete a backup
    */
-  router.delete('/backup/:timestamp', async (req: Request, res: Response) => {
+  router.delete('/backup/:timestamp', backupChange(async (req, res) => {
     try {
       const found = lookUpBackup(req.params.timestamp);
       if (!('dir' in found)) {
@@ -685,7 +779,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
         error: errorMessage
       });
     }
-  });
+  }));
 
   /**
    * POST /api/update/clear-crash-history

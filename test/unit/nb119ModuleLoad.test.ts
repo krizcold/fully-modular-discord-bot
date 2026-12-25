@@ -82,6 +82,19 @@ describe('the panels of a module folder', () => {
   });
 });
 
+it('NB126: files in a hidden folder, which a cut rollback leaves inside a module, are not loaded', async () => {
+  const { manifest, dir } = moduleFolder('hidden', {
+    'commands/hi.ts': "export default { name: 'hi', description: 'd', callback: async () => undefined };\n",
+    'commands/.old.rollback-old/old.ts': "export default { name: 'old', description: 'd', callback: async () => undefined };\n",
+    'events/messageCreate/on.ts': 'export default () => undefined;\n',
+    'events/messageCreate/.sub.rollback-new/off.ts': 'export default () => undefined;\n',
+    'events/.guildCreate.rollback-old/off.ts': 'export default () => undefined;\n',
+  });
+  const loaded = await new ModuleLoader().loadModule(manifest, dir);
+  expect(loaded.commands.map((c: any) => c.name)).toEqual(['hi']);
+  expect([...loaded.events].map(([name, handlers]) => [name, handlers.length])).toEqual([['messageCreate', 1]]);
+});
+
 describe('the handlers a load hook registers', () => {
   const ids = (client: any) => ['buttonHandlers', 'modalHandlers', 'dropdownHandlers', 'reactionHandlers'].flatMap(kind => [...client[kind].keys()]);
 

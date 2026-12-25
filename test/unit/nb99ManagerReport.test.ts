@@ -364,6 +364,7 @@ describe('what is left out', () => {
   it.each([
     ['only files the seed holds', true, ['custom/README.md', 'custom-seed/README.md']],
     ['only files start.sh never merges', true, ['custom/bot/internalSetup/a.ts']],
+    ['only what a cut rollback left', true, ['custom/.a.ts.rollback-new', 'custom/bot/modules/.mine.rollback-old/index.ts']],
     ['an added file and no failed build', false, ['custom/a.ts']],
   ])('does not name the custom files with %s', async (_what, marker, files) => {
     if (marker) fs.writeFileSync(MARKER, JSON.stringify({ reason: REASON }));

@@ -221,6 +221,21 @@ describe('start.sh in a new container', () => {
     expect(fs.existsSync(app('dist', 'bot', 'internalSetup'))).toBe(false);
   }, HEAVY_TEST_MS);
 
+  // The names of a rollback that was cut (NB126): copyOver in src/webui/routes/update.ts and in rollback.js.
+  it('what a cut rollback left beside its place is neither merged nor compiled', () => {
+    image();
+    addModule('.poll.rollback-new', 'const TYPE_ERROR = 1;\n');
+    addModule('.old.rollback-old', 'exports.old = 1;\n');
+    put(app('custom', 'bot', '.extra.rollback-new', 'x.ts'), 'const TYPE_ERROR = 1;\n');
+    put(app('custom', 'bot', '.a file.ts.rollback-new'), 'par');
+    put(app('custom', '.bot.rollback-old', 'y.ts'), 'exports.y = 1;\n');
+    const run = start();
+    expect(run.out).not.toContain('BUILD FAILED');
+    expect(run.out).toContain('BOT RAN\n');
+    expect(compiles()).toBe(0);
+    expect(tree(app('build'))).toEqual(tree(app('src')));
+  }, HEAVY_TEST_MS);
+
   it("a module that replaces one of the image's leaves none of the compiled files it no longer has", () => {
     image();
     addModule('baked', 'exports.baked = 2;\n');

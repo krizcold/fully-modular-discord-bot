@@ -19,14 +19,14 @@ function UpdateBackups({ api, backups, onRefresh }) {
   };
 
   const restoreBackup = async (timestamp) => {
-    if (!confirm('Are you sure you want to restore from this backup? Current source will be replaced.')) {
+    if (!confirm('Are you sure you want to restore from this backup? Current source will be replaced and the bot stopped. Afterwards the bot\'s container must be restarted, which builds the bot from the restored files.')) {
       return;
     }
     setLoading(true);
     try {
       const res = await api.post(`/update/rollback/${timestamp}`);
       if (res.success) {
-        alert(res.message || 'Rollback successful');
+        alert(res.message);
         onRefresh();
       }
     } catch (error) {

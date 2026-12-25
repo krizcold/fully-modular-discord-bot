@@ -778,7 +778,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     } catch (error: any) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       const code = error?.code;
-      const status = code === 'DUPLICATE' ? 409 : 500;
+      const status = code === 'DUPLICATE' || code === 'ROLLBACK' ? 409 : 500;
       res.status(status).json({ success: false, error: errorMessage });
     }
   });
@@ -847,7 +847,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     } catch (error: any) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       const code = error?.code;
-      const status = code === 'DUPLICATE' ? 409 : 500;
+      const status = code === 'DUPLICATE' || code === 'ROLLBACK' ? 409 : 500;
       res.status(status).json({ success: false, error: errorMessage });
     }
   });
@@ -1443,7 +1443,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
             const modulesPath = path.join(baseDir, repo.name, 'Modules');
             if (!fs.existsSync(modulesPath)) continue;
             const entries = fs.readdirSync(modulesPath, { withFileTypes: true })
-              .filter(d => d.isDirectory() && !d.name.endsWith('.disabled'));
+              .filter(d => d.isDirectory() && !d.name.startsWith('.') && !d.name.endsWith('.disabled'));
             processDirs(entries.map(e => ({ name: e.name, path: path.join(modulesPath, e.name) })));
           }
         } else {

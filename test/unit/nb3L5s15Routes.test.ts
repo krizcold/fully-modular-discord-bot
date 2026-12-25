@@ -95,8 +95,7 @@ describe('the panel migrate route', () => {
 describe('restart and container restart while a job runs', () => {
   const manager = (jobId: string | null, withLock = true) => ({
     ...(withLock ? { migrationRunning: () => (jobId ? running(jobId) : null) } : {}),
-    beginExit: vi.fn(),
-    shutdown: vi.fn(async () => undefined),
+    stopForExit: vi.fn(async () => undefined),
   });
 
   it('restart-server refuses with success: false naming the job, and schedules no exit', async () => {
@@ -134,7 +133,7 @@ describe('restart and container restart while a job runs', () => {
     expect(res.statusCode).toBe(409);
     expect(res.bodies).toEqual([{ success: false, error: 'A data migration is running (migration job-s15-c002); The container was not restarted' }]);
     expect(vi.getTimerCount()).toBe(0);
-    expect(m.beginExit).not.toHaveBeenCalled();
+    expect(m.stopForExit).not.toHaveBeenCalled();
   });
 });
 

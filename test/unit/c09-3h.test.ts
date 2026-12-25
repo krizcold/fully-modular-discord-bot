@@ -253,6 +253,21 @@ describe('the loader records its own failures (C09-3h)', () => {
     await getModuleRegistry().unloadModule('cmd-mod');
   });
 
+  it('NB126: leaves out what a cut rollback left beside a module of a dev repository', () => {
+    h.manifests = null;
+    const devDir = getModulesDevDir();
+    const repoModules = path.join(devDir, 'repo', 'Modules');
+    const dirent = (name: string) => ({ name, isDirectory: () => true });
+    vi.spyOn(fs, 'readdirSync').mockImplementation(((p: any) => (p === devDir ? ['repo'] : ['.poll.rollback-new', '.poll.rollback-old', 'poll']).map(dirent)) as any);
+    vi.spyOn(fs, 'statSync').mockImplementation(((p: any) => {
+      if (String(p).startsWith(devDir)) return {};
+      throw Object.assign(new Error('absent'), { code: 'ENOENT' });
+    }) as any);
+    const found = findModuleManifests();
+    vi.restoreAllMocks();
+    expect(found).toEqual([path.join(repoModules, 'poll', 'module.json')]);
+  });
+
   it('skips one module.json it cannot check, records it, and loads the others', async () => {
     h.manifests = null;
     const modulesDir = getModulesDir();

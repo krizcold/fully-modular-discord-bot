@@ -41,11 +41,11 @@ stage_image() {
     cp -a /app/dist-base/. /app/dist/
 }
 
-# The files under /app/custom that the image's seed does not hold, except bot/internalSetup
+# The files under /app/custom that the image's seed does not hold, except bot/internalSetup and what a cut rollback left
 added_custom_files() {
     [ -d /app/custom ] || return 0
     cd /app/custom || return 1
-    found=$(find . -type d -path "./bot/internalSetup" -prune -o -type f -print) || return 1
+    found=$(find . \( -type d -path "./bot/internalSetup" -o -name ".*.rollback-new" -o -name ".*.rollback-old" \) -prune -o -type f -print) || return 1
     printf '%s\n' "$found" | while IFS= read -r relpath; do
         relpath="${relpath#./}"
         [ -e "/app/custom-seed/$relpath" ] || printf '%s\n' "$relpath"

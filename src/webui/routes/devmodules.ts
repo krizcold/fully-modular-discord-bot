@@ -54,7 +54,7 @@ export function scanDevModules(loadedModules: LoadedCopy[] | null): DevRepoInfo[
 
     if (fs.existsSync(modulesPath)) {
       const moduleEntries = fs.readdirSync(modulesPath, { withFileTypes: true })
-        .filter(d => d.isDirectory() && !d.name.endsWith('.disabled'));
+        .filter(d => d.isDirectory() && !d.name.startsWith('.') && !d.name.endsWith('.disabled'));
 
       for (const entry of moduleEntries) {
         const manifestPath = path.join(modulesPath, entry.name, 'module.json');

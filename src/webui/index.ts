@@ -220,10 +220,8 @@ export async function startWebUI(botManager: BotManager): Promise<WebUiListeners
     // Close WebSocket connections
     wsManager.close();
 
-    botManager.beginExit();
-    // Shutdown bot; when the child is already gone this calls off a pending
-    // automatic start.
-    await botManager.shutdown(false);
+    // When the child is already gone this calls off a pending automatic start.
+    await botManager.stopForExit();
     await botManager.endLocalChain();
     await endGuildRequests();
 

@@ -3,6 +3,7 @@ import { getAppStoreManager, type PublishedChange } from '../../bot/internalSetu
 import { componentConfigPath, readConfigFile, writeConfigFile } from '../../bot/internalSetup/utils/appStoreConfigFile';
 import { resolveDataBackend } from '../../utils/envLoader';
 import { FolderSyncError, logFolderSyncError } from '../../bot/internalSetup/utils/folderChain';
+import { rollbackRefusal, storeOperationStart } from './rollbackGate';
 import { dropStagedFolder, inStoreWrite, notAppliedText, type BotManager, type ModuleApplyAnswer } from '../botManager';
 
 export type JobKind = 'install' | 'uninstall';
@@ -84,6 +85,7 @@ export class InstallQueue extends EventEmitter {
       throw err;
     }
 
+    this.refuseBesideRollback();
     const job: InstallJob = {
       id: `op-${Date.now()}-${++this.jobCounter}`,
       kind: 'install',
@@ -108,6 +110,7 @@ export class InstallQueue extends EventEmitter {
       throw err;
     }
 
+    this.refuseBesideRollback();
     const job: InstallJob = {
       id: `op-${Date.now()}-${++this.jobCounter}`,
       kind: 'uninstall',
@@ -143,6 +146,11 @@ export class InstallQueue extends EventEmitter {
     return this.jobs.map(j => this.copyOf(j));
   }
 
+  private refuseBesideRollback(): void {
+    const refusal = rollbackRefusal();
+    if (refusal) throw Object.assign(new Error(refusal), { code: 'ROLLBACK' });
+  }
+
   private getLatestPending(moduleName: string): InstallJob | undefined {
     for (let i = this.jobs.length - 1; i >= 0; i--) {
       const j = this.jobs[i];
@@ -167,8 +175,10 @@ export class InstallQueue extends EventEmitter {
     this.emit('started', this.copyOf(next));
 
     const manager = getAppStoreManager();
+    const operation = storeOperationStart();
 
     try {
+      if (!operation.ok) throw new Error(operation.error);
       if (next.kind === 'install') {
         await this.runInstall(next, manager);
       } else {
@@ -180,6 +190,7 @@ export class InstallQueue extends EventEmitter {
       next.finishedAt = Date.now();
       this.emit('failed', this.copyOf(next));
     } finally {
+      if (operation.ok) operation.end();
       this.running = false;
       this.prune();
       queueMicrotask(() => this.pump());
