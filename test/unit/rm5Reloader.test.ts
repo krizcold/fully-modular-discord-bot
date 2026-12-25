@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { createRequire } from 'module';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WAIT_MS } from '../helpers/time.mjs';
@@ -15,6 +16,14 @@ const h = vi.hoisted(() => ({
   load: (async () => { throw new Error('no load set'); }) as (manifest: any, modulePath: string) => Promise<any>,
   compile: ((cb: (error: unknown, stdout?: string, stderr?: string) => void) => cb(null, '', '')) as (cb: (error: unknown, stdout?: string, stderr?: string) => void) => void,
   manifests: [] as string[],
+  order: [] as string[],
+  windowAtUnload: [] as string[][],
+  onUnload: (() => undefined) as () => void,
+  cleanup: false,
+  onDiscord: [] as Array<{ id: string; name: string; type: number }>,
+  deleted: [] as string[],
+  registrations: 0,
+  slashThrow: null as null | Error,
 }));
 
 vi.mock('child_process', async orig => {
@@ -31,6 +40,8 @@ vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
     register: (module: any) => { h.modules.set(module.manifest.name, module); },
     unloadModule: async (name: string) => {
       h.unloads.push(name);
+      h.order.push(`unload ${name}`);
+      h.onUnload();
       if (h.unloadThrow) throw h.unloadThrow.value;
       h.modules.delete(name);
       return true;
@@ -42,6 +53,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({
   ModuleLoader: class {
     loadModule(manifest: any, modulePath: string) {
       h.loads.push(manifest.name);
+      h.order.push(`load ${manifest.name}`);
       return h.load(manifest, modulePath);
     }
   },
@@ -49,11 +61,18 @@ vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({
 vi.mock('../../src/bot/internalSetup/utils/moduleEventManager', () => ({ getModuleEventManager: () => ({ registerListener: () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({ getPanelManager: () => ({ registerPanel: () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/ipcToggleHandler', () => ({ applyComponentToggleState: async () => undefined }));
-vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => undefined }));
-vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ isAutoCleanupEnabled: () => false }));
+vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({
+  reRegisterSlashCommands: async () => {
+    h.registrations += 1;
+    if (h.slashThrow) throw h.slashThrow;
+  },
+}));
+vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ isAutoCleanupEnabled: () => h.cleanup, skipCommand: () => false }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsDiscovery', () => ({ clearSchemaCache: () => undefined, getModulesWithSettings: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsPanelFactory', () => ({ createAllSettingsPanels: () => [] }));
-vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({ resolveClientApplication: async () => null }));
+vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
+  resolveClientApplication: async () => ({ commands: { fetch: async () => h.onDiscord, delete: async (id: string) => { h.deleted.push(id); } } }),
+}));
 vi.mock('../../src/bot/internalSetup/utils/metrics/metricsCollector', () => ({ getMetricsCollector: () => ({ dropModule: (name: string) => { h.drops.push(name); } }) }));
 vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({
   ...(await orig<any>()),
@@ -63,16 +82,18 @@ vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({
 
 import { dataPath } from '../../src/utils/dataRoot';
 import { storeRecordPath } from '../../src/bot/internalSetup/utils/sharedRecords';
+import { setStoppedServingHook } from '../../src/bot/internalSetup/utils/servingGate';
 import { clearLoadFailures, getLoadFailures } from '../../src/bot/internalSetup/utils/loadFailures';
 import {
   _resetModuleCrashes, lateStarts, openStarts, startFailureOf, starting, startModule,
 } from '../../src/bot/internalSetup/utils/moduleCrashes';
 import {
-  isReloading, loadModuleUnmarked, markReloading, reloadModule, reloadModules, reloadRefusedText, unloadModuleFromMemory, unmarkReloading,
+  isReloading, loadModuleUnmarked, markReloading, reloadModule, reloadModules, reloadRefusedText, removeDeadCommands, unloadModuleFromMemory, unmarkReloading,
 } from '../../src/bot/internalSetup/utils/moduleReloader';
 
 const client = {} as any;
 const SMALL = 60_000;
+const NOT_RUNNING = (cause: string) => `m does not run now, because it failed to load (${cause}). Reload it, update it or restart the bot to try again.`;
 const INITIALIZER_WAIT = 60_000;
 
 function manifestOf(name: string): void {
@@ -116,6 +137,14 @@ beforeEach(() => {
   h.unloadThrow = null;
   h.loads.length = 0;
   h.manifests.length = 0;
+  h.order.length = 0;
+  h.windowAtUnload.length = 0;
+  h.onUnload = () => { h.windowAtUnload.push([...starting].map(s => s.module)); };
+  h.cleanup = false;
+  h.onDiscord.length = 0;
+  h.deleted.length = 0;
+  h.registrations = 0;
+  h.slashThrow = null;
   h.load = async manifest => fakeModule(manifest.name);
   h.compile = cb => cb(null, '', '');
   _resetModuleCrashes();
@@ -161,16 +190,85 @@ describe('loadModuleUnmarked', () => {
     expect(h.modules.get('m')).toBeDefined();
   });
 
-  it('a reload of a loaded module: the old copy is unloaded and its metrics dropped', async () => {
+  it('a reload of a loaded module: the old copy is unloaded once and its metrics dropped, before the load and inside the start\'s window', async () => {
     manifestOf('m');
     const old = fakeModule('m');
     h.modules.set('m', old);
     const result = await loadModuleUnmarked(client, 'm');
     expect(result.success).toBe(true);
-    expect(h.unloads).toEqual(['m']);
+    expect(h.order).toEqual(['unload m', 'load m']);
+    expect(h.windowAtUnload).toEqual([['m']]);
     expect(h.drops).toEqual(['m']);
     expect(h.modules.get('m')).not.toBe(old);
     expect(logs.some(l => /^\[Reloader\] Reloaded: m \(\d+ms\)$/.test(l))).toBe(true);
+  });
+
+  it('a file of the module that an earlier load left in require.cache is gone before the load, with no copy registered', async () => {
+    manifestOf('m');
+    const file = dataPath('rm5mods', 'm', 'left.js');
+    fs.writeFileSync(file, 'module.exports = 1;\n');
+    const req = createRequire(file);
+    req(file);
+    let cached: boolean | null = null;
+    h.load = async manifest => {
+      cached = file in req.cache;
+      return fakeModule(manifest.name);
+    };
+    expect(file in req.cache).toBe(true);
+    expect((await loadModuleUnmarked(client, 'm')).success).toBe(true);
+    expect(cached).toBe(false);
+  });
+
+  it('a load that throws: no copy runs, the answer says so beside the cause, and names the old copy\'s commands, which stay on Discord', async () => {
+    manifestOf('m');
+    h.modules.set('m', { ...fakeModule('m'), commands: [{ name: 'old-cmd' }] });
+    h.cleanup = true;
+    h.onDiscord.push({ id: '1', name: 'old-cmd', type: 1 }, { id: '2', name: 'other-cmd', type: 1 });
+    h.load = async () => { throw new Error('the module file is broken'); };
+    const result = await loadModuleUnmarked(client, 'm');
+    expect(result).toMatchObject({ success: false, error: 'the module file is broken', notRunning: true });
+    expect(h.modules.has('m')).toBe(false);
+    expect(h.order).toEqual(['unload m', 'load m']);
+    expect(h.drops).toEqual(['m']);
+    expect(result.unloaded?.map(c => c.name)).toEqual(['old-cmd']);
+    expect(h.deleted).toEqual([]);
+    expect(h.registrations).toBe(0);
+  });
+
+  it('a throw after the new copy was registered: that copy is unloaded too, and a reload removes the commands of both from Discord', async () => {
+    manifestOf('m');
+    h.modules.set('m', { ...fakeModule('m'), commands: [{ name: 'old-cmd' }] });
+    h.cleanup = true;
+    h.onDiscord.push({ id: '1', name: 'old-cmd', type: 1 }, { id: '2', name: 'm-cmd', type: 1 });
+    h.load = async manifest => fakeModule(manifest.name, () => undefined);
+    throwOnLog = line => line.startsWith('[Reloader] Reloaded: m v');
+    const result = await reloadModule(client, 'm');
+    expect(result).toMatchObject({ success: false, error: NOT_RUNNING('stdout is closed') });
+    expect(h.modules.has('m')).toBe(false);
+    expect(h.order).toEqual(['unload m', 'load m', 'unload m']);
+    expect(h.drops).toEqual(['m', 'm']);
+    expect(h.deleted).toEqual(['1', '2']);
+    expect(h.registrations).toBe(1);
+  });
+
+  it('a new copy whose unload fails after the throw: logged, and the answer does not say that the module does not run', async () => {
+    manifestOf('m');
+    h.load = async manifest => { h.unloadThrow = { value: new Error('the registry refused') }; return fakeModule(manifest.name); };
+    throwOnLog = line => line.startsWith('[Reloader] Reloaded: m v');
+    const result = await loadModuleUnmarked(client, 'm');
+    expect(result).toMatchObject({ success: false, error: 'stdout is closed' });
+    expect(result.notRunning).toBeUndefined();
+    expect(errors).toContain('[Reloader] Could not remove what the failed load of m left: Error: the registry refused');
+  });
+
+  it('a slash command registration that throws after the load leaves the new copy running', async () => {
+    manifestOf('m');
+    h.slashThrow = new Error('Discord answered 429');
+    const result = await loadModuleUnmarked(client, 'm');
+    expect(result).toMatchObject({ success: false, error: 'Discord answered 429' });
+    expect(result.notRunning).toBeUndefined();
+    expect(h.modules.has('m')).toBe(true);
+    expect(h.unloads).toEqual([]);
   });
 
   it('no manifest: the answer names it with a small duration and the load failure is recorded', async () => {
@@ -220,6 +318,44 @@ describe('loadModuleUnmarked', () => {
   });
 });
 
+describe('removeDeadCommands', () => {
+  const dead = [{ name: 'old-cmd', type: 1, testOnly: false }];
+  beforeEach(() => {
+    h.cleanup = true;
+    h.onDiscord.push({ id: '1', name: 'old-cmd', type: 1 });
+  });
+
+  it('with no copy registered: the commands are deleted and the rest registered again', async () => {
+    await removeDeadCommands(client, 'm', dead);
+    expect(h.deleted).toEqual(['1']);
+    expect(h.registrations).toBe(1);
+  });
+
+  it('with a copy registered, or no command: nothing is deleted or registered', async () => {
+    await removeDeadCommands(client, 'm', []);
+    h.modules.set('m', fakeModule('m'));
+    await removeDeadCommands(client, 'm', dead);
+    expect(h.deleted).toEqual([]);
+    expect(h.registrations).toBe(0);
+  });
+
+  it('in a process that stopped serving: nothing is deleted', async () => {
+    setStoppedServingHook(() => true);
+    try {
+      await removeDeadCommands(client, 'm', dead);
+    } finally {
+      setStoppedServingHook(null);
+    }
+    expect(h.deleted).toEqual([]);
+  });
+
+  it('a registration that throws is logged and not thrown', async () => {
+    h.slashThrow = new Error('Discord answered 429');
+    await removeDeadCommands(client, 'm', dead);
+    expect(errors).toContain('[Reloader] Could not remove the commands of m from Discord: Error: Discord answered 429');
+  });
+});
+
 describe('reloadModule', () => {
   it('a module already marked as reloading is refused', async () => {
     markReloading('m');
@@ -251,6 +387,25 @@ describe('reloadModule', () => {
     expect(getLoadFailures()).toContain('m');
     expect(h.loads).toEqual([]);
     expect(h.modules.has('m')).toBe(false);
+  });
+
+  it('a load that throws: the answer says that the module does not run now, why, and what starts it again', async () => {
+    manifestOf('m');
+    h.modules.set('m', fakeModule('m'));
+    h.load = async () => { throw new Error('the module file is broken'); };
+    const result = await reloadModule(client, 'm');
+    expect(result).toEqual({ success: false, moduleName: 'm', error: NOT_RUNNING('the module file is broken'), duration: expect.any(Number) });
+    expect(h.modules.has('m')).toBe(false);
+  });
+
+  it('a failed compile keeps the running copy', async () => {
+    manifestOf('m');
+    const old = fakeModule('m');
+    h.modules.set('m', old);
+    h.compile = cb => cb(Object.assign(new Error('Command failed: tsc'), { stdout: '', stderr: 'tsc ran out of memory' }));
+    expect(await reloadModule(client, 'm')).toMatchObject({ success: false, error: 'Compilation failed: tsc ran out of memory' });
+    expect(h.unloads).toEqual([]);
+    expect(h.modules.get('m')).toBe(old);
   });
 
   it('a successful reload answers no error field and a small duration', async () => {
@@ -339,11 +494,45 @@ describe('reloadModules', () => {
     expect(seen).toEqual(['m']);
   });
 
-  it("a load that throws: the start ends with the load's own error", async () => {
+  it('two modules: both old copies are unloaded before the first load', async () => {
+    for (const name of ['m', 'n']) {
+      manifestOf(name);
+      h.modules.set(name, fakeModule(name));
+    }
+    expect(await reloadModules(client, ['m', 'n'])).toMatchObject({ success: true, reloaded: ['m', 'n'] });
+    expect(h.order).toEqual(['unload m', 'unload n', 'load m', 'load n']);
+    expect(h.drops).toEqual(['m', 'n']);
+  });
+
+  it('two modules, the first failing: Discord is asked only after the second one was loaded', async () => {
+    for (const name of ['m', 'n']) {
+      manifestOf(name);
+      h.modules.set(name, { ...fakeModule(name), commands: [{ name: `${name}-cmd` }] });
+    }
+    h.cleanup = true;
+    h.onDiscord.push({ id: '1', name: 'm-cmd', type: 1 });
+    let asked: unknown[] = ['n was not loaded'];
+    h.load = async manifest => {
+      if (manifest.name === 'm') throw new Error('the module file is broken');
+      asked = [...h.deleted, ...Array(h.registrations).fill('registration')];
+      return fakeModule('n');
+    };
+    expect(await reloadModules(client, ['m', 'n'])).toMatchObject({ success: false, reloaded: ['n'] });
+    expect(asked).toEqual([]);
+    expect(h.deleted).toEqual(['1']);
+  });
+
+  it("a load that throws: the start ends with the load's own error, the answer says that the module does not run, and its commands leave Discord", async () => {
     manifestOf('m');
+    h.modules.set('m', { ...fakeModule('m'), commands: [{ name: 'old-cmd' }] });
+    h.cleanup = true;
+    h.onDiscord.push({ id: '1', name: 'old-cmd', type: 1 });
     h.load = async () => { throw new Error('the module file is broken'); };
     const result = await reloadModules(client, ['m']);
-    expect(result.failed).toEqual([{ moduleName: 'm', error: 'the module file is broken' }]);
+    expect(result.failed).toEqual([{ moduleName: 'm', error: NOT_RUNNING('the module file is broken') }]);
+    expect(h.modules.has('m')).toBe(false);
+    expect(h.deleted).toEqual(['1']);
+    expect(h.registrations).toBe(1);
     expect(openStarts.has('m')).toBe(false);
     expect(startFailureOf('m')).toBe('the module file is broken');
   });
@@ -358,7 +547,7 @@ describe('reloadModules', () => {
     await untilTimer();
     await vi.advanceTimersByTimeAsync(INITIALIZER_WAIT + 1);
     const result = await running;
-    expect(result.failed).toEqual([{ moduleName: 'm', error: 'stdout is closed' }]);
+    expect(result.failed).toEqual([{ moduleName: 'm', error: NOT_RUNNING('stdout is closed') }]);
     expect(lateStarts().map(s => s.module)).toEqual(['m']);
     expect(startFailureOf('m')).toBeUndefined();
     pending.resolve();

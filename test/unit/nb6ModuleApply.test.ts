@@ -286,7 +286,7 @@ describe('a held version', () => {
     const compiles = fakeLoader.compileCalls;
     clearLoadFailures();
     const result = await rig.apply('m', u);
-    expect(result).toMatchObject({ outcome: 'failed', kept: 'previous' });
+    expect(result).toMatchObject({ outcome: 'failed', kept: 'held' });
     expect(getHeldBack()).toEqual(['m']);
     expect(rig.live('m')).toEqual(S_FILES);
     expect(fakeLoader.loads).toEqual([{ module: 'm', sha: u }]);

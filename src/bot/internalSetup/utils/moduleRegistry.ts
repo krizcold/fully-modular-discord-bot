@@ -1,8 +1,8 @@
-import * as path from 'path';
 import { Client } from 'discord.js';
 import { LoadedModule, ModuleManifest, ModuleContext } from '../../types/moduleTypes';
 import { getModuleEventManager } from './moduleEventManager';
 import { dropModuleHandlers, endModuleCopy, moduleRegistered, runAsModule } from './moduleHandlers';
+import { dropModuleFiles } from './moduleFileCache';
 import { getModuleDataPath, toImportPath } from './pathHelpers';
 import { getPanelManager } from './panelManager';
 import { clearSchemaCache } from './settings/settingsDiscovery';
@@ -102,10 +102,7 @@ export class ModuleRegistry {
     }
 
     // 5. The require cache of every file under the module's folder (require.resolve throws for a file already deleted), then of each file it imported
-    const folder = path.resolve(module.path) + path.sep;
-    for (const key of Object.keys(require.cache)) {
-      if (key.startsWith(folder)) delete require.cache[key];
-    }
+    dropModuleFiles(module.path);
     for (const filePath of module.importedFiles) {
       const importPath = toImportPath(filePath);
       // Clear CommonJS require cache

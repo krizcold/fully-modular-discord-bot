@@ -9,6 +9,15 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
   return { ...real, ...reloaderMock };
 });
 
+const discord = vi.hoisted(() => ({ commands: [] as string[], deleted: [] as string[] }));
+vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => undefined }));
+vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ isAutoCleanupEnabled: () => true, skipCommand: () => false }));
+vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
+  resolveClientApplication: async () => ({
+    commands: { fetch: async () => discord.commands.map(name => ({ id: name, name, type: 1 })), delete: async (id: string) => { discord.deleted.push(id); } },
+  }),
+}));
+
 import fs from 'fs';
 import path from 'path';
 import { applyRig, fakeLoader, noFile, ownError, reloaderFakes } from '../helpers/nb6ApplyRig';
@@ -90,14 +99,14 @@ describe('the previous version after a failed apply', () => {
     expect(shared()[0]).toContain('the previous version did not load either (the compile failed)');
   });
 
-  it('a retry whose previous version does not compile either logs the retry line, not the both-failed line', async () => {
+  it('a retry whose previous version does not compile either: the line says that neither runs, why, and when it tries again', async () => {
     await rig.inPlace('m', S_FILES);
     const u = await rig.publish('m', U_FILES, '2.0.0');
     fakeLoader.compiles = [noFile(), noFile()];
     const result = await rig.apply('m', u);
     expect(result).toMatchObject({ outcome: 'failed', kept: 'failed-too', previousError: 'Command failed: tsc (killed)' });
     expect(shared()).toEqual([
-      expect.stringMatching(/^\[Shared\] m 2\.0\.0 could not be compiled on this machine \(Command failed: tsc \(killed\)\); this machine keeps the previous version and tries again after \d{4}-\d\d-\d\dT[\d:.]+Z$/),
+      expect.stringMatching(/^\[Shared\] m 2\.0\.0 could not be compiled on this machine \(Command failed: tsc \(killed\)\), and the previous version did not load either \(Command failed: tsc \(killed\)\); this machine runs without m and tries again after \d{4}-\d\d-\d\dT[\d:.]+Z$/),
     ]);
   });
 
@@ -142,6 +151,103 @@ describe('the previous version after a failed apply', () => {
   });
 });
 
+describe('the slash commands of an apply that failed, with Auto Cleanup on', () => {
+  const copyOf = (names: string[]) => ({
+    manifest: { name: 'm', version: '1.0.0' }, path: path.join(rig.state.source, 'm'), commands: names.map(name => ({ name })), events: new Map(), panels: [], exports: new Map(), initialized: true, importedFiles: [],
+  }) as unknown as LoadedModule;
+  const captured = (names: string[]) => names.map(name => ({ name, type: 1, testOnly: false }));
+
+  /**
+   * The running copy has m-ask. Each load unloads what is registered; a failing one leaves nothing registered, or, with
+   * `registers`, its own copy with m-new, as a version with a file that failed at import does. The unload is the real one.
+   */
+  async function loads({ registers = false, running = true } = {}): Promise<void> {
+    discord.commands = ['m-ask', 'm-new', 'other'];
+    discord.deleted = [];
+    if (running) getModuleRegistry().register(copyOf(['m-ask']));
+    const real = await vi.importActual<typeof import('../../src/bot/internalSetup/utils/moduleReloader')>('../../src/bot/internalSetup/utils/moduleReloader');
+    reloaderFakes.unloadModuleUnmarked = (client, module) => real.unloadModuleUnmarked(client as any, module);
+    const load = reloaderFakes.loadModuleUnmarked;
+    reloaderFakes.loadModuleUnmarked = async (client, module) => {
+      const old = getModuleRegistry().getModule('m');
+      getModuleRegistry().unregister('m');
+      const answer = await load(client, module);
+      if (answer.success) getModuleRegistry().register(copyOf(['m-ask']));
+      else if (registers) getModuleRegistry().register(copyOf(['m-new']));
+      return { ...answer, unloaded: captured(old ? old.commands.map((c: any) => c.name) : []) };
+    };
+  }
+
+  it('the previous version loads: no command is deleted, before or after it', async () => {
+    await rig.inPlace('m', S_FILES);
+    const u = await rig.publish('m', FAILING, '2.0.0');
+    await loads();
+    const deletedAtLoad: string[][] = [];
+    fakeLoader.duringLoad = () => { deletedAtLoad.push([...discord.deleted]); };
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'previous' });
+    expect(deletedAtLoad).toEqual([[], []]);
+    expect(discord.deleted).toEqual([]);
+  });
+
+  it('the previous version does not compile: the commands of the copy the failed load unloaded are deleted', async () => {
+    await rig.inPlace('m', S_FILES);
+    const u = await rig.publish('m', FAILING, '2.0.0');
+    await loads();
+    fakeLoader.compiles = [{ success: true, duration: 0, diagnostics: [] }, noFile()];
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'failed-too' });
+    expect(discord.deleted).toEqual(['m-ask']);
+  });
+
+  it('the new version never came to its load and the previous one fails: the commands that load unloaded are deleted', async () => {
+    await rig.inPlace('m', S_FILES);
+    const u = await rig.publish('m', U_FILES, '2.0.0');
+    reloaderFakes.loadModuleUnmarked = async (_client, module) => ({ success: false, moduleName: module, error: 'broken' });
+    await loads();
+    fakeLoader.compiles = [noFile()];
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'failed-too' });
+    expect(discord.deleted).toEqual(['m-ask']);
+  });
+
+  it('the previous version is held back: the commands of the copy the failed load unloaded are deleted', async () => {
+    await heldS();
+    const u = await rig.publish('m', FAILING, '2.0.0');
+    await loads();
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'held' });
+    expect(discord.deleted).toEqual(['m-ask']);
+  });
+
+  it('no previous version, and the failed one registered: its copy is unloaded and its commands are deleted', async () => {
+    const u = await rig.publish('m', FAILING, '2.0.0');
+    await loads({ registers: true, running: false });
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'none' });
+    expect(getModuleRegistry().getModule('m')).toBeUndefined();
+    expect(discord.deleted).toEqual(['m-new']);
+  });
+
+  it('a held previous version, and the failed one registered: its copy is unloaded and the commands of both copies are deleted', async () => {
+    await heldS();
+    const u = await rig.publish('m', FAILING, '2.0.0');
+    await loads({ registers: true });
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'held' });
+    expect(getModuleRegistry().getModule('m')).toBeUndefined();
+    expect([...discord.deleted].sort()).toEqual(['m-ask', 'm-new']);
+  });
+
+  it.each([
+    ['the new version does not compile', () => { fakeLoader.compiles = [ownError('m')]; }],
+    ['the compile names no file', () => { fakeLoader.compiles = [noFile()]; }],
+    ['the load is refused before it unloads', () => { reloaderFakes.loadModuleUnmarked = async (_client, module) => ({ success: false, moduleName: module, error: 'refused' }); }],
+  ])('no previous version to put back, and %s: the copy that ran before stays, with its commands', async (_name, fail) => {
+    const u = await rig.publish('m', U_FILES, '2.0.0');
+    await loads();
+    const running = getModuleRegistry().getModule('m');
+    fail();
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'none' });
+    expect(getModuleRegistry().getModule('m')).toBe(running);
+    expect(discord.deleted).toEqual([]);
+  });
+});
+
 describe('setBuilt after the previous version loads', () => {
   it('does not mark the entry built when its sha changed during the load', async () => {
     const s = await rig.inPlace('m', S_FILES);
@@ -175,19 +281,32 @@ describe('a held previous version', () => {
     const u = await rig.publish('m', FAILING, '2.0.0');
     fakeLoader.compiles = [{ success: true, duration: 0, diagnostics: [] }, ownError('m')];
     const result = await rig.apply('m', u);
-    expect(result).toMatchObject({ outcome: 'failed', kept: 'previous' });
+    expect(result).toMatchObject({ outcome: 'failed', kept: 'held' });
+    expect(result).not.toHaveProperty('retryAt');
     expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, failedSha: u, built: null });
   });
 
-  it('after a retry logs the retry line, not the held failed line', async () => {
+  it('after a retry: the line says when this machine tries again, and that the previous version is held back and not loaded', async () => {
     await heldS();
     const u = await rig.publish('m', U_FILES, '2.0.0');
     fakeLoader.compiles = [noFile()];
     const result = await rig.apply('m', u);
-    expect(result).toMatchObject({ outcome: 'failed', kept: 'previous' });
+    expect(result).toMatchObject({ outcome: 'failed', kept: 'held', retryAt: rig.entry('m')!.retryAt });
     expect(shared()).toEqual([
-      expect.stringMatching(/^\[Shared\] m 2\.0\.0 could not be compiled on this machine \(Command failed: tsc \(killed\)\); this machine keeps the previous version and tries again after /),
+      expect.stringMatching(/^\[Shared\] m 2\.0\.0 could not be compiled on this machine \(Command failed: tsc \(killed\)\); this machine tries again after \d{4}-\d\d-\d\dT[\d:.]+Z\. It keeps the previous version on disk but does not load it: that version is held back after the bot stopped twice while it was starting it$/),
     ]);
+  });
+
+  it('NB132: a version that failed to load earlier and whose compile fails now is tried again, as the answer says', async () => {
+    const s = await heldS();
+    const u = await rig.publish('m', U_FILES, '2.0.0');
+    const read = readStoreRecord();
+    if (!read.ok) throw new Error(read.reason);
+    read.record.modules.m = { ...read.record.modules.m, failedSha: u };
+    writeStoreRecord(read.record);
+    fakeLoader.compiles = [noFile()];
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'held', retryAt: expect.any(Number) });
+    expect(rig.entry('m')).toMatchObject({ sha: s, failedSha: null, retryAt: expect.any(Number) });
   });
 
   it('whose module.json version is not a string is named by its sha in the held-back line', async () => {
@@ -243,6 +362,16 @@ describe("an apply's start that ends after its turn", () => {
     expect(shared()).toEqual([
       '[Shared] m 2.0.0 from BRAVO failed to load on this machine (boom); this machine keeps the previous version and does not try 2.0.0 again until m is updated, or uninstalled and installed again',
     ]);
+  });
+
+  it('a rejected start whose previous version fails too: the commands of the copy it unloaded are deleted from Discord', async () => {
+    const { start } = await leftApplying();
+    discord.commands = ['m-new'];
+    discord.deleted = [];
+    getModuleRegistry().register({ manifest: { name: 'm', version: '2.0.0' }, path: path.join(rig.state.source, 'm'), commands: [{ name: 'm-new' }], events: new Map(), panels: [], exports: new Map(), initialized: true, importedFiles: [] } as unknown as LoadedModule);
+    fakeLoader.compiles = [noFile()];
+    await endStart(start, { rejected: new Error('boom') });
+    expect(discord.deleted).toEqual(['m-new']);
   });
 
   it('a store mutex busy for 60 s ends it with T33 naming the wait, the apply left open', async () => {

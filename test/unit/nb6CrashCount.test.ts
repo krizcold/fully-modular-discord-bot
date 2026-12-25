@@ -755,6 +755,32 @@ describe('the boot rule and 49 step 7 (part 16)', () => {
     expect(rig.live('m')).toEqual(S_FILES);
   });
 
+  it('NB132: a previous version that is held back is not said to be kept when an apply is cut by a crash, once and twice', async () => {
+    const s = await rig.inPlace('m', S_FILES);
+    for (const message of ['first stop', 'second stop']) crashedStart('m', s, '1.0.0', message);
+    recoverModuleApplies();
+    expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s });
+    const u = await rig.publish('m', U_FILES, '3.0.0');
+    const cut = async (): Promise<string[]> => {
+      fakeLoader.duringLoad = module => {
+        const start = startModule(module, startShaOf(module), '3.0.0', path.join(rig.state.source, module));
+        if (typeof start === 'string') throw new Error(start);
+        openWindow(start);
+        guardUncaught(new Error('it threw while it loaded'));
+        throw new Killed('the process ended');
+      };
+      await expect(rig.apply('m', u)).rejects.toThrow(Killed);
+      _resetModuleCrashes();
+      fakeLoader.duringLoad = null;
+      rig.state.lines.length = 0;
+      recoverModuleApplies();
+      expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, applying: null });
+      return shared();
+    };
+    expect((await cut())[0]).toMatch(/; if the bot stops again while starting 3\.0\.0, this machine runs without m, because it holds the previous version back\.$/);
+    expect(await cut()).toContain('[Shared] The bot stopped twice while it was starting m 3.0.0 on this machine (the error at the second stop: it threw while it loaded); this machine runs without m, because it holds the previous version back, and does not try 3.0.0 again until m is updated, or uninstalled and installed again');
+  });
+
   it('126 (the apply half): a crash in the load window of an apply is counted against to; the next boot puts S back with the once-more tail; a second one holds to back', async () => {
     const s = await rig.inPlace('m', S_FILES);
     const u = await rig.publish('m', U_FILES, '3.0.0');

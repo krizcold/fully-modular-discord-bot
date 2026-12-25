@@ -2,7 +2,7 @@
  * Module Reloader
  *
  * Orchestrates the hot-reload cycle for modules:
- * unload → recompile → clear cache → re-import → register → re-attach events/panels
+ * recompile → unload → clear cache → re-import → register → re-attach events/panels
  *
  * Delegates actual module loading to ModuleLoader.loadModule(), single source of truth.
  * Handles both single module and bulk reload.
@@ -13,6 +13,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import fs from 'fs';
+import { dropModuleFiles } from './moduleFileCache';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
 import { filesThatDidNotLoad, ModuleLoader, hotLoadRefusal, waitsForRestart } from './moduleLoader';
@@ -87,11 +88,27 @@ function unfinishedChange(module: string): string | null {
   return state === 'e' || state === 'f' ? reloadRefusedText(module, state) : null;
 }
 
-interface CapturedCommand {
+/** A hot load that failed after the module's copy was unloaded. */
+export function notRunningText(module: string, error: string): string {
+  return `${module} does not run now, because it failed to load (${error}). Reload it, update it or restart the bot to try again.`;
+}
+
+export interface CapturedCommand {
   name: string;
   description?: string;
   type: number;
   testOnly: boolean;
+}
+
+export function commandsOf(module: LoadedModule): CapturedCommand[] {
+  return module.commands
+    .filter((c: any) => c && typeof c.name === 'string')
+    .map((c: any) => ({
+      name: c.name,
+      description: c.description,
+      type: (c.type ?? ApplicationCommandType.ChatInput) as number,
+      testOnly: !!c.testOnly
+    }));
 }
 
 export async function deleteModuleCommandsFromDiscord(
@@ -633,27 +650,84 @@ async function initializerTurn(name: string, start: ModuleStart, settled: Promis
   })();
 }
 
+/**
+ * The step before every hot load, for one module or several: the registered copy is unloaded, and no file under the
+ * module's folder stays in require.cache, also when no copy is registered (a version whose load failed leaves its files
+ * there). Answers the unloaded copy's commands.
+ */
+async function clearForLoad(moduleName: string, modulePath: string): Promise<CapturedCommand[]> {
+  const registry = getModuleRegistry();
+  const existing = registry.getModule(moduleName);
+  if (existing) {
+    await registry.unloadModule(moduleName);
+    getMetricsCollector().dropModule(moduleName);
+  }
+  dropModuleFiles(modulePath);
+  return existing ? commandsOf(existing) : [];
+}
+
+/**
+ * After a hot load that threw: what the new copy had registered is unloaded, and its commands join `unloaded`. Answers
+ * whether no copy of the module is registered. A process that stopped serving runs no module code and restarts, so
+ * there it does nothing.
+ */
+async function clearFailedLoad(moduleName: string, unloaded: CapturedCommand[]): Promise<boolean> {
+  if (stoppedServing()) return false;
+  const registry = getModuleRegistry();
+  try {
+    const partial = registry.getModule(moduleName);
+    if (partial) {
+      await registry.unloadModule(moduleName);
+      unloaded.push(...commandsOf(partial));
+      getMetricsCollector().dropModule(moduleName);
+    }
+  } catch (error) {
+    console.error(`[Reloader] Could not remove what the failed load of ${moduleName} left:`, error);
+  }
+  return !registry.getModule(moduleName);
+}
+
+/**
+ * Removes the commands of unloaded copies from Discord, as at an uninstall, when no copy of the module is registered. An
+ * apply calls it only once the previous version had its turn: Discord keeps a command's permissions under its id, and a
+ * command that is deleted and created again gets a new one.
+ */
+export async function removeDeadCommands(client: Client, moduleName: string, commands: CapturedCommand[]): Promise<void> {
+  if (commands.length === 0 || stoppedServing() || getModuleRegistry().getModule(moduleName)) return;
+  try {
+    await deleteModuleCommandsFromDiscord(client, commands);
+    await reRegisterSlashCommands(client, { runOrphanCleanup: false });
+  } catch (error) {
+    console.error(`[Reloader] Could not remove the commands of ${moduleName} from Discord:`, error);
+  }
+}
+
 /** A load of one module and its outcome; `start` and `late` when a start was opened (decision 91). */
 export interface UnmarkedLoad extends ReloadResult {
   start?: ModuleStart;
   late?: boolean;
   /** startModule refused it: a version held back in place, or an open start of the module. 'intent': only this session's intents keep it from loading. */
   refused?: 'held' | 'starting' | 'intent';
+  /** The load failed after the module's copy was unloaded, so no copy of it runs; `error` is the cause alone. */
+  notRunning?: true;
+  /** The commands of the copies this load unloaded; the caller hands them to removeDeadCommands when no version runs in the end. */
+  unloaded?: CapturedCommand[];
 }
 
 /**
  * Decision 60: the body of a reload after its compile, with no reload mark of its own (the caller holds it): the
- * module's start opened before its code runs and before the old copy is unloaded, the load inside the start's window,
- * the old module's unload, the registration and its initializer turn. Its `finally` ends the start `{ failed }` unless
- * the turn ended it or made it late (99).
+ * module's start and its window opened, then inside the window the old copy's unload, the load, the registration and the
+ * initializer turn. A load that throws leaves no copy of the module running. Its `finally` ends the start `{ failed }`
+ * unless the turn ended it or made it late (99).
  */
 export async function loadModuleUnmarked(client: Client, moduleName: string): Promise<UnmarkedLoad> {
   const t0 = Date.now();
   let start: ModuleStart | null = null;
   let failure: unknown;
+  let unloaded: CapturedCommand[] | null = null;
+  let loaded = false;
   try {
-    const registry = getModuleRegistry();
-    const existingModule = registry.getModule(moduleName);
+    const existingModule = getModuleRegistry().getModule(moduleName);
     const target = resolveHotLoad(client, moduleName);
     if ('error' in target) {
       recordLoadFailure(moduleName);
@@ -667,13 +741,10 @@ export async function loadModuleUnmarked(client: Client, moduleName: string): Pr
     start = opened;
     openWindow(start);
     try {
-      const loader = new ModuleLoader();
-      const newModule = await loader.loadModule(manifest, modulePath);
-      if (existingModule) {
-        await registry.unloadModule(moduleName);
-        getMetricsCollector().dropModule(moduleName);
-      }
+      unloaded = await clearForLoad(moduleName, modulePath);
+      const newModule = await new ModuleLoader().loadModule(manifest, modulePath);
       await registerReloadedModule(client, newModule, start);
+      loaded = true;
     } finally {
       closeWindow(start);
     }
@@ -682,11 +753,15 @@ export async function loadModuleUnmarked(client: Client, moduleName: string): Pr
 
     const action = existingModule ? 'Reloaded' : 'Loaded';
     console.log(`[Reloader] ${action}: ${moduleName} (${Date.now() - t0}ms)`);
-    return { success: true, moduleName, duration: Date.now() - t0, start, late: start.late };
+    return { success: true, moduleName, duration: Date.now() - t0, start, late: start.late, unloaded };
   } catch (error: any) {
     failure = error;
     recordLoadFailure(moduleName);
-    return { success: false, moduleName, error: error?.message || String(error), duration: Date.now() - t0, ...(start ? { start, late: start.late } : {}) };
+    const notRunning = unloaded !== null && !loaded && await clearFailedLoad(moduleName, unloaded);
+    return {
+      success: false, moduleName, error: error?.message || String(error), duration: Date.now() - t0,
+      ...(start ? { start, late: start.late } : {}), ...(notRunning ? { notRunning } : {}), ...(unloaded ? { unloaded } : {}),
+    };
   } finally {
     if (start && !start.late) await endStart(start, { failed: failure ?? new Error('the load did not finish') });
   }
@@ -702,14 +777,7 @@ export async function unloadModuleUnmarked(client: Client, moduleName: string): 
     return { success: true, moduleName, duration: 0 };
   }
 
-  const capturedCommands: CapturedCommand[] = existingModule.commands
-    .filter((c: any) => c && typeof c.name === 'string')
-    .map((c: any) => ({
-      name: c.name,
-      description: c.description,
-      type: (c.type ?? ApplicationCommandType.ChatInput) as number,
-      testOnly: !!c.testOnly
-    }));
+  const capturedCommands = commandsOf(existingModule);
 
   try {
     await registry.unloadModule(moduleName);
@@ -749,8 +817,7 @@ async function reloadModuleBody(client: Client, moduleName: string): Promise<Rel
   const start = Date.now();
 
   try {
-    // Atomic swap: prepare new module before touching registry so a mid-flight
-    // failure leaves the old module registered.
+    // Nothing is unloaded before the compile, so a compile that fails leaves the running copy in place.
     const compile = await recompileTypeScript();
     if (!compile.success) {
       dropIntentReason(moduleName, compile);
@@ -763,7 +830,9 @@ async function reloadModuleBody(client: Client, moduleName: string): Promise<Rel
       return { success: false, moduleName, error: missing, duration: Date.now() - start };
     }
     const loaded = await loadModuleUnmarked(client, moduleName);
-    return { success: loaded.success, moduleName, ...(loaded.error === undefined ? {} : { error: loaded.error }), duration: Date.now() - start };
+    if (!loaded.success) await removeDeadCommands(client, moduleName, loaded.unloaded ?? []);
+    const error = loaded.notRunning ? notRunningText(moduleName, loaded.error!) : loaded.error;
+    return { success: loaded.success, moduleName, ...(error === undefined ? {} : { error }), duration: Date.now() - start };
   } finally {
     reloadingModules.delete(moduleName);
   }
@@ -798,7 +867,6 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
   const skipped = moduleNames.filter(n => reloadingModules.has(n));
 
   const start = Date.now();
-  const registry = getModuleRegistry();
   const result: BulkReloadResult = {
     success: true,
     reloaded: [],
@@ -856,33 +924,36 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
     }
     const accepted = [...targets.keys()];
 
-    // 2. Unload only the accepted modules
-    for (const name of accepted) {
-      const existing = registry.getModule(name);
-      if (existing) {
-        await registry.unloadModule(name);
-        getMetricsCollector().dropModule(name);
-      }
-    }
+    // 2. Unload only the accepted modules, all before the first load: one may import another's files
+    const unloaded = new Map<string, CapturedCommand[]>();
+    for (const name of accepted) unloaded.set(name, await clearForLoad(name, targets.get(name)!.modulePath));
 
     // 3. Reload each module via ModuleLoader
     const loader = new ModuleLoader();
+    const dead: Array<[string, CapturedCommand[]]> = [];
     for (const name of accepted) {
       const { manifest, modulePath, start: begun } = targets.get(name)!;
-      openWindow(begun);
       try {
-        const module = await loader.loadModule(manifest, modulePath);
-        await registerReloadedModule(client, module, begun);
+        openWindow(begun);
+        try {
+          await registerReloadedModule(client, await loader.loadModule(manifest, modulePath), begun);
+        } finally {
+          closeWindow(begun);
+        }
         result.reloaded.push(name);
       } catch (error: any) {
         recordLoadFailure(name);
-        result.failed.push({ moduleName: name, error: error.message || String(error) });
+        const cause = error?.message || String(error);
+        const commands = unloaded.get(name)!;
+        const notRunning = await clearFailedLoad(name, commands);
+        dead.push([name, commands]);
+        result.failed.push({ moduleName: name, error: notRunning ? notRunningText(name, cause) : cause });
         if (!begun.late) await endStart(begun, { failed: error });
-      } finally {
-        closeWindow(begun);
       }
     }
 
+    // Discord is asked only now: the modules after a failed one are unloaded until their own load.
+    for (const [name, commands] of dead) await removeDeadCommands(client, name, commands);
     if (result.reloaded.length > 0) {
       await reRegisterSlashCommands(client, { runOrphanCleanup: false });
     }

@@ -217,9 +217,11 @@ export function applyTails(start: ModuleStart): { t27: string; t29: string } {
   const apply = applyOfStart(start);
   if (!apply) return { t27: '', t29: '' };
   const version = apply.version ?? start.version;
-  const kept = apply.from === 'absent' ? `no copy of ${start.module}` : 'the previous version';
+  const read = readStoreRecord();
+  const held = read.ok && read.record.modules[start.module]?.heldSha === apply.from;
+  const then = apply.from === 'absent' ? `keep no copy of ${start.module}` : held ? `run without ${start.module}, because it holds the previous version back` : 'keep the previous version';
   return {
-    t27: `; this machine finishes applying ${version} when they finish without an error, or at 10 minutes; an error makes it keep ${kept}`,
+    t27: `; this machine finishes applying ${version} when they finish without an error, or at 10 minutes; an error makes it ${then}`,
     t29: ` and keeps ${version}`,
   };
 }

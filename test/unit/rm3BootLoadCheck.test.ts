@@ -17,6 +17,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
 vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({ ...(await orig<any>()), findModuleManifests: () => h.manifests() }));
 
 import fs from 'fs';
+import { createRequire } from 'module';
 import path from 'path';
 import { bootRig } from '../helpers/nb6BootRig';
 import { registerButtonHandler } from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
@@ -117,6 +118,36 @@ describe('which load failures fail a module the boot swapped in', () => {
     expect(rig.loaded()).toEqual(['m@1.0.0']);
     expect(ran).toEqual([['onLoad', '1.0.0', true], ['onReady', '1.0.0', true]]);
     expect([...client.buttonHandlers].map(([id, info]) => [id, info._moduleName])).toEqual([['m_1.0.0', 'm']]);
+  });
+
+  it('NB132: the version put back after a load that threw is not made of the files that load left in require.cache', async () => {
+    await rig.inPlace('m', '1.0.0');
+    await rig.publish('m', '2.0.0');
+    const nodeRequire = createRequire(__filename);
+    const read: string[] = [];
+    const readIndex = () => { read.push(nodeRequire(path.join(rig.apply.state.dist, 'm', 'index.js')).v); };
+    rig.code.set('m@2.0.0', { loads: readIndex, loadThrows: new Error('index.js threw: boom') });
+    rig.code.set('m@1.0.0', { loads: readIndex });
+    expect(await bootAnswer()).toEqual(['m@1.0.0']);
+    expect(rig.apply.state.lines).not.toContain('[ModuleRegistry] Unloading module: m');
+    expect(read).toEqual(['2.0.0', '1.0.0']);
+  });
+
+  it('NB132: two versions put back, the first importing a file of the second: both get one instance of the restored file', async () => {
+    for (const name of ['m', 'n']) {
+      await rig.inPlace(name, '1.0.0');
+      await rig.publish(name, '2.0.0');
+    }
+    const nodeRequire = createRequire(__filename);
+    const read: any[] = [];
+    const readN = () => { read.push(nodeRequire(path.join(rig.apply.state.dist, 'n', 'index.js'))); };
+    for (const name of ['m', 'n']) {
+      rig.code.set(`${name}@2.0.0`, { loads: readN, loadThrows: new Error('index.js threw: boom') });
+      rig.code.set(`${name}@1.0.0`, { loads: readN });
+    }
+    expect(await bootAnswer()).toEqual(['m@1.0.0', 'n@1.0.0']);
+    expect(read.map(r => r.v)).toEqual(['2.0.0', '2.0.0', '1.0.0', '1.0.0']);
+    expect(read[2]).toBe(read[3]);
   });
 
   it('rm3 own name: registered, but a failure naming the module: put back and the previous version loaded', async () => {

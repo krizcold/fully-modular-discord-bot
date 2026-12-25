@@ -203,7 +203,7 @@ describe('row 265: the compile after a safe-mode build fails naming no file', ()
     expect(rig.apply.entry('b')).toMatchObject({ sha: b1, failedSha: null, applying: null });
     expect(rig.apply.entry('b')?.retryAt).toBeGreaterThan(Date.now());
     expect(rig.apply.status('b')).toEqual([expect.objectContaining({ state: 'failed', sha: b2 })]);
-    expect(shared().some(l => l.startsWith(`[Shared] b 2.0.0 could not be compiled on this machine (${error}); this machine keeps the previous version and tries again after `))).toBe(true);
+    expect(shared().some(l => l.startsWith(`[Shared] b 2.0.0 could not be compiled on this machine (${error}), and the previous version did not load either (${error}); this machine runs without b and tries again after `))).toBe(true);
     expect(rig.loaded()).toEqual([]);
   });
 });

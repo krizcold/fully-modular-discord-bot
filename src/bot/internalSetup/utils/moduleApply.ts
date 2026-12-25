@@ -21,10 +21,12 @@ import {
   openWindow, pruneCrashLines, startEndFailed, startFailureOf, startModule, startShaOf, startStateOf, type ModuleStart, type StartResult,
   type StartState,
 } from './moduleCrashes';
+import { dropModuleFiles } from './moduleFileCache';
 import { ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
-  heldBackText, isReloading, loadModuleUnmarked, markReloading, notCopiedText, recompileTypeScript, unloadModuleUnmarked, unmarkReloading, type CompileResult,
+  commandsOf, heldBackText, isReloading, loadModuleUnmarked, markReloading, notCopiedText, recompileTypeScript, removeDeadCommands, unloadModuleUnmarked,
+  unmarkReloading, type CapturedCommand, type CompileResult,
 } from './moduleReloader';
 import { takenBuildMark } from './buildMark';
 import { distDropped } from './compileRecord';
@@ -68,10 +70,12 @@ export interface ApplyResult {
   loaded: boolean;
   /** 'starting': the start's state, for T18. */
   state?: StartState;
-  /** A failed apply: whether the previous version is back and loaded ('previous'), there was none ('none'), or it failed too. 'waiting': 'previous' while it runs. */
-  kept?: 'previous' | 'none' | 'failed-too';
+  /** A failed apply: whether the previous version is back and loaded ('previous'), it is back but held back on this machine and not loaded ('held'), there was none ('none'), or it failed too. 'waiting': 'previous' while it runs. */
+  kept?: 'previous' | 'held' | 'none' | 'failed-too';
   /** 'failed-too': why the previous version did not load either. */
   previousError?: string;
+  /** 'held' after a compile that failed: from when on this machine tries the version again. */
+  retryAt?: number;
   /** An uninstall whose unload failed: the module keeps running until the bot restarts. */
   unloadFailed?: string;
   /** 'fetch': a folder sync failed in this process, so no fetch is trusted until the machine restarts. */
@@ -166,6 +170,9 @@ export interface PublisherAnswer {
   text: string | null;
 }
 
+/** What this machine does when the version before this one is held back, as the end of "this machine ...". */
+const withoutHeld = (module: string): string => `runs without ${module}, because it holds the previous version back`;
+
 /**
  * Decision 61's answers for the publishing caller in the bot: 'applied' today's success (no text); 'failed' T9; 'loaded'
  * T30; 'stopped-serving' T37; 'maintenance' T7's in-maintenance form; any other 'deferred' or 'busy' T18.
@@ -183,13 +190,18 @@ export function publisherAnswer(operation: Operation, module: string, version: s
       if (result.kept === 'failed-too') {
         return answer(`${module} ${version} was ${done}, but it failed to load on this machine (${result.error}), and the previous version did not load either (${result.previousError ?? "see the bot's log"}), so this machine runs without ${module} until a version loads. ${tail}`);
       }
+      if (result.kept === 'held') {
+        const next = result.retryAt === undefined ? `Update ${module}, or uninstall and install it again, to load it on this machine.` : `This machine tries ${version} again after ${new Date(result.retryAt).toISOString()}.`;
+        return answer(`${module} ${version} was ${done}, but it failed to load on this machine (${result.error}). The previous version is held back on this machine after the bot stopped twice while it was starting it, so this machine runs without ${module} until a version loads. ${tail} ${next}`);
+      }
       return answer(`${module} ${version} was ${done}, but it failed to load on this machine (${result.error}), so this machine keeps ${result.kept === 'previous' ? 'the previous version' : 'no copy of it'}. ${tail}`);
     }
     case 'loaded': {
       const read = readStoreRecord();
-      const from = read.ok ? read.record.modules[module]?.applying?.from : undefined;
-      const keeps = from && from !== 'absent' ? 'the previous version' : `no copy of ${module}`;
-      return answer(`${module} ${version} was ${done} and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then keeps ${keeps}.`);
+      const entry = read.ok ? read.record.modules[module] : undefined;
+      const from = entry?.applying?.from;
+      const then = !from || from === 'absent' ? `keeps no copy of ${module}` : entry?.heldSha === from ? withoutHeld(module) : 'keeps the previous version';
+      return answer(`${module} ${version} was ${done} and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then ${then}.`);
     }
     default:
       break;
@@ -452,12 +464,22 @@ function logFailed(module: string, intent: ApplyingIntent, error: string, kept: 
   console.error(`[Shared] ${module} ${versionOf(intent)} from ${machineOf(intent)} failed to load on this machine (${error}); this machine keeps ${keeps} and does not try ${versionOf(intent)} again until ${module} is updated, or uninstalled and installed again`);
 }
 
+const HELD_TAIL = 'It keeps the previous version on disk but does not load it: that version is held back after the bot stopped twice while it was starting it';
+
 function logFailedHeld(module: string, intent: ApplyingIntent, error: string): void {
-  console.error(`[Shared] ${module} ${versionOf(intent)} from ${machineOf(intent)} failed to load on this machine (${error}); this machine does not try ${versionOf(intent)} again until ${module} is updated, or uninstalled and installed again. It keeps the previous version on disk but does not load it: that version is held back after the bot stopped twice while it was starting it`);
+  console.error(`[Shared] ${module} ${versionOf(intent)} from ${machineOf(intent)} failed to load on this machine (${error}); this machine does not try ${versionOf(intent)} again until ${module} is updated, or uninstalled and installed again. ${HELD_TAIL}`);
+}
+
+function logRetryHeld(module: string, intent: ApplyingIntent, error: string, retryAt: number): void {
+  console.error(`[Shared] ${module} ${versionOf(intent)} could not be compiled on this machine (${error}); this machine tries again after ${new Date(retryAt).toISOString()}. ${HELD_TAIL}`);
 }
 
 function logBothFailed(module: string, intent: ApplyingIntent, error: string, second: string): void {
   console.error(`[Shared] ${module} ${versionOf(intent)} from ${machineOf(intent)} failed to load on this machine (${error}), and the previous version did not load either (${second}); this machine runs without ${module} until a version loads`);
+}
+
+function logBothFailedRetry(module: string, intent: ApplyingIntent, error: string, second: string, retryAt: number): void {
+  console.error(`[Shared] ${module} ${versionOf(intent)} could not be compiled on this machine (${error}), and the previous version did not load either (${second}); this machine runs without ${module} and tries again after ${new Date(retryAt).toISOString()}`);
 }
 
 function logRetry(module: string, intent: ApplyingIntent, error: string, kept: 'previous' | 'none', retryAt: number): void {
@@ -556,6 +578,8 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
       status = nextStatus(record, 'failed', A.to, error);
     } else if (why === 'retry') {
       retryAt = at + RETRY_MS;
+      // The pass skips a version that failed to load before it looks at retryAt.
+      if (failedSha === A.to) failedSha = null;
       status = nextStatus(record, 'failed', A.to, error);
     } else if (why === 'swap') {
       if (A.to !== 'absent') retryAt = at + RETRY_MS;
@@ -590,7 +614,7 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
     if (next.sha === 'absent' && next.failedSha === null && next.retryAt === null && next.status === null) delete record.modules[module];
     else record.modules[module] = next;
     writeStoreRecord(record);
-    if (why === 'interrupted') logInterrupted(module, A, how, from, line);
+    if (why === 'interrupted') logInterrupted(module, A, how, from, line, next.heldSha === version);
     return { intent: A, version, how, from, retryAt };
   });
 }
@@ -614,13 +638,13 @@ function newestCopy(module: string, sha: string, kind?: '-waiting'): string | nu
   return null;
 }
 
-function logInterrupted(module: string, A: ApplyingIntent, how: Restored['how'], from: string | null, line: ReturnType<typeof crashLineOf>): void {
+function logInterrupted(module: string, A: ApplyingIntent, how: Restored['how'], from: string | null, line: ReturnType<typeof crashLineOf>, held: boolean): void {
   const version = versionOf(A);
   const cause = line ? `when the bot stopped while it was starting ${version}` : 'when the bot process ended';
   const noCopy = A.from !== 'absent' && how === 'none';
-  const keeps = noCopy || A.from === 'absent' ? 'no copy of it' : 'the previous version';
+  const then = (none: string) => (noCopy || A.from === 'absent' ? `keeps no copy of ${none}` : held ? withoutHeld(module) : 'keeps the previous version');
   const again = ` This machine applies the database's current version of ${module} again at this start`;
-  const tail = !line ? `${again}.` : line.n === 1 ? `${again}; if the bot stops again while starting ${version}, this machine keeps ${keeps}.` : '';
+  const tail = !line ? `${again}.` : line.n === 1 ? `${again}; if the bot stops again while starting ${version}, this machine ${then('it')}.` : '';
   if (noCopy) {
     console.error(`[Shared] ${module}: applying ${version} was cut off ${cause}, and no copy of the previous version was found, so this machine has no copy of ${module}.${tail}`);
   } else {
@@ -628,8 +652,7 @@ function logInterrupted(module: string, A: ApplyingIntent, how: Restored['how'],
     console.error(`[Shared] ${module}: applying ${version} was cut off ${cause}; ${put}.${tail}`);
   }
   if (line && line.n >= 2) {
-    const kept = noCopy || A.from === 'absent' ? `no copy of ${module}` : 'the previous version';
-    console.error(`[Shared] The bot stopped twice while it was starting ${module} ${version} on this machine (the error at the second stop: ${line.error}); this machine keeps ${kept} and does not try ${version} again until ${module} is updated, or uninstalled and installed again`);
+    console.error(`[Shared] The bot stopped twice while it was starting ${module} ${version} on this machine (the error at the second stop: ${line.error}); this machine ${then(module)}${held ? ',' : ''} and does not try ${version} again until ${module} is updated, or uninstalled and installed again`);
   }
 }
 
@@ -906,6 +929,7 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
   if (!applyClient) return failurePath(module, swapped, 'failed', 'this process has no Discord client to load the module with');
   if (stoppedServing()) return deferred('stopped-serving');
   const before = new Set(getLoadFailures());
+  const running = getModuleRegistry().getModule(module);
   const loaded = await loadModuleUnmarked(applyClient, module);
   if (!loaded.success && stoppedServing()) return deferred('stopped-serving');
   if (loaded.refused === 'intent') return waitForStart(module, swapped, loaded.error!);
@@ -916,7 +940,8 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
     const error = loaded.error ?? turnFailure ?? `${module} recorded a load failure`;
     // Decisions 91 and 99: a late start whose success test failed is ended here; its late task then returns at once.
     if (loaded.start && loaded.late) await endStart(loaded.start, { failed: new Error(error) });
-    return failurePath(module, swapped, 'failed', error);
+    const registered = getModuleRegistry().getModule(module);
+    return failurePath(module, swapped, 'failed', error, loaded.unloaded, registered === running ? undefined : registered);
   }
   if (loaded.late) {
     logAside(swapped, T11_WRITTEN);
@@ -1044,21 +1069,28 @@ async function waitForStart(module: string, swapped: Swapped, error: string): Pr
 
 /**
  * 43's failure path: `restoreModule(entry, why)`, then 58 f: the restored version compiled and loaded (or, held, only
- * compiled); T1, T2 or T3; then the status upsert.
+ * compiled); T1, T2 or T3; then the status upsert. `unloaded` holds the commands of the copies the failed load unloaded,
+ * `failedCopy` the copy it left registered.
  */
-async function failurePath(module: string, swapped: Swapped, why: 'failed' | 'retry', error: string): Promise<ApplyResult> {
+async function failurePath(module: string, swapped: Swapped, why: 'failed' | 'retry', error: string, unloaded: CapturedCommand[] = [], failedCopy?: LoadedModule): Promise<ApplyResult> {
   const restored = restoreModule(module, why, error);
-  const { kept, second } = await afterRestore(module, restored, why, error);
+  const { kept, second, unloaded: later = [] } = await afterRestore(module, restored, why, error, failedCopy);
   if (kept === 'stopped') return deferred('stopped-serving');
   logAside(swapped, T11_APPLY_FAILED);
   await statusAfterWrite(module);
-  return { outcome: 'failed', reason: null, error, loaded: false, kept, ...(second === undefined ? {} : { previousError: second }) };
+  if (applyClient) await removeDeadCommands(applyClient, module, [...unloaded, ...later]);
+  const again = kept === 'held' && why === 'retry' && restored.retryAt ? { retryAt: restored.retryAt } : {};
+  return { outcome: 'failed', reason: null, error, loaded: false, kept, ...(second === undefined ? {} : { previousError: second }), ...again };
 }
 
-/** 58 f in a running bot. */
-async function afterRestore(module: string, restored: Restored, why: 'failed' | 'retry', error: string): Promise<{ kept: 'previous' | 'none' | 'failed-too' | 'stopped'; second?: string }> {
+/** 58 f in a running bot. When no previous version is loaded in its place, `failedCopy` is unloaded; any other registered copy stays. */
+async function afterRestore(module: string, restored: Restored, why: 'failed' | 'retry', error: string, failedCopy?: LoadedModule): Promise<{ kept: 'previous' | 'held' | 'none' | 'failed-too' | 'stopped'; second?: string; unloaded?: CapturedCommand[] }> {
   const A = restored.intent;
+  const unloadFailedCopy = async (): Promise<void> => {
+    if (applyClient && failedCopy && getModuleRegistry().getModule(module) === failedCopy) await unloadModuleUnmarked(applyClient, module);
+  };
   if (restored.version === 'absent') {
+    await unloadFailedCopy();
     if (why === 'failed') logFailed(module, A, error, 'none');
     else logRetry(module, A, error, 'none', restored.retryAt ?? Date.now());
     return { kept: 'none' };
@@ -1073,13 +1105,15 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
   })();
   let second: string | null = compiled ? null : own.length > 0 ? `${own[0].file}:${own[0].line} ${own[0].text}` : missing ?? compile.error ?? 'the compile failed';
   let forIntent = false;
+  let unloaded: CapturedCommand[] = [];
   if (heldNow) {
+    await unloadFailedCopy();
     if (compiled) setBuilt(module, restored.version);
     recordHeldBack(module);
     console.error(heldBackText(module, manifestVersion(module) ?? restored.version).log);
     if (why === 'failed') logFailedHeld(module, A, error);
-    else logRetry(module, A, error, 'previous', restored.retryAt ?? Date.now());
-    return { kept: 'previous' };
+    else logRetryHeld(module, A, error, restored.retryAt ?? Date.now());
+    return { kept: 'held' };
   }
   if (second === null) {
     if (!applyClient) second = 'this process has no Discord client to load the module with';
@@ -1089,6 +1123,7 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
       if (!loaded.success && stoppedServing()) return { kept: 'stopped' };
       if (!loaded.success) second = loaded.error ?? 'the load failed';
       forIntent = loaded.refused === 'intent';
+      unloaded = loaded.unloaded ?? [];
     }
   }
   if (second === null) {
@@ -1108,8 +1143,8 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
     writeStoreRecord(record);
   });
   if (why === 'failed') logBothFailed(module, A, error, second);
-  else logRetry(module, A, error, 'previous', restored.retryAt ?? Date.now());
-  return { kept: 'failed-too', second };
+  else logBothFailedRetry(module, A, error, second, restored.retryAt ?? Date.now());
+  return { kept: 'failed-too', second, unloaded };
 }
 
 /** The version the live source folder's manifest names; null when it cannot be read. */
@@ -1151,14 +1186,16 @@ async function onApplyStartEnded(start: ModuleStart, result: StartResult): Promi
     return;
   }
   const error = messageOf((result as { rejected: unknown }).rejected);
-  if (getModuleRegistry().getModule(start.module)) await getModuleRegistry().unloadModule(start.module);
+  const running = getModuleRegistry().getModule(start.module);
+  if (running) await getModuleRegistry().unloadModule(start.module);
   const hold = await storeMutex.acquire();
   if (!hold) throw new Error('the store mutex was not free within 60 s');
   markReloading(start.module);
   try {
     const restored = restoreModule(start.module, 'failed', error);
-    await afterRestore(start.module, restored, 'failed', error);
+    const { unloaded = [] } = await afterRestore(start.module, restored, 'failed', error);
     await statusAfterWrite(start.module);
+    if (applyClient) await removeDeadCommands(applyClient, start.module, [...(running ? commandsOf(running) : []), ...unloaded]);
   } finally {
     unmarkReloading(start.module);
     hold.release();
@@ -1737,7 +1774,7 @@ async function restoredOne(
       logHeldAtBoot(module, manifestVersion(module) ?? r.restored.version);
     }
     if (why === 'failed') logFailedHeld(module, A, error);
-    else keepLog('previous');
+    else logRetryHeld(module, A, error, r.restored.retryAt ?? Date.now());
     if (r.swapped) logAside(r.swapped, T11_APPLY_FAILED);
     return;
   }
@@ -1764,7 +1801,7 @@ async function restoredOne(
       writeStoreRecord(record);
     });
     if (why === 'failed') logBothFailed(module, A, error, second);
-    else keepLog('previous');
+    else logBothFailedRetry(module, A, error, second, r.restored.retryAt ?? Date.now());
   }
   if (r.swapped) logAside(r.swapped, T11_APPLY_FAILED);
 }
@@ -1839,6 +1876,8 @@ export async function bootLoadCheck(loaded: LoadedModule[]): Promise<LoadedModul
   const restores: BootRestore[] = [];
   for (const { module, swapped } of failed) {
     await registry.unloadModule(module);
+    // A version whose load threw was never registered, so no unload dropped its files. All before the first put-back: one may import another's files.
+    dropModuleFiles(path.resolve(dirs().dist, module));
     const handed = bootStartOf(module);
     const error = startFailureOf(module) ?? `${module} recorded a load failure`;
     if (handed && openStarts.get(module) === handed) await endStart(handed, { failed: new Error(error) });

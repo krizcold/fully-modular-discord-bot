@@ -100,15 +100,16 @@ describe('the restored version held back at boot', () => {
     expect(rig.loaded()).toEqual([]);
   });
 
-  it('after a compile that named no file: the retry line, not the failed-held line', async () => {
+  it('after a compile that named no file: the retry line says that the version put back is held back and not loaded', async () => {
     const s = await rig.inPlace('m', '1.0.0');
     crashTwice('m', s, '1.0.0');
     await rig.publish('m', '2.0.0');
     rig.compiles.results = [noFile()];
     await rig.boot();
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, heldSha: s, applying: null });
-    expect(shared().some(l => l.startsWith('[Shared] m 2.0.0 could not be compiled on this machine (Command failed: tsc (killed)); this machine keeps the previous version and tries again after '))).toBe(true);
-    expect(shared().filter(l => l.includes(HELD_TAIL))).toEqual([]);
+    const line = shared().filter(l => l.includes('could not be compiled'));
+    expect(line).toEqual([expect.stringMatching(/^\[Shared\] m 2\.0\.0 could not be compiled on this machine \(Command failed: tsc \(killed\)\); this machine tries again after \d{4}-\d\d-\d\dT[\d:.]+Z\. /)]);
+    expect(line[0].endsWith(HELD_TAIL)).toBe(true);
     expect(rig.loaded()).toEqual([]);
   });
 });
@@ -133,6 +134,17 @@ describe('the restored version does not load either after a failed load at boot'
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, built: null, failedSha: u, applying: null });
     expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: `index.js threw: boom; the previous version did not load either (${second})` }]);
     expect(shared().some(l => /^\[Shared\] m 2\.0\.0 from .+ failed to load on this machine \(index\.js threw: boom\), and the previous version did not load either \(build\/bot\/modules\/m\/index\.ts:3 restored bad\); this machine runs without m until a version loads$/.test(l))).toBe(true);
+  });
+
+  it('a retry whose previous version does not compile either: the line says that neither runs, why, and when it tries again', async () => {
+    await rig.inPlace('m', '1.0.0');
+    await rig.publish('m', '2.0.0');
+    rig.compiles.results = [noFile(), ownError('m', 'restored bad')];
+    await rig.boot();
+    expect(rig.loaded()).toEqual([]);
+    expect(shared().filter(l => l.includes('m 2.0.0'))).toEqual([
+      expect.stringMatching(/^\[Shared\] m 2\.0\.0 could not be compiled on this machine \(Command failed: tsc \(killed\)\), and the previous version did not load either \(build\/bot\/modules\/m\/index\.ts:3 restored bad\); this machine runs without m and tries again after \d{4}-\d\d-\d\dT[\d:.]+Z$/),
+    ]);
   });
 
   it('a compile that fails with no file and no error text: the status names the compile failed', async () => {

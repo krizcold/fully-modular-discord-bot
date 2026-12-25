@@ -22,11 +22,11 @@ afterEach(() => rig.teardown());
 const TAIL = 'The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
 const res = (r: Partial<ApplyResult>): ApplyResult => ({ outcome: 'deferred', reason: null, error: null, loaded: false, ...r });
 
-function setEntry(module: string, fields: { retryAt?: number | null; from?: string }): void {
+function setEntry(module: string, fields: { retryAt?: number | null; from?: string; heldSha?: string }): void {
   const read = readStoreRecord();
   if (!read.ok) throw new Error(read.reason);
   read.record.modules[module] = {
-    sha: 'absent', stamp: null, files: {}, main: null, built: null, failedSha: null, retryAt: fields.retryAt ?? null,
+    sha: 'absent', stamp: null, files: {}, main: null, built: null, failedSha: null, retryAt: fields.retryAt ?? null, heldSha: fields.heldSha ?? null,
     ...(fields.from === undefined ? {} : { applying: { from: fields.from, to: 'x', backup: null, displaced: 'backups', tag: null, version: null, updatedBy: null } }),
   } as any;
   writeStoreRecord(read.record);
@@ -105,6 +105,17 @@ describe('rl1 publisherAnswer', () => {
     expect(publisherAnswer('update', 'm', '1.2.0', res({ outcome: 'loaded', loaded: true })).text).toBe(
       'm 1.2.0 was updated and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then keeps the previous version.',
     );
+    setEntry('m', { from: 'abc123', heldSha: 'abc123' });
+    expect(publisherAnswer('update', 'm', '1.2.0', res({ outcome: 'loaded', loaded: true })).text).toBe(
+      'm 1.2.0 was updated and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then runs without m, because it holds the previous version back.',
+    );
+  });
+
+  it('a failed compile whose previous version is held back says when this machine tries again', () => {
+    const at = Date.parse('2026-12-25T20:00:00.000Z');
+    expect(publisherAnswer('update', 'm', '1.2.0', res({ outcome: 'failed', error: 'boom', kept: 'held', retryAt: at })).text).toBe(
+      `m 1.2.0 was updated, but it failed to load on this machine (boom). The previous version is held back on this machine after the bot stopped twice while it was starting it, so this machine runs without m until a version loads. ${TAIL} This machine tries 1.2.0 again after 2026-12-25T20:00:00.000Z.`,
+    );
   });
 
   it('a deferred answer carries no starting mark', () => {
@@ -120,6 +131,12 @@ describe('rl1 publisherAnswer', () => {
     );
     expect(publisherAnswer('update', 'm', '1.2.0', res({ outcome: 'failed', error: 'boom', kept: 'failed-too' })).text).toBe(
       `m 1.2.0 was updated, but it failed to load on this machine (boom), and the previous version did not load either (see the bot's log), so this machine runs without m until a version loads. ${TAIL}`,
+    );
+  });
+
+  it('a failed apply whose previous version is held back says that nothing runs, why, and what loads the module again', () => {
+    expect(publisherAnswer('update', 'm', '1.2.0', res({ outcome: 'failed', error: 'boom', kept: 'held' })).text).toBe(
+      `m 1.2.0 was updated, but it failed to load on this machine (boom). The previous version is held back on this machine after the bot stopped twice while it was starting it, so this machine runs without m until a version loads. ${TAIL} Update m, or uninstall and install it again, to load it on this machine.`,
     );
   });
 

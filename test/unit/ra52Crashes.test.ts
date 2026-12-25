@@ -178,6 +178,13 @@ describe('applyOfStart and applyTails', () => {
     });
   });
 
+  it('NB132: a previous version that is held back is not said to be kept', () => {
+    writeStore(JSON.stringify({ docs: {}, modules: { m: entry({ applying: applying() as any, heldSha: 'sha-old' }) } }));
+    expect(applyTails(start('m', 'sha-new', '1.0.0')).t27).toBe(
+      '; this machine finishes applying 2.0.0 when they finish without an error, or at 10 minutes; an error makes it run without m, because it holds the previous version back',
+    );
+  });
+
   it('an install from nothing says no copy of the module is kept', () => {
     writeStore(JSON.stringify({ docs: {}, modules: { m: entry({ applying: applying({ from: 'absent' }) as any }) } }));
     expect(applyTails(start('m', 'sha-new', '1.0.0')).t27).toBe(

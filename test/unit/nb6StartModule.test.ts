@@ -399,7 +399,7 @@ describe('reloads and their starts', () => {
     counted('m', s, '1.0.0');
     h.code.set('m@1.0.0', { loadThrows: new Error('Cannot find module ./commands/x') });
     const out = await reloadModule(client, 'm');
-    expect(out).toMatchObject({ success: false, error: 'Cannot find module ./commands/x' });
+    expect(out).toMatchObject({ success: false, error: 'm does not run now, because it failed to load (Cannot find module ./commands/x). Reload it, update it or restart the bot to try again.' });
     expect(openStarts.has('m')).toBe(false);
     expect(crashLines().m).toBeUndefined();
     h.code.delete('m@1.0.0');
@@ -412,7 +412,7 @@ describe('reloads and their starts', () => {
     h.code.set('a@1.0.0', { loadThrows: new Error('a broke') });
     const out = await reloadModules(client, ['a', 'b']);
     expect(out.reloaded).toEqual(['b']);
-    expect(out.failed).toEqual([{ moduleName: 'a', error: 'a broke' }]);
+    expect(out.failed).toEqual([{ moduleName: 'a', error: 'a does not run now, because it failed to load (a broke). Reload it, update it or restart the bot to try again.' }]);
     expect(openStarts.size).toBe(0);
   });
 
