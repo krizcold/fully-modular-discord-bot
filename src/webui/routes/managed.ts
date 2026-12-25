@@ -8,10 +8,10 @@ import { resolveDataBackend } from '../../utils/envLoader';
 import { checkAddressList } from '../../utils/databaseAddress';
 import { checkMemoryReading, refusedLine } from '../../utils/memoryReading';
 import { FolderSyncError, writeErrorText } from '../../bot/internalSetup/utils/folderChain';
-import { decideMain } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { decideMain, machinesOf } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import {
   channelCause, discordWords, hashNonce, machineList, machinesAt, namesOf, noticeEmbed, pinMessage, placeWords, postInPlace,
-  readNoticesIn, sortedMachines, unpinMessages, unsentWords,
+  readNewestNotice, readNoticesIn, sortedMachines, unpinMessages, unsentWords,
   type FoundNotice, type Notice, type RequestFailureInfo,
 } from '../../utils/ownerMessages';
 import { noteChannelPosted, noteChannelRefusal } from '../utils/ownerChannel';
@@ -171,15 +171,16 @@ type TieCreate = { kind: 'refused'; cause: string } | { kind: 'unconfirmed'; cau
 
 async function switchNotice(notice: Notice, repeat: boolean, deadline: number): Promise<Answer> {
   const deps = webuiChoiceDeps();
-  const answers = await beforeDeadline(deps.probe(deps.entries()), deadline);
-  if (answers === 'lapsed') return lapsedAnswer(SWITCH_LAPSED);
+  const pass = await beforeDeadline(deps.keeper.pass(() => deps.probe(deps.entries())), deadline);
+  if (pass === 'lapsed') return lapsedAnswer(SWITCH_LAPSED);
+  const { answers } = pass;
   let markerStoreId: string | null;
   try {
     markerStoreId = deps.markerStoreId();
   } catch (error) {
     return { status: 409, body: { success: false, error: `can't confirm the main database: ${unknownStoreWords(error)}; no notice was posted` } };
   }
-  const decision = decideMain(answers, { kind: 'none' }, { markerStoreId, noticeCheckOff: deps.noticeCheckOff(), caller: 'webui' });
+  const decision = decideMain(answers, { kind: 'none' }, { markerStoreId, noticeCheckOff: deps.noticeCheckOff(), caller: 'webui', ties: pass.after });
   if (decision.outcome !== 'chosen') {
     const reason = decision.outcome === 'needs-notice' ? 'the switch notices were not read' : decision.reason;
     return { status: 409, body: { success: false, error: `can't confirm the main database: ${reason}; no notice was posted` } };
@@ -491,6 +492,20 @@ export function createManagedRoutes(botManager: BotManager, migration: Migration
     const deadline = Date.now() + managedTiming.switchMs;
     const answer = await inLine('switch', deadline, SWITCH_BUSY, () => switchNotice(parsed.notice, parsed.repeat, deadline));
     res.status(answer.status).json(answer.body);
+  });
+
+  // NB103: the newest switch notice as the bot reads it, for the manager; it posts and pins nothing.
+  router.get('/switch-notice', async (_req: Request, res: Response) => {
+    if (resolveDataBackend() !== 'postgres') {
+      res.status(409).json({ success: false, error: FILE_BOT });
+      return;
+    }
+    const read = await readNewestNotice({ own: true, budgetMs: managedTiming.switchMs });
+    if (read.kind === 'failed') {
+      res.status(503).json({ success: false, error: `The switch notices could not be read (${read.cause})` });
+      return;
+    }
+    res.json({ success: true, notice: read.kind === 'none' ? null : { generation: read.generation, machines: machinesOf(read), date: read.date } });
   });
 
   // NB5 decision 22: the list of database addresses the bot process uses from now on.

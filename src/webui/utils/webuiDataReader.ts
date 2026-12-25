@@ -10,6 +10,7 @@ import { canonicalGuildKey } from '../../bot/internalSetup/utils/dataKeys';
 import { HOLDER_CHECK_SQL, HOLDER_MAP_SQL } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { addressListInUse, parseAddressList, pgConfig, showEntry, type ListEntry } from '../../utils/databaseAddress';
 import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { memoryTieFile, tieKeeper, TieKeeper } from '../../bot/internalSetup/utils/dataBackends/tieRecord';
 import { MarkerUnreadable, readMarkerStoreId, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { NO_STORE_MADE, noStoreRefusal, noStoreStep, readFoundList, type FoundList } from '../../bot/internalSetup/utils/dataBackends/storeShape';
 import { machineList, readNewestNotice, type NoticeRead } from '../../utils/ownerMessages';
@@ -86,6 +87,8 @@ export interface WebuiChoiceDeps {
   readNotice(own: boolean): Promise<NoticeRead>;
   markerStoreId(): string | null;
   noticeCheckOff(): boolean;
+  /** NB103: every pass goes through it, so a tie it finds is recorded. */
+  keeper: TieKeeper;
 }
 
 const realChoiceDeps: WebuiChoiceDeps = {
@@ -94,12 +97,13 @@ const realChoiceDeps: WebuiChoiceDeps = {
   readNotice: own => (own ? readNewestNotice({ own: true, budgetMs: OWN_READ_BUDGET_MS }) : readNewestNotice()),
   markerStoreId: () => readMarkerStoreId(),
   noticeCheckOff: () => (loadCredentials().DATA_NOTICE_CHECK || '').trim().toLowerCase() === 'off',
+  keeper: tieKeeper(),
 };
 let choiceDeps: WebuiChoiceDeps = realChoiceDeps;
 
-/** Tests give a fake prober and notice read; null restores the real ones. */
+/** Tests give a fake prober and notice read, whose ties stay in memory; null restores the real ones. */
 export function _setWebuiChoiceDeps(over: Partial<WebuiChoiceDeps> | null): void {
-  choiceDeps = over ? { ...realChoiceDeps, ...over } : realChoiceDeps;
+  choiceDeps = over ? { ...realChoiceDeps, ...(over.probe ? { keeper: new TieKeeper(memoryTieFile()) } : {}), ...over } : realChoiceDeps;
 }
 
 /** A marker that can't be read: no choice is made on a guess at the store this machine records. */
@@ -133,14 +137,16 @@ export function _resetWebuiChoice(): void {
 /** One choice by decision 4's pass, decision 8's notice read and decideMain with the marker's store id. */
 async function choose(ownRead: boolean): Promise<WebuiResolution> {
   const deps = choiceDeps;
-  const answers = await deps.probe(deps.entries());
+  const { answers, after } = await deps.keeper.pass(() => deps.probe(deps.entries()));
   let markerStoreId: string | null;
   try {
     markerStoreId = deps.markerStoreId();
   } catch (error) {
     return { refusal: unknownStoreWords(error) };
   }
-  const options: DecideOptions = { markerStoreId, noticeCheckOff: deps.noticeCheckOff(), caller: 'webui' };
+  // A bot process that reports a database has decided under the record itself, and reportCheck refuses every other entry.
+  const own = childCase.kind === 'none' || childCase.kind === 'maintenance';
+  const options: DecideOptions = { markerStoreId, noticeCheckOff: deps.noticeCheckOff(), caller: 'webui', ...(own ? { ties: after } : {}) };
   let decision = decideMain(answers, undefined, options);
   if (decision.outcome === 'needs-notice') decision = decideMain(answers, await deps.readNotice(ownRead), options);
   if (decision.outcome === 'chosen') return { entry: decision.chosen.entry, tag: mainTagOf(decision.generation, decision.machine) };

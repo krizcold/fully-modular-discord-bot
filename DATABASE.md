@@ -46,8 +46,35 @@ The bot checks every address at boot and every 30 seconds while it runs (every 5
 answer). It uses the one database of this bot's store that accepts writes and holds the highest main generation (the
 `smdb_manager.generation` row the Bot Manager keeps; a database without it counts as generation 0). A copy, a
 read-only database and another bot's database are never used. A database that accepts writes with a lower generation
-than another is a replaced main, and the bot ignores it. When two databases accept writes at the same generation, the
-bot stops and says it can't confirm which is the main.
+than another is a replaced main, and the bot ignores it. Two databases that accept writes at the same generation are a
+tie: the bot can't confirm which is the main.
+
+A bot that starts or waits chooses neither of them. A running bot goes on after the first check that finds both, since
+one server that restarts under two addresses looks the same, and logs that it saw them; at the second such check it
+stops, also when checks between them reached only one of the two. A tie is recorded in `/data/.main-tie.json` at its
+first sight, by the bot or by the web UI, so a restart does not forget it. The file holds the addresses and the machines,
+with no user and no password.
+
+While the record stands, a database at that generation is used only when a single check finds it as the main and every
+other recorded one answers as a live copy or with another generation. A database that does not answer, refuses the bot's
+login, is read-only, has left the list or now holds another bot's store settles nothing, and neither does waiting. So a
+bot that restarts, or whose database goes away for a moment, stays stopped while the other database is silent. The web
+UI's Shards section says which databases it found and what keeps it waiting. Three things end the wait:
+
+- Press Keep this machine as the main on the Database screen of the machine to keep, in its Bot Manager. It raises that
+  database's generation, and the bot uses a database above the recorded generation. For a tie at generation 0 that is 2
+  or higher.
+- When that screen shows a copy, stop the bot and the database on the other machine, then press Take over.
+- When no Bot Manager runs the database to keep, make sure that the other one no longer runs, then delete
+  `/data/.main-tie.json`. The bot reads the file at every check, so it needs no restart.
+
+The first two also work when the other machine is gone. The bot deletes the record itself once one check finds one main
+and every other recorded database as a live copy or with another generation.
+
+When `/data/.main-tie.json` cannot be read, the bot chooses no database, says why, and reads the file again at every
+check; a bot that is running goes on. Repair the file, or delete it once only one database of this bot runs. When the
+file cannot be written, the bot logs the cause, keeps the tie in memory and tries again at every check; a restart before
+that forgets the tie.
 
 After its database did not answer, ended the bot's sessions, refused its login or sent a certificate the bot refused,
 whether the bot saw that while saving or while checking on it, the bot saves nothing there until a check made after it

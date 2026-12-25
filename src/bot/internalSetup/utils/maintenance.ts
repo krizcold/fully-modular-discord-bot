@@ -20,6 +20,7 @@ import { readMaintenanceFile } from '../../../utils/maintenanceFile';
 import { loadCredentials, resolveDataBackend } from '../../../utils/envLoader';
 import { addStopStep, exitProcess, hasHeldWrites, heldElsewhere, isExitDraining, openWorkElsewhere, resaveTarget, saveHeldWrites, stopProcess, unansweredRowOps, unsavedRowPaths } from './dataManager';
 import { PASS_BOUND_MS, probePass, setStepLayers, stepLayers, writableAnswer, connectCause, type ProbeAnswer, type SaveOrderRow } from './dataBackends/mainDatabase';
+import { tieKeeper } from './dataBackends/tieRecord';
 import type { SaveAck } from '../fleet/claimStore';
 import { addressListInUse, parseAddressList, showEntry } from '../../../utils/databaseAddress';
 import { heldClauses, type HeldCounts } from './heldWords';
@@ -471,8 +472,8 @@ async function readPass(boundMs: number, untilWritable: boolean): Promise<PassRe
   if (!postgresBot()) return { kind: 'no-database' };
   const list = addressListInUse();
   if (!list) return { kind: 'no-database' };
-  const pass = await probePass(parseAddressList(list), { session: config => shortLivedClient(config) }, boundMs, { untilWritable });
-  return passRead(pass);
+  const pass = await tieKeeper().pass(() => probePass(parseAddressList(list), { session: config => shortLivedClient(config) }, boundMs, { untilWritable }));
+  return passRead(pass.answers);
 }
 
 function passRead(pass: ProbeAnswer[]): PassRead {

@@ -29,7 +29,7 @@ describe('NB24 test 2: decideMain with a tie in the notices', () => {
   it('(b) the tie at 3 and the top at 4 (A): tie with the whole below-the-top text', () => {
     const d = decideMain([db(4, 'A')], notice(3, ['A', 'B']), opts);
     expect(d.outcome).toBe('tie');
-    expect(reasonOf(d)).toBe("2 machines announced main generation 3 in the switch notices (A and B); a:5432/bot holds generation 4 (A), but no switch notice above generation 3 naming one machine has been read, so the bot stays stopped until one is read. While the Bot Manager records two mains, Keep this machine as the main posts one; once one is posted, the Bot Manager posts it again at its next check of the switch notice if it is no longer among the owner's DMs");
+    expect(reasonOf(d)).toBe("2 machines announced main generation 3 in the switch notices (A and B); a:5432/bot holds generation 4 (A), but no switch notice above generation 3 naming one machine has been read, so the bot stays stopped until one is read. Keep this machine as the main, in the Bot Manager of the machine to keep, posts one; once one is posted, the Bot Manager posts it again at its next check of the switch notice if it is no longer among the owner's DMs");
   });
 
   it('(c) the tie at 5 and the top at 3: behind-notice with the tie form', () => {

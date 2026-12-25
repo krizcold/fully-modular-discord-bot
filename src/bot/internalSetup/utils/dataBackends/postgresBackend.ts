@@ -524,7 +524,7 @@ export function latchWords(cause: LatchCause, address: string): string {
   }
   switch (cause.kind) {
     case 'replaced': return `${address} was replaced by ${cause.machine} (generation ${cause.generation})`;
-    case 'tie': return `can't confirm that ${address} is still the main (another database accepts writes at generation ${cause.generation})`;
+    case 'tie': return `can't confirm that ${address} is still the main (another database accepted writes at generation ${cause.generation})`;
     case 'behind-notice': return `can't confirm that ${address} is still the main (generation ${cause.generation} was announced for ${cause.machine})`;
     case 'unknown-store': return `can't confirm that ${address} is still the main (${standingAt(cause.other, cause.standing, cause.generation)}, and the store this machine records is unknown)`;
   }

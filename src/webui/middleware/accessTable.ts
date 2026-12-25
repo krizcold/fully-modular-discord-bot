@@ -80,7 +80,7 @@ export const ROUTE_ROWS: AccessRow[] = [
   ], 'param'),
   ...under('/api/managed', 'manager', [
     ['POST', '/migrate'], ['GET', '/migrate'], ['POST', '/maintenance'], ['POST', '/notify-owner'], ['POST', '/switch-notice'],
-    ['POST', '/addresses'], ['POST', '/memory'],
+    ['GET', '/switch-notice'], ['POST', '/addresses'], ['POST', '/memory'],
   ]),
   { method: 'GET', path: '/', who: 'public' },
   { method: 'GET', path: '/guild', who: 'public' },

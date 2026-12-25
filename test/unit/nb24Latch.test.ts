@@ -17,7 +17,7 @@ describe('NB24 test 6: latchWords with machines', () => {
   it("with one machine or none, today's text of each", () => {
     for (const machines of [undefined, ['B']]) {
       expect(latchWords({ kind: 'tie', generation: 2, ...(machines ? { machines } : {}) }, 'a:5432/bot'))
-        .toBe("can't confirm that a:5432/bot is still the main (another database accepts writes at generation 2)");
+        .toBe("can't confirm that a:5432/bot is still the main (another database accepted writes at generation 2)");
       expect(latchWords({ kind: 'behind-notice', machine: 'B', generation: 2, ...(machines ? { machines } : {}) }, 'a:5432/bot'))
         .toBe("can't confirm that a:5432/bot is still the main (generation 2 was announced for B)");
     }

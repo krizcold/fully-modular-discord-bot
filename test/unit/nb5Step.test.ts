@@ -742,7 +742,7 @@ describe('test 7: the shard layer across the latch and the move (C5, D1, D2, E1,
   });
 
   it('E4: a later latch during the move words the cause "the move stopped while it waited", for one shard and for two', async () => {
-    const WHY2 = "can't confirm that db2:5432/bot is still the main (another database accepts writes at generation 5)";
+    const WHY2 = "can't confirm that db2:5432/bot is still the main (another database accepted writes at generation 5)";
     for (const lose of [[1], [0, 1]]) {
       const r = shardRig();
       await bootedShards(r);

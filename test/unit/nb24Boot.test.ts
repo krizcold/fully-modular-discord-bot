@@ -9,7 +9,7 @@ const A = 'postgresql://u:p@a:5432/bot';
 const DATE = '2026-11-05T12:00:00.000Z';
 const SECOND = 1_000;
 const TIE_AT_3 = "2 machines announced main generation 3 in the switch notices (A and B); can't confirm which is the main, so the bot stays stopped until the owner chooses one in the Bot Manager";
-const BELOW_TIE = "2 machines announced main generation 3 in the switch notices (A and B); a:5432/bot holds generation 4 (A), but no switch notice above generation 3 naming one machine has been read, so the bot stays stopped until one is read. While the Bot Manager records two mains, Keep this machine as the main posts one; once one is posted, the Bot Manager posts it again at its next check of the switch notice if it is no longer among the owner's DMs";
+const BELOW_TIE = "2 machines announced main generation 3 in the switch notices (A and B); a:5432/bot holds generation 4 (A), but no switch notice above generation 3 naming one machine has been read, so the bot stays stopped until one is read. Keep this machine as the main, in the Bot Manager of the machine to keep, posts one; once one is posted, the Bot Manager posts it again at its next check of the switch notice if it is no longer among the owner's DMs";
 
 function answered(generation: number): ProbeAnswer {
   return {

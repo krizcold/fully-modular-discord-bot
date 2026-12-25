@@ -3,6 +3,7 @@ import { Client, type ClientConfig, type Pool } from 'pg';
 
 import { PostgresBackend, checkMoveTarget } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
 import { MainChooser, probePass, settleRetires, type NoticeRead, type ProbeAnswer, type RetireOnWire } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
+import type { TieFile } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
 import { initWorkingSet, type WorkingSetManager } from '../../src/bot/internalSetup/utils/dataBackends/workingSet';
 import { parseAddressList, showEntry } from '../../src/utils/databaseAddress';
 import { fixedDatabase } from './fixedDatabase';
@@ -124,12 +125,16 @@ export interface BotRun {
 /**
  * A bot process's data side on real databases: the real chooser over `list`, the backend, the working set and the
  * move's steps, step (e) the real settleRetires as boot.ts wires it. The claims step answers true (the target holds
- * this process's claim rows) unless one is given; the switch notices read none unless a reader is given.
+ * this process's claim rows) unless one is given; the switch notices read none unless a reader is given. A tie file
+ * (NB103) holds the record of a tie, so a second bot started over it is the same machine after a restart; `started` gets
+ * the run before its backend is ready, for a bot that is to choose nothing.
  */
 export async function startBot(
   list: string[], recordedStore: string, claims: (entry: string) => Promise<boolean> = async () => true,
   readNotice: () => Promise<NoticeRead> = async () => ({ kind: 'none' }), nodeName = 'node-a',
+  tieFile?: TieFile, started: (run: Pick<BotRun, 'chooser' | 'stop'>) => void = () => undefined,
 ): Promise<BotRun> {
+  const keeper = tieFile ? { keeper: new (await import('../../src/bot/internalSetup/utils/dataBackends/tieRecord')).TieKeeper(tieFile) } : {};
   const r = { leaves: [] as string[], moved: [] as string[], retires: [] as RetireOnWire[], reached: [] as string[], list: [...list], checksRunning: 0 } as BotRun;
   const chooser = new MainChooser({
     entries: () => parseAddressList(r.list.join(',')),
@@ -140,9 +145,12 @@ export async function startBot(
     noticeCheckOff: () => false,
     nodeName: () => nodeName,
     onWait: () => undefined,
+    ...keeper,
   });
   const backend = new PostgresBackend({ chooser } as never);
+  const stop = async () => { chooser.stop(); await backend.stop(); };
   backend.start();
+  started({ chooser, stop });
   await untilReady(backend);
   const ws = initWorkingSet(backend);
   chooser.attach(backend, {
@@ -166,8 +174,7 @@ export async function startBot(
     moved: entry => { r.moved.push(entry); },
   });
   return Object.assign(r, {
-    chooser, backend, ws,
-    async stop() { chooser.stop(); await backend.stop(); },
+    chooser, backend, ws, stop,
   });
 }
 

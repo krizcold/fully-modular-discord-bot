@@ -129,7 +129,7 @@ describe("decision 9's wait reasons and decision 6's lines", () => {
 describe("decision 11's <why> for the three causes", () => {
   it.each([
     [{ kind: 'replaced', machine: 'node-b', generation: 2 } as const, 'a:5432/bot was replaced by node-b (generation 2)'],
-    [{ kind: 'tie', generation: 2 } as const, "can't confirm that a:5432/bot is still the main (another database accepts writes at generation 2)"],
+    [{ kind: 'tie', generation: 2 } as const, "can't confirm that a:5432/bot is still the main (another database accepted writes at generation 2)"],
     [{ kind: 'behind-notice', machine: 'node-b', generation: 3 } as const, "can't confirm that a:5432/bot is still the main (generation 3 was announced for node-b)"],
   ])('%j', (cause, text) => {
     expect(seen(latchWords(cause, 'a:5432/bot'))).toBe(text);

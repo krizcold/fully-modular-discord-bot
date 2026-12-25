@@ -9,6 +9,7 @@ import { randomUUID } from 'crypto';
 import { Client as PgClient } from 'pg';
 import { PostgresBackend, SCHEMA_VERSION, checkMoveTarget } from './postgresBackend';
 import { MainChooser, mainTagOf, probePass, setMainChooser, settleRetires, stepLayers, type ChooserDeps, type StoreReport } from './mainDatabase';
+import { tieKeeper } from './tieRecord';
 import { addressListInUse, parseAddressList, pgConfig, showEntry } from '../../../../utils/databaseAddress';
 import { readNewestNotice, sendOwnerDm, waitNonce } from '../../../../utils/ownerMessages';
 import { getNodeName } from '../../fleet/nodeName';
@@ -169,6 +170,7 @@ export function mainChooserDeps(): ChooserDeps {
   return {
     entries: () => parseAddressList(addressListInUse()),
     probe: entries => probePass(entries, { session: config => new PgClient(config) }),
+    keeper: tieKeeper(),
     readNotice: () => readNewestNotice(),
     sendWaitDm: text => sendOwnerDm(text, waitNonce(dataProcessId)),
     markerStoreId: readMarkerStoreId,

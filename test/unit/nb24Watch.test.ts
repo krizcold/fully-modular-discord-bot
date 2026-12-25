@@ -189,7 +189,7 @@ describe('NB24 test 4: the watch with a tie in the notices', () => {
     await tick(60 * SECOND);
     const cause = { kind: 'tie', generation: 3, machines: ['A', 'B'] };
     expect(r.backend.causes).toEqual([cause]);
-    expect(r.leave).toHaveBeenCalledWith("2 machines announced main generation 3 in the switch notices (A and B); b:5432/bot holds generation 4 (B), but no switch notice above generation 3 naming one machine has been read, so the bot stays stopped until one is read. While the Bot Manager records two mains, Keep this machine as the main posts one; once one is posted, the Bot Manager posts it again at its next check of the switch notice if it is no longer among the owner's DMs");
+    expect(r.leave).toHaveBeenCalledWith("2 machines announced main generation 3 in the switch notices (A and B); b:5432/bot holds generation 4 (B), but no switch notice above generation 3 naming one machine has been read, so the bot stays stopped until one is read. Keep this machine as the main, in the Bot Manager of the machine to keep, posts one; once one is posted, the Bot Manager posts it again at its next check of the switch notice if it is no longer among the owner's DMs");
     expect(latchWords(cause as any, 'b:5432/bot')).toBe("can't confirm that b:5432/bot is still the main (2 machines announced generation 3: A and B)");
   });
 

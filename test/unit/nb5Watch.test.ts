@@ -338,7 +338,11 @@ describe('NB5 decision 13: the watch confirms the hold', () => {
     r.chooser.holdStarted(r.backend as any);
     await tick(0);
     expect(r.backend.calls).toEqual(['cause:two addresses answered as different servers at generation 1 in one check: a:5432/bot and b:5432/bot; checking again']);
+    // NB103: silence settles no tie, so the hold stays until B answers as a copy.
     r.answers.set(B, failed(B));
+    await tick(5_000);
+    expect(r.backend.calls.at(-1)).toMatch(/^cause:The bot found two databases that accepted writes at main generation 1, .+ and can't confirm which is the main: b:5432\/bot could not be checked \(/);
+    r.answers.set(B, answered(B, { generation: 1, inRecovery: true }));
     await tick(5_000);
     expect(r.backend.calls.at(-1)).toBe('confirmed');
     const t = await rig({ list: [A, B] });
