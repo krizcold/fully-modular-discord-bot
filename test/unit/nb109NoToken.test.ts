@@ -40,6 +40,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { parseAddressList } from '../../src/utils/databaseAddress';
 import { _resetOwnerMessages, _setOwnerRestFactory, postInPlace, readNewestNotice, readNoticesIn } from '../../src/utils/ownerMessages';
 import type { NoticeRead, ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
+import { tieKeeper } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
 import { _resetRowQueue, rowQueue, useWebuiSessions } from '../../src/bot/internalSetup/utils/sharedStore';
 import { readMarkerStoreId } from '../../src/bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { _resetSharedMirror } from '../../src/bot/internalSetup/utils/sharedMirror';
@@ -436,6 +437,51 @@ describe('NB109: every other cause keeps its answer', () => {
     expect((await manager.runLocalOp('op', async () => ({ ok: true }))).error).toBe(`Can't reach the database to read the shared files (${why}); nothing was saved. Try again in a moment.`);
     expect((await route(createGraveyardRoutes(manager), '/')).body.error).toBe('Data backend unreachable; retry shortly');
     await nothingServed();
+  });
+});
+
+describe('NB138: the answers while a tie on record keeps the choice from every database', () => {
+  const B = 'postgres://bot:pw@b.example:5432/bot';
+  const main = (host: string, entry: string) => ({ ...database(), address: `${host}:5432/bot`, entry, machine: host, sysid: host }) as ProbeAnswer;
+  const silent = { kind: 'failed', address: 'b.example:5432/bot', entry: B, cause: 'a timeout', atLogin: true } as ProbeAnswer;
+  const file = dataPath('.main-tie.json');
+  let probed: ProbeAnswer[];
+  const rules = (keeper: object) => _setWebuiChoiceDeps({ entries: () => parseAddressList(`${A},${B}`), probe: async () => probed, markerStoreId: () => null, noticeCheckOff: () => true, ...keeper });
+  beforeEach(() => {
+    credentials('token', '1', '2');
+    probed = [main('a.example', A), silent];
+  });
+  afterEach(() => {
+    fs.rmSync(file, { force: true });
+    expect(pools.made).toBe(0);
+  });
+
+  it.each([
+    ['the other database does not answer', /^The bot found two databases that accepted writes at main generation 1, .* delete \/data\/\.main-tie\.json, which the bot reads at every check$/, async () => {
+      rules({});
+      probed = [main('a.example', A), main('b.example', B)];
+      await chooseNow();
+      probed = [main('a.example', A), silent];
+    }],
+    ['the record cannot be read', /^\/data\/\.main-tie\.json cannot be read \(.* or delete it once only one database of this bot runs$/, async () => {
+      fs.writeFileSync(file, '{ not json');
+      rules({ keeper: tieKeeper() });
+    }],
+  ] as Array<[string, RegExp, () => Promise<void>]>)('%s: every place names the tie and its way out, and no retry', async (_what, form, arrange) => {
+    await arrange();
+    const { refusal } = (await chooseNow()).resolution as { refusal: string };
+    expect(refusal).toMatch(form);
+    const said = (what: string, nothing = 'nothing was changed') => `Can't read ${what} from the database; ${nothing}. ${refusal}.`;
+    expect.soft(await repos()).toEqual({ status: 503, body: { success: false, error: said("the App Store's files") } });
+    expect.soft((await manager.runLocalOp('op', async () => ({ ok: true }))).error).toBe(said('the shared files', 'nothing was saved'));
+    expect.soft(await route(createConfigRoutes(manager), '/list', { query: { guildId: GUILD } })).toEqual({ status: 503, body: { success: false, error: said("this server's files") } });
+    expect.soft(await route(createGraveyardRoutes(manager), '/')).toEqual({ status: 503, body: { success: false, code: 'tie', error: said('the graveyard list') } });
+    const stderr: string[] = [];
+    vi.spyOn(process, 'exit').mockImplementation(((code: number) => { throw new Error(`exit ${code}`); }) as never);
+    vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => { stderr.push(String(chunk)); return true; }) as never);
+    const client = { request: async () => ({ ok: false, ...await route(createGraveyardRoutes(manager), '/', { query: { guildId: GUILD } }) }) } as unknown as Client;
+    await expect(dispatch(client, ['graveyard', 'restore', GUILD], {})).rejects.toThrow('exit 1');
+    expect(stderr.join('')).toBe(`smdb: Nothing was restored. ${said('the graveyard list')}\n`);
   });
 });
 

@@ -382,7 +382,7 @@ const HANDLERS: Record<string, Handler> = {
       const list = await c.client.request('GET', `/api/data/graveyard${qs({ guildId })}`, { timeoutMs: RESTORE_LIST_MS });
       const listed = list.body as { success?: unknown; entries?: Array<{ guildId?: unknown; retiredAt?: unknown }>; error?: unknown; code?: unknown } | null;
       if (!list.ok || listed?.success !== true || !Array.isArray(listed.entries)) {
-        namesWayOut = listed?.code === 'no-token' || listed?.code === 'no-store';
+        namesWayOut = ['no-token', 'no-store', 'tie'].includes(String(listed?.code));
         throw new Error(typeof listed?.error === 'string' ? listed.error : `HTTP ${list.status}`);
       }
       for (const entry of listed.entries) {

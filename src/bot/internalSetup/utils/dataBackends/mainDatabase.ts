@@ -267,6 +267,9 @@ export function tieUnreadableText(cause: string): string {
   return `${tieUnreadable(cause)}; it chooses no database and reads that file again at every check. Repair the file, or delete it once only one database of this bot runs`;
 }
 
+/** Whether T1 or T2 refused a choice: no retry gets past either, and both end with the way out. */
+export const refusedByTie = (reason: string): boolean => reason.includes(TIE_FILE_SHOWN);
+
 /** T4: a serving bot goes on after one sight of a tie. */
 function tieServingText(record: TieRecord, address: string, machine: string | null, mine: string[]): string {
   const own = record.sides.find(s => s.addresses.some(a => mine.includes(a)));
