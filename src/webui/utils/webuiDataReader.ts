@@ -10,7 +10,8 @@ import { canonicalGuildKey } from '../../bot/internalSetup/utils/dataKeys';
 import { HOLDER_CHECK_SQL, HOLDER_MAP_SQL } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { addressListInUse, parseAddressList, pgConfig, showEntry, type ListEntry } from '../../utils/databaseAddress';
 import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
-import { MarkerUnreadable, readMarkerStoreId } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
+import { MarkerUnreadable, readMarkerStoreId, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
+import { NO_STORE_MADE, noStoreRefusal, noStoreStep, readFoundList, type FoundList } from '../../bot/internalSetup/utils/dataBackends/storeShape';
 import { machineList, readNewestNotice, type NoticeRead } from '../../utils/ownerMessages';
 
 const READER_ERROR = 'data backend unreachable';
@@ -155,6 +156,8 @@ const missingValues = (): string[] => validateCredentials(loadCredentials({ quie
 const startStep = (missing: string[]): string => (missing.length === 0 ? 'start the bot'
   : `set ${machineList(missing)} in the env editor of the bot manager (or /data/.env on a bot without a manager), then start the bot`);
 
+const sentence = (step: string): string => `${step[0].toUpperCase()}${step.slice(1)}.`;
+
 function ownChoice(): WebuiResolution {
   if (!ownRunning && Date.now() - ownStartedAt >= OWN_CHOICE_EVERY_MS) {
     ownStartedAt = Date.now();
@@ -284,13 +287,62 @@ export function noTokenText(cause: string, what: string, nothing: string): strin
   const missing = missingValues();
   const why = end >= 0 && missing.includes('DISCORD_TOKEN') ? cause.slice(cause.startsWith(`${READER_ERROR} (`) ? READER_ERROR.length + 2 : 0, end)
     : TOKEN_WAS_NOT_SET;
-  const step = startStep(missing);
-  return `Can't read ${what} from the database (${why}); ${nothing}. ${step[0].toUpperCase()}${step.slice(1)}.`;
+  return `Can't read ${what} from the database (${why}); ${nothing}. ${sentence(startStep(missing))}`;
 }
 
-/** The 503 of a route whose read found no database to use. */
+const NEVER_STARTED = 'the bot has not set up its database yet: it does that at its first start';
+
+/** A read of a database that holds no store at all: its message says why and ends with the way out. */
+export class NoStoreRead extends Error {}
+
+const missingTable = (error: unknown): boolean => ['42P01', '3F000'].includes((error as { code?: unknown } | null | undefined)?.code as string);
+
+/** A read that met no such table, whether or not the database holds a store. */
+export const readMetNoTable = (error: unknown): boolean => error instanceof NoStoreRead || missingTable(error);
+
+const unanswered = (error: unknown): boolean => typeof (error as { code?: unknown } | null | undefined)?.code !== 'string';
+
+/** Why a database without the read's table holds no store; null when it holds relations, a bot process reported it or the files don't settle it. */
+function noStoreRead(found: FoundList): NoStoreRead | null {
+  // A bot process that reported this database may have made or served the store it lacks now.
+  if (childCase.kind === 'reported' || found.relations.length > 0 || recognitionRefusal() !== null) return null;
+  const recorded = choiceDeps.markerStoreId();
+  if (recorded) return new NoStoreRead(`${noStoreRefusal(recorded, found).reason}; ${noStoreStep(recorded)}`);
+  // A bot process that runs has started, so the missing tables have another cause.
+  if (childCase.kind !== 'none') return null;
+  return new NoStoreRead(`${NEVER_STARTED}; ${startStep(missingValues())}`);
+}
+
+/** The error of a failed read: a missing table asks what the database holds, and that query's own failure keeps the first error. */
+async function readError(error: unknown, send: (text: string) => Promise<unknown>): Promise<unknown> {
+  if (!missingTable(error)) return error;
+  try {
+    return noStoreRead(await readFoundList({ query: send })) ?? error;
+  } catch {
+    return error;
+  }
+}
+
+/** The answer to a read or a save whose cause is a NoStoreRead's message; null for any other cause. */
+function noStoreText(cause: string, what: string, nothing: string): string | null {
+  if (cause.startsWith(`${NEVER_STARTED}; `)) {
+    return `Can't read ${what} from the database (${NEVER_STARTED}); ${nothing}. ${sentence(startStep(missingValues()))}`;
+  }
+  const end = cause.indexOf(`${NO_STORE_MADE}; point DATA_BACKEND_URL`);
+  if (end < 0) return null;
+  const cut = end + NO_STORE_MADE.length;
+  return `Can't read ${what} from the database (${cause.slice(0, cut)}); ${nothing}. ${sentence(cause.slice(cut + 2))}`;
+}
+
+/** The answer to a read or a save whose cause no retry gets past, ending with the way out; null for any other cause. */
+export function noRetryText(cause: string, what: string, nothing: string): string | null {
+  // A NoStoreRead's step can hold the token's step, so it is asked first.
+  return noStoreText(cause, what, nothing) ?? noTokenText(cause, what, nothing);
+}
+
+/** The 503 of a route whose read found no database to use, or no store in it. */
 export function unreachableText(error: unknown, what: string): string {
-  return noTokenText(error instanceof Error ? error.message : String(error), what, 'nothing was changed') ?? 'Data backend unreachable; retry shortly';
+  return noRetryText(error instanceof Error ? error.message : String(error), what, 'nothing was changed') ?? 'Data backend unreachable; retry shortly';
 }
 
 /** Waits for a pooled connection at most boundMs; one handed out later goes back to the pool. */
@@ -350,21 +402,23 @@ export class WebuiDataReader {
 
   /**
    * One statement under its own client bound, its hand-out bounded too: an error keeps its SQLSTATE, and a client
-   * whose query got no answer is destroyed.
+   * whose query got no answer is destroyed. askStore false keeps the error of a missing table as it is.
    */
-  private async boundedQuery(text: string, params: unknown[], boundMs: number): Promise<{ rows: any[]; url: string }> {
+  private async boundedQuery(text: string, params: unknown[], boundMs: number, askStore = true): Promise<{ rows: any[]; url: string }> {
     const pool = this.getPool();
     const url = this.poolUrl!;
     const started = Date.now();
     const client = await connectWithin(pool, Math.min(QUERY_BOUND_MS, boundMs), "the web UI's reader pool", READER_MAX);
+    const left = () => Math.max(1, Math.min(QUERY_BOUND_MS, boundMs - (Date.now() - started)));
     let destroy = false;
     try {
-      const left = Math.max(1, Math.min(QUERY_BOUND_MS, boundMs - (Date.now() - started)));
-      const result = await client.query({ text, values: params, query_timeout: left } as QueryConfig);
+      const result = await client.query({ text, values: params, query_timeout: left() } as QueryConfig);
       return { rows: result.rows, url };
     } catch (error) {
-      destroy = typeof (error as { code?: unknown })?.code !== 'string';
-      throw error;
+      destroy = unanswered(error);
+      if (!askStore) throw error;
+      throw await readError(error, catalog => client.query({ text: catalog, query_timeout: left() } as QueryConfig)
+        .catch(failure => { destroy = unanswered(failure); throw failure; }));
     } finally {
       client.release(destroy ? true : undefined);
     }
@@ -378,14 +432,15 @@ export class WebuiDataReader {
     const pool = this.getPool();
     const started = Date.now();
     const client = await connectWithin(pool, Math.min(QUERY_BOUND_MS, boundMs), "the web UI's reader pool", READER_MAX);
+    const left = () => Math.max(1, boundMs - (Date.now() - started));
     let destroy = false;
     try {
-      const left = Math.max(1, boundMs - (Date.now() - started));
-      const result = await client.query({ text, values, query_timeout: left } as QueryConfig);
+      const result = await client.query({ text, values, query_timeout: left() } as QueryConfig);
       return { rows: result.rows };
     } catch (error) {
-      destroy = typeof (error as { code?: unknown })?.code !== 'string';
-      throw error;
+      destroy = unanswered(error);
+      throw await readError(error, catalog => client.query({ text: catalog, query_timeout: left() } as QueryConfig)
+        .catch(failure => { destroy = unanswered(failure); throw failure; }));
     } finally {
       client.release(destroy ? true : undefined);
     }
@@ -407,21 +462,23 @@ export class WebuiDataReader {
   /** NB5 decision 23: the owner_channel row's value, null for no row (or no meta table yet). */
   async ownerChannelRow(boundMs = QUERY_BOUND_MS): Promise<unknown | null> {
     try {
-      const { rows } = await this.boundedQuery(`SELECT value FROM smdb_data.meta WHERE key = 'owner_channel'`, [], boundMs);
+      const { rows } = await this.boundedQuery(`SELECT value FROM smdb_data.meta WHERE key = 'owner_channel'`, [], boundMs, false);
       return rows.length > 0 ? rows[0].value : null;
     } catch (error) {
-      const code = (error as { code?: unknown })?.code;
-      if (code === '42P01' || code === '3F000') return null;
+      if (missingTable(error)) return null;
       throw error;
     }
   }
 
   private async query(text: string, params: any[]): Promise<any[]> {
+    let pool: Pool | undefined;
     try {
-      const result = await this.getPool().query(text, params);
+      pool = this.getPool();
+      const result = await pool.query(text, params);
       return result.rows;
     } catch (error) {
-      if (isDataBackendUnreachable(error)) throw error;
+      const failure = await readError(error, catalog => pool!.query(catalog));
+      if (isDataBackendUnreachable(failure)) throw failure;
       throw new Error(READER_ERROR);
     }
   }
@@ -531,8 +588,9 @@ export class WebuiDataReader {
   }
 }
 
+/** A read that found no database to use, or no store in it. */
 export function isDataBackendUnreachable(error: unknown): boolean {
-  return error instanceof Error && (error.message === READER_ERROR || error.message.startsWith(`${READER_ERROR} (`));
+  return error instanceof NoStoreRead || error instanceof Error && (error.message === READER_ERROR || error.message.startsWith(`${READER_ERROR} (`));
 }
 
 let instance: WebuiDataReader | null = null;

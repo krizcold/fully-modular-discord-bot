@@ -7,7 +7,7 @@ import { BotManager, ROUTE_TEXT } from '../botManager';
 import { resolveDataBackend } from '../../utils/envLoader';
 import { listGraveyardEntries, restoreNoAnswerEnding } from '../../bot/internalSetup/utils/dataManager';
 import { readFileMarker, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
-import { getWebuiDataReader, isDataBackendUnreachable, noTokenText, unreachableText } from '../utils/webuiDataReader';
+import { getWebuiDataReader, isDataBackendUnreachable, noRetryText, NoStoreRead, unreachableText } from '../utils/webuiDataReader';
 import { hopFailure } from './hopFailure';
 import { planGuildChange, remoteRestoreNoAnswerCause, sendGuildChange } from '../utils/guildRequests';
 
@@ -79,11 +79,12 @@ async function newestEntry(guildId: string): Promise<{ n: number | undefined } |
   }
 }
 
-/** `no-token`: the answer names its own way out, so `smdb graveyard restore` adds no retry to it. */
-function listUnread(error: unknown): { success: false; error: string; code?: 'no-token' } {
+/** `no-token` and `no-store`: the answer names its own way out, so `smdb graveyard restore` adds no retry to it. */
+function listUnread(error: unknown): { success: false; error: string; code?: 'no-token' | 'no-store' } {
   const what = 'the graveyard list';
-  const noToken = noTokenText(error instanceof Error ? error.message : String(error), what, 'nothing was changed');
-  return noToken === null ? { success: false, error: unreachableText(error, what) } : { success: false, error: noToken, code: 'no-token' };
+  const text = noRetryText(error instanceof Error ? error.message : String(error), what, 'nothing was changed');
+  if (text === null) return { success: false, error: unreachableText(error, what) };
+  return { success: false, error: text, code: error instanceof NoStoreRead ? 'no-store' : 'no-token' };
 }
 
 export function createGraveyardRoutes(botManager: BotManager): Router {
@@ -174,7 +175,9 @@ export function createGraveyardRoutes(botManager: BotManager): Router {
       if (plan.kind !== 'refuse') {
         const newest = await newestEntry(guildId);
         if ('error' in newest) {
-          res.status(503).json({ success: false, error: `the graveyard list could not be read (${newest.error}); nothing was restored; try again in a moment` });
+          const error = noRetryText(newest.error, 'the graveyard list', 'nothing was restored')
+            ?? `the graveyard list could not be read (${newest.error}); nothing was restored; try again in a moment`;
+          res.status(503).json({ success: false, error });
           return;
         }
         n = newest.n;

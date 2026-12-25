@@ -841,18 +841,22 @@ export function storeIdRefusal(markerStoreId: string): Refusal {
   };
 }
 
+export const NO_STORE_MADE = 'so this bot made no store there';
+export const noStoreStep = (markerStoreId: string): string =>
+  `point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at the database that holds store ${markerStoreId}, or restore that store's backup into this database, then restart the bot; or, to start a new, empty store in this database, set storeId to null in /data/.backend.json and restart the bot (the old store's data is not in this database)`;
+
 /**
  * NB35: a database that holds no store, while this machine's marker records the store id of the deployment's store; a
  * new store there would get another id, which the identity check then refuses.
  */
 export function noStoreRefusal(markerStoreId: string, found: FoundList): Refusal {
   const what = found.schemaExists ? 'its smdb_data schema holds no table' : 'it has no smdb_data schema';
-  const reason = `this machine's /data/.backend.json records store ${markerStoreId}, but the configured database ${found.db} holds no store (${what}), so this bot made no store there`;
+  const reason = `this machine's /data/.backend.json records store ${markerStoreId}, but the configured database ${found.db} holds no store (${what}), ${NO_STORE_MADE}`;
   return {
     header: `schema-mismatch: ${reason}; refusing to serve`,
     lines: [],
     reason,
-    fix: `${KEPT}point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at the database that holds store ${markerStoreId}, or restore that store's backup into this database, then restart the bot; or, to start a new, empty store in this database, set storeId to null in /data/.backend.json and restart the bot (the old store's data is not in this database)`,
+    fix: `${KEPT}${noStoreStep(markerStoreId)}`,
   };
 }
 

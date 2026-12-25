@@ -16,7 +16,7 @@ import type { SharedStatement } from '../../bot/internalSetup/utils/dataBackends
 import type { RunningMigration } from '../../bot/internalSetup/utils/dataMigration';
 import { gateOwnerChannelText, restoreGate, type ClosedRestoreGate } from '../backups/restoreState';
 import {
-  CHOOSING_REFUSAL, chooseNow, getWebuiDataReader, resolveWebuiDatabase, unreachableReason, webuiChildCase,
+  CHOOSING_REFUSAL, chooseNow, getWebuiDataReader, readMetNoTable, resolveWebuiDatabase, unreachableReason, webuiChildCase,
   webuiFirstCheck, webuiReportCount, webuiSecondCheck, type WebuiCheckRefusal, type WebuiResolution,
 } from './webuiDataReader';
 
@@ -65,8 +65,7 @@ async function readKeyRow(key: string, boundMs: number): Promise<string | null> 
       return raw;
     }
   } catch (error) {
-    const code = (error as { code?: unknown })?.code;
-    if (code === '42P01' || code === '3F000') return null;
+    if (readMetNoTable(error)) return null;
     throw new Error(causeOf(error));
   }
 }

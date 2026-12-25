@@ -11,7 +11,7 @@ import { rowBackend, rowQueue, sharedKeyOf } from '../../bot/internalSetup/utils
 import { resolveDataBackend } from '../../utils/envLoader';
 import { failureOf } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { NB7_TEXTS, remoteReadDoc, runHolderCheck, switchOnNotHeld, type CheckAnswer, type Plan } from './guildRequests';
-import { noTokenText, unreachableText } from './webuiDataReader';
+import { noRetryText, unreachableText } from './webuiDataReader';
 import { hopFailure } from '../routes/hopFailure';
 import type { BotManager } from '../botManager';
 
@@ -130,7 +130,7 @@ async function readSharedDown(key: string): Promise<ServedRead> {
     return { ok: true, content: body.toString('utf8'), notice: BOT_DOWN_DATABASE_NOTICE };
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
-    return { ok: false, status: 503, error: noTokenText(cause, 'this file', 'nothing was changed') ?? `Can't reach the database to read this file (${cause})` };
+    return { ok: false, status: 503, error: noRetryText(cause, 'this file', 'nothing was changed') ?? `Can't reach the database to read this file (${cause})` };
   }
 }
 
@@ -162,7 +162,10 @@ export async function readServedGuild(botManager: BotManager, target: GuildReadT
       return databaseRead(target, NB7_TEXTS.heldNotice(plan.holder!.name), leftOf());
     }
     const check = await runHolderCheck(target.guildId);
-    if (check.kind === 'failed') return { ok: false, status: 503, error: NB7_TEXTS.readLookupFailed(describeLookupFailure(check.error)) };
+    if (check.kind === 'failed') {
+      const cause = describeLookupFailure(check.error);
+      return { ok: false, status: 503, error: noRetryText(cause, 'which machine runs this server', 'nothing was changed') ?? NB7_TEXTS.readLookupFailed(cause) };
+    }
     return databaseRead(target, noticeOf(check));
   }
   if (reply?.code !== 'bot-down' && reply?.code !== 'starting') return refused(reply, 'Guild data operation failed');
