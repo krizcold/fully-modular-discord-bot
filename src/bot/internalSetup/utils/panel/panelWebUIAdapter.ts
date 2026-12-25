@@ -1,7 +1,7 @@
 // Panel Web-UI Adapter - Handles panel execution for Web-UI interface
 
 import { Client, ModalBuilder, ModalSubmitFields, ButtonInteraction, Guild, GuildMember, User } from 'discord.js';
-import { buildWebModalFields, modalPartTypes, webModalId, WebModalMismatch } from './webModalFields';
+import { buildWebModalFields, isConsoleSubmit, modalPartTypes, webModalId, WebModalMismatch } from './webModalFields';
 import { PanelOptions, PanelContext } from '../../../types/panelTypes';
 import { serializePanelResponse, SerializedPanelResponse, extractUserIdsFromResponse, resolveUsers, serializeModal } from '../panelSerializer';
 import { getAdminPanelList } from './adminPanelUI';
@@ -525,6 +525,11 @@ export class PanelWebUIAdapter {
     } catch (error) {
       if (!(error instanceof WebModalMismatch)) throw error;
       return { success: false, error: `${error.message} Nothing was changed. Open the pop-up again and submit it.` };
+    }
+
+    if (isConsoleSubmit(fields)) {
+      context.withoutPopUp = true;
+      context.sentFields = Object.keys(fields).filter(id => fields[id] !== null && fields[id] !== undefined);
     }
 
     // Broadcast=true: modal submissions may change panel state visible to other users

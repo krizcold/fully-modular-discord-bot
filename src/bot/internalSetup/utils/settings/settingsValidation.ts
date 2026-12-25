@@ -15,8 +15,8 @@ import type {
   ValidationResult,
   ValidationError,
   ConditionEvaluationResult,
+  ConditionOperator,
   ConditionRule,
-  ConditionGroup,
   SettingConditions,
   HardLimitOverride,
 } from '@bot/types/settingsTypes';
@@ -400,37 +400,39 @@ function evaluateConditionRule(
   }
 }
 
+const CONDITION_OPERATORS: readonly unknown[] = [
+  'equals', 'notEquals', 'greaterThan', 'lessThan', 'greaterThanOrEquals', 'lessThanOrEquals',
+  'contains', 'notContains', 'isEmpty', 'isNotEmpty',
+] satisfies ConditionOperator[];
+
 /**
  * Recursively evaluate a condition (rule or group)
  *
  * @param condition - Condition rule or group to evaluate
  * @param values - Current settings values
- * @returns true if condition is met
+ * @returns true if condition is met; undefined when the schema wrote something that is not a condition. A group skips
+ * such members.
  */
 function evaluateCondition(
-  condition: ConditionRule | ConditionGroup,
+  condition: unknown,
   values: Record<string, SettingValue>
-): boolean {
-  // Check if it's a group
+): boolean | undefined {
+  if (typeof condition !== 'object' || condition === null || Array.isArray(condition)) return undefined;
+
   if ('all' in condition || 'any' in condition) {
-    const group = condition as ConditionGroup;
-
-    if (group.all && group.all.length > 0) {
-      // All conditions must be true
-      return group.all.every(c => evaluateCondition(c, values));
-    }
-
-    if (group.any && group.any.length > 0) {
-      // Any condition must be true
-      return group.any.some(c => evaluateCondition(c, values));
-    }
-
+    const { all, any } = condition as { all?: unknown; any?: unknown };
+    const lists = [all, any].filter(list => list !== undefined && list !== null);
+    const list = lists.find((l): l is unknown[] => Array.isArray(l) && l.length > 0);
     // Empty group = true
-    return true;
+    if (!list) return lists.every(Array.isArray) ? true : undefined;
+    const met = list.map(c => evaluateCondition(c, values)).filter(result => result !== undefined);
+    if (met.length === 0) return undefined;
+    return list === all ? met.every(Boolean) : met.some(Boolean);
   }
 
-  // It's a rule
-  return evaluateConditionRule(condition as ConditionRule, values);
+  const rule = condition as ConditionRule;
+  if (typeof rule.field !== 'string' || !CONDITION_OPERATORS.includes(rule.operator)) return undefined;
+  return evaluateConditionRule(rule, values);
 }
 
 /**
@@ -455,12 +457,12 @@ export function evaluateConditions(
 
   // Evaluate show condition
   if (conditions.show) {
-    result.visible = evaluateCondition(conditions.show, values);
+    result.visible = evaluateCondition(conditions.show, values) ?? true;
   }
 
   // Evaluate disable condition
   if (conditions.disable) {
-    result.disabled = evaluateCondition(conditions.disable, values);
+    result.disabled = evaluateCondition(conditions.disable, values) ?? false;
   }
 
   return result;
@@ -544,8 +546,10 @@ export function parseSettingValue(
   settingType: string
 ): SettingValue {
   switch (settingType) {
-    case 'boolean':
-      return value.toLowerCase() === 'true';
+    case 'boolean': {
+      const text = value.toLowerCase();
+      return text === 'true' ? true : text === 'false' ? false : null;
+    }
 
     case 'number':
       return parseWholeNumber(value);

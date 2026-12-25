@@ -112,7 +112,11 @@ const SCHEMA = {
 const NO_VALUES = Symbol('no values');
 
 function rig(fields: Record<string, unknown> | null, pending: Record<string, unknown> = {}) {
-  const state: SettingsPanelState = { currentSection: '', currentPage: 0, pendingChanges: { ...pending } as never };
+  const basis = (key: string) => ({ saved: store.clamped?.[key]?.stored ?? store.values[key], limit: store.limits[key] ?? {} });
+  const state: SettingsPanelState = {
+    currentSection: '', currentPage: 0, pendingChanges: { ...pending } as never,
+    bases: new Map(Object.keys(pending).map(key => [key, basis(key)])) as never,
+  };
   const interaction = {
     fields: {
       getField: (id: string) => {
@@ -124,7 +128,7 @@ function rig(fields: Record<string, unknown> | null, pending: Record<string, unk
     deferUpdate: async () => {}, followUp: async () => {}, replied: false, deferred: false,
   };
   const ctx = {
-    context: { interaction, guildId: 'g1', userId: 'u', panelId: 'p', accessMethod: 'web_ui' } as any,
+    context: { interaction, guildId: 'g1', userId: 'u', panelId: 'p', accessMethod: 'web_ui', withoutPopUp: true } as any,
     moduleName: 'm', category: 'c', schema: SCHEMA, panelId: 'p',
     getState: () => state, setState: () => {}, render: () => ({ content: 'view' }) as any,
   };

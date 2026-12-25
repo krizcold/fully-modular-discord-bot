@@ -199,7 +199,7 @@ describe('a button whose answer is lost', () => {
     const { client, wire, emit } = refusing();
     let drawn: unknown;
     await emit(pressed('panel_settings_m_btn_save'), async interaction => {
-      const state: any = { pendingChanges: { title: 'x' } };
+      const state: any = { pendingChanges: { title: 'x' }, bases: new Map([['title', { saved: undefined, limit: {} }]]) };
       drawn = await handleSettingsButton({
         context: { interaction, client, guildId: '77' }, moduleName: 'm', category: 'c', panelId: 'settings_m',
         schema: { settings: {} }, getState: () => state, setState: () => undefined, render: () => 'drawn',

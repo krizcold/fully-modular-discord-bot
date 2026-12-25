@@ -36,7 +36,7 @@ import { moduleConfigErrors, parseSettingValue, validateValue } from '../../src/
 import { guildSettingsFileErrors, loadModuleSettings } from '../../src/bot/internalSetup/utils/settings/settingsStorage';
 import { buildResetModal } from '../../src/bot/internalSetup/utils/settings/settingsBuilder';
 import { handleJsonEditorModal } from '../../src/bot/internalSetup/utils/json/jsonEditorSubpanel';
-import { handleSettingsModal } from '../../src/bot/internalSetup/utils/settings/settingsHandlers';
+import { handleSettingsModal as submitModal } from '../../src/bot/internalSetup/utils/settings/settingsHandlers';
 
 beforeEach(() => {
   files.clear();
@@ -88,12 +88,19 @@ function ctx(fields: Record<string, string>, guildId: string | null) {
     sent,
     state,
     handler: {
-      context: { guildId, interaction, userId: 'u' } as any,
+      sent,
+      context: { guildId, interaction, userId: 'u', withoutPopUp: true } as any,
       moduleName: 'm', category: 'c', schema: schema as any, defaultSection: 's',
       getState: () => state, setState: () => {}, render: () => ({}) as any,
     } as any,
   };
 }
+
+/** A console submit's refusal comes with the answer; what is still sent as a message is in `sent` already. */
+const handleSettingsModal = async (handler: any, modalId: string) => {
+  const answer: any = await submitModal(handler, modalId);
+  if (answer?.notification) handler.sent.push(answer.notification.message);
+};
 
 describe('the modals', () => {
   it('a partial number in a guild edit is refused and not staged', async () => {

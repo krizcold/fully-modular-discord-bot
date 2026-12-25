@@ -62,7 +62,6 @@ export {
   getSettingDefault,
   getModuleSetting,
   exportModuleSettings,
-  importModuleSettings,
   getMergedHardLimits,
 } from './settingsStorage';
 

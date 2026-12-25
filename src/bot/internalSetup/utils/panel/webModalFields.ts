@@ -32,27 +32,35 @@ export function modalPartTypes(modal: { toJSON(): unknown }): Map<string, number
   return types;
 }
 
+/** The web form types every field and the console types none, so a submit with no type is the console's. */
+export function isConsoleSubmit(record: Record<string, unknown>): boolean {
+  return !Object.keys(record).some(key => key.startsWith(WEB_FIELD_TYPE));
+}
+
 /** A web submit that does not answer the pop-up the bot opened for it. */
 export class WebModalMismatch extends Error {}
 
+/** The text of a value the console sent as a JSON number or boolean. */
+const asText = (value: any) => (typeof value === 'number' || typeof value === 'boolean' ? String(value) : value);
+
 /**
  * A field whose type the server cannot know (no pop-up opened in this run, no type sent, as the console's
- * `smdb panels modal --fields` sends) answers the getters the web panel's fields had before typed submits.
+ * `smdb panels modal --fields` sends) answers the getters the web panel's fields had before typed submits; a list is read as the picks of a menu.
  */
 function untypedFields(record: Record<string, any>, typed: ModalSubmitFields, isUntyped: (customId: string) => boolean): ModalSubmitFields {
   const fields = Object.create(typed) as ModalSubmitFields;
   const own = fields as any;
-  own.getTextInputValue = (customId: string) => isUntyped(customId) ? record[customId] || '' : typed.getTextInputValue(customId);
+  own.getTextInputValue = (customId: string) => isUntyped(customId) ? asText(record[customId]) || '' : typed.getTextInputValue(customId);
   own.getField = (customId: string, type?: any) => {
     if (!isUntyped(customId)) return type === undefined ? typed.getField(customId) : typed.getField(customId, type);
     const value = record[customId];
-    if (!value) return null;
+    if (value === undefined || value === null || value === '') return null;
     return { customId, type: 6, values: Array.isArray(value) ? value : [value], value };
   };
   own.getStringSelectValues = (customId: string) => {
     if (!isUntyped(customId)) return typed.getStringSelectValues(customId);
-    const value = record[customId];
-    return value ? [value] : [];
+    const value = asText(record[customId]);
+    return Array.isArray(value) ? value.map(asText) : value ? [value] : [];
   };
   own.getUploadedFiles = (customId: string, required?: boolean) => {
     if (!isUntyped(customId)) return typed.getUploadedFiles(customId, required as any);
@@ -121,8 +129,7 @@ function uploadedFiles(record: Record<string, unknown>, customId: string): Attac
 export async function buildWebModalFields(
   record: Record<string, unknown>, client: Client, guild: Guild | null | undefined, popUp?: Map<string, number> | null,
 ): Promise<ModalSubmitFields> {
-  // The web form types every field and the console types none, so a submit with no type reads as the console's.
-  if (!Object.keys(record).some(key => key.startsWith(WEB_FIELD_TYPE))) popUp = null;
+  if (isConsoleSubmit(record)) popUp = null;
   const ids = new Set<string>();
   for (const key of Object.keys(record)) {
     const prefix = RESERVED.find(p => key.startsWith(p));

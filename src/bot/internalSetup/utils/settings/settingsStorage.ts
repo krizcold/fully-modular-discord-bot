@@ -234,49 +234,6 @@ export function exportModuleSettings(moduleName: string, guildId?: string | null
   return JSON.stringify(loadRawSettings(moduleName, guildId), null, 2);
 }
 
-/** Import settings from JSON */
-export function importModuleSettings(moduleName: string, jsonData: string | Record<string, SettingValue>, guildId?: string | null): { success: boolean; errors: string[] } {
-  const schema = getSettingsSchema(moduleName);
-  if (!schema) return { success: false, errors: ['No schema found'] };
-
-  let data: Record<string, SettingValue>;
-  try {
-    data = typeof jsonData === 'string' ? JSON.parse(jsonData) : jsonData;
-  } catch {
-    return { success: false, errors: ['Invalid JSON'] };
-  }
-
-  const errors: string[] = [];
-  const validSettings: Record<string, SettingValue> = {};
-  // Use effective limits (schema + system + tier hard limits) so an import
-  // cannot bypass caps that the panel UI enforces.
-  const mergedLimits = getMergedHardLimits(moduleName, guildId);
-
-  for (const [key, value] of Object.entries(data)) {
-    const definition = schema.settings[key];
-    if (!definition) {
-      errors.push(`Unknown: ${key}`);
-      continue;
-    }
-    const result = validateValueWithEffectiveLimits(value, definition, mergedLimits[key]);
-    if (!result.valid) {
-      errors.push(`${key}: ${result.error}`);
-    } else {
-      validSettings[key] = value;
-    }
-  }
-
-  if (Object.keys(validSettings).length > 0) {
-    try {
-      saveRawSettings(moduleName, validSettings, guildId);
-    } catch {
-      return { success: false, errors: ['Failed to save'] };
-    }
-  }
-
-  return { success: errors.length === 0, errors };
-}
-
 // ============================================================================
 // Hard Limits (System Panel Overrides)
 // Stored in /data/global/{moduleName}/settings.json under _hardLimits

@@ -118,6 +118,8 @@ export interface PanelContext {
   navigationStack?: string[]; // Track panel navigation history for nested return buttons
   returnTo?: { category?: string; page: number; menuPage?: number }; // The admin panel list and page that Back returns to
   fromRequest?: boolean; // A request row from another machine's web UI (NB15): no 'web-ui-owner' pass
+  withoutPopUp?: boolean; // A pop-up submit sent without the pop-up, as the console's `smdb panels modal` sends it
+  sentFields?: string[]; // The fields that submit sent; one it left out reads as empty text
 }
 
 // Base panel configuration

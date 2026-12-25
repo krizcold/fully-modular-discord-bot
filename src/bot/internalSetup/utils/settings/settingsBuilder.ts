@@ -29,11 +29,12 @@ import type {
   SettingsSchema,
   SectionDefinition,
   SettingDefinition,
+  SelectOption,
   MergedSettings,
 } from '@bot/types/settingsTypes';
 import { COLOR_PRESETS } from '@bot/types/settingsTypes';
 import { V2Colors } from '../panel/v2';
-import { buildSettingComponent, buildSettingText, lacksOptions, listedOptions, overflowOptions, settingCustomIds, settingOptions, unlistableOptions, SettingComponentOptions } from './settingComponents';
+import { buildSettingComponent, buildSettingText, lacksOptions, listedOptions, overflowOptions, repeatedOptions, settingCustomIds, settingOptions, unlistableOptions, SettingComponentOptions } from './settingComponents';
 import { DISCORD_LIMITS, cutText, selectValueProblem, sharedTextLimit } from './settingsText';
 import { evaluateConditions } from './settingsValidation';
 import { isComponentEmoji } from '../emojiHandler';
@@ -97,9 +98,11 @@ export function quoted(name: string, limit = 100): string {
 
 const LEFT_OUT_NAMES_LIMIT = 200;
 
-function overflowNotice(noun: string, owner: string, list: string, names: string[]): string {
-  return `${names.length} ${noun}${names.length === 1 ? '' : 's'} of ${owner} cannot be picked, because ${list} holds at most ${DISCORD_LIMITS.selectOptions}: ${quoted(names.join(', '), LEFT_OUT_NAMES_LIMIT)}.`;
+function leftOutNotice(noun: string, owner: string, reason: string, names: string[]): string {
+  return `${names.length} ${noun}${names.length === 1 ? '' : 's'} of ${owner} cannot be picked, because ${reason}: ${quoted(names.join(', '), LEFT_OUT_NAMES_LIMIT)}.`;
 }
+
+const overflowReason = (list: string) => `${list} holds at most ${DISCORD_LIMITS.selectOptions}`;
 
 function optionName(option: unknown, position: number): string {
   const { value, label } = (option ?? {}) as { value?: unknown; label?: unknown };
@@ -190,10 +193,12 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
       const name = optionName(option, settingOptions(definition).indexOf(option) + 1);
       optionNotices.push(`Option ${name} of setting ${quoted(key)} of module ${quoted(moduleName)} cannot be picked: ${selectValueProblem('value', option?.value)} in the module's settingsSchema.json.`);
     }
-    const overflow = overflowOptions(definition, isSystemPanel);
-    if (overflow.length > 0) {
-      overflowNotices.push(overflowNotice('option', `setting ${quoted(key)} of module ${quoted(moduleName)}`, 'its list', overflow.map(option => String(option.label || option.value))));
-    }
+    const leftOut = (reason: string, options: SelectOption[]) => {
+      if (options.length === 0) return;
+      overflowNotices.push(leftOutNotice('option', `setting ${quoted(key)} of module ${quoted(moduleName)}`, reason, options.map(option => String(option.label || option.value))));
+    };
+    leftOut(overflowReason('its list'), overflowOptions(definition, isSystemPanel));
+    leftOut('an earlier option has the same value', repeatedOptions(definition, isSystemPanel));
     return {
       panelId, settingKey: key, definition,
       value: settings.values[key],
@@ -212,17 +217,21 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
 
   const sectionSelectId = `panel_${panelId}_dropdown_section_${moduleName}_${category}`;
   const listedSections: SectionDefinition[] = [];
+  const repeatedSections: SectionDefinition[] = [];
   if (sortedSections.length > 1) {
     if (fitsCustomId(sectionSelectId)) {
       for (const s of sortedSections) {
         const problem = selectValueProblem('id', s.id);
         if (problem) sectionNotices.push(`Section ${s.id || s.name ? quoted(String(s.id || s.name)) : `number ${schema.sections.indexOf(s) + 1}`} of module ${quoted(moduleName)} is not in the section list: ${problem} in the module's settingsSchema.json.`);
+        else if (listedSections.some(listed => listed.id === s.id)) repeatedSections.push(s);
         else listedSections.push(s);
       }
-      const overflow = listedSections.splice(DISCORD_LIMITS.selectOptions);
-      if (overflow.length > 0) {
-        overflowNotices.unshift(overflowNotice('section', `module ${quoted(moduleName)}`, 'the section list', overflow.map(s => String(s.name || s.id))));
-      }
+      const leftOut = (reason: string, sections: SectionDefinition[]) => {
+        if (sections.length === 0) return;
+        overflowNotices.unshift(leftOutNotice('section', `module ${quoted(moduleName)}`, reason, sections.map(s => String(s.name || s.id))));
+      };
+      leftOut('an earlier section has the same id', repeatedSections);
+      leftOut(overflowReason('the section list'), listedSections.splice(DISCORD_LIMITS.selectOptions));
     } else {
       moduleControlsLeftOut.push('the section list');
     }
@@ -233,12 +242,12 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
   if (!showNav) moduleControlsLeftOut.push('the page buttons');
 
   // Action buttons - single row. On the System Panel we add a 5th "Module:
-  // Enabled/Disabled" toggle that flips the global `_moduleEnabled` flag
+  // Enabled/Disabled" button that sets the global `_moduleEnabled` flag
   // for this module (the deployment-wide on/off switch).
   const actionButtons: ButtonBuilder[] = [];
-  const addAction = (action: string, label: string, style: ButtonStyle, extra: { popup?: boolean; disabled?: boolean } = {}) => {
-    const id = (kind: string) => `panel_${panelId}_${kind}_${action}_${moduleName}_${category}`;
-    if (!fitsCustomId(id('btn')) || (extra.popup && !fitsCustomId(id('modal')))) {
+  const addAction = (action: string, label: string, style: ButtonStyle, extra: { popup?: boolean; disabled?: boolean; longest?: string } = {}) => {
+    const id = (kind: string, name = action) => `panel_${panelId}_${kind}_${name}_${moduleName}_${category}`;
+    if (!fitsCustomId(id('btn', extra.longest)) || (extra.popup && !fitsCustomId(id('modal')))) {
       moduleControlsLeftOut.push(`the "${label}" button`);
       return;
     }
@@ -249,7 +258,8 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
   addAction('upload', 'Upload', ButtonStyle.Secondary, { popup: true });
   addAction('download', 'Download', ButtonStyle.Secondary);
   if (isSystemPanel) {
-    addAction('modtoggle', moduleEnabled ? 'Module: Enabled' : 'Module: Disabled', moduleEnabled ? ButtonStyle.Primary : ButtonStyle.Secondary);
+    // Shown only when the longer id fits, so a module this button turns on can be turned off again
+    addAction(moduleEnabled ? 'modoff' : 'modon', moduleEnabled ? 'Module: Enabled' : 'Module: Disabled', moduleEnabled ? ButtonStyle.Primary : ButtonStyle.Secondary, { longest: 'modoff' });
   }
 
   const moduleNotices = moduleControlsLeftOut.length > 0
@@ -263,7 +273,7 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
 
   const headerText = `## ${schema.name} Settings\n-# ${schema.description || 'Configure module settings'}`;
   const iconOf = (section: SectionDefinition) => (isComponentEmoji(section.icon, client) ? section.icon : '');
-  const sectionText = sectionInfo ? `**${iconOf(sectionInfo)} ${sectionInfo.name || sectionInfo.id}**`.trim() : '';
+  const sectionText = sectionInfo ? `**${[iconOf(sectionInfo), sectionInfo.name || sectionInfo.id].filter(Boolean).join(' ')}**` : '';
   const dirtyText = isDirty ? '-# *Unsaved changes*' : '';
   const textLimit = sharedTextLimit(
     [headerText, sectionText, ...rows.map(buildSettingText)].map(text => text.length),
@@ -463,6 +473,15 @@ export function buildSelectEditModal(
   return modal;
 }
 
+const CHANNEL_TYPES: unknown[] = Object.values(ChannelType).filter(type => typeof type === 'number');
+
+/** The channel types a pop-up offers: those of the schema that Discord knows; an empty list offers every type. */
+function offeredChannelTypes(definition: SettingDefinition): ChannelType[] {
+  if (definition.channelTypes === undefined || definition.channelTypes === null) return [ChannelType.GuildText];
+  const wanted: unknown[] = Array.isArray(definition.channelTypes) ? definition.channelTypes : [];
+  return wanted.filter((type): type is ChannelType => CHANNEL_TYPES.includes(type));
+}
+
 function storedIds(value: any): string[] {
   const ids = Array.isArray(value) ? value : [value];
   return ids.filter((id): id is string => typeof id === 'string' && id !== '');
@@ -476,7 +495,6 @@ export function buildChannelEditModal(
   definition: SettingDefinition, currentValue: any
 ): ModalBuilder {
   const isMulti = definition.type === 'multiChannel';
-  const channelTypes = definition.channelTypes || [ChannelType.GuildText];
 
   const modal = new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_${isMulti ? 'multichannel' : 'channel'}_${settingKey}_${moduleName}_${category}`)
@@ -485,7 +503,7 @@ export function buildChannelEditModal(
   const selectMenu = new ChannelSelectMenuBuilder()
     .setCustomId('value')
     .setPlaceholder(cutText(definition.placeholder || 'Select channel...', DISCORD_LIMITS.selectPlaceholder))
-    .setChannelTypes(channelTypes);
+    .setChannelTypes(offeredChannelTypes(definition));
 
   if (isMulti) {
     selectMenu.setMinValues(0).setMaxValues(25);

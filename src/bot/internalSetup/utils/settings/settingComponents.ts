@@ -205,24 +205,30 @@ function buildInfoLine(options: SettingComponentOptions): string {
 }
 
 const LIMIT_EDITING_TYPES = ['number', 'string', 'multiSelect', 'multiChannel', 'multiRole'];
-const PICKER_TYPES = ['select', 'multiSelect', 'channel', 'multiChannel', 'role', 'multiRole', 'color'];
+/** The types whose Edit pop-up has the type, not "edit", in its id. */
+export const PICKER_TYPES = ['select', 'multiSelect', 'channel', 'multiChannel', 'role', 'multiRole', 'color'];
 
-function buttonAction(definition: SettingDefinition, isSystemPanel?: boolean): string {
-  if (definition.type === 'boolean') return 'toggle';
+function buttonAction(definition: SettingDefinition, isSystemPanel: boolean | undefined, value: SettingValue): string {
+  // The id says what the button offers, so a press does that whatever was saved since
+  if (definition.type === 'boolean') return value ? 'off' : 'on';
   // System panel uses 'sysedit' for types with limit editing
   return isSystemPanel && LIMIT_EDITING_TYPES.includes(definition.type) ? 'sysedit' : 'edit';
 }
 
-/** The custom ids a setting's row needs: its button's, and the id of the pop-up that button opens. */
+/** Characters that mark one opening of a setting's pop-up in its id; they may take the place of the category's end. */
+export const OPENING_MARK_LENGTH = 4;
+
+/** The custom ids a setting's row needs: its button's (the longer one of an on/off button), and the id of the pop-up that button opens, with the part of its opening's mark the category has no room for. */
 export function settingCustomIds(
   panelId: string, key: string, definition: SettingDefinition,
   moduleName: string, category: string, isSystemPanel?: boolean
 ): string[] {
-  const action = buttonAction(definition, isSystemPanel);
+  const action = buttonAction(definition, isSystemPanel, true);
   const button = buildCustomId(panelId, action, key, moduleName, category);
-  if (action === 'toggle') return [button];
+  if (definition.type === 'boolean') return [button];
   const popup = action === 'edit' && PICKER_TYPES.includes(definition.type) ? definition.type.toLowerCase() : action;
-  return [button, `panel_${panelId}_modal_${popup}_${key}_${moduleName}_${category}`];
+  const mark = '0'.repeat(Math.max(0, OPENING_MARK_LENGTH - category.length));
+  return [button, `panel_${panelId}_modal_${popup}${mark}_${key}_${moduleName}_${category}`];
 }
 
 /** The options of a setting; none when the schema wrote something else than a list. */
@@ -245,8 +251,21 @@ export function unlistableOptions(definition: SettingDefinition, isSystemPanel?:
   return settingOptions(definition).filter(option => selectValueProblem('value', option?.value) !== undefined);
 }
 
+const usableOptions = (definition: SettingDefinition) =>
+  settingOptions(definition).filter(option => selectValueProblem('value', option?.value) === undefined);
+
+const isFirstOfItsValue = (option: SelectOption, position: number, options: SelectOption[]) =>
+  options.findIndex(other => other.value === option.value) === position;
+
 function pickableOptions(definition: SettingDefinition): SelectOption[] {
-  return settingOptions(definition).filter(option => selectValueProblem('value', option?.value) === undefined);
+  return usableOptions(definition).filter(isFirstOfItsValue);
+}
+
+/** The options whose value an earlier option has too; Discord refuses a menu that lists both. */
+export function repeatedOptions(definition: SettingDefinition, isSystemPanel?: boolean): SelectOption[] {
+  return editPicksOptions(definition, isSystemPanel)
+    ? usableOptions(definition).filter((option, position, options) => !isFirstOfItsValue(option, position, options))
+    : [];
 }
 
 /** The options a setting's Edit pop-up lists: the first ones Discord can take. */
@@ -283,7 +302,7 @@ export function buildSettingComponent(options: SettingComponentOptions): Setting
     )
     .setButtonAccessory(
       new ButtonBuilder()
-        .setCustomId(buildCustomId(panelId, buttonAction(definition, isSystemPanel), settingKey, moduleName, category))
+        .setCustomId(buildCustomId(panelId, buttonAction(definition, isSystemPanel, value), settingKey, moduleName, category))
         .setLabel(isBoolean ? (value ? 'Disable' : 'Enable') : 'Edit')
         .setStyle(isBoolean ? (value ? ButtonStyle.Secondary : ButtonStyle.Primary) : ButtonStyle.Secondary)
         .setDisabled(disabled || nothingToPick)

@@ -56,7 +56,7 @@ function panel(schema: any, extra: Record<string, unknown> = {}) {
     if (node.custom_id) ids.push(node.custom_id);
     if (node.type === 3) sectionSelect = node;
   });
-  return { containers, texts, ids, sectionSelect, header: texts[0], buttons: ids.filter(id => /_btn_(edit|sysedit|toggle)_/.test(id)) };
+  return { containers, texts, ids, sectionSelect, header: texts[0], buttons: ids.filter(id => /_btn_(edit|sysedit|on|off)_/.test(id)) };
 }
 
 const schemaOf = (settings: Record<string, any>, sections: any[] = [{ id: 'main', name: 'Main', order: 0 }]) =>
@@ -175,11 +175,14 @@ describe('a setting key too long for its custom ids', () => {
     color: k => buildColorEditModal('settings_mod', k, 'mod', 'cat', def('color'), ''),
   };
 
+  // The 4 characters that mark an opening replace the 3 of the category 'cat' and need one more
+  const MARK = 1;
+
   it.each(Object.keys(POPUPS))('a %s row stays while its pop-up id fits and is left out and named one character later', type => {
-    const base = modalJson(POPUPS[type]('')).id.length;
+    const base = modalJson(POPUPS[type]('')).id.length + MARK;
     const longest = run(100 - base);
     const setting = def(type, { options: [{ label: 'A', value: 'a' }] });
-    expect(modalJson(POPUPS[type](longest)).id).toHaveLength(100);
+    expect(modalJson(POPUPS[type](longest)).id).toHaveLength(100 - MARK);
     expect(panel(schemaOf({ [longest]: setting })).buttons).toHaveLength(1);
 
     const p = panel(schemaOf({ [`${longest}x`]: setting, near: def('string', { order: 1 }) }));
@@ -189,8 +192,8 @@ describe('a setting key too long for its custom ids', () => {
 
   it('counts the System pop-up id on the System panel', () => {
     const popup = (key: string) => buildSystemStringEditModal('settings_mod', key, 'mod', 'cat', def('string'), '', {}, undefined);
-    const longest = run(100 - modalJson(popup('')).id.length);
-    expect(modalJson(popup(longest)).id).toHaveLength(100);
+    const longest = run(100 - MARK - modalJson(popup('')).id.length);
+    expect(modalJson(popup(longest)).id).toHaveLength(100 - MARK);
     expect(panel(schemaOf({ [longest]: def('string') }), { isSystemPanel: true }).buttons).toHaveLength(1);
     expect(panel(schemaOf({ [`${longest}x`]: def('string') }), { isSystemPanel: true }).buttons).toHaveLength(0);
   });
@@ -234,11 +237,20 @@ describe('a module name too long for the custom ids', () => {
     const moduleName = run(27);
     const p = panel(schemaOf({ a: def('boolean') }), { moduleName, category: 'cat', panelId: `settings_global_${moduleName}`, isSystemPanel: true });
     expect(p.header).toBe('## Mod Settings\n-# About');
-    const longer = run(30);
-    const q = panel(schemaOf({ a: def('boolean') }), { moduleName: longer, category: 'cat', panelId: `settings_global_${longer}`, isSystemPanel: true });
-    expect(q.header).toContain('missing the page buttons, the "Module: Enabled" button. Shorten');
-    expect(q.ids.some(id => id.includes('_btn_save_'))).toBe(true);
-    expect(q.ids.some(id => id.includes('_btn_modtoggle_'))).toBe(false);
+    const named = (length: number, category: string, moduleEnabled = true) => {
+      const name = run(length);
+      return panel(schemaOf({ a: def('boolean') }), { moduleName: name, category, panelId: `settings_global_${name}`, isSystemPanel: true, moduleEnabled });
+    };
+    const q = named(30, 'cat');
+    expect(q.header).toContain('missing the page buttons. Shorten');
+    expect(q.ids.some(id => id.includes('_btn_modoff_'))).toBe(true);
+    const r = named(32, 'cat');
+    expect(r.header).toContain('missing the page buttons, the "Reset All" button, the "Upload" button, the "Download" button, the "Module: Enabled" button. Shorten');
+    expect(r.ids.some(id => id.includes('_btn_save_'))).toBe(true);
+    // 100 characters for the id that turns the module on, 101 for the one that turns it off
+    const s = named(31, 'cats', false);
+    expect(s.header).toContain('the "Module: Disabled" button. Shorten');
+    expect(s.ids.some(id => id.includes('_btn_mod'))).toBe(false);
   });
 });
 
@@ -433,6 +445,8 @@ describe('a pop-up that could not show everything does not change what it left o
     return { ctx, state };
   }
 
+  const modalIdOf = (opened: any) => opened.modal.toJSON().custom_id.slice('panel_p_modal_'.length);
+
   it('Edit does not open on a saved text over 4000 and says why; a text of 4000 opens whole', async () => {
     const { ctx, state } = rig(def('string'), run(4001), {});
     const refused: any = await handleSettingsButton(ctx, 'edit_k_m_c');
@@ -453,7 +467,7 @@ describe('a pop-up that could not show everything does not change what it left o
       type: 10,
       content: 'The default value is longer than Discord can edit (at most 4000 characters), so it is not shown here. Change it with Upload.',
     });
-    await handleSettingsModal(ctx, 'sysedit_k_m_c');
+    await handleSettingsModal(ctx, modalIdOf(opened));
     expect(state.pendingChanges).toEqual({});
     expect(store.caps).toEqual([['m', 'k', { maxLength: 5000 }]]);
 
@@ -478,10 +492,11 @@ describe('a pop-up that could not show everything does not change what it left o
       if (!input) throw new Error('no such field');
       return input.value;
     };
-    await handleSettingsModal(ctx, 'sysedit_k_m_c');
+    await handleSettingsModal(ctx, modalIdOf(opened));
     expect(state.pendingChanges).toEqual({});
 
     state.pendingChanges.k = 'typed';
+    state.bases = new Map([['k', { saved: run(5000), limit: {} }]]);
     const pending: any = await handleSettingsButton(ctx, 'sysedit_k_m_c');
     expect(modalJson(pending.modal).inputs[0]).toMatchObject({ custom_id: 'value', value: 'typed' });
   });
@@ -495,6 +510,7 @@ describe('a pop-up that could not show everything does not change what it left o
       .toBe('## Error\n**string** is saved with 5000 characters, more than its limit of 3000. An edit here would lose the rest. Change it with Upload.');
 
     state.pendingChanges.k = 'typed';
+    state.bases = new Map([['k', { saved: run(5000), limit: {} }]]);
     expect(modalJson((await handleSettingsButton(ctx, 'edit_k_m_c') as any).modal).inputs[0].value).toBe('typed');
 
     const inherited = rig(def('string'), run(3000), {});
@@ -505,6 +521,7 @@ describe('a pop-up that could not show everything does not change what it left o
   it('a multi pick does not keep a value that is not text', async () => {
     const definition = def('multiSelect', { options: [{ label: 'A', value: 'a' }, { label: 'Five', value: 5 }], default: [5] });
     const { ctx, state } = rig(definition, [5], { picks: ['a'] });
+    ctx.context.withoutPopUp = true;
     await handleSettingsModal(ctx, 'multiselect_k_m_c');
     expect(state.pendingChanges).toEqual({ k: ['a'] });
   });
@@ -512,6 +529,7 @@ describe('a pop-up that could not show everything does not change what it left o
   it('a multi pick keeps a saved option the schema wrote as a bare text', async () => {
     const definition = def('multiSelect', { options: [{ label: 'A', value: 'a' }, 'bare'] });
     const { ctx, state } = rig(definition, ['bare'], { picks: ['a'] });
+    ctx.context.withoutPopUp = true;
     await handleSettingsModal(ctx, 'multiselect_k_m_c');
     expect(state.pendingChanges).toEqual({ k: ['a', 'bare'] });
   });
@@ -520,6 +538,7 @@ describe('a pop-up that could not show everything does not change what it left o
     const long = run(101);
     const definition = def('multiSelect', { options: [{ label: 'A', value: 'a' }, { label: 'L', value: long }, { label: 'M', value: `${long}m` }] });
     const { ctx, state } = rig(definition, ['a', long], { picks: [] });
+    ctx.context.withoutPopUp = true;
     await handleSettingsModal(ctx, 'multiselect_k_m_c');
     expect(state.pendingChanges).toEqual({ k: [long] });
   });

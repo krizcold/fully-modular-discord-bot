@@ -5,8 +5,11 @@
  * Extracted from settingsPanelFactory for better organization.
  */
 
+import { randomInt } from 'crypto';
+import { isDeepStrictEqual } from 'util';
 import {
   AttachmentBuilder,
+  type ModalBuilder,
   ModalSubmitInteraction,
   MessageFlags,
 } from 'discord.js';
@@ -43,7 +46,7 @@ import {
   loadGlobalModuleConfig,
   clampValueByHardLimit,
 } from './settingsStorage';
-import { listedOptions } from './settingComponents';
+import { OPENING_MARK_LENGTH, PICKER_TYPES, listedOptions } from './settingComponents';
 import { DISCORD_LIMITS, cutText } from './settingsText';
 import { getPremiumManager } from '../premiumManager';
 import { logLostAnswer } from '../lostAnswer';
@@ -54,9 +57,29 @@ export interface SettingsPanelState {
   currentSection: string;
   currentPage: number;
   pendingChanges: Record<string, SettingValue>;
-  /** What each setting's pop-up started from when it was last opened */
-  shown?: Map<string, { value: SettingValue | undefined; limits?: HardLimitOverride }>;
+  /** What was saved for a setting when its unsaved change was made */
+  bases?: Map<string, SettingBasis>;
+  /** The pop-ups opened from this panel, by modal id */
+  openings?: Map<string, PopUpOpening>;
 }
+
+/** The saved value of a setting, before a limit lowers it, and the hard limit in force. */
+export interface SettingBasis {
+  saved: SettingValue | undefined;
+  limit: HardLimitOverride;
+}
+
+/** What one opening of a pop-up started from: its setting, the value in its fields, and what was saved then. */
+export interface PopUpOpening {
+  key: string;
+  value: SettingValue | undefined;
+  basis: SettingBasis;
+}
+
+const MAX_OPENINGS = 25;
+const SETTING_POPUPS = new Set(['edit', 'sysedit', 'select', 'multiselect', 'channel', 'multichannel', 'role', 'multirole', 'color']);
+/** Marks one opening of a pop-up, right after the action in its modal id */
+const OPENING_MARK = new RegExp(`[0-9A-Z]{${OPENING_MARK_LENGTH}}$`);
 
 const SYSTEM_CAP_FIELDS: Record<string, Array<{ id: string; key: keyof HardLimitOverride; label: string; integer: boolean }>> = {
   number: [
@@ -94,16 +117,96 @@ function currentValueOf(ctx: HandlerContext, state: SettingsPanelState, key: str
     : loadModuleSettings(ctx.moduleName, ctx.context.guildId)?.values[key];
 }
 
-/** Keeps what a pop-up starts from, because the saved value can change before the submit. */
-function rememberShown(ctx: HandlerContext, state: SettingsPanelState, key: string, value: SettingValue | undefined, limits?: HardLimitOverride): void {
-  (state.shown ??= new Map()).set(key, { value, limits });
+function basisOf(ctx: HandlerContext, key: string): SettingBasis {
+  const { moduleName, context: { guildId } } = ctx;
+  const settings = loadModuleSettings(moduleName, guildId);
+  const clamped = settings?.clamped?.[key];
+  return structuredClone({
+    saved: clamped ? clamped.stored : settings?.values[key],
+    limit: getMergedHardLimits(moduleName, guildId)[key] ?? {},
+  });
+}
+
+function sameBasis(a: SettingBasis, b: SettingBasis): boolean {
+  return isDeepStrictEqual(a.saved, b.saved) && sameHardLimits(a.limit, b.limit);
+}
+
+/**
+ * Remembers what a pop-up shows, under a modal id of this opening. A mark that does not fit takes the place of the
+ * category's end, which no submit needs; the panel leaves out a setting whose category is too short for that.
+ */
+function rememberOpening(ctx: HandlerContext, state: SettingsPanelState, modal: ModalBuilder, key: string, value: SettingValue | undefined): void {
+  const prefix = `panel_${ctx.panelId}_modal_`;
+  const plain = modal.data.custom_id!.slice(prefix.length);
+  const actionEnd = plain.indexOf('_');
+  const openings = (state.openings ??= new Map());
+  let modalId: string;
+  do {
+    const mark = randomInt(36 ** OPENING_MARK_LENGTH).toString(36).toUpperCase().padStart(OPENING_MARK_LENGTH, '0');
+    modalId = `${plain.slice(0, actionEnd)}${mark}${plain.slice(actionEnd)}`.slice(0, DISCORD_LIMITS.customId - prefix.length);
+  } while (openings.has(modalId));
+  modal.setCustomId(prefix + modalId);
+
+  openings.set(modalId, { key, value: structuredClone(value), basis: basisOf(ctx, key) });
+  if (openings.size > MAX_OPENINGS) openings.delete(openings.keys().next().value!);
   ctx.setState(state);
 }
 
-/** The value a submitted pop-up started from: the remembered one, or after a restart the current one. */
-function shownValueOf(ctx: HandlerContext, state: SettingsPanelState, key: string): SettingValue | undefined {
-  const shown = state.shown?.get(key);
-  return shown ? shown.value : currentValueOf(ctx, state, key);
+function record(state: SettingsPanelState, key: string, value: SettingValue, basis: SettingBasis): void {
+  state.pendingChanges[key] = value;
+  (state.bases ??= new Map()).set(key, basis);
+}
+
+function forget(state: SettingsPanelState, key: string): void {
+  delete state.pendingChanges[key];
+  state.bases?.delete(key);
+}
+
+function clearChanges(state: SettingsPanelState): void {
+  state.pendingChanges = {};
+  state.bases = undefined;
+}
+
+const NAME_LIMIT = 45;
+const REPEATED_LIMIT = 700;
+
+function quotedName(key: string, definition: SettingDefinition | undefined): string {
+  return `"${cutText(definition?.label || key, NAME_LIMIT)}"`;
+}
+
+/** The operator's own entries, one line each, so that a refusal does not lose them. */
+function repeated(entries: Array<[name: string, text: string]>): string {
+  const share = Math.floor(REPEATED_LIMIT / entries.length);
+  return entries.map(([name, text]) =>
+    `\n${name}: ${text.length > share ? `${text.length} characters, too long to repeat here` : text || '(empty)'}`).join('');
+}
+
+function changeText(value: SettingValue, type: string): string {
+  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
+  const mention = type === 'channel' || type === 'multiChannel' ? '#' : type === 'role' || type === 'multiRole' ? '@&' : '';
+  const entries: unknown[] = Array.isArray(value) ? value : [value ?? ''];
+  return entries.map(entry => (mention && entry !== '' ? `<${mention}${entry}>` : String(entry))).join(', ');
+}
+
+/** Takes out the unsaved changes of these settings that were made on a value or a limit no longer in force, and says so. */
+function dropStale(ctx: HandlerContext, state: SettingsPanelState, keys: string[]): string | undefined {
+  const stale = keys.filter(key => {
+    if (!Object.prototype.hasOwnProperty.call(state.pendingChanges, key)) return false;
+    const basis = state.bases?.get(key);
+    return !basis || !sameBasis(basis, basisOf(ctx, key));
+  });
+  if (stale.length === 0) return undefined;
+  const names = stale.map(key => quotedName(key, ctx.schema.settings[key]));
+  const lost = stale.map((key, i): [string, string] => [names[i], changeText(state.pendingChanges[key], ctx.schema.settings[key]?.type)]);
+  for (const key of stale) forget(state, key);
+  ctx.setState(state);
+  const one = stale.length === 1;
+  return `Not saved: ${names.join(', ')}. The saved value or the limit changed after ${one ? 'this change was made, so it was' : 'these changes were made, so they were'} dropped. The panel shows what is saved now.\nThe dropped ${one ? 'change' : 'changes'}:${repeated(lost)}`;
+}
+
+/** Answers with a message beside the panel, which the web panel and the console show too. */
+function withNotice(response: PanelResponse, message: string): PanelResponse {
+  return { ...response, notification: { type: 'error', message: cutText(message, DISCORD_LIMITS.messageContent - 2) } };
 }
 
 /** Whether a submitted value field still holds what the pop-up showed. */
@@ -191,9 +294,59 @@ function getModalEntityValues(context: PanelContext, fieldId: string): string[] 
   }
 }
 
+const NUMBER_FOR_TEXT = 'a number must be sent as text, in quotes, or it can lose digits';
+
+/** Whether the console sent this field as a JSON number, whose text can differ from what the operator typed. */
+function sentAsNumber(context: PanelContext, fieldId: string): boolean {
+  if (!context.withoutPopUp) return false;
+  try {
+    const field = (context.interaction as ModalSubmitInteraction).fields.getField(fieldId);
+    return typeof (field as { value?: unknown } | null)?.value === 'number';
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a submit holds this field; only one sent without its pop-up can lack it. */
+function wasSent(context: PanelContext, fieldId: string): boolean {
+  return !context.sentFields || context.sentFields.includes(fieldId);
+}
+
+/** The fields a setting's pop-up has, by custom id. */
+function popUpFields(action: string, definition: SettingDefinition): string[] {
+  if (action === 'color') return ['color_preset', 'custom_hex'];
+  if (action !== 'sysedit') return ['value'];
+  const limits = (SYSTEM_CAP_FIELDS[definition.type] ?? []).map(field => field.id);
+  return isList(definition.type) ? limits : ['value', ...limits];
+}
+
+/** The texts a refused pop-up was sent with, without those it showed already. */
+function sentTexts(context: PanelContext, action: string, definition: SettingDefinition, opening: PopUpOpening | undefined): Array<[string, string]> {
+  const sent: Array<[string, string]> = [];
+  const add = (name: string, text: string, leftAlone: boolean) => {
+    if (opening ? !leftAlone : text !== '') sent.push([name, text]);
+  };
+  if (action === 'edit' || (action === 'sysedit' && !isList(definition.type))) {
+    const text = getModalFieldValue(context, 'value');
+    add('Value', text, leftAsShown(text, opening?.value, definition.type) || (action === 'sysedit' && text === ''));
+  }
+  if (action === 'sysedit') {
+    for (const field of SYSTEM_CAP_FIELDS[definition.type] ?? []) {
+      const text = getModalFieldValue(context, field.id).trim();
+      add(field.label, text, text === String(opening?.basis.limit[field.key] ?? ''));
+    }
+  }
+  if (action === 'color') {
+    const text = getModalFieldValue(context, 'custom_hex').trim();
+    add('Custom hex', text, text.toUpperCase() === colorFields(opening?.value).customHex);
+  }
+  return sent;
+}
+
 const DISCORD_SELECT_MAX = DISCORD_LIMITS.selectOptions;
 
 const isEntityList = (type: string) => type === 'multiRole' || type === 'multiChannel';
+const isList = (type: string) => type === 'multiSelect' || isEntityList(type);
 
 function sameEntityValue(a: SettingValue | undefined, b: SettingValue | undefined): boolean {
   const ids = (v: SettingValue | undefined) => (Array.isArray(v) ? v : (v === null || v === undefined || v === '' ? [] : [v])).map(String);
@@ -305,16 +458,20 @@ export async function handleSettingsButton(
       return render(state);
     }
 
+    case 'on':
+    case 'off':
+    // An on/off button posted before its id said which of the two it offers
     case 'toggle': {
       const settingKey = settingKeyOf(ctx, buttonId);
       if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
-      const settings = loadModuleSettings(moduleName, context.guildId);
-      if (!settings) return createV2Response(buildErrorPanel('Failed to load settings.'));
+      if (!loadModuleSettings(moduleName, context.guildId)) return createV2Response(buildErrorPanel('Failed to load settings.'));
+      const dropped = dropStale(ctx, state, [settingKey]);
+      if (dropped) return withNotice(render(state), dropped);
 
-      const currentValue = state.pendingChanges.hasOwnProperty(settingKey)
-        ? state.pendingChanges[settingKey]
-        : settings.values[settingKey];
-      state.pendingChanges[settingKey] = !currentValue;
+      const enabled = Boolean(currentValueOf(ctx, state, settingKey));
+      const wanted = action === 'toggle' ? !enabled : action === 'on';
+      if (wanted === enabled) return render(state);
+      record(state, settingKey, wanted, basisOf(ctx, settingKey));
       setState(state);
       return render(state);
     }
@@ -323,6 +480,8 @@ export async function handleSettingsButton(
       const settingKey = settingKeyOf(ctx, buttonId);
       const definition = schema.settings[settingKey];
       if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
+      const dropped = dropStale(ctx, state, [settingKey]);
+      if (dropped) return withNotice(render(state), dropped);
 
       const settings = loadModuleSettings(moduleName, context.guildId);
       const currentValue = state.pendingChanges.hasOwnProperty(settingKey)
@@ -360,7 +519,7 @@ export async function handleSettingsButton(
           modal = buildEditModal(panelId, settingKey, moduleName, category, definition, currentValue);
         }
       }
-      rememberShown(ctx, state, settingKey, currentValue);
+      rememberOpening(ctx, state, modal, settingKey, currentValue);
       return { modal } as any;
     }
 
@@ -369,6 +528,8 @@ export async function handleSettingsButton(
       const settingKey = settingKeyOf(ctx, buttonId);
       const definition = schema.settings[settingKey];
       if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
+      const dropped = dropStale(ctx, state, [settingKey]);
+      if (dropped) return withNotice(render(state), dropped);
 
       const settings = loadModuleSettings(moduleName, null); // System uses global settings
       const currentValue = state.pendingChanges.hasOwnProperty(settingKey)
@@ -403,13 +564,15 @@ export async function handleSettingsButton(
           // Fall back to regular edit modal for other types
           modal = buildEditModal(panelId, settingKey, moduleName, category, definition, currentValue);
       }
-      rememberShown(ctx, state, settingKey, currentValue, currentHardLimits);
+      rememberOpening(ctx, state, modal, settingKey, currentValue);
       return { modal } as any;
     }
 
     case 'save': {
+      const dropped = dropStale(ctx, state, Object.keys(state.pendingChanges));
+      const answer = () => (dropped ? withNotice(render(state), dropped) : render(state));
       if (Object.keys(state.pendingChanges).length === 0) {
-        return render(state);
+        return dropped ? answer() : withNotice(render(state), 'Nothing was saved: this panel holds no unsaved changes. Changes made before the bot restarted, or left for more than 30 minutes, are forgotten.');
       }
 
       // Validate all pending changes against effective limits (schema +
@@ -440,17 +603,17 @@ export async function handleSettingsButton(
       if (errorMessages.length > 0) {
         // Send ephemeral error with all validation errors
         await sendEphemeralError(context, errorMessages.join('\n'));
-        return render(state);
+        return answer();
       }
 
       if (Object.keys(updates).length > 0 && !saveModuleSettings(moduleName, updates, context.guildId)) {
         await sendEphemeralError(context, 'Save not applied: the settings could not be written now (the data is not ready or the database is unavailable); your changes are kept, try again shortly.');
-        return render(state);
+        return answer();
       }
 
-      state.pendingChanges = {};
+      clearChanges(state);
       setState(state);
-      return render(state);
+      return answer();
     }
 
     case 'reset':
@@ -486,15 +649,18 @@ export async function handleSettingsButton(
       return null;
     }
 
+    case 'modon':
+    case 'modoff':
+    // A module button posted before its id said which of the two it offers
     case 'modtoggle': {
-      // System Panel-only toggle for the module's `_moduleEnabled` flag in
-      // Global config (the deployment baseline). Flips the persisted state
-      // and re-renders so the button label updates. Per-guild and tier
+      // System Panel-only button for the module's `_moduleEnabled` flag in
+      // Global config (the deployment baseline). Saves what the button offers
+      // and re-renders so its label updates. Per-guild and tier
       // edits use other surfaces; this one is the host's quick on/off.
       try {
-        const pm = getPremiumManager();
-        const current = loadGlobalModuleConfig(moduleName).moduleEnabled;
-        pm.setGlobalModuleConfig(moduleName, { moduleEnabled: !current });
+        const enabled = loadGlobalModuleConfig(moduleName).moduleEnabled;
+        const wanted = action === 'modtoggle' ? !enabled : action === 'modon';
+        if (wanted !== enabled) getPremiumManager().setGlobalModuleConfig(moduleName, { moduleEnabled: wanted });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to toggle module';
         await sendEphemeralError(context, msg);
@@ -515,66 +681,61 @@ export async function handleSettingsDropdown(
   values: string[],
   dropdownId: string | undefined
 ): Promise<PanelResponse> {
-  const { schema, defaultSection, getState, setState, render } = ctx;
+  const { defaultSection, getState, setState, render } = ctx;
   const state = getState();
 
   if (!dropdownId) return createV2Response(buildErrorPanel('Missing dropdown ID'));
 
   const type = dropdownId.split('_')[0];
+  if (type !== 'section') return createV2Response(buildErrorPanel(`Unknown menu: ${type}`));
 
-  // Section selector
-  if (type === 'section') {
-    state.currentSection = values[0] || defaultSection;
-    state.currentPage = 0;
-    setState(state);
-    return render(state);
-  }
-
-  // Setting value selectors
-  const settingKey = settingKeyOf(ctx, dropdownId);
-  if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
-  const isSingleValue = ['select', 'channel', 'role'].includes(type);
-
-  state.pendingChanges[settingKey] = isSingleValue ? (values[0] || null) : values;
+  state.currentSection = values[0] || defaultSection;
+  state.currentPage = 0;
   setState(state);
   return render(state);
 }
 
-/**
- * Handle modal submissions
- */
-export async function handleSettingsModal(
+/** Records what a pop-up of one setting was sent with, compared with what this opening of it showed; `refuse` tells the operator why a value was not taken. */
+async function submitSetting(
   ctx: HandlerContext,
-  modalId: string
+  state: SettingsPanelState,
+  action: string,
+  settingKey: string,
+  definition: SettingDefinition,
+  opening: PopUpOpening,
+  refuse: (reason: string) => Promise<void>
 ): Promise<PanelResponse> {
-  const { context, moduleName, category, schema, getState, setState, render } = ctx;
-  const state = getState();
-  const action = modalId.split('_')[0];
+  const { context, moduleName, setState, render } = ctx;
+  const name = context.withoutPopUp ? quotedName(settingKey, definition) : `**${definition.label || settingKey}**`;
 
   switch (action) {
     case 'edit': {
-      const settingKey = settingKeyOf(ctx, modalId);
-      const definition = schema.settings[settingKey];
-      if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
-
       const rawValue = getModalFieldValue(context, 'value');
-      if (leftAsShown(rawValue, shownValueOf(ctx, state, settingKey), definition.type)) return render(state);
       const parsed = parseSettingValue(rawValue, definition.type);
+      if (definition.type === 'boolean' && parsed === null) {
+        await refuse(`${name}: ${rawValue === '' ? 'an empty text' : `"${rawValue}"`} is neither true nor false; the value was not changed.`);
+        return render(state);
+      }
+      if (definition.type === 'string' && sentAsNumber(context, 'value')) {
+        await refuse(`${name}: ${NUMBER_FOR_TEXT}; the value was not changed.`);
+        return render(state);
+      }
+      if (leftAsShown(rawValue, opening.value, definition.type)) return render(state);
       // Validate against effective limits (schema + system + tier) so the cap
       // shown in the modal label is also enforced on submit.
       const mergedLimits = getMergedHardLimits(moduleName, context.guildId);
       if (definition.type === 'number' && rawValue.trim() !== '' && parsed === null) {
-        await sendEphemeralError(context, `**${definition.label || settingKey}**: "${rawValue.trim()}" is not a number${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`);
+        await refuse(`${name}: "${rawValue.trim()}" is not a number${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`);
         return render(state);
       }
       const result = validateValueWithEffectiveLimits(parsed, definition, mergedLimits[settingKey]);
 
       if (!result.valid && result.error) {
-        await sendEphemeralError(context, definition.type === 'number'
-          ? `**${definition.label || settingKey}**: "${rawValue.trim()}" refused: ${result.error}${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`
+        await refuse(definition.type === 'number'
+          ? `${name}: "${rawValue.trim()}" refused: ${result.error}${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`
           : result.error);
       } else {
-        state.pendingChanges[settingKey] = parsed;
+        record(state, settingKey, parsed, opening.basis);
       }
       setState(state);
       return render(state);
@@ -582,10 +743,6 @@ export async function handleSettingsModal(
 
     // System edit modal - handles value + hard limits
     case 'sysedit': {
-      const settingKey = settingKeyOf(ctx, modalId);
-      const definition = schema.settings[settingKey];
-      if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
-
       const capFields = SYSTEM_CAP_FIELDS[definition.type];
       if (!capFields) {
         setState(state);
@@ -597,7 +754,9 @@ export async function handleSettingsModal(
 
       if (definition.type === 'number' || definition.type === 'string') {
         const rawValue = getModalFieldValue(context, 'value');
-        if (rawValue.trim() !== '' && !leftAsShown(rawValue, shownValueOf(ctx, state, settingKey), definition.type)) {
+        if (definition.type === 'string' && sentAsNumber(context, 'value')) {
+          errors.push(`Value: ${NUMBER_FOR_TEXT}; the value was not changed`);
+        } else if (rawValue.trim() !== '' && !leftAsShown(rawValue, opening.value, definition.type)) {
           const parsed = definition.type === 'number' ? parseWholeNumber(rawValue) : rawValue;
           if (parsed === null) {
             errors.push(`Value: "${rawValue.trim()}" is not a number${rangeText(getEffectiveLimits(definition, loadHardLimits(moduleName)[settingKey]))}; the value was not changed`);
@@ -608,19 +767,19 @@ export async function handleSettingsModal(
                 ? `Value: "${rawValue.trim()}" refused: ${result.error}${rangeText(getEffectiveLimits(definition, loadHardLimits(moduleName)[settingKey]))}; the value was not changed`
                 : `Value: ${result.error}; the value was not changed`);
             } else {
-              state.pendingChanges[settingKey] = parsed;
+              record(state, settingKey, parsed, opening.basis);
             }
           }
         }
       }
 
-      const savedLimits = loadHardLimits(moduleName)[settingKey] ?? {};
-      const shownLimits = state.shown?.get(settingKey)?.limits;
+      const savedLimits = opening.basis.limit;
+      const unsavedBasis = state.bases?.get(settingKey);
       const newHardLimits: HardLimitOverride = {};
       let capsParsed = true;
       for (const field of capFields) {
         const raw = getModalFieldValue(context, field.id).trim();
-        if (shownLimits && raw === String(shownLimits[field.key] ?? '')) {
+        if (!wasSent(context, field.id) || raw === String(savedLimits[field.key] ?? '')) {
           if (savedLimits[field.key] !== undefined) newHardLimits[field.key] = savedLimits[field.key];
           continue;
         }
@@ -642,19 +801,155 @@ export async function handleSettingsModal(
         if (hardLimitError) {
           errors.push(hardLimitError);
           notes.push('Hard limits were not changed.');
-        } else if (!sameHardLimits(newHardLimits, savedLimits) && !saveHardLimit(moduleName, settingKey, newHardLimits)) {
-          errors.push('Hard limits not saved: the settings could not be written now; try again shortly.');
+        } else if (!sameHardLimits(newHardLimits, savedLimits)) {
+          if (!saveHardLimit(moduleName, settingKey, newHardLimits)) {
+            errors.push('Hard limits not saved: the settings could not be written now; try again shortly.');
+          } else if (state.bases && unsavedBasis && sameBasis(unsavedBasis, opening.basis)) {
+            state.bases.set(settingKey, basisOf(ctx, settingKey));
+          }
         }
       }
 
       if (errors.length > 0) {
-        await sendEphemeralError(context, [...errors, ...notes].join('\n'));
+        await refuse([...errors, ...notes].join('\n'));
       }
 
       setState(state);
       return render(state);
     }
 
+    // Select menus from modals
+    case 'select':
+    case 'multiselect': {
+      const values = getModalSelectValues(context, 'value');
+      const listed = listedOptions(definition).map(option => option.value);
+      const shownValues: unknown[] = Array.isArray(opening.value) ? opening.value : [opening.value];
+      const submitted = action === 'select' ? values.slice(0, 1) : values;
+      if (sameEntityValue(submitted, listed.filter(value => shownValues.includes(value)))) return render(state);
+
+      // The pop-up could not show these, so its submit says nothing about them
+      const kept = shownValues.filter((value): value is string => typeof value === 'string' && !listed.includes(value));
+      record(state, settingKey, action === 'select' ? (submitted[0] || null) : [...submitted, ...kept], opening.basis);
+      setState(state);
+      return render(state);
+    }
+
+    case 'channel':
+    case 'multichannel':
+    case 'role':
+    case 'multirole': {
+      // The console empties a pick with an empty text, which reads as no field
+      const values = getModalEntityValues(context, 'value') ?? (context.sentFields?.includes('value') ? [] : null);
+      if (values === null) return render(state);
+      // A JSON number cannot hold a whole id
+      if (values.some(id => typeof id !== 'string')) {
+        await refuse(`${name}: an id must be sent as text, in quotes; the value was not changed.`);
+        return render(state);
+      }
+      const isSingle = action === 'channel' || action === 'role';
+      const submitted = isSingle ? (values[0] || null) : values;
+      if (sameEntityValue(submitted, opening.value)) return render(state);
+      if (sameEntityValue(submitted, loadModuleSettings(moduleName, context.guildId)?.values[settingKey])) {
+        forget(state, settingKey);
+      } else {
+        record(state, settingKey, submitted, opening.basis);
+      }
+      setState(state);
+      return render(state);
+    }
+
+    case 'color': {
+      const shown = colorFields(opening.value);
+      const customHex = getModalFieldValue(context, 'custom_hex').trim().toUpperCase();
+      const presetValues = getModalSelectValues(context, 'color_preset');
+      const presetHex = presetValues[0] || '';
+
+      // Determine final hex value
+      let finalHex: string | null = null;
+
+      const presetPicked = presetHex !== '' && presetHex !== CUSTOM_COLOR;
+      // The hex field opens filled with a custom color, so it takes priority over a picked preset only when it was changed
+      if (customHex !== '' && (customHex !== shown.customHex || !presetPicked)) {
+        if (customHex === shown.customHex) return render(state);
+        const normalized = parseHexColor(customHex);
+        if (!normalized) {
+          await refuse('Invalid hex color format');
+          return render(state);
+        }
+        finalHex = normalized;
+      } else if (presetPicked) {
+        if (presetHex === shown.preset) return render(state);
+        // Use preset if selected and not the "Custom" placeholder
+        finalHex = parseHexColor(presetHex);
+        if (!finalHex) {
+          await refuse('Invalid preset color; the value was not changed');
+          return render(state);
+        }
+      } else {
+        // "Custom" selected but no hex entered
+        await refuse('Please enter a custom hex value');
+        return render(state);
+      }
+
+      record(state, settingKey, finalHex, opening.basis);
+      setState(state);
+      return render(state);
+    }
+
+    default:
+      return render(state);
+  }
+}
+
+/**
+ * Handle modal submissions
+ */
+export async function handleSettingsModal(
+  ctx: HandlerContext,
+  modalId: string
+): Promise<PanelResponse> {
+  const { context, moduleName, schema, getState, setState, render } = ctx;
+  const state = getState();
+  const action = modalId.split('_')[0].replace(OPENING_MARK, '');
+
+  if (SETTING_POPUPS.has(action)) {
+    const settingKey = state.openings?.get(modalId)?.key ?? settingKeyOf(ctx, modalId);
+    const definition = schema.settings[settingKey];
+    if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
+
+    const basis = basisOf(ctx, settingKey);
+    if (context.withoutPopUp) {
+      const own = PICKER_TYPES.includes(definition.type) ? definition.type.toLowerCase() : 'edit';
+      if (action !== own && !(action === 'sysedit' && SYSTEM_CAP_FIELDS[definition.type])) {
+        return withNotice(render(state), `Nothing was recorded: a ${definition.type} setting takes its value through ${own}${modalId.slice(modalId.indexOf('_'))}, not through ${action}. Its fields: ${popUpFields(own, definition).join(', ')}.`);
+      }
+      const known = popUpFields(action, definition);
+      if (!known.some(id => wasSent(context, id))) {
+        return withNotice(render(state), `Nothing was recorded: the submit holds no field of this pop-up. Its fields: ${known.join(', ')}.`);
+      }
+      const dropped = dropStale(ctx, state, [settingKey]);
+      const reasons: string[] = [];
+      const present = { key: settingKey, value: currentValueOf(ctx, state, settingKey), basis };
+      const answer = await submitSetting(ctx, state, action, settingKey, definition, present, async reason => { reasons.push(reason); });
+      if (dropped) reasons.push(dropped);
+      return reasons.length > 0 ? withNotice(answer, reasons.join('\n')) : answer;
+    }
+
+    const opening = state.openings?.get(modalId);
+    if (!opening || !sameBasis(opening.basis, basis)) {
+      const name = quotedName(settingKey, definition);
+      const why = opening
+        ? `The saved value or the limit of ${name} changed after this pop-up was opened.`
+        : `The panel does not know what this pop-up showed for ${name}. It may have been opened long ago, before the bot restarted or by someone else.`;
+      const sent = sentTexts(context, action, definition, opening);
+      const notice = `${why} Nothing was recorded; open it again.${sent.length > 0 ? `\nYou sent:${repeated(sent)}` : ''}`;
+      const dropped = dropStale(ctx, state, [settingKey]);
+      return withNotice(render(state), dropped ? `${notice}\n${dropped}` : notice);
+    }
+    return submitSetting(ctx, state, action, settingKey, definition, opening, reason => sendEphemeralError(context, reason));
+  }
+
+  switch (action) {
     case 'reset': {
       const confirmText = getModalFieldValue(context, 'confirm_text');
       if (confirmText.toUpperCase() !== 'RESET') {
@@ -668,7 +963,7 @@ export async function handleSettingsModal(
         await sendEphemeralError(context, 'Reset not applied: the settings could not be deleted now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.');
         return render(state);
       }
-      state.pendingChanges = {};
+      clearChanges(state);
       setState(state);
       return render(state);
     }
@@ -730,96 +1025,13 @@ export async function handleSettingsModal(
         if (notRestored.length > 0) {
           await sendEphemeralError(context, `Upload applied, but these keys were not restored (no matching setting, or the value is invalid): ${notRestored.join(', ')}`);
         }
-        state.pendingChanges = {};
+        clearChanges(state);
         setState(state);
         return render(state);
       } catch (error) {
         console.error('[SettingsPanel] Upload error:', error);
         return createV2Response(buildErrorPanel(`Upload failed: ${error instanceof Error ? error.message : 'Unknown error'}`));
       }
-    }
-
-    // Select menus from modals
-    case 'select':
-    case 'multiselect': {
-      const settingKey = settingKeyOf(ctx, modalId);
-      const definition = schema.settings[settingKey];
-      if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
-
-      const values = getModalSelectValues(context, 'value');
-      const listed = listedOptions(definition).map(option => option.value);
-      const current = currentValueOf(ctx, state, settingKey);
-      const currentValues = Array.isArray(current) ? current : [current];
-      const shown = shownValueOf(ctx, state, settingKey);
-      const shownValues = Array.isArray(shown) ? shown : [shown];
-      const submitted = action === 'select' ? values.slice(0, 1) : values;
-      if (sameEntityValue(submitted, listed.filter(value => shownValues.includes(value)))) return render(state);
-
-      // The pop-up could not show these, so its submit says nothing about them
-      const kept = currentValues.filter((value): value is string => typeof value === 'string' && !listed.includes(value));
-      state.pendingChanges[settingKey] = action === 'select' ? (submitted[0] || null) : [...submitted, ...kept];
-      setState(state);
-      return render(state);
-    }
-
-    case 'channel':
-    case 'multichannel':
-    case 'role':
-    case 'multirole': {
-      const settingKey = settingKeyOf(ctx, modalId);
-      if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
-      const values = getModalEntityValues(context, 'value');
-      if (values === null) return render(state);
-      const isSingle = action === 'channel' || action === 'role';
-      const submitted = isSingle ? (values[0] || null) : values;
-      if (sameEntityValue(submitted, shownValueOf(ctx, state, settingKey))) return render(state);
-      if (sameEntityValue(submitted, loadModuleSettings(moduleName, context.guildId)?.values[settingKey])) {
-        delete state.pendingChanges[settingKey];
-      } else {
-        state.pendingChanges[settingKey] = submitted;
-      }
-      setState(state);
-      return render(state);
-    }
-
-    case 'color': {
-      const settingKey = settingKeyOf(ctx, modalId);
-      if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
-      const shown = colorFields(shownValueOf(ctx, state, settingKey));
-      const customHex = getModalFieldValue(context, 'custom_hex').trim().toUpperCase();
-      const presetValues = getModalSelectValues(context, 'color_preset');
-      const presetHex = presetValues[0] || '';
-
-      // Determine final hex value
-      let finalHex: string | null = null;
-
-      const presetPicked = presetHex !== '' && presetHex !== CUSTOM_COLOR;
-      // The hex field opens filled with a custom color, so it takes priority over a picked preset only when it was changed
-      if (customHex !== '' && (customHex !== shown.customHex || !presetPicked)) {
-        if (customHex === shown.customHex) return render(state);
-        const normalized = parseHexColor(customHex);
-        if (!normalized) {
-          await sendEphemeralError(context, 'Invalid hex color format');
-          return render(state);
-        }
-        finalHex = normalized;
-      } else if (presetPicked) {
-        if (presetHex === shown.preset) return render(state);
-        // Use preset if selected and not the "Custom" placeholder
-        finalHex = parseHexColor(presetHex);
-        if (!finalHex) {
-          await sendEphemeralError(context, 'Invalid preset color; the value was not changed');
-          return render(state);
-        }
-      } else {
-        // "Custom" selected but no hex entered
-        await sendEphemeralError(context, 'Please enter a custom hex value');
-        return render(state);
-      }
-
-      state.pendingChanges[settingKey] = finalHex;
-      setState(state);
-      return render(state);
     }
 
     default:
