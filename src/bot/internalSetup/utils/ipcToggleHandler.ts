@@ -402,6 +402,13 @@ export async function applyComponentToggleState(
 ): Promise<void> {
   const disabled = loadDisabledComponents();
   const moduleName = module.manifest.name;
+  // A load follows the file, whatever was switched while the module had no loaded copy.
+  if (appliedDisabled) {
+    const own = (key: string) => key.startsWith(`${moduleName}:`);
+    appliedDisabled = Object.fromEntries([
+      ...Object.entries(appliedDisabled).filter(([key]) => !own(key)), ...Object.entries(eventAndPanelKeys(disabled)).filter(([key]) => own(key)),
+    ]);
+  }
 
   for (const key of Object.keys(disabled)) {
     const parts = key.split(':');

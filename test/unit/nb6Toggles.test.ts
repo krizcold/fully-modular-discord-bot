@@ -181,6 +181,51 @@ describe('row 181: another machine changed component-config.json', () => {
     expect(fake.calls).toEqual(['register p1']);
   });
 
+  describe.each([
+    ['event', 'messageCreate', EVENT, 'detach m1:messageCreate', 'attach m1:messageCreate'], ['panel', 'p1', PANEL, 'unregister p1', 'register p1'],
+  ])('NB139: an %s switched on here while its module has no loaded copy', (componentType, name, key, off, on) => {
+    beforeEach(() => {
+      writeConfig({ [key]: false });
+      toggles.applyAllDisabledStatesOnBoot();
+      fake.unloaded = true;
+    });
+    const switchedOnHere = async () => {
+      const answers: any[] = [];
+      const original = process.send;
+      (process as any).send = (message: any) => { answers.push(message.data); return true; };
+      try {
+        listener!({ type: 'component:toggle', requestId: 'nb139', data: { module: 'm1', componentType, name, enabled: true } });
+        await new Promise(resolve => setTimeout(resolve, 20));
+      } finally {
+        (process as any).send = original;
+      }
+      expect(answers).toEqual([expect.objectContaining({ success: false })]);
+    };
+    const loadedAgain = async () => {
+      fake.unloaded = false;
+      fake.panels.set('p1', { id: 'p1' });
+      fake.attached.set('m1:messageCreate', 1);
+      await toggles.applyComponentToggleState(client, { manifest: { name: 'm1' } } as any);
+      fake.calls = [];
+    };
+
+    it('the module loads again: a later switch-off from another machine is applied', async () => {
+      writeConfig({});
+      await switchedOnHere();
+      await loadedAgain();
+      await applied({ [key]: false });
+      expect(fake.calls).toEqual([off]);
+    });
+
+    it('another machine switched it off first, and the module loads again as the file says: a later switch-on from there is applied', async () => {
+      await applied({ [key]: false, 'm2:event:ready': false });
+      await switchedOnHere();
+      await loadedAgain();
+      await applied({ 'm2:event:ready': false });
+      expect(fake.calls).toEqual([on]);
+    });
+  });
+
   it('a hook with the set already applied changes nothing', async () => {
     writeConfig({ [EVENT]: false });
     toggles.applyAllDisabledStatesOnBoot();
@@ -207,18 +252,19 @@ describe('row 182: the file cannot be read at the hook', () => {
 });
 
 describe('row 226: a reload after the hook applied a set', () => {
-  it('leaves the applied set as it was; the next hook compares with it', async () => {
+  it('writes down what it left off: the hook of that change has nothing to do, and the next one compares with it', async () => {
     writeConfig({ [EVENT]: false });
     toggles.applyAllDisabledStatesOnBoot();
     await applied({});
     expect(fake.attached.get('m1:messageCreate')).toBe(1);
     // The file changes; a reload of the module reads it before the hook runs.
     writeConfig({ [EVENT]: false });
-    await toggles.applyComponentToggleState(client, { manifest: { name: 'm1' } } as any);
     fake.calls = [];
-    await applied({ [EVENT]: false });
+    await toggles.applyComponentToggleState(client, { manifest: { name: 'm1' } } as any);
     expect(fake.calls).toEqual(['detach m1:messageCreate']);
     fake.calls = [];
+    await applied({ [EVENT]: false });
+    expect(fake.calls).toEqual([]);
     await applied({});
     expect(fake.calls).toEqual(['attach m1:messageCreate']);
   });
