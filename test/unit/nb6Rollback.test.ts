@@ -73,7 +73,7 @@ describe('test 36: the rollback route on a Postgres bot (decision 32, T12a, T12b
   let base: string;
   let restoreFs: () => void;
   let m: ReturnType<typeof machine>;
-  const bot = { shutdowns: 0, isRunning: () => false, shutdown: async () => { bot.shutdowns++; }, getStatus: () => ({}) };
+  const bot = { shutdowns: 0, runRollback: async (fn: () => Promise<void>) => { bot.shutdowns++; return { ran: true, value: await fn() }; }, getStatus: () => ({}) };
 
   beforeEach(async () => {
     bot.shutdowns = 0;

@@ -40,6 +40,7 @@ import { isGuildWebUIEnabled } from './auth/oauthConfig';
 import { ChildStates, customFilesText, discordStateOf, lastErrorLine, leftOutText, type ManagerReport } from './managerReport';
 
 const MIGRATION_RUNNING = 'A data migration is running';
+const ROLLBACK_RUNNING = "A rollback of the bot's files is running; try again once it has ended";
 
 // A crashed child is started again after this pause. The safety manager's
 // crash threshold (safe mode) bounds fast loops; a child that dies slower than
@@ -54,6 +55,8 @@ const HEALTH_GRACE_MS = 60_000;
 // and its accepted writes drained (30 s), with a margin.
 const CHILD_STOP_WAIT_MS = 40_000;
 const CHILD_KILL_WAIT_MS = 5_000;
+// Longer than shutdown()'s two waits, and inside the 60 s that `smdb api POST` waits for an answer.
+const ROLLBACK_STOP_MS = 50_000;
 // The manager's hook call gives up after 30 s; the child bounds its own step to 18 s.
 const MAINTENANCE_IPC_TIMEOUT_MS = 20_000;
 // The child answers maintenance:leave within its 3 s read bound and saves behind its closed gate.
@@ -151,6 +154,8 @@ const GATE_CAUSE = 'a backup restore is running or did not finish';
 
 /** What awaitNoChildren() found: every child gone, one not exited, or every one exited with a channel still open. */
 export type ChildrenAnswer = 'gone' | 'running' | 'channel';
+/** What runRollback() did: ran fn, refused for the operation named or for the process's exit, or found a child still running at its deadline. */
+export type RollbackAnswer<T> = { ran: true; value: T } | { ran: false; busy: string } | { ran: false; childLeft: true } | { ran: false; exiting: true };
 export type RestoreOpAnswer<T> =
   | { taken: true; value: T }
   | { taken: false; take: { kind: 'held'; holder: { pid: number; start: string | null; role?: string; at?: number } | null } | { kind: 'previous'; pid: number } | { kind: 'contended' } | { kind: 'unreadable' | 'unwritable'; errno: string } }
@@ -519,6 +524,8 @@ export class BotManager {
   private exiting = false;
   private wsManager: WebSocketManager | null = null;
   private operationInProgress: boolean = false; // Prevents race conditions
+  // Apart from operationInProgress, which would also block the stop at the container's exit.
+  private rollbackRunning = false;
   private safeMode: boolean = false;
   private safetyManager = getSafetyManager();
   private cleanupRun: { running: boolean; startedAt: number; finishedAt?: number; success?: boolean; error?: string; note?: string } | null = null;
@@ -759,11 +766,11 @@ export class BotManager {
     }
 
     // Check if another operation is in progress
-    if (this.operationInProgress) {
+    if (this.operationInProgress || this.rollbackRunning) {
       return {
         success: false,
         reason: 'operation_in_progress',
-        error: 'Another operation is in progress'
+        error: this.rollbackRunning ? ROLLBACK_RUNNING : 'Another operation is in progress'
       };
     }
 
@@ -1569,6 +1576,7 @@ export class BotManager {
    * Every other state answers the refusal the operator sees.
    */
   migrationBotState(): { ok: true } | { ok: false; error: string } {
+    if (this.rollbackRunning) return { ok: false, error: ROLLBACK_RUNNING };
     if (this.operationInProgress || this.stoppingRestart || this.queuedRestart) {
       return { ok: false, error: 'A start or restart of the bot is in progress; try again once it ends' };
     }
@@ -1636,11 +1644,11 @@ export class BotManager {
     }
 
     // Check if another operation is in progress
-    if (this.operationInProgress) {
+    if (this.operationInProgress || this.rollbackRunning) {
       return {
         success: false,
         reason: 'operation_in_progress',
-        error: 'Another operation is in progress'
+        error: this.rollbackRunning ? ROLLBACK_RUNNING : 'Another operation is in progress'
       };
     }
 
@@ -1808,13 +1816,50 @@ export class BotManager {
    * NB8 decisions 27, F1 and F2: waits until every child this web UI forked has exited and closed its channel, after
    * stopping a standby; answers `running` or `channel` for what still stood at the deadline.
    */
-  async awaitNoChildren(deadline: number): Promise<ChildrenAnswer> {
-    this.stopStandby('a backup restore is starting');
+  async awaitNoChildren(deadline: number, cause = 'a backup restore is starting'): Promise<ChildrenAnswer> {
+    this.stopStandby(cause);
     for (;;) {
       if (this.openChildren.size === 0) return 'gone';
       if (Date.now() >= deadline) return [...this.openChildren.values()].some(exited => !exited) ? 'running' : 'channel';
       await this.sleep(Math.max(1, Math.min(50, deadline - Date.now())));
     }
+  }
+
+  /**
+   * Stops the bot and runs fn, which replaces the bot's files, once every child this web UI forked has exited. Refuses
+   * in the caller's turn while another operation is under way; no start or restart passes until fn has ended.
+   */
+  async runRollback<T>(fn: () => Promise<T>): Promise<RollbackAnswer<T>> {
+    if (this.exiting) return { ran: false, exiting: true };
+    const busy = this.rollbackBlockedBy();
+    if (busy) return { ran: false, busy };
+    this.rollbackRunning = true;
+    try {
+      const deadline = Date.now() + ROLLBACK_STOP_MS;
+      // Unconditional: a crashed child may still be waiting on its automatic start, which the shutdown calls off.
+      await this.shutdown(false, 'stop', 'rollback');
+      const children = await this.awaitNoChildren(deadline, 'a rollback is starting');
+      if (this.exiting) return { ran: false, exiting: true };
+      if (children === 'running') return { ran: false, childLeft: true };
+      return { ran: true, value: await fn() };
+    } finally {
+      this.rollbackRunning = false;
+    }
+  }
+
+  /** The refusal of a backup restore and of a data migration while a rollback runs; null otherwise. */
+  rollbackRefusal(): string | null {
+    return this.rollbackRunning ? ROLLBACK_RUNNING : null;
+  }
+
+  private rollbackBlockedBy(): string | null {
+    if (this.rollbackRunning) return 'Another rollback is running';
+    if (this.stoppingRestart || this.queuedRestart) return 'The bot is being restarted';
+    if (this.operationInProgress) return 'The bot is being started';
+    if (this.retiring) return 'The bot is handing over to its second bot process';
+    if (restoreOp()) return 'A backup restore is running';
+    if (this.migrationLock) return MIGRATION_RUNNING;
+    return null;
   }
 
   /** NB8 C19: a child this web UI forked (a bot process, a standby) has not exited yet. */

@@ -27,6 +27,8 @@ const COPY_OPTIONS = { recursive: true, force: true, preserveTimestamps: true, v
 
 const MODULES_ONLY_TEXT = "This backup holds only App Store modules. This bot keeps its modules in its database, so nothing was restored; an install from the App Store takes only the version each module's repository holds now.";
 const MODULES_KEPT_TEXT = "Rollback restored /app/custom. The App Store modules in this backup were not restored: this bot keeps its modules in its database, and an install from the App Store takes only the version each module's repository holds now. Please restart the bot.";
+const ROLLBACK_CHILD_LEFT_TEXT = "The bot was told to stop, but its process did not end within 50 seconds, so no file was changed. Try again; if the process still does not end, restart the bot's container first.";
+const ROLLBACK_EXITING_TEXT = 'The web panel is shutting down, so no file was changed. Run the rollback again once it is back.';
 
 type BackupLookup = { status: 400 | 404; error: string } | { dir: string };
 
@@ -611,32 +613,38 @@ export function createUpdateRouter(botManager: BotManager): Router {
         return;
       }
 
-      // Unconditional: a crashed child may still be waiting on its automatic
-      // start, which the shutdown calls off.
-      const wasRunning = botManager.isRunning();
-      await botManager.shutdown(false, 'stop', 'rollback');
-      if (wasRunning) await new Promise(resolve => setTimeout(resolve, 2000));
-
-      if (kinds[0] === 'dir') {
-        await emptyDir('/app/custom');
-        await fs.promises.cp(backupCustom, '/app/custom', COPY_OPTIONS);
-      }
-      if (kinds[1] === 'dir' && !modulesInDatabase) {
-        await emptyDir(dataPath('appstore-modules'));
-        await fs.promises.cp(backupAppstore, dataPath('appstore-modules'), COPY_OPTIONS);
-      }
-
-      // Wipe ephemeral build outputs + the applied-version marker so the next
-      // boot's buildId compare rebuilds /app/build and /app/dist from the
-      // restored sources. Mirrors performRollback in rollback.js.
-      await fs.promises.rm('/app/build', { recursive: true, force: true });
-      await fs.promises.rm('/app/dist', { recursive: true, force: true });
-      try {
-        if (fs.existsSync(dataPath('applied-version.json'))) {
-          fs.unlinkSync(dataPath('applied-version.json'));
+      const rollback = await botManager.runRollback(async () => {
+        if (kinds[0] === 'dir') {
+          await emptyDir('/app/custom');
+          await fs.promises.cp(backupCustom, '/app/custom', COPY_OPTIONS);
         }
-      } catch {
-        // best-effort
+        if (kinds[1] === 'dir' && !modulesInDatabase) {
+          await emptyDir(dataPath('appstore-modules'));
+          await fs.promises.cp(backupAppstore, dataPath('appstore-modules'), COPY_OPTIONS);
+        }
+
+        // Wipe ephemeral build outputs + the applied-version marker so the next
+        // boot's buildId compare rebuilds /app/build and /app/dist from the
+        // restored sources. Mirrors performRollback in rollback.js.
+        await fs.promises.rm('/app/build', { recursive: true, force: true });
+        await fs.promises.rm('/app/dist', { recursive: true, force: true });
+        try {
+          if (fs.existsSync(dataPath('applied-version.json'))) {
+            fs.unlinkSync(dataPath('applied-version.json'));
+          }
+        } catch {
+          // best-effort
+        }
+      });
+      if (!rollback.ran) {
+        if ('busy' in rollback) {
+          res.status(409).json({ success: false, error: `${rollback.busy}, so the rollback did not begin and nothing was changed. Try again once that has ended.` });
+        } else if ('exiting' in rollback) {
+          res.status(409).json({ success: false, error: ROLLBACK_EXITING_TEXT });
+        } else {
+          res.status(500).json({ success: false, error: ROLLBACK_CHILD_LEFT_TEXT });
+        }
+        return;
       }
 
       res.json({

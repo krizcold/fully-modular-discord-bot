@@ -63,6 +63,7 @@ function host() {
     shutdown: async () => ({ killed: false }),
     awaitNoChildren: async () => 'gone',
     migrationRunning: () => null,
+    rollbackRefusal: () => null,
     isExiting: () => false,
     getStatus: () => ({}),
     start: async () => ({ success: true }),

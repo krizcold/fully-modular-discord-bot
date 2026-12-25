@@ -141,6 +141,8 @@ export interface MigrationHost {
   sharedWritesSettled(): boolean;
   /** NB8 C15: a backup restore or take refuses the migration; read in the turn that takes the lock. */
   backupRefusal?(): string | null;
+  /** A rollback of the bot's files refuses the migration; read in the turn that takes the lock. */
+  rollbackRefusal?(): string | null;
 }
 
 export interface PgSession {
@@ -2107,6 +2109,8 @@ export class MigrationService {
     }
     const backup = this.host.backupRefusal?.() ?? null;
     if (backup) return { status: 409, body: { success: false, error: backup } };
+    const rollback = this.host.rollbackRefusal?.() ?? null;
+    if (rollback) return { status: 409, body: { success: false, error: rollback } };
     if (!this.host.takeMigrationLock({ jobId, to })) {
       const held = this.host.migrationRunning();
       return { status: 409, body: { success: false, error: held ? `Migration ${held.jobId} (--to ${held.to}) is running` : 'A data migration is running', ...(held ?? {}) } };

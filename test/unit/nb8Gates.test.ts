@@ -359,6 +359,15 @@ describe("the restore op's helpers (decisions 27, 29, C19, E2, F1, F2)", () => {
     expect(await manager.awaitNoChildren(Date.now() + 5_000)).toBe('gone');
   });
 
+  it('awaitNoChildren names the cause its caller gives when it stops a standby', async () => {
+    const { manager, child } = await started();
+    manager.noteMemoryReading({ room: true, useMb: 300, freeMb: 900, at: new Date().toISOString() });
+    child.emit('message', { type: 'control:reshard-standby', data: { attempt: 'a-1', to: 8, intents: 513, maxConcurrency: 1, json: true } });
+    await tick(5);
+    await manager.awaitNoChildren(Date.now() + 20, 'a rollback is starting');
+    expect(logged(warn).filter(l => l.startsWith(b6Line('')))).toEqual([b6Line('a rollback is starting')]);
+  });
+
   it("awaitNoChildren answers channel when a child exited with its channel still open, running when one has not exited", async () => {
     const { manager, child } = await started();
     forks.holdExit = true;

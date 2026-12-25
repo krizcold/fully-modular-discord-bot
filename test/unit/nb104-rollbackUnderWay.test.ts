@@ -1,0 +1,404 @@
+import { createRequire } from 'module';
+import fs from 'fs';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// NB104: the rollback route over a real BotManager and a fake child. The bot's files change only while no bot process
+// is left and no other operation is under way.
+
+const safety = vi.hoisted(() => ({ recordCrash: vi.fn(), isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
+vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
+vi.mock('child_process', async orig => {
+  const actual = await orig<typeof import('child_process')>();
+  const { fakeFork } = await import('../helpers/forkMock');
+  const fork = vi.fn(() => fakeFork());
+  return { ...actual, fork, default: { ...actual, fork } };
+});
+
+import { BotManager } from '../../src/webui/botManager';
+import { createUpdateRouter } from '../../src/webui/routes/update';
+import { postRestore } from '../../src/webui/backups/restore';
+import { _resetRestoreStateForTests, restoreOp, setRestoreOp } from '../../src/webui/backups/restoreState';
+import { dataPath } from '../../src/utils/dataRoot';
+import { resetDataBackendCache } from '../../src/utils/envLoader';
+import { setBackendKind } from '../helpers/backendKind';
+import { forkLogin, forks } from '../helpers/forkMock';
+import { FakeDb } from '../helpers/fakePg';
+import { ENV, JOURNAL, MARKER, readJson, serviceFor, writeJson } from '../helpers/migrationRig';
+import { exitChild, freshWriterLock, quiet, resetForks } from '../helpers/nb10Rig';
+
+const { useAppRoot } = createRequire(import.meta.url)('../helpers/appRoot.cjs') as { useAppRoot: (root: string) => () => void };
+const appRoot = dataPath('app');
+const DONE = { status: 200, body: { success: true, message: 'Rollback successful. Please restart the bot.' } };
+const refused = (what: string) => ({
+  status: 409, body: { success: false, error: `${what}, so the rollback did not begin and nothing was changed. Try again once that has ended.` },
+});
+const CHILD_LEFT = {
+  status: 500,
+  body: { success: false, error: "The bot was told to stop, but its process did not end within 50 seconds, so no file was changed. Try again; if the process still does not end, restart the bot's container first." },
+};
+const EXITING = {
+  status: 409, body: { success: false, error: 'The web panel is shutting down, so no file was changed. Run the rollback again once it is back.' },
+};
+const START_REFUSED = { success: false, reason: 'operation_in_progress', error: "A rollback of the bot's files is running; try again once it has ended" };
+const SNAPSHOT = 'hourly-2020-01-01T00-00-00-000Z';
+const LIVE = { custom: ['live.txt'], modules: ['live-module'], built: true, marker: true };
+const RESTORED = { custom: ['old.txt'], modules: ['old-module'], built: false, marker: false };
+
+let restoreFs: () => void;
+let bot: BotManager;
+
+function write(file: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'x');
+}
+
+const files = () => ({
+  custom: fs.readdirSync(path.join(appRoot, 'custom')),
+  modules: fs.readdirSync(dataPath('appstore-modules')),
+  built: fs.existsSync(path.join(appRoot, 'build')) && fs.existsSync(path.join(appRoot, 'dist')),
+  marker: fs.existsSync(dataPath('applied-version.json')),
+});
+
+const child = () => forks.children.at(-1);
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+/** The route, asked in the caller's turn; `answer` stays null until it answered. */
+function ask(): { answer: null | { status: number; body: any }; done: Promise<void> } {
+  const asked = { answer: null as null | { status: number; body: any }, done: Promise.resolve() };
+  let status = 200;
+  const res = { status: (code: number) => { status = code; return res; }, json: (body: unknown) => { asked.answer = { status, body }; } };
+  const route = (createUpdateRouter(bot).stack as any[]).find(layer => layer.route?.path === '/rollback/:timestamp').route;
+  asked.done = Promise.resolve(route.stack[0].handle({ params: { timestamp: '1' } }, res));
+  return asked;
+}
+
+async function rollback(): Promise<{ status: number; body: any } | null> {
+  const asked = ask();
+  await pass(100);
+  await asked.done;
+  return asked.answer;
+}
+
+async function start(): Promise<void> {
+  const pending = bot.start();
+  await pass(600);
+  expect((await pending).success).toBe(true);
+}
+
+/** Holds the copy of the backup's custom folder until let() is called. */
+function heldCopy(): { reached: Promise<void>; let: () => void } {
+  const real = fs.promises.cp.bind(fs.promises);
+  let reach!: () => void;
+  let go!: () => void;
+  const reached = new Promise<void>(resolve => { reach = resolve; });
+  const gate = new Promise<void>(resolve => { go = resolve; });
+  vi.spyOn(fs.promises, 'cp').mockImplementationOnce((async (...args: Parameters<typeof real>) => {
+    reach();
+    await gate;
+    return real(...args);
+  }) as typeof fs.promises.cp);
+  return { reached, let: go };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  resetForks();
+  freshWriterLock('webui');
+  _resetRestoreStateForTests();
+  setBackendKind('file');
+  quiet();
+  vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  for (const dir of [appRoot, dataPath('backups'), dataPath('appstore-modules')]) fs.rmSync(dir, { recursive: true, force: true });
+  write(path.join(appRoot, 'custom', 'live.txt'));
+  write(path.join(appRoot, 'build', 'index.js'));
+  write(path.join(appRoot, 'dist', 'index.js'));
+  write(dataPath('appstore-modules', 'live-module', 'index.js'));
+  write(dataPath('applied-version.json'));
+  write(dataPath('backups', 'backup-1', 'metadata.json'));
+  write(dataPath('backups', 'backup-1', 'custom', 'old.txt'));
+  write(dataPath('backups', 'backup-1', 'appstore-modules', 'old-module', 'index.js'));
+  restoreFs = useAppRoot(appRoot);
+  bot = new BotManager();
+});
+
+afterEach(() => {
+  bot.cancelCrashRestart();
+  vi.restoreAllMocks();
+  restoreFs();
+  vi.useRealTimers();
+  _resetRestoreStateForTests();
+  delete process.env.DATA_BACKEND;
+  resetDataBackendCache();
+});
+
+describe('a rollback asked while another operation is under way: 409, nothing changed, nothing stopped', () => {
+  it('a start; once it has ended the rollback runs', async () => {
+    forkLogin.on = false;
+    const starting = bot.start();
+    await pass(100);
+    expect(await rollback()).toEqual(refused('The bot is being started'));
+    expect(files()).toEqual(LIVE);
+    expect(child().signals).toEqual([]);
+    await pass(6_000);
+    expect((await starting).success).toBe(true);
+    expect(await rollback()).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+  });
+
+  it('a restart, while its old process stops and while its new one starts; once it has ended the rollback runs', async () => {
+    await start();
+    const old = child();
+    forks.holdExit = true;
+    const restarting = bot.restart();
+    expect(await rollback()).toEqual(refused('The bot is being restarted'));
+    expect(old.signals).toEqual(['SIGTERM']);
+    forkLogin.on = false;
+    exitChild(old);
+    await pass(100);
+    expect(child()).not.toBe(old);
+    expect(await rollback()).toEqual(refused('The bot is being restarted'));
+    expect(files()).toEqual(LIVE);
+    expect(child().signals).toEqual([]);
+    await pass(6_000);
+    expect((await restarting).success).toBe(true);
+    forks.holdExit = false;
+    expect(await rollback()).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+  });
+
+  it('a restart the bot process asked for that waits for the start to end', async () => {
+    forkLogin.on = false;
+    void bot.start();
+    await pass(100);
+    void bot.requestRestart();
+    expect(await rollback()).toEqual(refused('The bot is being restarted'));
+    expect(files()).toEqual(LIVE);
+    expect(child().signals).toEqual([]);
+  });
+
+  it("a reshard's hand-over", async () => {
+    await start();
+    forks.holdExit = true;
+    child().emit('message', { type: 'control:reshard-retire', data: { attempt: 'a-1' } });
+    expect(await rollback()).toEqual(refused('The bot is handing over to its second bot process'));
+    expect(files()).toEqual(LIVE);
+  });
+
+  it.each([
+    ['a backup restore', () => setRestoreOp({ kind: 'restore', name: 'hourly' }), () => setRestoreOp(null), 'A backup restore is running'],
+    ['a data migration', () => { bot.takeMigrationLock({ jobId: 'j', to: 'postgres' } as any); }, () => bot.releaseMigrationLock(), 'A data migration is running'],
+  ])('%s; once it has ended the rollback runs', async (_what, begin, end, words) => {
+    await start();
+    begin();
+    expect(await rollback()).toEqual(refused(words));
+    expect(files()).toEqual(LIVE);
+    expect(child().signals).toEqual([]);
+    end();
+    expect(await rollback()).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+  });
+
+  it('another rollback', async () => {
+    await start();
+    forks.holdExit = true;
+    const first = ask();
+    expect(await rollback()).toEqual(refused('Another rollback is running'));
+    exitChild(child());
+    await pass(100);
+    await first.done;
+    expect(first.answer).toEqual(DONE);
+  });
+});
+
+describe('the bot process and the files', () => {
+  it('with no bot running the files are replaced', async () => {
+    expect(await rollback()).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+  });
+
+  it('the files of a running bot change only after its process has ended', async () => {
+    await start();
+    forks.holdExit = true;
+    // The first file call of a rollback; the folders alone would show a change only once its real I/O has landed.
+    const firstCall = vi.spyOn(fs.promises, 'mkdir');
+    const asked = ask();
+    await pass(30_000);
+    expect(firstCall).not.toHaveBeenCalled();
+    expect(asked.answer).toBeNull();
+    expect(child().signals).toEqual(['SIGTERM']);
+    expect(files()).toEqual(LIVE);
+    exitChild(child());
+    await pass(100);
+    await asked.done;
+    expect(asked.answer).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+  });
+
+  it('a process that outlives its kill: the answer says so and no file changed, a second try too; a try after its exit runs', async () => {
+    await start();
+    forks.holdExit = true;
+    for (let i = 0; i < 2; i++) {
+      const asked = ask();
+      await pass(49_000);
+      expect(asked.answer).toBeNull();
+      await pass(2_000);
+      await asked.done;
+      expect(asked.answer).toEqual(CHILD_LEFT);
+      expect(files()).toEqual(LIVE);
+    }
+    expect(child().signals).toEqual(['SIGTERM', 'SIGKILL']);
+    exitChild(child());
+    expect(await rollback()).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+  });
+
+  it('a process that ended with its channel still open is no process left', async () => {
+    await start();
+    forks.holdExit = true;
+    child().connected = true;
+    const asked = ask();
+    exitChild(child());
+    await pass(51_000);
+    await asked.done;
+    expect(asked.answer).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+  });
+
+  it("the stop at the container's exit still waits for the process while a rollback does, and the rollback then changes no file", async () => {
+    await start();
+    forks.holdExit = true;
+    const asked = ask();
+    bot.beginExit();
+    let stopped = false;
+    const stopping = bot.shutdown(false).then(() => { stopped = true; });
+    await pass(1_000);
+    expect(stopped).toBe(false);
+    exitChild(child());
+    await pass(100);
+    await stopping;
+    await asked.done;
+    expect(asked.answer).toEqual(EXITING);
+    expect(files()).toEqual(LIVE);
+  });
+
+  it('a rollback asked once the web panel began to exit changes no file and stops nothing', async () => {
+    await start();
+    bot.beginExit();
+    expect(await rollback()).toEqual(EXITING);
+    expect(files()).toEqual(LIVE);
+    expect(child().signals).toEqual([]);
+  });
+});
+
+describe('nothing else that moves the bot\'s data begins until the files are replaced', () => {
+  it.each([
+    ['a data migration', async () => bot.migrationBotState(), { ok: false, error: START_REFUSED.error }, { ok: true }],
+    ['a backup restore', () => postRestore(bot, SNAPSHOT), { status: 409, body: { success: false, error: START_REFUSED.error } }, { status: 404, body: { success: false, error: `No complete backup is named ${SNAPSHOT}.` } }],
+  ])('%s, while the process stops and while the copy runs; once the rollback has ended it is let through', async (_what, begin, refusal, through) => {
+    await start();
+    forks.holdExit = true;
+    const asked = ask();
+    expect(await begin()).toEqual(refusal);
+    const copy = heldCopy();
+    exitChild(child());
+    await pass(100);
+    await copy.reached;
+    expect(await begin()).toEqual(refusal);
+    expect(restoreOp()).toBeNull();
+    copy.let();
+    await asked.done;
+    expect(asked.answer).toEqual(DONE);
+    expect(await begin()).toEqual(through);
+  });
+
+  it.each([
+    ['finishes an earlier migration', 'postgres', { state: 'done', jobId: 'job-earlier-1' }],
+    ['asks for a new migration', 'file', { error: 'The data is already on file' }],
+  ] as const)('a POST that %s: 409 before the lock, no file of the migration written; once the rollback has ended it is answered', async (_what, to, through) => {
+    const marker = to === 'postgres' ? { live: 'postgres', storeId: 's1', flippedAt: 1, migration: 'job-earlier-1' } : { live: 'file', storeId: null, flippedAt: 1 };
+    const journal = { jobId: 'job-earlier-1', to: 'postgres', stage: 'env', storeId: 's1', startedAt: 1 };
+    try {
+      await start();
+      forks.holdExit = true;
+      const asked = ask();
+      writeJson(MARKER, marker);
+      if (to === 'postgres') writeJson(JOURNAL, journal);
+      const take = vi.spyOn(bot, 'takeMigrationLock');
+      const post = () => serviceFor(new FakeDb(), bot).post({ jobId: 'job-asked-001', to });
+      const copy = heldCopy();
+      for (const step of ['the process stops', 'the copy runs']) {
+        if (step === 'the copy runs') {
+          exitChild(child());
+          await pass(100);
+          await copy.reached;
+        }
+        expect(await post(), step).toEqual({ status: 409, body: { success: false, error: START_REFUSED.error } });
+        expect(take).not.toHaveBeenCalled();
+        expect(readJson(MARKER)).toEqual(marker);
+        if (to === 'postgres') expect(readJson(JOURNAL)).toEqual(journal);
+        expect(fs.existsSync(ENV)).toBe(false);
+      }
+      copy.let();
+      await asked.done;
+      expect(asked.answer).toEqual(DONE);
+      expect((await post()).body).toMatchObject(through);
+      expect(take).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const file of [MARKER, JOURNAL, ENV]) fs.rmSync(file, { force: true });
+    }
+  });
+});
+
+describe('nothing starts the bot until the files are replaced', () => {
+  it('a Start and a Restart asked in the same turn as the rollback, and while the process stops', async () => {
+    await start();
+    forks.holdExit = true;
+    const asked = ask();
+    expect(await bot.restart()).toEqual(START_REFUSED);
+    expect(await bot.start()).toEqual(START_REFUSED);
+    void bot.requestRestart();
+    await pass(1_000);
+    expect(await bot.restart()).toEqual(START_REFUSED);
+    const copy = heldCopy();
+    exitChild(child());
+    await pass(100);
+    await copy.reached;
+    await pass(60_000);
+    expect(asked.answer).toBeNull();
+    expect(await bot.start()).toEqual(START_REFUSED);
+    expect(await bot.restart()).toEqual(START_REFUSED);
+    expect(forks.children).toHaveLength(1);
+    copy.let();
+    await asked.done;
+    expect(asked.answer).toEqual(DONE);
+    forks.holdExit = false;
+    await start();
+    expect(forks.children).toHaveLength(2);
+  });
+
+  it('the automatic start after a crash', async () => {
+    await start();
+    exitChild(child(), 1);
+    const copy = heldCopy();
+    const asked = ask();
+    await copy.reached;
+    await pass(60_000);
+    expect(forks.children).toHaveLength(1);
+    copy.let();
+    await asked.done;
+    await pass(60_000);
+    expect(asked.answer).toEqual(DONE);
+    expect(forks.children).toHaveLength(1);
+  });
+
+  it("the container's first start; a rollback that failed lets the next start through", async () => {
+    const asked = ask();
+    vi.spyOn(fs.promises, 'cp').mockRejectedValueOnce(new Error('the disk is full'));
+    expect(await bot.start()).toEqual(START_REFUSED);
+    await asked.done;
+    expect(asked.answer).toEqual({ status: 500, body: { success: false, error: 'the disk is full' } });
+    await start();
+  });
+});

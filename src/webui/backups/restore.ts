@@ -29,7 +29,7 @@ import type { BotManager, RestoreOpAnswer } from '../botManager';
 // latch are restoreState.ts's.
 
 export type RestoreHost = Pick<BotManager,
-  'isRunning' | 'shutdown' | 'awaitNoChildren' | 'runRestoreOp' | 'start' | 'migrationRunning' | 'isExiting' | 'getStatus' | 'hasUnexitedChildren'>;
+  'isRunning' | 'shutdown' | 'awaitNoChildren' | 'runRestoreOp' | 'start' | 'migrationRunning' | 'isExiting' | 'getStatus' | 'hasUnexitedChildren' | 'rollbackRefusal'>;
 
 export type PostAnswer = { status: number; body: { success: boolean; [field: string]: unknown } };
 
@@ -656,6 +656,8 @@ export async function postRestore(host: RestoreHost, name: string): Promise<Post
   const migration = migrationState(host.migrationRunning());
   if (migration.kind === 'unknown') return refuse(409, migrationUnknownText(migration.cause));
   if (migration.kind !== 'none') return refuse(409, MIGRATION_TEXT);
+  const rollback = host.rollbackRefusal();
+  if (rollback) return refuse(409, rollback);
   const snapshot = readSnapshot(name);
   if (snapshot.state !== 'complete' || snapshot.kind === null) {
     const format = snapshot.state === 'damaged' ? /^format (.+), which this version cannot read$/.exec(snapshot.cause)?.[1] : undefined;

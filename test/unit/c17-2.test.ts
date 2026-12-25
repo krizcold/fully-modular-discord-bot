@@ -48,7 +48,7 @@ function makeBackup(name: string, opts: { metadata?: boolean; custom?: boolean }
 describe('update routes: backup ids', () => {
   let server: http.Server;
   let base: string;
-  const bot = { shutdowns: 0, isRunning: () => false, shutdown: async () => { bot.shutdowns++; }, getStatus: () => ({}) };
+  const bot = { shutdowns: 0, runRollback: async (fn: () => Promise<void>) => { bot.shutdowns++; return { ran: true, value: await fn() }; }, getStatus: () => ({}) };
 
   beforeEach(async () => {
     shell.commands.length = 0;
