@@ -516,9 +516,6 @@ async function registerReloadedModule(client: Client, module: LoadedModule, star
       const settingsPanels = createAllSettingsPanels([thisModule]);
       for (const panel of settingsPanels) {
         panelManager.registerPanel(panel);
-        if (typeof panel.initialize === 'function') {
-          panel.initialize(client);
-        }
       }
     }
   } catch {

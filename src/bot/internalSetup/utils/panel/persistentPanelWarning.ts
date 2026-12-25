@@ -14,7 +14,7 @@ import {
   MessageFlags,
 } from 'discord.js';
 import { PanelContext, PanelOptions, PanelResponse, PanelInteraction } from '@bot/types/panelTypes';
-import { runAsModule } from '../moduleHandlers';
+import { copyOfPanel, runAsModule } from '../moduleHandlers';
 import { extractModuleNameFromPanel, getPanelManager } from '../panelManager';
 import { storePersistentPanel } from './persistentPanelStorage';
 import { PanelNotRecordedError } from './persistentPanelResponse';
@@ -86,6 +86,7 @@ export async function handlePersistentWarningButton(
     return;
   }
 
+  const copy = copyOfPanel(panel);
   const context: PanelContext = {
     client: interaction.client,
     interaction: interaction as PanelInteraction,
@@ -100,7 +101,7 @@ export async function handlePersistentWarningButton(
   try {
     await interaction.deferUpdate();
 
-    let response = await runAsModule(extractModuleNameFromPanel(panel), () => panel.callback(context));
+    let response = await runAsModule(extractModuleNameFromPanel(panel), () => panel.callback(context), copy);
 
     response = injectReturnButtonIfNeeded(response, context);
 
@@ -159,7 +160,7 @@ export async function handlePersistentWarningButton(
       const { guildId } = interaction;
       if (panel.onPersistentCreated && guildId) {
         try {
-          runAsModule(extractModuleNameFromPanel(panel), () => panel.onPersistentCreated!(interaction.client, guildId, message.id, message.channelId));
+          runAsModule(extractModuleNameFromPanel(panel), () => panel.onPersistentCreated!(interaction.client, guildId, message.id, message.channelId), copy);
         } catch (error) {
           console.error(`[PersistentPanelWarning] Error in onPersistentCreated callback for ${panelId}:`, error);
         }

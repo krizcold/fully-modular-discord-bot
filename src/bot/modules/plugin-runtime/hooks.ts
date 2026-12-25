@@ -75,10 +75,6 @@ export async function onReady(context: ModuleContext): Promise<void> {
 }
 
 export async function onUnload(context: ModuleContext): Promise<void> {
-  context.client.buttonHandlers?.delete(BUTTON_PREFIX);
-  context.client.buttonHandlers?.delete(DRAFT_PREFIX);
-  context.client.dropdownHandlers?.delete(MENU_PREFIX);
-  context.client.modalHandlers?.delete(FORM_PREFIX);
   teardownPluginIpc();
   stopClock();
   if (panelTimer) clearInterval(panelTimer);

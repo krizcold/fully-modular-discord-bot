@@ -13,6 +13,8 @@ const fake = vi.hoisted(() => ({
   attached: new Map<string, number>(),
   panels: new Map<string, { id: string }>(),
   commandCalls: [] as string[],
+  unloaded: false,
+  startFailure: undefined as string | undefined,
 }));
 
 vi.mock('fs', async orig => (await import('../helpers/forwardingFs')).forwardingFs(await orig<any>()));
@@ -33,7 +35,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleEventManager', () => ({
 }));
 vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
   getModuleRegistry: () => ({
-    getModule: (name: string) => (name === 'm1'
+    getModule: (name: string) => (name === 'm1' && !fake.unloaded
       ? { manifest: { name: 'm1' }, events: new Map([['messageCreate', [() => undefined]]]), panels: [{ id: 'p1' }] }
       : undefined),
   }),
@@ -44,6 +46,7 @@ vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({
     registerPanel: (def: { id: string }) => {
       fake.calls.push(`register ${def.id}`);
       fake.panels.set(def.id, def);
+      return fake.startFailure;
     },
     unregisterPanel: (id: string) => {
       fake.calls.push(`unregister ${id}`);
@@ -77,6 +80,8 @@ function writeConfig(content: string | object): void {
 beforeEach(async () => {
   fake.calls = [];
   fake.commandCalls = [];
+  fake.unloaded = false;
+  fake.startFailure = undefined;
   fake.attached = new Map([['m1:messageCreate', 1]]);
   fake.panels = new Map([['p1', { id: 'p1' }]]);
   logs = [];
@@ -132,6 +137,48 @@ describe('row 181: another machine changed component-config.json', () => {
     expect(fake.attached.get('m1:messageCreate')).toBe(1);
     expect(fake.panels.has('p1')).toBe(true);
     expect(fake.commandCalls).toEqual([]);
+  });
+
+  it('NB125: the keys of an uninstalled module leave the set, so a later install of it follows the file again', async () => {
+    writeConfig({ [EVENT]: false, [PANEL]: false });
+    toggles.applyAllDisabledStatesOnBoot();
+    fake.unloaded = true;
+    fake.calls = [];
+    await applied({});
+    expect(fake.calls).toEqual([]);
+    fake.unloaded = false;
+    fake.panels.set('p1', { id: 'p1' });
+    await applied({ [EVENT]: false, [PANEL]: false });
+    expect(fake.calls).toEqual(['detach m1:messageCreate', 'unregister p1']);
+  });
+
+  it('NB125: a panel whose start failed counts as switched on: no hook starts it again, and a later switch-off is applied', async () => {
+    writeConfig({ [PANEL]: false });
+    toggles.applyAllDisabledStatesOnBoot();
+    fake.calls = [];
+    fake.startFailure = 'no channel';
+    await applied({});
+    await applied({});
+    expect(fake.calls).toEqual(['register p1']);
+    await applied({ [PANEL]: false });
+    expect(fake.calls).toEqual(['register p1', 'unregister p1']);
+  });
+
+  it('NB125: a panel switched on here whose start failed is not started again by the hook of the same change', async () => {
+    writeConfig({ [PANEL]: false });
+    toggles.applyAllDisabledStatesOnBoot();
+    fake.calls = [];
+    fake.startFailure = 'no channel';
+    const original = process.send;
+    (process as any).send = () => true;
+    try {
+      listener!({ type: 'component:toggle', requestId: 'nb125', data: { module: 'm1', componentType: 'panel', name: 'p1', enabled: true } });
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } finally {
+      (process as any).send = original;
+    }
+    await applied({});
+    expect(fake.calls).toEqual(['register p1']);
   });
 
   it('a hook with the set already applied changes nothing', async () => {

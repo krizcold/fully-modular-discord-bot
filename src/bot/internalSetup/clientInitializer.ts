@@ -120,6 +120,8 @@ function mergeIntents(...intentArrays: number[][]): number[] {
 
 // --- Store modules needing initialization ---
 const modulesToInitialize: any[] = [];
+/** The module each collected command came from; the framework's own have none. */
+const initializerModule = new Map<any, string>();
 
 // --- Store loaded modules from module system ---
 let loadedModules: LoadedModule[] = [];
@@ -216,6 +218,7 @@ function registerSingleModuleComponents(client: Client, module: LoadedModule) {
     if (typeof command.initialize === 'function') {
       if (!modulesToInitialize.some(mod => mod === command)) {
         modulesToInitialize.push(command);
+        initializerModule.set(command, module.manifest.name);
       }
     }
   }
@@ -510,34 +513,16 @@ async function bootTurn(client: Client, mod: LoadedModule, cmds: any[], start: M
 }
 
 /**
- * Runs the collected initializers: the unattributed ones first, as before; then every module the registry holds gets
- * its turn, one module at a time, in its boot start's window when the boot loop handed it one (decisions 67, 78, 99
- * and 105). A module whose boot start is gone runs its initializers as before, with no window or bound.
+ * Runs the collected initializers: those of no module first; then every module gets its turn, one module at a time, in
+ * its boot start's window when the boot loop handed it one (decisions 67, 78, 99 and 105). A module whose boot start is
+ * gone runs its initializers with no window or bound. At its turn a module runs only the commands its registered copy
+ * holds; the open start of a module that is no longer registered ends 'unloaded'.
  */
 export async function runInitializers(client: Client): Promise<void> {
   console.log(`[Initializer] Running initialization for ${modulesToInitialize.length} modules...`);
 
-  const registry = getModuleRegistry();
-  const loadedModules = registry.getAllModules();
-  const commandToModule = new Map<any, LoadedModule>();
-  for (const mod of loadedModules) {
-    for (const cmd of mod.commands) commandToModule.set(cmd, mod);
-  }
-
-  const byModule = new Map<string, any[]>();
-  const unattributed: any[] = [];
-  for (const cmd of modulesToInitialize) {
-    const mod = commandToModule.get(cmd);
-    if (mod) {
-      const arr = byModule.get(mod.manifest.name) ?? [];
-      arr.push(cmd);
-      byModule.set(mod.manifest.name, arr);
-    } else {
-      unattributed.push(cmd);
-    }
-  }
-
-  for (const command of unattributed) {
+  for (const command of modulesToInitialize) {
+    if (initializerModule.has(command)) continue;
     const moduleName = command?.name || command?.default?.name || 'Unnamed Module';
     try {
       command.initialize(client);
@@ -546,17 +531,25 @@ export async function runInitializers(client: Client): Promise<void> {
     }
   }
 
-  for (const mod of loadedModules) {
-    const cmds = byModule.get(mod.manifest.name) ?? [];
-    const handed = bootStartOf(mod.manifest.name);
-    if (handed && openStarts.get(mod.manifest.name) === handed) {
-      await bootTurn(client, mod, cmds, handed);
+  const registry = getModuleRegistry();
+  // A module unloaded since the boot loaded it is in loadedModules only, and its start may still be open.
+  const names = new Set([...registry.getAllModules(), ...loadedModules].map(mod => mod.manifest.name));
+  for (const name of names) {
+    const collected = modulesToInitialize.filter(command => initializerModule.get(command) === name);
+    const mod = registry.getModule(name);
+    const cmds = collected.filter(command => mod?.commands.includes(command));
+    if (cmds.length < collected.length) {
+      console.log(`[Initializer] Did not initialize ${collected.length - cmds.length} command(s) of ${name}: ${mod ? 'the copy of the module that is loaded now does not hold them' : 'the module was unloaded before its turn'}`);
+    }
+    const handed = bootStartOf(name);
+    if (handed && openStarts.get(name) === handed) {
+      if (mod) await bootTurn(client, mod, cmds, handed);
+      else await endStart(handed, 'unloaded');
       continue;
     }
-    if (cmds.length === 0) continue;
     for (const command of cmds) {
       try {
-        runAsModule(mod.manifest.name, () => command.initialize(client));
+        runAsModule(name, () => command.initialize(client));
       } catch (error) {
         console.error(initializerLine(commandName(command)), error);
       }
@@ -571,6 +564,7 @@ export async function runInitializers(client: Client): Promise<void> {
 export function _resetBootModules(): void {
   loadedModules = [];
   modulesToInitialize.length = 0;
+  initializerModule.clear();
 }
 
 /** The normal boot. */

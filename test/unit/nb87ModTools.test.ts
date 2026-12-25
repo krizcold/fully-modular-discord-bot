@@ -551,6 +551,25 @@ describe('a picked tool', () => {
     expect(p.replied_with.content).toBe(MOD_TOOLS_TEXTS.outOfDate);
   });
 
+  it('NB125: a tool whose module is reloaded while the target is fetched runs as the new copy, and one that is gone says so', async () => {
+    const after = (tools: any[]) => async (id: string) => { h.local = tools; return { id, content: 'fetched', author: { id: 'author' } }; };
+    h.local = [tool('Ping', MSG)];
+    await open(MSG);
+    forgetTargets();
+    fetchMessage = after([tool('Ping', MSG, { callback: async (_c: Client, interaction: any) => { ran.push({ name: 'new Ping', interaction }); await interaction.reply({ content: 'new' }); } })]);
+    expect((await pressButton(run('Ping'))).replied_with.content).toBe('new');
+    expect(ran.map(r => r.name)).toEqual(['new Ping']);
+    ran = [];
+    forgetTargets();
+    fetchMessage = after([]);
+    expect((await pressButton(run('Ping'))).replied_with.content).toBe(MOD_TOOLS_TEXTS.gone);
+    h.local = [tool('Ping', MSG)];
+    forgetTargets();
+    fetchMessage = after([tool('Ping', MSG, { permissionsRequired: [PermissionsBitField.Flags.ManageRoles] })]);
+    expect((await pressButton(run('Ping'))).replied_with.content).toBe(MOD_TOOLS_TEXTS.noRights);
+    expect(ran).toEqual([]);
+  });
+
   it('a testOnly tool is refused at the press outside the test server by the gate of the Apps menu', async () => {
     h.local = [tool('Test', MSG, { testOnly: true })];
     await open(MSG);

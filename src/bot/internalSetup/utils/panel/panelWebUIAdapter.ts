@@ -12,7 +12,8 @@ import { checkPanelPermissions, isFromRequest, webMemberRefusal } from './panelP
 import { noteLiveChange } from '../../fleet/panelLive';
 import type { RegisteredButtonInfo } from '../../../types/commandTypes';
 import { withModule } from '../dataBackends/writeLedger';
-import { runAsModule } from '../moduleHandlers';
+import { copyOfPanel, runAsModule } from '../moduleHandlers';
+import { extractModuleNameFromPanel } from '../panelManager';
 
 /** Core's own panel button keys: panel.handleButton has already handled their custom ids. */
 const CORE_PANEL_KEYS = new Set(['panel', 'persistent_warning']);
@@ -277,7 +278,9 @@ export class PanelWebUIAdapter {
       };
     }
 
-    return await executeWebUIPanel(panel, context, (ctx) => panel.callback(ctx), false, m => this.rememberModal(panelId, guildId, userId, m));
+    // Also reached from a button whose module was reloaded meanwhile: the panel runs as its own copy.
+    const draw = (ctx: PanelContext) => runAsModule(extractModuleNameFromPanel(panel), () => panel.callback(ctx), copyOfPanel(panel));
+    return await executeWebUIPanel(panel, context, draw, false, m => this.rememberModal(panelId, guildId, userId, m));
   }
 
   /**
@@ -592,9 +595,9 @@ export class PanelWebUIAdapter {
       }
 
       // Execute the handler; its writes carry its own module
-      const { handler } = handlerInfo;
+      const { handler, _copy: copy } = handlerInfo;
       const owner = handlerInfo._moduleName;
-      await withModule(owner, () => runAsModule(owner, () => handler(this.client, mockInteraction as unknown as ButtonInteraction, -1)));
+      await withModule(owner, () => runAsModule(owner, () => handler(this.client, mockInteraction as unknown as ButtonInteraction, -1), copy));
 
       // Check if a modal was captured
       if (modalCapture.modal) {

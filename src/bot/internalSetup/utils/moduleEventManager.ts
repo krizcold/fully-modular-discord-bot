@@ -21,7 +21,7 @@ import { getMetricsCollector } from './metrics/metricsCollector';
 import { instrument } from './metrics/instrument';
 import { gateEventDispatch, eventGuildId, extractGuildId, runAsAdmitted } from './dataBackends/boot';
 import { runTracked } from './maintenanceGate';
-import { runAsModule } from './moduleHandlers';
+import { copyFor, runAsModule } from './moduleHandlers';
 
 interface TrackedListener {
   eventName: string;
@@ -59,6 +59,7 @@ class ModuleEventManager {
       throw new Error('[ModuleEventManager] Client not set; call setClient() first');
     }
 
+    const copy = copyFor(moduleName);
     const wrappedHandler = async (...args: any[]) => {
       try {
         // Whole-module tier gate: looked up at fire time so manifest hot-edits
@@ -78,7 +79,7 @@ class ModuleEventManager {
         // only a Guild passes.
         if (!(await gateEventDispatch(eventName, args, () => void wrappedHandler(...args)))) return;
 
-        await runTracked(() => runAsAdmitted(args, () => instrument('event', eventGuildId(args), moduleName, eventName, () => runAsModule(moduleName, () => handler(this.client!, ...args)))));
+        await runTracked(() => runAsAdmitted(args, () => instrument('event', eventGuildId(args), moduleName, eventName, () => runAsModule(moduleName, () => handler(this.client!, ...args), copy))));
       } catch (error) {
         console.error(`[ModuleLoader] Error in ${moduleName} ${eventName} handler:`, error);
       }

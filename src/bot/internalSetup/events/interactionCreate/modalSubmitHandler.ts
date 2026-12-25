@@ -1,7 +1,7 @@
 import { Client, Interaction, ModalSubmitInteraction, MessageFlags } from 'discord.js';
 import { RegisteredModalInfo } from '../../../types/commandTypes'; // Import type
 import { instrument } from '../../utils/metrics/instrument';
-import { runAsModule, runningModule } from '../../utils/moduleHandlers';
+import { handlerOwner, runAsModule } from '../../utils/moduleHandlers';
 import { logLostAnswer, siteOf } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
@@ -72,7 +72,7 @@ async function handleModalSubmit(client: Client, interaction: Interaction) {
   const { handler } = modalInfo;
   try {
     await instrument('modal', interaction.guildId, modalInfo._moduleName ?? matchedKey, matchedKey, () =>
-      runAsModule(modalInfo._moduleName, () => handler(client, interaction as ModalSubmitInteraction))
+      runAsModule(modalInfo._moduleName, () => handler(client, interaction as ModalSubmitInteraction), modalInfo._copy)
     );
   } catch (error) {
     console.error(`[ModalHandler] Error executing the handler of modal ${siteOf(interaction).name}:`, error);
@@ -111,11 +111,14 @@ function registerModalHandler(
 
   const registeredModals = client.modalHandlers;
 
+  const owner = handlerOwner();
+  if (!owner) return;
+
   if (registeredModals.has(customIdOrPrefix)) {
     console.warn(`[!] Overwriting existing modal handler for customId/prefix: ${customIdOrPrefix}`);
   }
 
-  registeredModals.set(customIdOrPrefix, { handler, _moduleName: runningModule() });
+  registeredModals.set(customIdOrPrefix, { handler, ...owner });
   console.log(`[i] Registered modal handler for customId/prefix: ${customIdOrPrefix}`);
 }
 

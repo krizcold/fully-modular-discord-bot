@@ -1,7 +1,7 @@
 import { Client, MessageReaction, User, PartialUser, PartialMessageReaction, GatewayIntentBits } from 'discord.js';
 import { RegisteredReactionRemoveInfo } from '@bot/types/commandTypes';
 import { instrument } from '../../utils/metrics/instrument';
-import { runAsModule, runningModule } from '../../utils/moduleHandlers';
+import { dropRemovedReactions, handlerOwner, mayRemoveHandlers, runAsModule, runningModule } from '../../utils/moduleHandlers';
 
 export const requiredIntents = [
     GatewayIntentBits.GuildMessageReactions,
@@ -48,7 +48,7 @@ async function handleReactionRemove(client: Client, reaction: MessageReaction | 
 
         try {
             await instrument('reaction', reaction.message.guildId, info._moduleName, info.emojiIdentifier, () =>
-                runAsModule(info._moduleName, () => info.handler(client, reaction as MessageReaction, user as User))
+                runAsModule(info._moduleName, () => info.handler(client, reaction as MessageReaction, user as User), info._copy)
             );
         } catch (error) {
             console.error(`[ReactionRemoveHandler] Error executing handler for message ${messageId}:`, error);
@@ -67,11 +67,13 @@ export function registerReactionRemoveHandler(
         client.reactionRemoveHandlers = new Map<string, RegisteredReactionRemoveInfo[]>();
     }
 
+    const owner = handlerOwner();
+    if (!owner) return;
     const info: RegisteredReactionRemoveInfo = {
         handler,
         emojiIdentifier,
         guildId: options.guildId,
-        _moduleName: runningModule(),
+        ...owner,
     };
 
     const existing = client.reactionRemoveHandlers.get(messageId) || [];
@@ -79,8 +81,11 @@ export function registerReactionRemoveHandler(
     client.reactionRemoveHandlers.set(messageId, existing);
 }
 
+/** Takes the calling module's handlers off the message; called from code of no module, those of no module. */
 export function unregisterReactionRemoveHandler(client: Client, messageId: string) {
-    client.reactionRemoveHandlers?.delete(messageId);
+    if (!mayRemoveHandlers()) return;
+    const owner = runningModule();
+    dropRemovedReactions(client, messageId, info => info._moduleName === owner);
 }
 
 export default async (client: Client, reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => {

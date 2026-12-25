@@ -19,6 +19,7 @@ import {
   MessageReaction,
   AutocompleteInteraction
 } from 'discord.js';
+import type { HandlerOwner } from '../internalSetup/utils/moduleHandlers';
 
 // Re-export for convenience
 export { ApplicationIntegrationType, InteractionContextType };
@@ -167,27 +168,24 @@ export type SpecialUserRule =
   | { type: 'user'; id: string; value: number }
   | { type: 'permission'; id: PermissionResolvable; value: number };
 
-export interface RegisteredButtonInfo {
+export interface RegisteredButtonInfo extends HandlerOwner {
     // Update handler signature to accept userLevel
     handler: (client: Client, interaction: ButtonInteraction, userLevel: number) => Promise<void>;
     timeoutMs: number | null;
     permissionsRequired?: PermissionResolvable[];
     specialUsers?: SpecialUserRule[];
-    _moduleName?: string;
 }
 
-export interface RegisteredDropdownInfo<TInteraction extends AnySelectMenuInteraction = AnySelectMenuInteraction> {
+export interface RegisteredDropdownInfo<TInteraction extends AnySelectMenuInteraction = AnySelectMenuInteraction> extends HandlerOwner {
     handler: (client: Client, interaction: TInteraction) => Promise<void>;
     timeoutMs: number | null;
-    _moduleName?: string;
 }
 
-export interface RegisteredModalInfo {
+export interface RegisteredModalInfo extends HandlerOwner {
     handler: (client: Client, interaction: ModalSubmitInteraction) => Promise<void>;
-    _moduleName?: string;
 }
 
-export interface RegisteredReactionInfo {
+export interface RegisteredReactionInfo extends HandlerOwner {
     handler: (client: Client, reaction: MessageReaction, user: User, self: RegisteredReactionInfo) => Promise<void>;
     emojiIdentifier: string; // Unicode char or custom emoji ID
     endTime?: number;
@@ -196,14 +194,12 @@ export interface RegisteredReactionInfo {
     allowBots?: boolean; // If the handler should process bot reactions (defaults to false)
     collectedUsers: Set<string>; // Users who have successfully triggered this reaction handler
     trackCollectedUsers?: boolean; // One-shot-per-user dedup (default true); permanent handlers (e.g. role toggles) set false
-    _moduleName?: string;
 }
 
-export interface RegisteredReactionRemoveInfo {
+export interface RegisteredReactionRemoveInfo extends HandlerOwner {
     handler: (client: Client, reaction: MessageReaction, user: User) => Promise<void>;
     emojiIdentifier: string;
     guildId?: string;
-    _moduleName?: string;
 }
 
 // --- Augmentation for Discord.js Client ---

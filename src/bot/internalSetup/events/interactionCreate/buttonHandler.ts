@@ -2,7 +2,7 @@ import { Client, ButtonInteraction, MessageFlags, Interaction, PermissionsBitFie
 import { RegisteredButtonInfo, SpecialUserRule } from '../../../types/commandTypes';
 import { getConfigPropertyForGuild } from '../../utils/configManager';
 import { instrument } from '../../utils/metrics/instrument';
-import { runAsModule, runningModule } from '../../utils/moduleHandlers';
+import { handlerOwner, runAsModule } from '../../utils/moduleHandlers';
 import { logLostAnswer, siteOf } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
@@ -129,7 +129,7 @@ async function handleButtonInteraction(client: Client, interaction: ButtonIntera
   // Execute the Handler
   try {
     await instrument('button', interaction.guildId, buttonInfo._moduleName ?? matchedKey, matchedKey, () =>
-      runAsModule(buttonInfo._moduleName, () => handler(client, interaction, userLevel))
+      runAsModule(buttonInfo._moduleName, () => handler(client, interaction, userLevel), buttonInfo._copy)
     );
   } catch (error) {
     console.error(`[ButtonHandler] Error executing the handler of button ${siteOf(interaction).name} (UserLevel: ${userLevel}):`, error);
@@ -175,11 +175,14 @@ function registerButtonHandler(
   const permissionsRequired = options?.permissionsRequired;
   const specialUsers = options?.specialUsers;
 
+  const owner = handlerOwner();
+  if (!owner) return;
+
   if (registeredButtons.has(customIdOrPrefix)) {
      console.warn(`[!] Overwriting existing button handler for customId/prefix: ${customIdOrPrefix}`);
   }
 
-  registeredButtons.set(customIdOrPrefix, { handler, timeoutMs, permissionsRequired, specialUsers, _moduleName: runningModule() });
+  registeredButtons.set(customIdOrPrefix, { handler, timeoutMs, permissionsRequired, specialUsers, ...owner });
 
   const timeoutDesc = timeoutMs === null ? 'never expires' : `${timeoutMs}ms`;
   const permsDesc = permissionsRequired ? ` (Requires: ${permissionsRequired.join(', ')})` : '';

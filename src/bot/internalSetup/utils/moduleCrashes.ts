@@ -25,8 +25,11 @@ export interface ModuleStart {
   late: boolean;
 }
 
-/** 'unserved': a boot start of a process granted no shard, ended at its boot's end with none of its start-up code run. */
-export type StartResult = 'ok' | 'bound' | 'replaced' | 'unserved' | { rejected: unknown } | { failed: unknown };
+/**
+ * 'unserved': a boot start of a process granted no shard, ended at its boot's end with none of its start-up code run.
+ * 'unloaded': a boot start whose module was unloaded before its initializer turn.
+ */
+export type StartResult = 'ok' | 'bound' | 'replaced' | 'unserved' | 'unloaded' | { rejected: unknown } | { failed: unknown };
 
 export type StartAnswer = ModuleStart | 'held' | 'starting';
 
@@ -333,7 +336,7 @@ export async function endStart(start: ModuleStart, result: StartResult): Promise
     startFailures.set(start.module, failure);
     failuresByStart.set(start, failure);
   }
-  if (start.sha !== null && result !== 'unserved') {
+  if (start.sha !== null && result !== 'unserved' && result !== 'unloaded') {
     try {
       const lines = readCrashLines();
       if (lines[start.module]?.sha === start.sha) {

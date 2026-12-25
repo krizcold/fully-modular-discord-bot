@@ -1,4 +1,6 @@
 import { EventEmitter } from 'events';
+import { createRequire } from 'module';
+import path from 'path';
 import { Partials, REST } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +13,7 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   backend: null as unknown,
   modules: [] as any[],
+  unloaded: new Set<any>(),
   context: {} as Record<string, unknown>,
   client: null as any,
   buildOptions: null as any,
@@ -60,7 +63,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({
   },
 }));
 vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
-  getModuleRegistry: () => ({ setClient: () => undefined, getStats: () => ({ total: 0, byCategory: {} }), getAllModules: () => h.modules }),
+  getModuleRegistry: () => ({ setClient: () => undefined, getStats: () => ({ total: 0, byCategory: {} }), getAllModules: () => h.modules.filter(m => !h.unloaded.has(m)), getModule: (name: string) => h.modules.find(m => m.manifest.name === name && !h.unloaded.has(m)) }),
 }));
 vi.mock('../../src/bot/internalSetup/utils/configManager', async orig => ({ ...(await orig<any>()), ensureConfigPopulated: () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/dataBackends/boot', async orig => ({
@@ -165,6 +168,7 @@ beforeEach(() => {
   h.order.length = 0;
   h.backend = null;
   h.modules = [];
+  h.unloaded.clear();
   h.context = {};
   h.client = null;
   h.buildOptions = null;
@@ -397,6 +401,36 @@ describe('a promoted standby with its Client', () => {
     await run({ client: adopted });
     expect(adopted.emitted).toEqual(['clientReady']);
     expect(faults.filter(w => w.startsWith('[Shards] The modules ask for gateway intents'))).toEqual([]);
+  });
+});
+
+describe('NB125: the initializers after the login', () => {
+  it('a command of no module runs, one that throws is logged under its name, and a module unloaded since runs nothing', async () => {
+    const ran: string[] = [];
+    const commands: Record<string, unknown> = {
+      'guildPanel.ts': { name: 'guild-panel', initialize: () => { ran.push('guild-panel'); throw new Error('no room'); } },
+      'systemPanel.ts': { name: 'system-panel', initialize: () => { ran.push('system-panel'); } },
+    };
+    // Node cannot load the framework's .ts files as they are, so its loader answers with commands of the same files.
+    const { extensions } = createRequire(import.meta.url);
+    const real = extensions['.ts'];
+    extensions['.ts'] = (module, file) => { module.exports = commands[path.basename(file)] ?? {}; };
+    vi.stubEnv('NODE_ENV', 'development');
+    try {
+      const withCommand = (name: string) => ({ ...panelModule(name, name, []), commands: [{ name: `${name}-cmd`, initialize: () => { ran.push(name); } }] });
+      h.modules = [withCommand('gone'), withCommand('stays')];
+      await run();
+      expect(ran).toEqual([]);
+      h.unloaded.add(h.modules[0]);
+      h.client.fire('clientReady');
+      await vi.waitFor(() => expect(loggedPlain()).toContain('[Initializer] Initialization complete.'));
+      expect(ran).toEqual(['guild-panel', 'system-panel', 'stays']);
+      expect(faults).toEqual(['[Initializer] Error running initialize function for module: guild-panel Error: no room']);
+    } finally {
+      vi.unstubAllEnvs();
+      if (real) extensions['.ts'] = real;
+      else delete extensions['.ts'];
+    }
   });
 });
 

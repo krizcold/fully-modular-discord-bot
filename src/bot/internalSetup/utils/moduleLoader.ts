@@ -12,7 +12,7 @@ import { clearLoadFailures, recordHeldBack, recordLoadFailure } from './loadFail
 import {
   closeWindow, endStart, handToBootTurn, isHeld, openWindow, startShaOf, type ModuleStart,
 } from './moduleCrashes';
-import { runAsModule } from './moduleHandlers';
+import { loadAsModule } from './moduleHandlers';
 import { adoptedSession, isPrivileged, namesOf, noteIntentLeftOut, switchedOff, switchOnStep } from './privilegedIntents';
 import {
   findModuleManifests,
@@ -338,7 +338,7 @@ export class ModuleLoader {
    * @returns Loaded module
    */
   async loadModule(manifest: ModuleManifest, modulePath: string): Promise<LoadedModule> {
-    return runAsModule(manifest.name, () => this.loadModuleFiles(manifest, modulePath));
+    return loadAsModule(manifest.name, () => this.loadModuleFiles(manifest, modulePath));
   }
 
   private async loadModuleFiles(manifest: ModuleManifest, modulePath: string): Promise<LoadedModule> {

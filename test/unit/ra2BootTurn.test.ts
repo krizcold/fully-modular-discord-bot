@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { WAIT_MS } from '../helpers/time.mjs';
 
 // clientInitializer.ts's runInitializers: the owner of the handlers each module's turn registers, a module's boot turn in its start's window (bootTurn: the 60 s and 10 minute bounds, the error lines, how the start
-// ends) and the initializers no loaded module owns. Fake modules come from a stubbed ModuleLoader; a boot start is
+// ends) and the commands of a module that is gone at its turn. Fake modules come from a stubbed ModuleLoader; a boot start is
 // opened and handed to the turn as the boot loop does.
 
 const h = vi.hoisted(() => ({ modules: [] as any[], unregistered: [] as any[] }));
@@ -28,9 +28,9 @@ import path from 'path';
 import type { Client } from 'discord.js';
 import { _resetBootModules, loadModules, registerModuleComponents, runInitializers } from '../../src/bot/internalSetup/clientInitializer';
 import { registerButtonHandler } from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
-import { resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
+import { getModuleRegistry, resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import {
-  _resetModuleCrashes, handToBootTurn, openStarts, startFailureOf, starting, startModule, type ModuleStart,
+  _resetModuleCrashes, crashFilePath, handToBootTurn, onStartEnded, openStarts, startFailureOf, starting, startModule, type ModuleStart,
 } from '../../src/bot/internalSetup/utils/moduleCrashes';
 import { storeRecordPath, writeStoreRecord } from '../../src/bot/internalSetup/utils/sharedRecords';
 
@@ -101,6 +101,7 @@ afterEach(() => {
   _resetBootModules();
   _resetModuleCrashes();
   fs.rmSync(storeRecordPath(), { force: true });
+  fs.rmSync(crashFilePath(), { force: true });
 });
 
 describe('the handlers a module turn registers', () => {
@@ -285,16 +286,86 @@ describe('a module boot turn', () => {
   });
 });
 
-describe('an initializer no loaded module owns', () => {
-  it("its throw is logged under the command's name and the others still run", async () => {
+describe('NB125: a module that is gone at its turn', () => {
+  const SKIPPED = '[Initializer] Did not initialize ';
+  const skippedLines = () => vi.mocked(console.log).mock.calls.map(c => String(c[0])).filter(l => l.startsWith(SKIPPED));
+  /** The result each start ended with, by module. */
+  async function ends(run: () => Promise<void>): Promise<Array<[string, unknown]>> {
+    const ended: Array<[string, unknown]> = [];
+    const off = onStartEnded((start, result) => { ended.push([start.module, result]); });
+    try {
+      await run();
+    } finally {
+      off();
+    }
+    return ended;
+  }
+
+  it('was never registered: its command is not run, without an error, and the others still run', async () => {
     const client = newClient();
-    const thrown = new Error('loose broke');
     const ran: string[] = [];
-    const loose = fakeModule('loose', [{ name: 'loose-cmd', initialize: () => { throw thrown; } }]);
+    const loose = fakeModule('loose', [{ name: 'loose-cmd', initialize: () => { ran.push('loose'); } }]);
     const owned = fakeModule('owned', [{ name: 'owned-cmd', initialize: () => { ran.push('owned'); } }]);
     await prepare(client, [owned], [loose]);
     await runInitializers(client as Client);
-    expect(errors.mock.calls).toEqual([[LINE('loose-cmd'), thrown]]);
+    expect(errors.mock.calls).toEqual([]);
     expect(ran).toEqual(['owned']);
+  });
+
+  it("unloaded before the turns: none of its commands run, one line names it, its start ends 'unloaded' and its crash line stays", async () => {
+    const client = newClient();
+    const ran: string[] = [];
+    const cmd = (name: string): Cmd => ({ name, initialize: () => { ran.push(name); } });
+    await prepare(client, [fakeModule('gone', [cmd('gone-a'), cmd('gone-b')]), fakeModule('bare', []), fakeModule('stays', [cmd('stays-a')])]);
+    const sha = 'b'.repeat(64);
+    fs.mkdirSync(path.dirname(crashFilePath()), { recursive: true });
+    fs.writeFileSync(crashFilePath(), JSON.stringify({ gone: { sha, n: 1, version: '1.0.0', error: 'boom', at: '2026-12-24T00:00:00.000Z' } }));
+    const start = hand('gone', { sha });
+    hand('bare');
+    hand('stays');
+    await getModuleRegistry().unloadModule('gone');
+    await getModuleRegistry().unloadModule('bare');
+    const ended = await ends(() => runInitializers(client as Client));
+    expect(ran).toEqual(['stays-a']);
+    expect(ended).toEqual([['stays', 'ok'], ['gone', 'unloaded'], ['bare', 'unloaded']]);
+    expect(openStarts.size).toBe(0);
+    expect(startFailureOf(start)).toBeUndefined();
+    expect(skippedLines()).toEqual([`${SKIPPED}2 command(s) of gone: the module was unloaded before its turn`]);
+    expect(errors.mock.calls).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(crashFilePath(), 'utf8')).gone).toMatchObject({ sha, n: 1 });
+  });
+
+  it('unloaded while the turn of a module before it waits: its commands do not run and its start ends unloaded', async () => {
+    const client = newClient();
+    const ran: string[] = [];
+    const wait = deferred();
+    await prepare(client, [
+      fakeModule('first', [{ name: 'first-cmd', initialize: () => { ran.push('first'); return wait.promise; } }]),
+      fakeModule('gone', [{ name: 'gone-cmd', initialize: () => { ran.push('gone'); } }]),
+    ]);
+    hand('first');
+    hand('gone');
+    const ended = await ends(async () => {
+      const run = runInitializers(client as Client);
+      expect(ran).toEqual(['first']);
+      await getModuleRegistry().unloadModule('gone');
+      wait.resolve();
+      await run;
+    });
+    expect(ran).toEqual(['first']);
+    expect(ended).toEqual([['first', 'ok'], ['gone', 'unloaded']]);
+  });
+
+  it('a command the registered module no longer holds is not run; its other command is, and the start ends ok', async () => {
+    const client = newClient();
+    const ran: string[] = [];
+    const mod = fakeModule('less', [{ name: 'kept', initialize: () => { ran.push('kept'); } }, { name: 'dropped', initialize: () => { ran.push('dropped'); } }]);
+    await prepare(client, [mod]);
+    hand('less');
+    mod.commands.length = 1;
+    const ended = await ends(() => runInitializers(client as Client));
+    expect(ran).toEqual(['kept']);
+    expect(ended).toEqual([['less', 'ok']]);
+    expect(skippedLines()).toEqual([`${SKIPPED}1 command(s) of less: the copy of the module that is loaded now does not hold them`]);
   });
 });

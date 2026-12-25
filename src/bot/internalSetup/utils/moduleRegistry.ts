@@ -2,7 +2,7 @@ import * as path from 'path';
 import { Client } from 'discord.js';
 import { LoadedModule, ModuleManifest, ModuleContext } from '../../types/moduleTypes';
 import { getModuleEventManager } from './moduleEventManager';
-import { dropModuleHandlers, runAsModule } from './moduleHandlers';
+import { dropModuleHandlers, endModuleCopy, moduleRegistered, runAsModule } from './moduleHandlers';
 import { getModuleDataPath, toImportPath } from './pathHelpers';
 import { getPanelManager } from './panelManager';
 import { clearSchemaCache } from './settings/settingsDiscovery';
@@ -31,6 +31,7 @@ export class ModuleRegistry {
    */
   register(module: LoadedModule): void {
     this.modules.set(module.manifest.name, module);
+    moduleRegistered(module.manifest.name, module);
 
     // Register module exports
     if (module.exports.size > 0) {
@@ -77,7 +78,13 @@ export class ModuleRegistry {
     const eventManager = getModuleEventManager();
     const removedListeners = eventManager.removeModuleListeners(moduleName);
 
-    // 3. Remove panels (module-defined + auto-generated settings panels)
+    // 3. The module's handlers, or closures from the unloaded module code keep executing
+    endModuleCopy(moduleName);
+    const { interactions: removedInteractions, reactions: removedReactions } = this.client
+      ? dropModuleHandlers(this.client, moduleName)
+      : { interactions: 0, reactions: 0 };
+
+    // 4. Remove panels (module-defined + auto-generated settings panels)
     let removedPanels = 0;
     try {
       const panelManager = getPanelManager();
@@ -93,11 +100,6 @@ export class ModuleRegistry {
     } catch {
       // panelManager may not be initialized yet
     }
-
-    // 4. The module's handlers, or closures from the unloaded module code keep executing
-    const { interactions: removedInteractions, reactions: removedReactions } = this.client
-      ? dropModuleHandlers(this.client, moduleName)
-      : { interactions: 0, reactions: 0 };
 
     // 5. The require cache of every file under the module's folder (require.resolve throws for a file already deleted), then of each file it imported
     const folder = path.resolve(module.path) + path.sep;

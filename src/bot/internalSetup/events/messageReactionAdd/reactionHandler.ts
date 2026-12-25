@@ -1,7 +1,7 @@
 import { Client, MessageReaction, User, PartialUser, PartialMessageReaction, GatewayIntentBits } from 'discord.js';
 import { RegisteredReactionInfo } from '../../../types/commandTypes';
 import { instrument } from '../../utils/metrics/instrument';
-import { runAsModule, runningModule } from '../../utils/moduleHandlers';
+import { handlerOwner, mayRemoveHandlers, runAsModule, runningModule } from '../../utils/moduleHandlers';
 
 export const requiredIntents = [
     GatewayIntentBits.GuildMessageReactions,
@@ -72,7 +72,7 @@ async function handleReaction(client: Client, reaction: MessageReaction | Partia
     try {
         // Ensure full types are passed to the handler
         await instrument('reaction', reaction.message.guildId, reactionInfo._moduleName, emojiIdentifier, () =>
-            runAsModule(reactionInfo._moduleName, () => handler(client, reaction as MessageReaction, user as User, reactionInfo))
+            runAsModule(reactionInfo._moduleName, () => handler(client, reaction as MessageReaction, user as User, reactionInfo), reactionInfo._copy)
         );
         if (reactionInfo.trackCollectedUsers !== false) {
             collectedUsers.add(user.id); // Mark as collected after successful handler execution
@@ -98,6 +98,8 @@ export function registerReactionHandler(
     if (!client.reactionHandlers) {
         client.reactionHandlers = new Map<string, RegisteredReactionInfo>();
     }
+    const owner = handlerOwner();
+    if (!owner) return;
     const info: RegisteredReactionInfo = {
         handler,
         emojiIdentifier,
@@ -107,24 +109,29 @@ export function registerReactionHandler(
         maxEntries: options.maxEntries,
         allowBots: options.allowBots || false,
         trackCollectedUsers: options.trackCollectedUsers !== false,
-        _moduleName: runningModule(),
+        ...owner,
     };
     const handlerKey = `${messageId}_${emojiIdentifier}`;
     client.reactionHandlers.set(handlerKey, info);
     console.log(`[ReactionHandler] Registered handler for message ${messageId}, emoji ${emojiIdentifier}`);
 }
 
+/** Takes the calling module's handlers off the message, and those with no known owner; called from code of no module, all of them. */
 export function unregisterReactionHandler(client: Client, messageId: string, emojiIdentifier?: string) {
+    if (!mayRemoveHandlers()) return;
+    const module = runningModule();
+    const mayTake = (info: RegisteredReactionInfo) => !module || !info._moduleName || info._moduleName === module;
     if (emojiIdentifier) {
         const handlerKey = `${messageId}_${emojiIdentifier}`;
-        if (client.reactionHandlers?.delete(handlerKey)) {
+        const info = client.reactionHandlers?.get(handlerKey);
+        if (info && mayTake(info)) {
+            client.reactionHandlers.delete(handlerKey);
             console.log(`[ReactionHandler] Unregistered handler for message ${messageId}, emoji ${emojiIdentifier}`);
         }
     } else {
-        // No emoji specified; remove every reaction handler for this message
         let removed = 0;
-        for (const key of client.reactionHandlers?.keys() || []) {
-            if (key.startsWith(`${messageId}_`)) {
+        for (const [key, info] of client.reactionHandlers ?? []) {
+            if (key.startsWith(`${messageId}_`) && mayTake(info)) {
                 client.reactionHandlers?.delete(key);
                 removed++;
             }

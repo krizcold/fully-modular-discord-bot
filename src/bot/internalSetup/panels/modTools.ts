@@ -76,21 +76,23 @@ function refusal(text: string): PanelResponse {
 
 async function runTool(context: PanelContext, type: ToolType, targetId: string, toolName: string): Promise<null> {
   const press: any = context.interaction;
-  const tool = staffToolsOf(type).find(t => t.name === toolName);
-  if (!tool) {
-    await tellPress(press, MOD_TOOLS_TEXTS.gone);
+  const refuse = async (text: string): Promise<null> => {
+    await tellPress(press, text);
     return null;
-  }
-  if (!memberMayUse(press, tool)) {
-    await tellPress(press, MOD_TOOLS_TEXTS.noRights);
-    return null;
-  }
+  };
+  const lookUp = (): { tool: any } | { refused: string } => {
+    const tool = staffToolsOf(type).find(t => t.name === toolName);
+    if (!tool) return { refused: MOD_TOOLS_TEXTS.gone };
+    return memberMayUse(press, tool) ? { tool } : { refused: MOD_TOOLS_TEXTS.noRights };
+  };
+  const before = lookUp();
+  if ('refused' in before) return refuse(before.refused);
   const target = await findTarget(context.client, press, type, targetId);
-  if (!target) {
-    await tellPress(press, MOD_TOOLS_TEXTS.outOfDate);
-    return null;
-  }
-  await runCommand(context.client, asContextMenu(press, tool.name, target), tool);
+  if (!target) return refuse(MOD_TOOLS_TEXTS.outOfDate);
+  // The module can be unloaded or reloaded while the target is fetched.
+  const now = lookUp();
+  if ('refused' in now) return refuse(now.refused);
+  await runCommand(context.client, asContextMenu(press, now.tool.name, target), now.tool);
   return null;
 }
 

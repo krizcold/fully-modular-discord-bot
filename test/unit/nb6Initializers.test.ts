@@ -56,6 +56,7 @@ import {
 import { registerButtonHandler } from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
 import { getModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { reloadModule } from '../../src/bot/internalSetup/utils/moduleReloader';
+import { readStoreRecord, writeStoreRecord } from '../../src/bot/internalSetup/utils/sharedRecords';
 
 const rig = bootRig();
 const TODAY = (name: string) => `[Initializer] Error running initialize function for module: ${name}`;
@@ -211,6 +212,32 @@ describe('a module this boot applied (67, 78, 89)', () => {
     expect(rig.apply.state.lines.some(l => l.startsWith('[Shared] m: applying 2.0.0 was cut off when the bot stopped while it was starting 2.0.0; put back the previous version from'))).toBe(true);
     expect(rig.apply.entry('m')?.applying).toMatchObject({ from: s, to: u });
     expect(rig.loaded()).toEqual(['m@2.0.0']);
+  });
+});
+
+describe("NB125: a module unloaded between the boot and its turn ends its start 'unloaded'", () => {
+  it('one this boot applied: the apply is finished as the version is in place, and no failure is recorded', async () => {
+    const ran: string[] = [];
+    const { u } = await appliedThisBoot({ initialize: [() => { ran.push('m'); }] });
+    await getModuleRegistry().unloadModule('m');
+    await rig.turns();
+    expect(ran).toEqual([]);
+    expect(openStarts.size).toBe(0);
+    expect(rig.apply.entry('m')).toMatchObject({ sha: u, applying: null, failedSha: null });
+  });
+
+  it('one that an earlier start left out: its row does not come to say that it was applied', async () => {
+    const s = await rig.inPlace('m', '1.0.0');
+    await rig.boot();
+    const read = readStoreRecord();
+    if (!read.ok) throw new Error('no store record');
+    const status = { state: 'failed' as const, sha: s, error: 'left out', at: '2026-12-24T00:00:00.000Z', seq: 99 };
+    read.record.modules.m = { ...read.record.modules.m, waiting: { sha: s, processId: 'p' }, status };
+    writeStoreRecord(read.record);
+    await getModuleRegistry().unloadModule('m');
+    await rig.turns();
+    expect(openStarts.size).toBe(0);
+    expect(rig.apply.entry('m')).toMatchObject({ waiting: { sha: s }, status });
   });
 });
 

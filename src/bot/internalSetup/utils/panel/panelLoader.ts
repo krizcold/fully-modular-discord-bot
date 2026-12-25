@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import getAllFiles from '../getAllFiles';
 import { PanelOptions } from '../../../types/panelTypes';
+import { startPanel } from '../moduleHandlers';
 import { getModulesWithSettings, createAllSettingsPanels } from '../settings';
 
 /**
@@ -65,13 +66,7 @@ export class PanelLoader {
         console.log(`[PanelLoader] Loading settings panel: ${panel.id}`);
         this.panels.set(panel.id, panel);
 
-        if (typeof panel.initialize === 'function') {
-          try {
-            panel.initialize(this.client);
-          } catch (error) {
-            console.error(`[PanelLoader] Error initializing settings panel ${panel.id}:`, error);
-          }
-        }
+        void startPanel(this.client, panel, null, `[PanelLoader] Error initializing settings panel ${panel.id}`);
       }
     }
 
@@ -96,14 +91,7 @@ export class PanelLoader {
           console.log(`[PanelLoader] Loading ${type} panel: ${panel.id}`);
           this.panels.set(panel.id, panel);
 
-          // Initialize if needed
-          if (typeof panel.initialize === 'function') {
-            try {
-              panel.initialize(this.client);
-            } catch (error) {
-              console.error(`[PanelLoader] Error initializing panel ${panel.id}:`, error);
-            }
-          }
+          void startPanel(this.client, panel, null, `[PanelLoader] Error initializing panel ${panel.id}`);
         } else {
           console.error(`[PanelLoader] Invalid panel in file: ${file}`);
         }

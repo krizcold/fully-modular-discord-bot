@@ -20,6 +20,7 @@ import { componentConfigPath, getLastAppliedDisabledCommands, readConfigFile, se
 import { onSharedApplied } from './dataManager';
 import { onIpcMessage } from '../../../utils/ipcRouter';
 import { isStaffTool } from './modTools';
+import { startOfPanel, type PanelStart } from './moduleHandlers';
 
 const componentConfigKey = 'global/appstore/component-config.json';
 
@@ -110,8 +111,10 @@ export function reapplyComponentToggles(): Promise<void> {
     const name = rest.join(':');
     runs.push(chainToggle(key, async () => {
       const result = componentType === 'event' ? await toggleEvent(moduleName, name, enabled) : await togglePanel(moduleName, name, enabled);
-      // A toggle that failed leaves the key as it was applied, so the next hook tries it again.
-      if (result.success && appliedDisabled) appliedDisabled = withKey(appliedDisabled, key, enabled);
+      // A toggle that did not switch leaves the key as it was applied, so the next hook tries it again.
+      // With its module gone there is nothing to switch on, and the module's next load reads the file.
+      const gone = enabled && moduleName !== '_internal' && !getModuleRegistry().getModule(moduleName);
+      if ((result.success || result.switched || gone) && appliedDisabled) appliedDisabled = withKey(appliedDisabled, key, enabled);
     }));
   }
   return Promise.all(runs).then(() => undefined);
@@ -208,11 +211,14 @@ export async function toggleCommand(
   }
 }
 
+/** `switched`: the component is in the state asked for, though the answer is a failure. */
+type ToggleResult = { success: boolean; error?: string; switched?: true };
+
 async function toggleEvent(
   moduleName: string,
   eventName: string,
   enabled: boolean
-): Promise<{ success: boolean; error?: string }> {
+): Promise<ToggleResult> {
   const eventManager = getModuleEventManager();
   const registry = getModuleRegistry();
 
@@ -245,36 +251,68 @@ async function toggleEvent(
   }
 }
 
-// Cache of disabled panel definitions (so they can be re-registered on enable)
-const disabledPanelCache: Map<string, any> = new Map();
+// Disabled panel definitions (so they can be re-registered on enable), each with its module's copy at the switch-off; the framework's have none
+const disabledPanelCache: Map<string, { panel: any; owner: string; copy: LoadedModule | undefined }> = new Map();
+
+function cacheDisabledPanel(moduleName: string, panel: any): void {
+  const owner = panel._moduleName ?? moduleName;
+  disabledPanelCache.set(panel.id, { panel, owner, copy: getModuleRegistry().getModule(owner) });
+}
+
+const PANEL_START_LIMIT_MS = 5_000;
+
+/** The answer for a panel that is registered: how its start went, or that it cannot be confirmed. */
+async function answerStart(panel: any, start: PanelStart): Promise<ToggleResult> {
+  const switched = (error: string): ToggleResult => ({ success: false, switched: true, error });
+  let failure: string | undefined;
+  if (start instanceof Promise) {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), PANEL_START_LIMIT_MS); });
+    const ended = await Promise.race([start.then(reason => ({ reason })), limit]);
+    clearTimeout(timer);
+    if (getPanelManager().getPanel(panel.id) !== panel) return switched(`Panel ${panel.id} was switched on, but it was unloaded or registered again before its start was confirmed`);
+    if (ended === 'late') return switched(`Panel ${panel.id} is switched on, but can't confirm its start: it had not finished after ${PANEL_START_LIMIT_MS / 1000} seconds`);
+    failure = ended.reason;
+  } else {
+    failure = start;
+  }
+  return failure === undefined ? { success: true } : switched(`Panel ${panel.id} is switched on, but its start failed: ${failure}`);
+}
+
+function switchPanelOn(panel: any, from = ''): Promise<ToggleResult> {
+  const start = getPanelManager().registerPanel(panel);
+  console.log(`[Toggle] Re-registered panel: ${panel.id}${from}`);
+  return answerStart(panel, start);
+}
 
 async function togglePanel(
   moduleName: string,
   panelId: string,
   enabled: boolean
-): Promise<{ success: boolean; error?: string }> {
+): Promise<ToggleResult> {
   if (enabled) {
-    // Try the disabled cache first (works for both internal and module panels)
+    const registry = getModuleRegistry();
+    // Try the disabled cache first (works for both internal and module panels), unless its module was unloaded or reloaded since
     const cached = disabledPanelCache.get(panelId);
-    if (cached) {
-      try {
-        getPanelManager().registerPanel(cached);
-        disabledPanelCache.delete(panelId);
-      } catch { /* ignore */ }
-      console.log(`[Toggle] Re-registered panel: ${panelId} (from cache)`);
-      return { success: true };
+    disabledPanelCache.delete(panelId);
+    if (cached && registry.getModule(cached.owner) === cached.copy) {
+      return switchPanelOn(cached.panel, ' (from cache)');
     }
 
     // Fallback: try the module registry
-    const registry = getModuleRegistry();
     const module = registry.getModule(moduleName);
     if (module) {
       const panelDef = module.panels.find((p: any) => p.id === panelId);
       if (panelDef) {
-        try { getPanelManager().registerPanel(panelDef); } catch { /* ignore */ }
-        console.log(`[Toggle] Re-registered panel: ${panelId}`);
-        return { success: true };
+        return switchPanelOn(panelDef);
       }
+    }
+
+    // A settings panel is not among its module's panels; the reload of the module registered a new one
+    const standing: any = getPanelManager()?.getPanel(panelId);
+    if (standing && (standing._moduleName ?? moduleName) === moduleName) {
+      console.log(`[Toggle] Panel ${panelId} is already registered`);
+      return answerStart(standing, startOfPanel(standing));
     }
 
     return { success: false, error: `Panel ${panelId} definition not found` };
@@ -283,9 +321,7 @@ async function togglePanel(
     try {
       const panelManager = getPanelManager();
       const panelDef = panelManager.getPanel(panelId);
-      if (panelDef) {
-        disabledPanelCache.set(panelId, panelDef);
-      }
+      if (panelDef) cacheDisabledPanel(moduleName, panelDef);
       panelManager.unregisterPanel(panelId);
     } catch { /* panelManager may not exist */ }
     console.log(`[Toggle] Unregistered panel: ${panelId}`);
@@ -343,7 +379,7 @@ async function applyToggle(requestId: string, data: any): Promise<void> {
           response = { success: false, error: `Unknown component type: ${componentType}` };
       }
 
-      if (response?.success) recordAppliedToggle(moduleName, componentType, name, enabled);
+      if (response?.success || response?.switched) recordAppliedToggle(moduleName, componentType, name, enabled);
       process.send!({ requestId, data: response });
     } catch (error: any) {
       process.send!({
@@ -386,7 +422,7 @@ export async function applyComponentToggleState(
         try {
           const pm = getPanelManager();
           const panelDef = pm.getPanel(keyName);
-          if (panelDef) disabledPanelCache.set(keyName, panelDef);
+          if (panelDef) cacheDisabledPanel(moduleName, panelDef);
           pm.unregisterPanel(keyName);
           console.log(`[Toggle] Re-applied disabled state for panel ${keyName}`);
         } catch { /* ignore */ }
@@ -428,7 +464,7 @@ export function applyAllDisabledStatesOnBoot(): void {
           const pm = getPanelManager();
           const panelDef = pm.getPanel(keyName);
           if (panelDef) {
-            disabledPanelCache.set(keyName, panelDef);
+            cacheDisabledPanel(moduleName, panelDef);
             pm.unregisterPanel(keyName);
             count++;
           }

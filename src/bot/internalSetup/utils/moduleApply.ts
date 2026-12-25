@@ -1002,7 +1002,7 @@ export async function noteLeftOutInPlace(module: string, reason: string): Promis
 
 /** The end of a start of a version in place that an earlier start left out: its row says how it ended, or keeps only the failure of the update it speaks of. */
 async function onLeftOutStartEnded(start: ModuleStart, result: StartResult): Promise<void> {
-  if (result === 'replaced' || start.sha === null || entryOf(start.module)?.waiting?.sha !== start.sha) return;
+  if (result === 'replaced' || result === 'unloaded' || start.sha === null || entryOf(start.module)?.waiting?.sha !== start.sha) return;
   const error = typeof result === 'object' ? messageOf('rejected' in result ? result.rejected : result.failed) : null;
   const written = withStoreLock(() => {
     const record = readRecord();
@@ -1137,16 +1137,16 @@ function setBuilt(module: string, sha: string): void {
 // ============================================================================
 
 /**
- * An apply's start that ended at boot, or after its turn passed: 'ok', 'bound' or 'unserved' finish the apply; a
- * rejection takes 67's failure path holding the store mutex and the reload mark, both released in a `finally` (101). A
- * start ended inside its turn in a running bot is the apply's own run's, and `{ failed }` is the caller's own failure
- * path.
+ * An apply's start that ended at boot, or after its turn passed: 'ok', 'bound', 'unserved' or 'unloaded' finish the
+ * apply; a rejection takes 67's failure path holding the store mutex and the reload mark, both released in a `finally`
+ * (101). A start ended inside its turn in a running bot is the apply's own run's, and `{ failed }` is the caller's own
+ * failure path.
  */
 async function onApplyStartEnded(start: ModuleStart, result: StartResult): Promise<void> {
   if (result === 'replaced' || (typeof result === 'object' && 'failed' in result)) return;
   if (!applyOfStart(start)) return;
   if (!start.boot && !start.late) return;
-  if (result === 'ok' || result === 'bound' || result === 'unserved') {
+  if (result === 'ok' || result === 'bound' || result === 'unserved' || result === 'unloaded') {
     await finishApply(start.module);
     return;
   }
