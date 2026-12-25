@@ -13,7 +13,7 @@ vi.mock('child_process', async orig => {
   return {
     ...real,
     exec: (command: string, options: { timeout?: number }, callback: (error: Error | null, stdout?: string, stderr?: string) => void) => {
-      if (command === 'sync') {
+      if (command === 'sync -f dist') {
         callback(null, '', '');
         return;
       }

@@ -142,19 +142,25 @@ if [ "$IMAGE_BUILD_ID" != "$APPLIED_BUILD_ID" ] || [ "$BUILD_COMPLETE_ID" != "$I
         stage_image
     fi
 
-    sync
+    # /data too: the removal of applied-version.json has to be on disk before .build-complete of a build that failed to merge
+    echo "[Build] Waiting for the disk to write /app/build, /app/dist and /data"
+    if sync -f /app/build /app/dist /data; then
+        if [ "$SAFE_MODE_BUILD" -eq 0 ]; then
+            echo "[Build] Writing /data/applied-version.json"
+            cp /app/image-version.json /data/applied-version.json.tmp
+            echo "[Build] Waiting for the disk to write /data/applied-version.json.tmp"
+            sync -f /data/applied-version.json.tmp || echo "[Build] can't confirm that /data/applied-version.json is on disk; if a power cut loses it, the next start builds again"
+            mv /data/applied-version.json.tmp /data/applied-version.json
+        fi
 
-    if [ "$SAFE_MODE_BUILD" -eq 0 ]; then
-        echo "[Build] Writing /data/applied-version.json"
-        cp /app/image-version.json /data/applied-version.json.tmp
-        sync
-        mv /data/applied-version.json.tmp /data/applied-version.json
+        printf '%s' "$IMAGE_BUILD_ID" > /app/dist/.build-complete
+        echo "[Build] Waiting for the disk to write /app/dist/.build-complete and /data"
+        sync -f /app/dist/.build-complete /data || echo "[Build] can't confirm that the marks of this build are on disk; if a power cut loses them, the next start builds again"
+
+        echo "[Build] Refresh complete"
+    else
+        echo "[Build] can't confirm that this build is on disk, so it is not marked as complete: the bot starts with it, and the next start builds again"
     fi
-
-    printf '%s' "$IMAGE_BUILD_ID" > /app/dist/.build-complete
-    sync
-
-    echo "[Build] Refresh complete"
 else
     echo "[Build] buildId match - reusing existing /app/build and /app/dist"
 fi

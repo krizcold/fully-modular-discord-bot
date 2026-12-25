@@ -7,7 +7,8 @@ import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 
 // NB99 test 4: the image's compile step (the RUN lines of the Dockerfile) and start.sh, run by sh against a temporary
 // tree whose /app and /data are folders of it. tsc is a stand-in that copies each .ts to its .js and fails on a file
-// that holds TYPE_ERROR; the bot is a script that prints one line. sync and id are shell functions.
+// that holds TYPE_ERROR; the bot is a script that prints one line. sync and id are shell functions: sync prints its
+// arguments and the marks that are there when it is called, and fails for a path that is missing or is NB105_FAIL.
 
 const repo = path.resolve(__dirname, '..', '..');
 const read = (name: string): string => fs.readFileSync(path.join(repo, name), 'utf8');
@@ -37,7 +38,18 @@ function tree(dir: string): Record<string, string> {
 }
 const without = (files: Record<string, string>, ...names: string[]) => Object.fromEntries(Object.entries(files).filter(([k]) => !names.includes(k)));
 
-const PRELUDE = 'sync() { :; }\nid() { echo 1000; }\n';
+const PRELUDE = `sync() {
+  [ "$1" = -f ] && [ $# -gt 1 ] || { echo "SYNC OF EVERY DISK"; return 1; }
+  shift
+  r="$SMDB_GUARD_DIR/.."
+  m=""
+  [ ! -s "$r/data/applied-version.json" ] || m="$m applied"
+  [ ! -s "$r/app/dist/.build-complete" ] || m="$m complete"
+  echo "SYNC $*:$m"
+  for p in "$@"; do [ -e "$p" ] && [ "$p" != "$NB105_FAIL" ] || { echo "sync: can't open '$p'"; return 1; }; done
+}
+id() { echo 1000; }
+`;
 
 function sh(script: string): { status: number | null; out: string } {
   const env: NodeJS.ProcessEnv = { ...process.env, MSYS_NO_PATHCONV: '1', MSYS2_ARG_CONV_EXCL: '*', SMDB_GUARD_DIR: `${root}/app` };
@@ -122,6 +134,7 @@ beforeEach((ctx: TestContext) => {
 
 afterEach(() => {
   delete process.env.NB99_EXIT;
+  delete process.env.NB105_FAIL;
   if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   root = '';
 });
@@ -214,6 +227,74 @@ describe('start.sh in a new container', () => {
     expect(start().out).toContain('BOT RAN\n');
     expect(tree(app('dist', 'bot', 'modules', 'baked'))).toEqual({ 'index.js': 'exports.baked = 2;\n', 'module.json': '{"name":"baked"}' });
     expect(text(app('dist', 'index.js'))).toBe(text(app('dist-base', 'index.js')));
+  }, HEAVY_TEST_MS);
+});
+
+describe('the waits for the disk', () => {
+  /** The lines of a start's log about the disk, with /app and /data as the container names them. */
+  const waits = (out: string): string[] => out.split('\n').map(l => l.replaceAll(root, '')).filter(l => /^SYNC|^sync:|Waiting for the disk|can't confirm|Refresh complete/.test(l));
+  const BUILD = '[Build] Waiting for the disk to write /app/build, /app/dist and /data';
+  const STAMP = '[Build] Waiting for the disk to write /data/applied-version.json.tmp';
+  const MARKS = '[Build] Waiting for the disk to write /app/dist/.build-complete and /data';
+
+  it('each is named in the log first, each path is there, and each mark is written after the sync of the build', () => {
+    image();
+    addModule('poll', 'exports.poll = 1;\n');
+    const run = start();
+    expect(run.out).toContain('BOT RAN\n');
+    expect(waits(run.out)).toEqual([
+      BUILD, 'SYNC /app/build /app/dist /data:',
+      STAMP, 'SYNC /data/applied-version.json.tmp:',
+      MARKS, 'SYNC /app/dist/.build-complete /data: applied complete',
+      '[Build] Refresh complete',
+    ]);
+    expect(waits(start().out)).toEqual([]);
+  }, HEAVY_TEST_MS);
+
+  it('a build that left out what was added syncs /data before its mark, and no path that is not there', () => {
+    image();
+    start();
+    fs.rmSync(app('dist', '.build-complete'));
+    addModule('poll', 'const TYPE_ERROR = 1;\n');
+    const run = start();
+    expect(run.out).toContain('BOT RAN\n');
+    expect(waits(run.out)).toEqual([
+      BUILD, 'SYNC /app/build /app/dist /data:',
+      MARKS, 'SYNC /app/dist/.build-complete /data: complete',
+      '[Build] Refresh complete',
+    ]);
+  }, HEAVY_TEST_MS);
+
+  it('a build whose sync fails starts the bot with neither mark, and the next start builds again', () => {
+    image();
+    process.env.NB105_FAIL = `${root}/app/dist`;
+    const run = start();
+    expect(run.out).toContain('BOT RAN\n');
+    expect(run.status).toBe(0);
+    expect(waits(run.out)).toEqual([
+      BUILD, 'SYNC /app/build /app/dist /data:', "sync: can't open '/app/dist'",
+      "[Build] can't confirm that this build is on disk, so it is not marked as complete: the bot starts with it, and the next start builds again",
+    ]);
+    expect(fs.existsSync(data('applied-version.json'))).toBe(false);
+    expect(fs.existsSync(app('dist', '.build-complete'))).toBe(false);
+
+    delete process.env.NB105_FAIL;
+    expect(waits(start().out)).toContain('[Build] Refresh complete');
+    expect(fs.existsSync(data('applied-version.json'))).toBe(true);
+  }, HEAVY_TEST_MS);
+
+  it.each([
+    ['applied-version.json', 'data/applied-version.json.tmp', "[Build] can't confirm that /data/applied-version.json is on disk; if a power cut loses it, the next start builds again"],
+    ['the marks', 'app/dist/.build-complete', "[Build] can't confirm that the marks of this build are on disk; if a power cut loses them, the next start builds again"],
+  ])('a sync of %s that fails is said and does not end the start', (_what, file, line) => {
+    image();
+    process.env.NB105_FAIL = `${root}/${file}`;
+    const run = start();
+    expect(run.out).toContain('BOT RAN\n');
+    expect(run.status).toBe(0);
+    expect(waits(run.out).filter(l => l.includes("can't confirm"))).toEqual([line]);
+    expect(fs.existsSync(data('applied-version.json'))).toBe(true);
+    expect(text(app('dist', '.build-complete'))).toBe('3f2b8c1aaaaaaaa');
   }, HEAVY_TEST_MS);
 });
 

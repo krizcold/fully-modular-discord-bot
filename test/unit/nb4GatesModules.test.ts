@@ -24,7 +24,7 @@ const h = vi.hoisted(() => ({
 vi.mock('child_process', async orig => ({
   ...(await orig<any>()),
   exec: (cmd: string, _opts: unknown, cb: (error: Error | null, out?: { stdout: string; stderr: string }) => void) => {
-    if (cmd === 'sync') cb(null, { stdout: '', stderr: '' });
+    if (cmd === 'sync -f dist') cb(null, { stdout: '', stderr: '' });
     else h.compiles.push(cb);
   },
 }));

@@ -269,7 +269,24 @@ export function parseDiagnostics(output: string, cwd: string = process.cwd()): C
 
 // A compile with no incremental record (after any module's dist folder is deleted) is a full one: the boot's bound.
 const COMPILE_TIMEOUT_MS = 600_000;
-const SYNC_TIMEOUT_MS = 60_000;
+const SYNC_WAIT_MS = 60_000;
+
+// exec's own time limit answers only once the process has ended, and one that waits for the disk cannot be killed.
+async function syncDist(): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<string>(resolve => {
+    timer = setTimeout(() => resolve(`the disk did not finish within ${SYNC_WAIT_MS / 1000} s`), SYNC_WAIT_MS);
+  });
+  const synced = Promise.resolve().then(() => execAsync('sync -f dist', { cwd: process.cwd() })).then(
+    () => null,
+    (error: any) => (error.stderr?.toString() || error.message || String(error)).trim()
+  );
+  const why = await Promise.race([synced, late]);
+  clearTimeout(timer);
+  if (why !== null) {
+    console.warn(`[Reloader] The compile succeeded, but can't confirm that its files in ${path.join(process.cwd(), 'dist')} are on disk (${why}); a power cut now can leave some of them incomplete`);
+  }
+}
 
 async function compileOnce(timeoutMs: number): Promise<CompileResult> {
   compileStarted();
@@ -289,7 +306,7 @@ async function compileTsc(timeoutMs: number): Promise<CompileResult> {
       timeout: timeoutMs
     });
     copyBuildAssetsToDist();
-    if (process.platform !== 'win32') await execAsync('sync', { timeout: SYNC_TIMEOUT_MS });
+    if (process.platform !== 'win32') await syncDist();
     return { success: true, duration: Date.now() - start, diagnostics: [] };
   } catch (error: any) {
     const stderr = error.stderr?.toString() || error.message || 'Unknown compilation error';
