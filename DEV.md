@@ -433,10 +433,6 @@ Services in `src/bot/internalSetup/utils/` that any module imports instead of wr
 - `@internal/utils/presence`: `setModulePresence(owner, { activity, status }, { priority })` and
   `clearModulePresence(owner)` for the bot's Discord status line; `owner` is the module's manifest name, and an unloaded
   module's status is cleared. Page: `DiscordBot/ModuleSystem/Presence.md` in the docs.
-- `@internal/utils/temporaryEmojis`: `reactWithTemporaryEmoji`, `createTemporaryEmoji` and `removeTemporaryEmoji` put a
-  picture in the bot's own emoji list for a moment (a reaction in any server, or an emoji in a message's text) and
-  remove it again; a handler defers its interaction before calling them. The limit is `temporaryEmojis.limit` in
-  config.json. Page: `DiscordBot/ModuleSystem/TemporaryEmojis.md` in the docs.
 
 ---
 
