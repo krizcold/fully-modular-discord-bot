@@ -53,7 +53,6 @@ function bot(reply: any = { success: true, data: { content: 'View' } }, over: Re
     getPanelList: async () => { sentIpc.push({ type: 'panel:list', data: {} }); return reply; },
     emitPanelUpdate: () => undefined,
     emitPanelLiveStatus: () => undefined,
-    isUserDev: async () => ({ success: true, isDev: false }),
     ...over,
   };
   return { b, sentIpc };

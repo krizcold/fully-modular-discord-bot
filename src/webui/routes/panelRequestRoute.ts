@@ -17,6 +17,8 @@ export interface PanelOpSpec {
   audience: Audience;
   /** The user the route checked: a snowflake, or 'web-ui-owner'. */
   userId: string | null;
+  /** The user is a dev the devs' site signed in. Told to this machine's bot alone: a request row never carries it. */
+  fromDevSite?: true;
   /** The route's own fields beside success: true. */
   success: (reply: Record<string, any>) => Record<string, unknown>;
   failureText: string;
@@ -42,7 +44,7 @@ export function watcherFor(botManager: BotManager): PanelLiveWatch {
 
 /** Sends the op by the route decision 9 picks and answers it. */
 export async function runPanelOp(botManager: BotManager, spec: PanelOpSpec): Promise<PanelAnswer | null> {
-  const local = () => botManager.panelIpc(spec.op, { ...spec.payload, guildId: spec.guildId });
+  const local = () => botManager.panelIpc(spec.op, { ...spec.payload, guildId: spec.guildId, ...(spec.fromDevSite ? { fromDevSite: true } : {}) });
   if (spec.guildId === null) {
     if (!botManager.isRunning()) return null;
     const plan = { kind: 'json' as const, op: spec.op, guildId: '', audience: spec.audience, deadline: 0 };

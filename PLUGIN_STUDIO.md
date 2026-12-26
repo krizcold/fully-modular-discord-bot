@@ -411,7 +411,8 @@ view), which keeps the page in range when records go away.
 **Who may open a panel, per server.** A panel's **Who may open it** can also name a role or
 role list setting, as a trigger's can: the roles each server picks there join the panel's fixed
 roles. A member needs the permission and one of those roles; a server that picked none limits
-no one beyond the permission. The web UI, used by the bot owner, skips the role check.
+no one beyond the permission. `smdb` without `--user` and a dev on the devs' site skip the role
+check; a member on the member page does not.
 
 ## What changed, file by file
 

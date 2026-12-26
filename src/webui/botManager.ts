@@ -3071,18 +3071,6 @@ export class BotManager {
   }
 
   /**
-   * Check if a user is in the DEVS list
-   */
-  async isUserDev(userId: string): Promise<{ success: boolean; isDev: boolean; error?: string }> {
-    try {
-      return await this.sendIPCMessage('dev:check', { userId });
-    } catch (error) {
-      console.error('[BotManager] Error checking dev status:', error);
-      return { success: false, isDev: false, error: error instanceof Error ? error.message : 'Unknown error' };
-    }
-  }
-
-  /**
    * Reload a single module (hot-reload via IPC to bot process)
    */
   async reloadModule(moduleName: string): Promise<any> {

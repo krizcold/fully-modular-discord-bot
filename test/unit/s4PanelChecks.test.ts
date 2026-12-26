@@ -92,7 +92,7 @@ describe('the member site refuses what Discord or the plan refuses, at open and 
   it("the system refusal says where a developer opens it: Discord's main server or smdb", async () => {
     const { adapter } = world(admins());
     const [answer] = await allFour(adapter, 'sys', DEV);
-    expect(answer.error).toMatch(/main server in Discord/);
+    expect(answer.error).toMatch(/main server in Discord, on their own site/);
     expect(answer.error).toMatch(/with smdb on the bot's machine/);
     expect(answer.error).not.toMatch(/owner page/);
   });

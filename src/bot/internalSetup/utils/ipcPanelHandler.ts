@@ -9,7 +9,7 @@ import { getDataReadiness } from './dataBackends/dataReadiness';
 import { runSealed } from './dataBackends/writeLedger';
 import { ranTruthText, verdictOf } from './dataBackends/replyGate';
 import { broadcastWebUIPanelUpdate } from './panel/panelWebUIAdapter';
-import { runFromRequest } from './panel/panelPermissions';
+import { runFromDevSite, runFromRequest } from './panel/panelPermissions';
 import { maintenanceIpcRefusal } from './maintenance';
 import { runTracked } from './maintenanceGate';
 import { STOPPED_SERVING_TEXT, stoppedServing } from './servingGate';
@@ -31,7 +31,7 @@ export const CHANNEL_INVALID = {
   error: "The request for this server was malformed (the channel is not one of this server's channels); nothing was run.",
 };
 const CHANNEL_FETCH_MS = 5000;
-const READ_ONLY_TYPES = ['panel:list', 'dev:check', 'bot:guilds', 'panel:live'];
+const READ_ONLY_TYPES = ['panel:list', 'bot:guilds', 'panel:live'];
 
 // Token bucket rate limiting: userId -> { tokens, lastRefill }, one bucket per user for every machine's requests.
 // Configurable via config.json: system.rateLimit.bucketCapacity, system.rateLimit.refillRateMs
@@ -135,7 +135,7 @@ export async function answerPanelMessage(type: string, data: any, from: AnswerFr
   const refusal = maintenanceIpcRefusal(type);
   if (refusal) return refusal;
   const guildId = data?.guildId ? String(data.guildId) : null;
-  if (guildId && type !== 'bot:guilds' && type !== 'dev:check') {
+  if (guildId && type !== 'bot:guilds') {
     if (stoppedServing()) return { success: false, error: STOPPED_SERVING_TEXT };
     if (servedElsewhere(guildId)) return NOT_HELD;
   }
@@ -161,7 +161,8 @@ export async function answerPanelMessage(type: string, data: any, from: AnswerFr
     return handleIPCMessage(type, data, panelManager, from);
   };
   try {
-    return from === 'request' ? await runFromRequest(run) : await run();
+    if (from === 'request') return await runFromRequest(run);
+    return data?.fromDevSite === true ? await runFromDevSite(run) : await run();
   } catch (error) {
     console.error(`[IPCPanelHandler] Error handling IPC message ${type}:`, error);
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
@@ -194,7 +195,7 @@ async function channelRefusal(client: any, guildId: string, channelId: string): 
   }
 }
 
-const OWNED_PREFIXES = ['panel:', 'dev:', 'bot:', 'guild:'];
+const OWNED_PREFIXES = ['panel:', 'bot:', 'guild:'];
 
 /** The panel, list and guild requests are this handler's; every other type has its own listener. */
 export function ownsType(type: string): boolean {
@@ -379,33 +380,6 @@ async function handleIPCMessage(type: string, data: any, panelManager: any, from
         };
       }
       return await panelManager.handleWebUIModal(data.panelId, data.modalId, data.fields, data.userId, data.guildId || null, undefined, data.channelId || null);
-
-    case 'dev:check':
-      if (!data || !data.userId) {
-        return {
-          success: false,
-          isDev: false,
-          error: 'Missing required field: userId'
-        };
-      }
-      try {
-        const devs = getConfigProperty<(string | number)[]>('DEVS') || [];
-
-        // Normalize both the userId and devs array to strings for comparison
-        const userId = String(data.userId);
-        const isDev = Array.isArray(devs) && devs.some(dev => String(dev) === userId);
-        return {
-          success: true,
-          isDev: isDev
-        };
-      } catch (error) {
-        console.error('[IPCPanelHandler] Error checking dev status:', error);
-        return {
-          success: false,
-          isDev: false,
-          error: error instanceof Error ? error.message : 'Unknown error'
-        };
-      }
 
     case 'bot:guilds':
       try {

@@ -23,7 +23,7 @@ const NOTHING_OUTCOMES: Outcome[] = [
   { k: 'reply', reply: { success: false, code: 'not-held', error: 'x' } },
   { k: 'reply', reply: { ok: false, code: 'not-taken', unapplied: true } },
   { k: 'reply', reply: { success: false, ran: false, code: 'invalid', error: 'The request for this server was malformed (the panel id is not valid); nothing was run.' } },
-  { k: 'reply', reply: { success: false, ran: false, code: 'not-allowed', error: 'This panel runs only in Discord or from smdb on its own machine; nothing was run.' } },
+  { k: 'reply', reply: { success: false, ran: false, code: 'not-allowed', error: "This panel runs only in Discord, or from the developers' site or smdb on its own machine; nothing was run." } },
   { k: 'reply', reply: { success: false, ran: false, code: 'member-panel-off', error: 'The member web panel is turned off for the machine that runs this server; nothing was run.' } },
   { k: 'reply', reply: { success: false, ran: false, code: 'not-ready', error: 'This server is not ready on the bot that runs it yet; nothing was run. Try again in a moment.' } },
 ];
@@ -87,7 +87,7 @@ describe('the request route texts', () => {
     expect(textOf('panel:button', { k: 'reply', reply: { success: false, error: 'Data file not found: settings.json' } }, 'owner')).toBe('On BRAVO: Data file not found: settings.json');
     expect(textOf('panel:button', NOTHING_OUTCOMES[15], 'owner')).toBe('On BRAVO: this server is not ready on the bot that runs it yet; nothing was run. Try again in a moment.');
     expect(textOf('panel:button', NOTHING_OUTCOMES[12], 'owner')).toBe('On BRAVO: the request for this server was malformed (the panel id is not valid); nothing was run.');
-    expect(textOf('panel:button', NOTHING_OUTCOMES[13], 'owner')).toBe('On BRAVO: this panel runs only in Discord or from smdb on its own machine; nothing was run.');
+    expect(textOf('panel:button', NOTHING_OUTCOMES[13], 'owner')).toBe("On BRAVO: this panel runs only in Discord, or from the developers' site or smdb on its own machine; nothing was run.");
     expect(textOf('command:invoke', { k: 'reply', reply: { success: false, ran: false, code: 'not-allowed', error: '/webui is a developer command and runs only from the console of its own machine; nothing was run.' } }, 'owner'))
       .toBe('On BRAVO: /webui is a developer command and runs only from the console of its own machine; nothing was run.');
     expect(textOf('panel:button', { k: 'reply', reply: { success: false, error: 'Rate limit exceeded. Please wait before trying again.' } }, 'member')).toBe('Rate limit exceeded. Please wait before trying again.');

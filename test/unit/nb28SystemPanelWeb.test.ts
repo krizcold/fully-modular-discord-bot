@@ -75,4 +75,11 @@ describe('system-scope panels on the member web page', () => {
     expect(checkPanelPermissions(panel, { accessMethod: 'web_ui', userId: 'web-ui-owner' } as any)).toBe(true);
     expect(checkPanelPermissions(panel, { accessMethod: 'web_ui', userId: 'web-ui-owner', fromRequest: true } as any)).toBe(false);
   });
+
+  it("S5-2: with the devs' site's mark a user in DEVS passes and nobody else does, web-ui-owner included; the mark counts on the web alone", () => {
+    const panel = { id: 'settings_global_demo', panelScope: 'system', allowedUsers: [ADMIN] } as any;
+    const check = (userId: string, accessMethod = 'web_ui') => checkPanelPermissions(panel, { accessMethod, userId, fromDevSite: true, interaction: null } as any);
+    expect([check(DEV), check(ADMIN), check('web-ui-owner'), check(DEV, 'system_panel')]).toEqual([true, false, false, false]);
+    expect(checkPanelPermissions(panel, { accessMethod: 'web_ui', userId: DEV } as any)).toBe(false);
+  });
 });

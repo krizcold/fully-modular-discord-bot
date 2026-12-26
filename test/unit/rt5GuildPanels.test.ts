@@ -42,7 +42,6 @@ function bot(reply: any, over: Record<string, any> = {}) {
     isRunning: () => true,
     writerRoute: () => ({ route: 'child' }),
     panelIpc: async (type: string, data: any) => { sent.push({ type, data }); return reply; },
-    isUserDev: async () => ({ success: true, isDev: false }),
     emitPanelUpdate: () => undefined,
     emitPanelLiveStatus: () => undefined,
     ...over,

@@ -8,7 +8,7 @@ import { getAdminPanelList } from './adminPanelUI';
 import { PanelManagerConfig, PanelListItem } from '../../../types/panelTypes';
 import { loadCredentials } from '../../../../utils/envLoader';
 import { panelSite, parseButtonCustomId } from './panelCustomIds';
-import { checkPanelPermissions, isFromRequest, webMemberRefusal } from './panelPermissions';
+import { checkPanelPermissions, isFromDevSite, isFromRequest, webMemberRefusal } from './panelPermissions';
 import { isPanelView, noteLiveChange, viewForOthers } from '../../fleet/panelLive';
 import type { RegisteredButtonInfo } from '../../../types/commandTypes';
 import { withModule } from '../dataBackends/writeLedger';
@@ -154,7 +154,8 @@ function createWebUIContext(
     channelId: channelId || null,
     accessMethod: 'web_ui',
     navigationStack: navigationStack || [],
-    ...(isFromRequest() ? { fromRequest: true } : {})
+    ...(isFromRequest() ? { fromRequest: true } : {}),
+    ...(isFromDevSite() ? { fromDevSite: true } : {})
   };
 }
 

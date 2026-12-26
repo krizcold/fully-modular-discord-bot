@@ -8,12 +8,13 @@ import { isDiscordId } from '../premiumHolder';
 
 /**
  * The userBlocked text when the acting user is below the module's user gate; null otherwise. A system panel, the
- * server's settings panels (`settings_<module>`, `settings_global_<module>`) and a user id that is not a Discord id
- * (the dev page's 'web-ui-owner') are not gated. Premium is read only for a module with a user gate, and a throw
- * lets the panel run.
+ * server's settings panels (`settings_<module>`, `settings_global_<module>`), a user id that is not a Discord id
+ * (the local socket's 'web-ui-owner') and a dev on the devs' site are not gated. Premium is read only for a module with
+ * a user gate, and a throw lets the panel run.
  */
-export function userGateText(panel: PanelOptions, context: Pick<PanelContext, 'userId'>): string | null {
+export function userGateText(panel: PanelOptions, context: Pick<PanelContext, 'userId' | 'fromDevSite'>): string | null {
   if (panel.panelScope === 'system' || panel.id.startsWith('settings_') || !isDiscordId(context.userId)) return null;
+  if (context.fromDevSite) return null;
   const moduleName = (panel as any)._moduleName;
   if (typeof moduleName !== 'string' || !moduleName) return null;
   try {

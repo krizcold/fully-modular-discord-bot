@@ -123,7 +123,6 @@ describe('the refusal texts the web UI shows', () => {
 describe('the read types take no rate token', () => {
   it.each([
     ['panel:list', { userId: 'reader' }],
-    ['dev:check', { userId: 'reader' }],
     ['bot:guilds', { userId: 'reader' }],
     ['panel:live', { userId: 'reader' }],
   ] as const)('%s six times in one millisecond from one user is never refused by the rate limit', async (type, data) => {

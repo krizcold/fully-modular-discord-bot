@@ -247,13 +247,15 @@ describe('a panel open to a role setting', () => {
     expect(text(shown)).toContain('Hi');
   });
 
-  it('refuses a member site visitor who holds none of the roles', async () => {
+  it("refuses a member site visitor who holds none of the roles, and lets the socket's owner and a dev on the devs' site in", async () => {
     state.picked = { staff: [HELPER] };
     const { panel, client } = registered(plugin({ permission: 'none', roles: [STAFF], rolesSetting: 'staff' }), []);
     const shown = await panel.callback({ client, interaction: null, panelId: panel.id, userId: '444444444444444444', guildId: GUILD, accessMethod: 'web_ui' });
     expect(text(shown)).toContain('You need one of the roles this panel is for to open it.');
     const owner = await panel.callback({ client, interaction: null, panelId: panel.id, userId: 'web-ui-owner', guildId: GUILD, accessMethod: 'web_ui' });
     expect(text(owner)).toContain('Hi');
+    const onDevSite = await panel.callback({ client, interaction: null, panelId: panel.id, userId: '444444444444444444', guildId: GUILD, accessMethod: 'web_ui', fromDevSite: true });
+    expect(text(onDevSite)).toContain('Hi');
   });
 
   it('says it cannot confirm the roles when the member read fails, and that the account is not a member when Discord says so', async () => {

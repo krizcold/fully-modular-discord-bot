@@ -15,6 +15,7 @@ import {
   cacheIncomplete,
   CHANNEL_INVALID,
   NOT_HELD,
+  ownsType,
   runsFromRequest,
   SERVER_NOT_READY,
   _bucketCount,
@@ -67,16 +68,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('dev:check skips the server checks', () => {
-  it('dev:check for a guild this bot does not hold answers the dev status, not not-held', async () => {
+describe('dev:check is gone', () => {
+  it('a guild this bot does not hold answers not-held to it as to any type, and with no guild it is an unknown type that names no dev', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const guildId = readinessRig(NOT_LEASED).guild();
     expect(await answerPanelMessage('panel:list', { guildId }, 'ipc')).toEqual(NOT_HELD);
-    expect(await answerPanelMessage('dev:check', { userId: 'u1', guildId }, 'ipc')).toEqual({ success: true, isDev: false });
+    expect(await answerPanelMessage('dev:check', { userId: 'u1', guildId }, 'ipc')).toEqual(NOT_HELD);
+    expect(await answerPanelMessage('dev:check', { userId: 'u1' }, 'ipc')).toEqual({ success: false, error: 'Unknown IPC message type: dev:check' });
+    expect(ownsType('dev:check')).toBe(false);
   });
 });
 
 describe('the rate limit', () => {
-  it.each(['panel:list', 'dev:check', 'bot:guilds', 'panel:live'])('%s with a user id takes no token, however often it is sent', async type => {
+  it.each(['panel:list', 'bot:guilds', 'panel:live'])('%s with a user id takes no token, however often it is sent', async type => {
     for (let i = 0; i < 7; i++) {
       const answer = await answerPanelMessage(type, { userId: 'reader' }, 'ipc');
       expect(answer?.error ?? '').not.toBe(RATE_TEXT);

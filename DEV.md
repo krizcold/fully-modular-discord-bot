@@ -612,6 +612,8 @@ All panel routes now accept optional `channelId`:
 - `POST /api/panels/dropdown` - `{ panelId, values, dropdownId, userId, guildId, channelId }`
 - `POST /api/panels/modal` - `{ panelId, modalId, fields, userId, guildId, channelId }`
 
+On the devs' site the acting user is the signed-in dev, and `userId` is ignored.
+
 ### Channel List Endpoint
 
 `GET /api/panels/channels?guildId={guildId}` returns text channels:

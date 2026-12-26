@@ -195,6 +195,26 @@ describe('P1 claim 12: the user gate', () => {
     expect(ran).toEqual(['panel']);
   });
 
+  it("S5-2: a dev below the tier opens and uses the panel on the devs' site, and is gated without that mark", async () => {
+    useManifest({ user: { minPriority: 2 } });
+    const { manager } = panels();
+    const ctx = { panelId: 'p1gate_panel', userId: BELOW, guildId: null, accessMethod: 'web_ui', client: {} } as any;
+    const { isDevUser } = await import('../../src/bot/internalSetup/utils/panel/panelPermissions');
+    vi.stubEnv('DEVS', BELOW);
+    try {
+      expect(isDevUser(BELOW)).toBe(true);
+      ran = [];
+      expect(JSON.stringify(await manager.handlePanelInteraction(ctx))).toContain('Tier Restricted');
+      expect(ran).toEqual([]);
+      const marked = { ...ctx, fromDevSite: true };
+      await manager.handlePanelInteraction(marked);
+      await manager.handleButtonInteraction(marked, 'b');
+      expect(ran).toEqual(['panel', 'button']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('hasUserFeature follows gatedFeatures', () => {
     useManifest({ user: { minPriority: 2, gatedFeatures: ['big'] } });
     expect([pm().hasUserFeature(BELOW, MOD, 'big'), pm().hasUserFeature(BELOW, MOD, 'small'), pm().hasUserFeature(WITH_TIER, MOD, 'big')]).toEqual([false, true, true]);

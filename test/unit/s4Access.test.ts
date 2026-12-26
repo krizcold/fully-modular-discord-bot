@@ -72,7 +72,6 @@ const manager: any = {
   isRunning: () => true,
   writerRoute: () => ({ route: 'child' }),
   getBotGuilds: async () => ({ success: true, guilds: [{ id: G, name: 'nG', icon: null, ownerId: ID.owner }, { id: G2, name: 'nG2', icon: null, ownerId: ID.owner }] }),
-  isUserDev: async (id: string) => ({ success: true, isDev: id === ID.dev }),
   panelIpc: async (type: string, data: any) => {
     sent.push({ type, data });
     return { success: true, data: { content: 'view' }, panels: [{ id: 'gld', scope: 'guild' }, { id: 'raw', scope: 'guild', devOnly: true }, { id: 'sys', scope: 'system' }] };

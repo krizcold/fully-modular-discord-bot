@@ -6,14 +6,20 @@ import { loadCredentials } from '../../../../utils/envLoader';
 import { getConfigProperty } from '../configManager';
 import { AsyncLocalStorage } from 'async_hooks';
 
-const requestScope = new AsyncLocalStorage<true>();
+const originScope = new AsyncLocalStorage<'request' | 'dev-site'>();
 
 /** NB15 decision 3: runs a request row's action; its web UI contexts carry fromRequest. */
 export function runFromRequest<T>(fn: () => T): T {
-  return requestScope.run(true, fn);
+  return originScope.run('request', fn);
 }
 
-export const isFromRequest = (): boolean => requestScope.getStore() === true;
+/** Runs an action of a dev the devs' site signed in; its web UI contexts carry fromDevSite. */
+export function runFromDevSite<T>(fn: () => T): T {
+  return originScope.run('dev-site', fn);
+}
+
+export const isFromRequest = (): boolean => originScope.getStore() === 'request';
+export const isFromDevSite = (): boolean => originScope.getStore() === 'dev-site';
 
 export function isDevUser(userId: string): boolean {
   const devs = getConfigProperty<(string | number)[]>('DEVS') || [];
@@ -27,6 +33,7 @@ export function checkPanelPermissions(panel: PanelOptions, context: PanelContext
   // Web-UI access - check using accessMethod (more reliable than checking interaction)
   // Web-UI may have a mock interaction for modal support, so we can't rely on !interaction
   if (context.accessMethod === 'web_ui') {
+    if (context.fromDevSite) return isDevUser(context.userId);
     return checkWebUIPermissions(panel, context.userId, context.fromRequest === true);
   }
 
@@ -36,7 +43,7 @@ export function checkPanelPermissions(panel: PanelOptions, context: PanelContext
 
 /**
  * Check Web-UI specific permissions (no Discord interaction).
- * The local socket's 'web-ui-owner' passes; any other user is the member site's, which opens no system-scope or dev-only
+ * The local socket's 'web-ui-owner' passes; any other user here is the member site's, which opens no system-scope or dev-only
  * panel (webui-rework PLAN.md section 1); webMemberRefusal reads the member's own permissions and roles.
  */
 function checkWebUIPermissions(panel: PanelOptions, userId: string, fromRequest: boolean): boolean {
@@ -138,8 +145,9 @@ function holdsOneRole(member: unknown, roleIds: string[]): boolean {
 }
 
 export const MEMBER_PANEL_TEXTS = {
-  system: "This panel changes the bot for every server, so the member site does not open it; the bot's developers open it in the main server in Discord or with smdb on the bot's machine. Nothing was run.",
-  devOnly: "This panel is for the bot's developers and opens only in Discord or with smdb on the bot's machine; nothing was run.",
+  system: "This panel changes the bot for every server, so the member site does not open it; the bot's developers open it in the main server in Discord, on their own site or with smdb on the bot's machine. Nothing was run.",
+  devOnly: "This panel is for the bot's developers and opens only in Discord, on the developers' site or with smdb on the bot's machine; nothing was run.",
+  notDev: "This account is not in the bot's dev list; nothing was run.",
   noServer: 'This panel needs a server to run in; nothing was run.',
   notMember: 'Your Discord account is not a member of this server; nothing was run.',
   notAdmin: "Only this server's administrators and its owner open its panels on the web, and the bot does not see Administrator on your account there; nothing was run.",
@@ -174,10 +182,13 @@ function fetchMember(guild: any, userId: string): Promise<any> {
  * The member site's checks of a panel for the acting user, as Discord makes them (webui-rework PLAN.md section 1, D6):
  * no system-scope or dev-only panel; the member read from the bot's own connection, with Administrator (the member
  * site's admin test), every requiredPermissions entry and one of allowedRoles when the panel names any. The refusal
- * text, or null when the panel may run; the local socket's 'web-ui-owner' is not checked here.
+ * text, or null when the panel may run; the local socket's 'web-ui-owner' is not checked here. From the devs' site the
+ * one check is the dev list.
  */
 export async function webMemberRefusal(panel: PanelOptions, context: PanelContext): Promise<string | null> {
-  if (context.accessMethod !== 'web_ui' || context.userId === 'web-ui-owner') return null;
+  if (context.accessMethod !== 'web_ui') return null;
+  if (context.fromDevSite) return isDevUser(context.userId) ? null : MEMBER_PANEL_TEXTS.notDev;
+  if (context.userId === 'web-ui-owner') return null;
   if (panel.panelScope === 'system') return MEMBER_PANEL_TEXTS.system;
   if (panel.devOnly) return MEMBER_PANEL_TEXTS.devOnly;
   if (!context.guildId) return MEMBER_PANEL_TEXTS.noServer;

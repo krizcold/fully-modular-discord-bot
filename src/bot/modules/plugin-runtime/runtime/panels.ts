@@ -267,7 +267,7 @@ export function panelRoles(plugin: PluginDef, panel: PanelDef, guildId: string, 
 }
 
 async function roleRefusal(plugin: PluginDef, panel: PanelDef, guild: Guild, context: PanelContext): Promise<PanelResponse | null> {
-  if (context.accessMethod === 'web_ui' && context.userId === 'web-ui-owner') return null;
+  if (context.accessMethod === 'web_ui' && (context.userId === 'web-ui-owner' || context.fromDevSite)) return null;
   const roles = panelRoles(plugin, panel, guild.id);
   if (!roles.length) return null;
   let member: GuildMember | null;

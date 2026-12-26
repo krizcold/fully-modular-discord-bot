@@ -225,7 +225,7 @@ describe("the holder's answers", () => {
     ['not-held', { success: false, code: 'not-held' }, 'On BRAVO: the bot stopped serving this server before it ran the panel action; nothing was run. Try again in a moment.'],
     ['unapplied', { ok: false, code: 'not-taken', unapplied: true }, 'BRAVO took the panel action but could not start it; nothing was run. Try again in a moment.'],
     ['invalid', { success: false, ran: false, code: 'invalid', error: 'The request for this server was malformed (no actor); nothing was run.' }, 'On BRAVO: the request for this server was malformed (no actor); nothing was run.'],
-    ['not-allowed', { success: false, ran: false, code: 'not-allowed', error: 'This panel runs only in Discord or from smdb on its own machine; nothing was run.' }, 'On BRAVO: this panel runs only in Discord or from smdb on its own machine; nothing was run.'],
+    ['not-allowed', { success: false, ran: false, code: 'not-allowed', error: "This panel runs only in Discord, or from the developers' site or smdb on its own machine; nothing was run." }, "On BRAVO: this panel runs only in Discord, or from the developers' site or smdb on its own machine; nothing was run."],
     ['not-ready', { success: false, ran: false, code: 'not-ready', error: 'This server is not ready on the bot that runs it yet; nothing was run. Try again in a moment.' }, 'On BRAVO: this server is not ready on the bot that runs it yet; nothing was run. Try again in a moment.'],
   ] as const)('%s answers nothing was run', async (_what, reply, text) => {
     database(id => { rows.set(id, { state: 'done', reply: JSON.stringify(reply), pickup_over: true, answer_over: false }); });

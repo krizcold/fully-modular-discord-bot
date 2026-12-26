@@ -27,7 +27,6 @@ function bot(reply: any) {
     panelIpc: async (type: string, data: any) => { sent.push({ type, data }); return reply; },
     emitPanelUpdate: () => undefined,
     emitPanelLiveStatus: () => undefined,
-    isUserDev: async () => ({ success: true, isDev: true }),
   };
   return { b, sent };
 }

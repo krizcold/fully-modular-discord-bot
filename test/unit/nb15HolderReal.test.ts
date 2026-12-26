@@ -17,7 +17,7 @@ import { GuildRequestSweep, type SweepDb } from '../../src/bot/internalSetup/fle
 import { ANSWER_SQL, READ_ANSWERS_SQL, REQUEST_CLAIM_SQL } from '../../src/bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { _resetPanelHandler, answerPanelMessage, noteGuildWebUi } from '../../src/bot/internalSetup/utils/ipcPanelHandler';
 import { _interestCount, _resetPanelLive } from '../../src/bot/internalSetup/fleet/panelLive';
-import { isFromRequest } from '../../src/bot/internalSetup/utils/panel/panelPermissions';
+import { isFromDevSite, isFromRequest } from '../../src/bot/internalSetup/utils/panel/panelPermissions';
 import { PanelWebUIAdapter } from '../../src/bot/internalSetup/utils/panel/panelWebUIAdapter';
 import { setBackendKind } from '../helpers/backendKind';
 import { readinessRig, stopDrivers } from '../helpers/readinessRig';
@@ -168,6 +168,25 @@ describe('the start through answerPanelMessage(..., "request")', () => {
     expect(answers.get('a1')).toMatchObject({ success: true });
     await answerPanelMessage('panel:button', { panelId: 'p', buttonId: 'b', userId: 'web-ui-owner', guildId: g }, 'ipc');
     expect(pm.manager.scopes).toEqual([true, false]);
+  });
+
+  it("S5-2: a row whose body carries the devs' site's mark runs as a row, and a dev-only panel is refused to it as without the mark", async () => {
+    const r = readinessRig();
+    const g = await readyGuild(r);
+    pm.manager = manager(client([{ id: g, shardId: 0 }], [[0, { status: Status.Ready }]]), { p: { id: 'p', panelScope: 'guild' }, d: { id: 'd', panelScope: 'guild', devOnly: true } });
+    const marks: boolean[] = [];
+    pm.manager.handleWebUIButton = vi.fn(async () => { marks.push(isFromRequest(), isFromDevSite()); return { success: true, data: { content: 'View' } }; });
+    const press = (panelId: string) => ({ panelId, buttonId: 'b', actor: { via: 'owner', userId: MEMBER } });
+    const { sweep, answers } = sweepOf([
+      row('d1', 'panel:button', g, 1, { ...press('p'), fromDevSite: true }),
+      row('d2', 'panel:button', g, 1, { ...press('d'), fromDevSite: true }),
+      row('d3', 'panel:button', g, 1, press('d')),
+    ], { shardCount: 1, shardId: 0 });
+    await passAndSettle(sweep);
+    expect(answers.get('d1')).toMatchObject({ success: true });
+    expect(marks).toEqual([true, false]);
+    expect(answers.get('d2')).toMatchObject({ success: false, ran: false, code: 'not-allowed' });
+    expect(answers.get('d3')).toEqual(answers.get('d2'));
   });
 
   it("allowedUsers through rows and the real adapter: a row's 'web-ui-owner' is refused with the local text and runs nothing, a listed user id runs; locally the owner passes", async () => {
