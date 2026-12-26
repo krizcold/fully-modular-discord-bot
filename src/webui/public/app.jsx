@@ -42,8 +42,10 @@ function AppFirstScreen({ error, onRetry }) {
   );
 }
 
-// The header's line on the sign-in: who, until when, and Sign out.
-function AppSignIn({ signIn, onSignOut }) {
+const CONTAINER_WAIT_MS = 3 * 60 * 1000;
+
+// The header's line on the sign-in: who, until when, and Sign out; under it, that the live connection is down.
+function AppSignIn({ signIn, liveDown, onSignOut }) {
   const { site, opener, ended } = signIn;
   const small = { padding: '2px 8px', fontSize: '0.75rem' };
   if (ended) {
@@ -60,6 +62,9 @@ function AppSignIn({ signIn, onSignOut }) {
       <span title={until.toLocaleString()}>{`Signed in as ${site.user.name} until ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} `}</span>
       {site.user.id !== opener.id && <span style={{ color: '#e0a040' }}>{`(this page was opened by ${opener.name}) `}</span>}
       <button className="btn btn-secondary" style={small} onClick={onSignOut}>Sign out</button>
+      {liveDown && (
+        <div style={{ color: '#e0a040', marginTop: '4px' }}>No live connection: the status and the logs may be out of date. Trying again.</div>
+      )}
     </div>
   );
 }
@@ -76,6 +81,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [containerRestarting, setContainerRestarting] = useState(false);
   const [newerBuild, setNewerBuild] = useState(null);
+  const [liveDown, setLiveDown] = useState(false);
   // The header badge's alert: the newer of the bot status's and the Data backups section's last read.
   const [backupAlert, setBackupAlert] = useState(null);
 
@@ -140,6 +146,8 @@ function App() {
 
     const unsubscribeConnection = wsClient.on('_connection', (data) => {
       console.log('[WebSocket] Connection status:', data.connected);
+      setLiveDown(!data.connected);
+      if (data.signInEnded) api.site().catch(() => {});
       if (data.connected) {
         // Clear stale messages and reload data when WebSocket reconnects
         loadData();
@@ -149,8 +157,15 @@ function App() {
       }
     });
 
+    // A tab that sends no request learns the end here when the live connection does not tell it.
+    const endCheck = setInterval(() => {
+      const now = signInRef.current;
+      if (now && !now.ended && Date.now() >= now.site.endsAt) api.site().catch(() => {});
+    }, 60000);
+
     // Cleanup subscriptions on unmount
     return () => {
+      clearInterval(endCheck);
       unsubscribeSignIn();
       unsubscribeStatus();
       unsubscribeLog();
@@ -237,18 +252,34 @@ function App() {
     }
   }
 
-  function waitForContainer() {
+  // The old process answers until it has stopped: only a new startedAt means that the restart happened.
+  function waitForContainer(startedBefore) {
     showToast('Container restarting... page will reload when ready.', 'info', 15000);
+    let triesLeft = CONTAINER_WAIT_MS / 3000;
+    let oldAnswers = false;
+    let done = false;
+    const giveUp = text => {
+      if (done) return;
+      done = true;
+      clearInterval(poll);
+      setContainerRestarting(false);
+      showToast(text, 'warning', { sticky: true });
+    };
     const poll = setInterval(async () => {
+      if (triesLeft-- === 0) {
+        giveUp(`Can't confirm that the container restarted: after 3 minutes ${oldAnswers ? 'the site is still the one from before the request' : 'the site does not answer'}. Reload the page to see its state.`);
+        return;
+      }
       try {
-        await api.get('/bot/status');
+        const { startedAt } = await api.get('/site');
+        oldAnswers = startedAt === startedBefore;
+        if (done || oldAnswers) return;
+        done = true;
         clearInterval(poll);
         window.location.reload();
       } catch (err) {
-        if (!err.signIn) return; // still down, keep polling
-        clearInterval(poll);
-        setContainerRestarting(false);
-        showToast("The restart was asked for, but this page can't read how it went: your sign-in ended. Sign in again in a new tab.", 'warning', { sticky: true });
+        oldAnswers = false;
+        if (err.signIn) giveUp("The restart was asked for, but this page can't read how it went: your sign-in ended. Sign in again in a new tab.");
       }
     }, 3000);
   }
@@ -258,12 +289,26 @@ function App() {
       ? 'This will restart the entire container (bot + Web-UI). You will briefly lose access. Are you sure?'
       : 'Are you sure you want to stop the bot? Web-UI will remain accessible.';
     if (!confirm(msg)) return;
+    let startedBefore = null;
     try {
       setLoading(true);
-      if (emergency) setContainerRestarting(true);
+      if (emergency) {
+        setContainerRestarting(true);
+        try {
+          startedBefore = (await api.site()).startedAt;
+        } catch (err) {
+          // The request itself says in its own words that the sign-in ended.
+          if (!err.signIn) {
+            setContainerRestarting(false);
+            showToast(`The container was not restarted, because the site could not be read first: ${err.message}`, 'error');
+            return;
+          }
+          startedBefore = signInRef.current.site.startedAt;
+        }
+      }
       const res = await api.post('/bot/shutdown', { emergency });
       if (emergency) {
-        waitForContainer();
+        waitForContainer(startedBefore);
       } else {
         showToast(res.message, 'success');
         await loadData();
@@ -271,7 +316,7 @@ function App() {
     } catch (err) {
       // An answer is a refusal: only a request whose answer was lost may have restarted the container.
       if (emergency && typeof err.status !== 'number') {
-        waitForContainer();
+        waitForContainer(startedBefore);
       } else {
         setContainerRestarting(false);
         showToast(err.message, 'error');
@@ -316,7 +361,7 @@ function App() {
               {backupAlert.case === 'test-failed' ? 'Backup test failed' : 'Backup failed'}
             </span>
           )}
-          <AppSignIn signIn={signIn} onSignOut={signOut} />
+          <AppSignIn signIn={signIn} liveDown={liveDown} onSignOut={signOut} />
         </span>
       </div>
 

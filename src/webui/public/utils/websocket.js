@@ -5,7 +5,6 @@ class WebSocketClient {
     this.ws = null;
     this.listeners = new Map(); // type -> Set of callbacks
     this.reconnectAttempts = 0;
-    this.maxReconnectAttempts = 10;
     this.reconnectDelay = 2000;
     this.maxReconnectDelay = 60000; // Max 60 seconds
     this.maxListenersPerEvent = 100; // Prevent memory leak
@@ -46,24 +45,18 @@ class WebSocketClient {
       this.ws.onclose = (event) => {
         console.log('[WebSocket] Disconnected:', event.code, event.reason);
         this.connected = false;
-        this.emit('_connection', { connected: false });
+        this.emit('_connection', { connected: false, signInEnded: event.code === 1008 && event.reason === 'Sign-in ended' });
 
         // Attempt reconnect unless manually closed
-        if (!this.isManualClose && this.reconnectAttempts < this.maxReconnectAttempts) {
+        if (!this.isManualClose) {
           this.reconnectAttempts++;
           // Exponential backoff: 2^attempts * base delay, capped at max
           const delay = Math.min(
             this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1),
             this.maxReconnectDelay
           );
-          console.log(`[WebSocket] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
+          console.log(`[WebSocket] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})...`);
           this.reconnectTimer = setTimeout(() => this.connect(), delay);
-        } else if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-          console.error('[WebSocket] Max reconnection attempts reached');
-          this.emit('_connection', {
-            connected: false,
-            error: 'Max reconnection attempts reached'
-          });
         }
       };
 
@@ -77,7 +70,7 @@ class WebSocketClient {
   }
 
   /**
-   * Connects now, after a new sign-in: the tries before it were refused and may have run out
+   * Connects now, after a new sign-in: the tries before it were refused, and the next may be a minute away
    */
   resume() {
     this.reconnectAttempts = 0;

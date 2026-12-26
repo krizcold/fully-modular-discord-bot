@@ -389,6 +389,32 @@ describe('test 6: the sign-in with Discord', () => {
     expect(logs.filter(line => line === '[DevSite] Sign-in refused for an account Discord did not name: state')).toHaveLength(4);
   });
 
+  it('the address that starts a sign-in redeems no answer of Discord, in its query or its body, and signs nobody in', async () => {
+    discord.tokenCalls.length = 0;
+    discord.account = DEV;
+    const signed = await signIn();
+    discord.tokenCalls.length = 0;
+    logs.length = 0;
+    const started = await startSignIn();
+    const state = encodeURIComponent(started.location.searchParams.get('state')!);
+    const body = JSON.stringify({ code: 'c1', state: started.location.searchParams.get('state') });
+    const refused = [
+      await send({ url: `/auth/discord?code=c1&state=${state}`, headers: { cookie: started.cookie } }),
+      await send({ url: '/auth/discord', headers: { cookie: started.cookie }, body }),
+      await send({ url: `/auth/discord?state=${state}`, headers: { cookie: started.cookie } }),
+      await send({ url: '/auth/discord?error=access_denied', headers: { cookie: signed.cookie } }),
+    ];
+    for (const out of refused) {
+      expect([out.status, out.headers.location, cookieOf(out)]).toEqual([403, undefined, undefined]);
+      expect(out.text).toContain(SIGN_IN_REFUSALS.state);
+    }
+    expect(discord.tokenCalls).toEqual([]);
+    expect(logs.filter(line => line === '[DevSite] Sign-in refused for an account Discord did not name: state')).toHaveLength(refused.length);
+    expect((await send({ url: '/api/site', headers: { cookie: started.cookie } })).status).toBe(401);
+    expect((await send({ url: '/api/site', headers: { cookie: signed.cookie } })).status).toBe(200);
+    expect((await finishSignIn(port, started)).status).toBe(302);
+  });
+
   it('a callback with neither a code nor an error starts no new sign-in', async () => {
     const out = await send({ url: '/auth/discord/callback' });
     expect(out.status).toBe(403);
@@ -499,8 +525,11 @@ describe('test 7: the session', () => {
       const { json, headers } = await send({ url: '/api/site', headers: { cookie: signed.cookie } });
       expect(json).toEqual({
         success: true, user: { id: DEV.id, name: 'alice' }, endsAt: expect.any(Number), csrfToken: expect.stringMatching(/^[0-9a-f]{64}$/),
-        guildIds: { GUILD_ID: G, MAIN_GUILD_ID: G }, configured: false,
+        guildIds: { GUILD_ID: G, MAIN_GUILD_ID: G }, configured: false, startedAt: expect.any(Number),
       });
+      expect(json.startedAt).toBeLessThanOrEqual(at);
+      expect(json.startedAt).toBeGreaterThan(at - process.uptime() * 1000 - 1000);
+      expect((await send({ url: '/api/site', headers: { cookie: (await signIn()).cookie } })).json.startedAt).toBe(json.startedAt);
       expect(json.endsAt - at).toBeGreaterThanOrEqual(SIGN_IN_MS);
       expect(json.endsAt - Date.now()).toBeLessThanOrEqual(SIGN_IN_MS);
       expect(headers['cache-control']).toContain('no-store');

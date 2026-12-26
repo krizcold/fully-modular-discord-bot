@@ -36,7 +36,7 @@ export class FakeDevPort {
   gate: 'open' | 'redirect' | 'html-401' = 'open';
   removed = false;
   down: string | null = null;
-  site: Record<string, unknown> = { guildIds: { GUILD_ID: '111111111111111111', MAIN_GUILD_ID: null }, configured: true };
+  site: Record<string, unknown> = { guildIds: { GUILD_ID: '111111111111111111', MAIN_GUILD_ID: null }, configured: true, startedAt: 1 };
   private count = 0;
 
   constructor(private routes: Partial<Record<string, Handler>>) {}
@@ -63,7 +63,7 @@ export class FakeDevPort {
     if (asked.method !== 'GET' && asked.token !== this.session.token) return answer(403, { success: false, error: 'NO TOKEN', code: 'csrf' });
     const route = url.split('?')[0];
     if (route === '/api/site' && !this.routes['GET /api/site']) {
-      return answer(200, { success: true, user: this.session.dev, endsAt: Date.UTC(2026, 11, 26, 20), csrfToken: this.session.token, ...this.site });
+      return answer(200, { success: true, user: this.session.dev, endsAt: Date.now() + 8 * 3600_000, csrfToken: this.session.token, ...this.site });
     }
     const handler = this.routes[`${asked.method} ${route}`];
     this.ran.push(asked);
@@ -80,7 +80,7 @@ export interface Node { type: string; props: Record<string, any>; children: Arra
 interface Instance { type: unknown; hooks: any[]; cleanups: Map<number, () => void>; seen: boolean; hookCount: number | null }
 
 /** Loads the page at an address. */
-export async function openPage(adminJs: string, port: FakeDevPort, at = '/') {
+export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>, at = '/') {
   const instances = new Map<string, Instance>();
   let current: Instance | null = null;
   let index = 0;
@@ -179,6 +179,8 @@ export async function openPage(adminJs: string, port: FakeDevPort, at = '/') {
     for (const effect of run) effect();
   }
 
+  /** The messages a panel shows beside the page, as it adds them to the body. */
+  const notices: string[] = [];
   const toasts: Array<{ text: string; type: string; sticky: boolean }> = [];
   const asked: string[] = [];
   const went: string[] = [];
@@ -203,8 +205,8 @@ export async function openPage(adminJs: string, port: FakeDevPort, at = '/') {
   const ctx: any = {
     React,
     ReactDOM: { render: (element: unknown) => { rootElement = element; draw(); } },
-    document: { getElementById: blank, createElement: blank, querySelector: () => null, addEventListener() {}, removeEventListener() {}, head: blank(), body: blank() },
-    location, WebSocket, URLSearchParams, URL, Blob,
+    document: { getElementById: blank, createElement: blank, querySelector: () => null, addEventListener() {}, removeEventListener() {}, head: blank(), body: { ...blank(), appendChild: (el: any) => { notices.push(el.textContent); } } },
+    location, WebSocket, URLSearchParams, URL, Blob, TextEncoder, TextDecoder,
     history: { pushState: (_s: unknown, _t: string, url: string) => { location.pathname = url; } },
     localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); } },
     fetch: (url: string, init?: object) => (url.startsWith('/api/') || url.startsWith('/auth/') ? port.fetch(url, init) : Promise.reject(new TypeError('no such file'))),
@@ -228,7 +230,7 @@ export async function openPage(adminJs: string, port: FakeDevPort, at = '/') {
   const button = (label: RegExp, nth = 0) => all(el => el.type === 'button' && label.test(text(el)))[nth];
 
   return {
-    all, text, button, toasts, asked, went, sockets, timers,
+    all, text, button, toasts, notices, asked, went, sockets, timers,
     get path() { return location.pathname; },
     async press(label: RegExp, nth = 0) {
       const el = button(label, nth);
@@ -250,11 +252,11 @@ export async function openPage(adminJs: string, port: FakeDevPort, at = '/') {
       ws.onopen?.();
       await settle();
     },
-    /** The site closes the newest websocket. */
-    async disconnect() {
+    /** The newest websocket closes: the connection was lost, or the site closed it with this code and reason. */
+    async disconnect(code = 1006, reason = '') {
       const ws = sockets[sockets.length - 1];
       ws.readyState = 3;
-      ws.onclose?.({ code: 1008, reason: 'Sign-in ended' });
+      ws.onclose?.({ code, reason });
       await settle();
     },
     async event(type: string, data: unknown) {

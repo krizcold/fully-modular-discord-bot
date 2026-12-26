@@ -365,6 +365,14 @@ describe('the first read', () => {
   });
 });
 
+const DOWN = 'No live connection: the status and the logs may be out of date. Trying again.';
+/** The next try of the websocket, which fails. */
+async function retry(page: Page) {
+  const before = page.sockets.length;
+  for (const ms of [2000, 4000, 8000, 16000, 32000, 60000]) if (page.sockets.length === before) await page.tick(ms);
+  await page.disconnect();
+}
+
 describe('the header', () => {
   it('signs out with the token and leaves for the sign-in page', async () => {
     const { port } = devPort({ 'POST /auth/logout': () => ({ success: true }) });
@@ -398,18 +406,65 @@ describe('the header', () => {
     const page = await openPage(adminJs, port, '/dashboard');
     await page.connect();
     port.session = null;
-    await page.disconnect();
-    // The ten tries of the websocket, each refused.
-    for (let i = 0; i < 12; i++) {
-      for (const ms of [2000, 4000, 8000, 16000, 32000, 60000]) await page.tick(ms);
-      if (page.sockets[page.sockets.length - 1].readyState !== 3) await page.disconnect();
-    }
+    await page.disconnect(1008, 'Sign-in ended');
+    // Each try is refused, until the next one is a minute away.
+    for (let i = 0; i < 6; i++) await retry(page);
     const tries = page.sockets.length;
     expect(page.text()).toContain('Not signed in.');
     port.signIn(MAYA);
-    await page.tick(60000);
+    await page.press(/^Restart Bot$/);
     expect(page.text()).toContain('Signed in as maya until');
     expect(page.sockets.length).toBe(tries + 1);
+  });
+
+  it('a live connection that the site closes for an ended sign-in changes the header, on a tab that sends nothing', async () => {
+    const { port } = devPort();
+    const page = await openPage(adminJs, port, '/logs');
+    await page.connect();
+    port.session = null;
+    await page.disconnect(1008, 'Sign-in ended');
+    expect(page.text()).toContain('Not signed in.');
+    expect(page.text()).not.toContain('Signed in as');
+    expect(page.text()).not.toContain(DOWN);
+  });
+
+  it('once the time of the sign-in has passed, the page asks and shows that it ended, also without a live connection', async () => {
+    const { port } = devPort();
+    const page = await openPage(adminJs, port, '/logs');
+    const reads = () => port.asked.filter(a => a.path === '/api/site').length;
+    const before = reads();
+    await page.tick(60000);
+    expect(reads()).toBe(before);
+
+    port.site.endsAt = Date.now() - 1;
+    const late = await openPage(adminJs, port, '/logs');
+    port.session = null;
+    expect(late.text()).toContain('Signed in as maya until');
+    await late.tick(60000);
+    expect(late.text()).toContain('Not signed in.');
+    const after = reads();
+    await late.tick(60000);
+    expect(reads()).toBe(after);
+  });
+
+  it('a lost live connection is said in the header, tried again for as long as it takes, and no longer said once it is back', async () => {
+    const { port } = devPort();
+    const page = await openPage(adminJs, port, '/logs');
+    expect(page.text()).not.toContain(DOWN);
+    await page.connect();
+    expect(page.text()).not.toContain(DOWN);
+    await page.disconnect();
+    expect(page.text()).toContain(DOWN);
+    expect(page.text()).toContain('Signed in as maya until');
+    for (let i = 0; i < 25; i++) {
+      const tries = page.sockets.length;
+      await retry(page);
+      expect(page.sockets.length, `try ${i + 1}`).toBe(tries + 1);
+    }
+    expect(page.text()).toContain(DOWN);
+    await page.tick(60000);
+    await page.connect();
+    expect(page.text()).not.toContain(DOWN);
   });
 });
 
@@ -484,6 +539,60 @@ describe('a refused button', () => {
     expect(page.toasts[page.toasts.length - 1].text).toBe("The restart was asked for, but this page can't read how it went: your sign-in ended. Sign in again in a new tab.");
     expect(page.went).toEqual([]);
     expect([...page.timers.values()].some(t => t.ms === 3000)).toBe(false);
+  });
+
+  const restarted = async (over: Parameters<typeof devPort>[0] = {}) => {
+    const { port } = devPort({ 'POST /api/bot/shutdown': () => ({ success: true, message: 'Container restarting...' }), ...over });
+    const page = await openPage(adminJs, port, '/dashboard');
+    const waits = () => [...page.timers.values()].some(t => t.ms === 3000);
+    return { port, page, waits };
+  };
+
+  it.each([['answered', {}], ['whose answer was lost', { 'POST /api/bot/shutdown': () => { throw new TypeError('Failed to fetch'); } }]])(
+    'Restart Container, a request %s: the page reloads for a new process alone, not for the old one that still answers', async (_how, over) => {
+      const { port, page, waits } = await restarted(over);
+      // The process was replaced once since the page was opened: the one to compare with is the one that took the request.
+      port.site.startedAt = 2;
+      await page.press(/^Restart Container$/);
+      for (let i = 0; i < 5; i++) await page.tick(3000);
+      expect(page.went).toEqual([]);
+      expect(page.text()).toContain('Container restarting...');
+      port.down = 'Failed to fetch';
+      await page.tick(3000);
+      expect(page.went).toEqual([]);
+      port.down = null;
+      port.site.startedAt = 3;
+      await page.tick(3000);
+      expect(page.went).toEqual(['reload']);
+      expect(waits()).toBe(false);
+    });
+
+  it.each([
+    ['the old process still answers', null, 'the site is still the one from before the request'],
+    ['nothing answers', 'Failed to fetch', 'the site does not answer'],
+  ])("Restart Container: after 3 minutes in which %s, the page says that it can't confirm the restart", async (_how, down, words) => {
+    const { port, page, waits } = await restarted();
+    await page.press(/^Restart Container$/);
+    port.down = down;
+    for (let i = 0; i < 60; i++) await page.tick(3000);
+    expect(waits()).toBe(true);
+    page.toasts.length = 0;
+    await page.tick(3000);
+    expect(page.toasts).toEqual([{ text: `Can't confirm that the container restarted: after 3 minutes ${words}. Reload the page to see its state.`, type: 'warning', sticky: true }]);
+    expect(waits()).toBe(false);
+    expect(page.went).toEqual([]);
+    expect(page.text()).not.toContain('Container restarting');
+  });
+
+  it('Restart Container: with a site that cannot be read first, nothing is asked for and the page says so', async () => {
+    const { port, page, waits } = await restarted();
+    port.down = 'Failed to fetch';
+    page.toasts.length = 0;
+    await page.press(/^Restart Container$/);
+    expect(page.toasts).toEqual([{ text: 'The container was not restarted, because the site could not be read first: Failed to fetch', type: 'error', sticky: false }]);
+    expect(port.asked.filter(a => a.path === '/api/bot/shutdown')).toEqual([]);
+    expect(waits()).toBe(false);
+    expect(page.button(/^Restart Container$/)).toBeDefined();
   });
 
   it('Update System: a sign-in that ends while the page follows the update is not told as a silent bot', async () => {

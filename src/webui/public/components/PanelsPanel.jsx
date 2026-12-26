@@ -1,16 +1,23 @@
 // Panels Panel Component - Main container for panel system
 
+const BOT_STOPPED_TEXT = '⚠️ Bot is not running. Please start the bot from the Dashboard tab to use panels.';
+
 function PanelsPanel() {
-  const { useState, useEffect } = React;
+  const { useState, useEffect, useRef } = React;
 
   const [panels, setPanels] = useState([]);
   const [selectedPanel, setSelectedPanel] = useState(null);
   const [selectedPanelInfo, setSelectedPanelInfo] = useState(null); // Track panel metadata including requiresChannel
   const [panelData, setPanelData] = useState(null);
-  const [preModalPanelData, setPreModalPanelData] = useState(null); // Store panel state before modal
+  // Refs: a live update can come while a request of the shown panel waits for its answer
+  const shownPanel = useRef(null);
+  shownPanel.current = panelData;
+  const underPopUp = useRef(null); // The panel an open pop-up covers
   const [loading, setLoading] = useState(true);
   const [executing, setExecuting] = useState(false);
   const [error, setError] = useState(null);
+  const [listError, setListError] = useState(null);
+  const [serversError, setServersError] = useState(null);
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [guildContext, setGuildContext] = useState('main'); // 'system', 'test', 'main'
   const [guildContextOptions, setGuildContextOptions] = useState([]);
@@ -32,6 +39,16 @@ function PanelsPanel() {
     loadPanels();
   }, [guildContext, guildContextOptions]);
 
+  function readAgain() {
+    if (serversError) loadGuildContextOptions();
+    loadPanels();
+  }
+
+  useEffect(() => {
+    if (!listError && !serversError) return undefined;
+    return api.onSignIn(({ ended }) => { if (!ended) readAgain(); });
+  }, [listError, serversError, guildContext, guildContextOptions]);
+
   const currentGuildId = () => guildContextOptions.find(o => o.value === guildContext)?.guildId || null;
 
   // A panel answer: the panel, or its note when the panel cannot be shown here, and the machine that ran it
@@ -43,13 +60,21 @@ function PanelsPanel() {
 
   // An answer for the presser alone: the panel under the pop-up, or the shown one, stays and gets the message
   function keepPanel(notification) {
-    const under = preModalPanelData;
-    setPreModalPanelData(null);
+    const under = underPopUp.current;
+    underPopUp.current = null;
     setPanelData(shown => ({ ...(shown?.modal && under ? under : shown), notification }));
   }
 
   // Without its message, which a cancel would show a second time
-  const panelUnderPopUp = () => panelData && { ...panelData, notification: undefined };
+  const withoutMessage = panel => panel && { ...panel, notification: undefined };
+
+  // A panel that closed itself: its message, and the list
+  function closedItself(panel) {
+    if (!panel?.returnToPanelList) return false;
+    if (panel.notification) showNotification(panel.notification.type, panel.notification.message);
+    goBack();
+    return true;
+  }
 
   // A panel another machine runs stays up to date: a watch call now and every 60 s while it is shown
   useEffect(() => {
@@ -92,7 +117,8 @@ function PanelsPanel() {
         const currentGuildId = currentContext?.guildId || null;
 
         if (data.guildId === currentGuildId || data.guildId === null) {
-          setPanelData(data.panel);
+          if (shownPanel.current?.modal) underPopUp.current = withoutMessage(data.panel);
+          else setPanelData(data.panel);
           if (data.servedBy) setServedBy(data.servedBy);
         }
       }
@@ -136,6 +162,7 @@ function PanelsPanel() {
         }
 
         setGuildContextOptions(options);
+        setServersError(null);
 
         // Set default context to system panels (first option)
         if (options.length > 0) {
@@ -144,6 +171,7 @@ function PanelsPanel() {
       }
     } catch (err) {
       console.error('Failed to load guild context options:', err);
+      setServersError(err.message);
     }
   }
 
@@ -151,20 +179,21 @@ function PanelsPanel() {
     try {
       setLoading(true);
       setError(null);
+      setListError(null);
       const listGuildId = currentGuildId();
       const res = await api.get(listGuildId ? `/panels/list?guildId=${listGuildId}` : '/panels/list');
 
       if (res.success) {
         setPanels(res.panels || []);
       } else {
-        setError(res.error || 'Failed to load panels');
+        setListError(res.error || 'Failed to load panels');
       }
     } catch (err) {
       // Check if it's a 503 error (bot not running)
       if (err.message.includes('503') || err.message.includes('not running')) {
-        setError('bot_not_running');
+        setListError(BOT_STOPPED_TEXT);
       } else {
-        setError(err.message);
+        setListError(err.message);
       }
     } finally {
       setLoading(false);
@@ -238,7 +267,7 @@ function PanelsPanel() {
     } catch (err) {
       // Detect common error types and provide helpful messages
       if (err.message.includes('503') || err.message.includes('not running')) {
-        setError('bot_not_running');
+        setError(BOT_STOPPED_TEXT);
       } else if (err.message.includes('Rate limit')) {
         setError('Please wait a moment before trying again.');
       } else {
@@ -276,26 +305,13 @@ function PanelsPanel() {
       });
 
       if (res.success) {
-        // Check if response indicates we should return to panel list
-        if (res.panel?.returnToPanelList) {
-          // Show notification if present before going back
-          if (res.panel?.notification) {
-            showNotification(res.panel.notification.type, res.panel.notification.message);
-          }
-          goBack();
-          return;
-        }
+        if (closedItself(res.panel)) return;
         if (res.panel?.panelUnchanged) {
           keepPanel(res.panel.notification);
           return;
         }
         // If the response contains a modal, save current panel state for cancel restoration
-        if (res.panel?.modal) {
-          setPreModalPanelData(panelUnderPopUp());
-        } else {
-          // Clear pre-modal state when showing regular panel
-          setPreModalPanelData(null);
-        }
+        underPopUp.current = res.panel?.modal ? withoutMessage(shownPanel.current) : null;
         showAnswer(res);
       } else {
         setError(res.error || 'Failed to handle button');
@@ -332,11 +348,12 @@ function PanelsPanel() {
       });
 
       if (res.success) {
+        if (closedItself(res.panel)) return;
         if (res.panel?.panelUnchanged) {
           keepPanel(res.panel.notification);
           return;
         }
-        setPreModalPanelData(res.panel?.modal ? panelUnderPopUp() : null);
+        underPopUp.current = res.panel?.modal ? withoutMessage(shownPanel.current) : null;
         showAnswer(res);
       } else {
         setError(res.error || 'Failed to handle dropdown');
@@ -373,6 +390,7 @@ function PanelsPanel() {
       });
 
       if (res.success) {
+        if (closedItself(res.panel)) return;
         if (res.panel?.panelUnchanged) {
           keepPanel(res.panel.notification);
           return;
@@ -462,24 +480,24 @@ function PanelsPanel() {
     setServedBy(null);
     setNote(null);
     setLiveStatus(null);
-    setPreModalPanelData(null);
+    underPopUp.current = null;
     setSelectedChannel(null);
     setAvailableChannels([]);
   }
 
   // Handle modal cancel - restore pre-modal panel state
   function handleModalCancel() {
-    if (preModalPanelData) {
-      // Restore the panel state from before the modal was shown
-      setPanelData(preModalPanelData);
-      setPreModalPanelData(null);
+    if (underPopUp.current) {
+      setPanelData(underPopUp.current);
+      underPopUp.current = null;
     } else {
       // Fallback to refreshing the panel if no pre-modal state
       executePanel(selectedPanel);
     }
   }
 
-  if (loading) {
+  // An open panel stays: its pop-up may hold typed text
+  if (loading && !selectedPanel) {
     return <div className="loading">Loading panels...</div>;
   }
 
@@ -597,15 +615,18 @@ function PanelsPanel() {
       onSelectPanel={executePanel}
       executing={executing}
       error={error}
+      listError={listError}
+      serversError={serversError}
+      onReadAgain={readAgain}
       guildContext={guildContext}
       guildContextOptions={guildContextOptions}
-      onGuildContextChange={setGuildContext}
+      onGuildContextChange={(context) => { setGuildContext(context); setCategoryFilter('All'); }}
     />
   );
 }
 
 // Panel List Component - Shows available panels
-function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, executing, error, guildContext, guildContextOptions, onGuildContextChange }) {
+function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, executing, error, listError, serversError, onReadAgain, guildContext, guildContextOptions, onGuildContextChange }) {
   // Separate panels by scope
   const systemPanels = panels.filter(p => p.scope === 'system');
   const guildPanels = panels.filter(p => p.scope === 'guild' || !p.scope);
@@ -614,15 +635,9 @@ function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, ex
   const currentContextOption = guildContextOptions.find(o => o.value === guildContext);
   const hasGuildContext = currentContextOption && currentContextOption.guildId !== null;
 
-  // Get categories for each scope
-  const systemCategories = ['All', ...new Set(systemPanels.map(p => p.category).filter(Boolean))];
   const guildCategories = ['All', ...new Set(guildPanels.map(p => p.category).filter(Boolean))];
 
-  // Filter panels based on category
-  const filteredSystemPanels = categoryFilter === 'All'
-    ? systemPanels
-    : systemPanels.filter(p => p.category === categoryFilter);
-
+  // Only the server section shows the filter
   const filteredGuildPanels = categoryFilter === 'All'
     ? guildPanels
     : guildPanels.filter(p => p.category === categoryFilter);
@@ -668,13 +683,13 @@ function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, ex
         </div>
       )}
 
-      {error === 'bot_not_running' ? (
+      {(listError || serversError) && (
         <div className="error-message" style={{ marginBottom: '20px' }}>
-          ⚠️ Bot is not running. Please start the bot from the Dashboard tab to use panels.
+          {listError || `The bot's servers could not be read, so only the system panels are listed: ${serversError}`}{' '}
+          <button className="button secondary" onClick={onReadAgain} disabled={executing}>Try again</button>
         </div>
-      ) : error ? (
-        <div className="error-message" style={{ marginBottom: '20px' }}>{error}</div>
-      ) : null}
+      )}
+      {error && <div className="error-message" style={{ marginBottom: '20px' }}>{error}</div>}
 
       {/* System Panels Section - Only show when System context is selected */}
       {systemPanels.length > 0 && !hasGuildContext && (
@@ -712,7 +727,7 @@ function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, ex
           </p>
 
           <div className="panel-list">
-            {filteredSystemPanels.map(panel => (
+            {systemPanels.map(panel => (
               <button
                 key={panel.id}
                 className="button"
@@ -851,9 +866,9 @@ function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, ex
       )}
 
       {/* No panels message */}
-      {panels.length === 0 && (
+      {panels.length === 0 && !listError && (
         <div style={{ color: '#888', marginTop: '20px', textAlign: 'center' }}>
-          No panels available. {error !== 'bot_not_running' && 'Make sure the bot is running.'}
+          No panels available. Make sure the bot is running.
         </div>
       )}
     </div>

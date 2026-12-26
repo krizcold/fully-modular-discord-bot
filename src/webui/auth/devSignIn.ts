@@ -63,6 +63,14 @@ function refusedPage(refused: Refusal): string {
     `<h1>Not signed in</h1><p>${SIGN_IN_REFUSALS[refused]}</p><p><a href="/auth/discord">Sign in with Discord</a></p></body></html>`;
 }
 
+function refuse(req: Request, res: Response, refused: Refusal, account: Account | null = null): void {
+  reportSignIn(account, refused, req.ip ?? '');
+  const answer = () => res.status(refused === 'discord' ? 502 : refused === 'unsaved' ? 500 : 403).type('html').send(refusedPage(refused));
+  // An answer nobody here asked for must not end the sign-in this browser already has.
+  if (account && req.session) req.session.destroy(answer);
+  else answer();
+}
+
 export function createDevSignInRoutes(site: DevSite): Router {
   const auth = new passport.Passport();
   auth.serializeUser((user, done) => done(null, user));
@@ -89,29 +97,27 @@ export function createDevSignInRoutes(site: DevSite): Router {
     next();
   });
 
-  router.get('/discord', auth.authenticate('discord'));
+  router.get('/discord', (req: Request, res: Response, next) => {
+    // The library redeems a code of the query or the body on whichever route it is called.
+    const sent = { ...req.query, ...req.body };
+    if (['code', 'state', 'error'].some(name => name in sent)) return refuse(req, res, 'state');
+    auth.authenticate('discord')(req, res, next);
+  });
 
   router.get('/discord/callback', (req: Request, res: Response, next) => {
-    const refuse = (refused: Refusal, account: Account | null = null) => {
-      reportSignIn(account, refused, req.ip ?? '');
-      const answer = () => res.status(refused === 'discord' ? 502 : refused === 'unsaved' ? 500 : 403).type('html').send(refusedPage(refused));
-      // An answer nobody here asked for must not end the sign-in this browser already has.
-      if (account && req.session) req.session.destroy(answer);
-      else answer();
-    };
     // Without a code or an error the library would start a new sign-in here.
-    if (!req.query.code && !req.query.error) return refuse('state');
+    if (!req.query.code && !req.query.error) return refuse(req, res, 'state');
     auth.authenticate('discord', (error: Error | null, account: Account | false | null, info?: { refused?: Refusal; account?: Account }, status?: number) => {
       if (error) {
         console.error(`[DevSite] Discord did not confirm a sign-in: ${plain(error.message)}`);
-        return refuse('discord');
+        return refuse(req, res, 'discord');
       }
-      if (!account) return refuse(info?.refused ?? (status === 403 ? 'state' : 'cancelled'), info?.account);
+      if (!account) return refuse(req, res, info?.refused ?? (status === 403 ? 'state' : 'cancelled'), info?.account);
       const dev: SignedDev = { ...account, signedInAt: Date.now(), csrfToken: crypto.randomBytes(32).toString('hex') };
       req.logIn(dev as any, saveError => {
         if (saveError) {
           console.error(`[DevSite] The sign-in of ${account.name} (${account.id}) could not be saved: ${plain(String(saveError.message ?? saveError))}`);
-          return refuse('unsaved', account);
+          return refuse(req, res, 'unsaved', account);
         }
         reportSignIn(account, null, req.ip ?? '');
         res.redirect('/');

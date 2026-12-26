@@ -42,7 +42,7 @@ function panelsRig(answers: Partial<Record<string, (body?: any) => any>> = {}) {
     if (route === '/panels/watch') return Promise.resolve({ success: true, live: true, reason: null });
     return Promise.resolve({ success: true });
   };
-  const api = { get: (url: string) => answer('GET', url), post: (url: string, body?: any) => answer('POST', url, body) };
+  const api = { get: (url: string) => answer('GET', url), post: (url: string, body?: any) => answer('POST', url, body), onSignIn: () => () => undefined };
   const ws = fakeWs();
   const PanelViewer = (props: any) => {
     viewer.props = props;

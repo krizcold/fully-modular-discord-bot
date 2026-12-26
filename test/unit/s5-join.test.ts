@@ -27,8 +27,13 @@ import { PanelWebUIAdapter } from '../../src/bot/internalSetup/utils/panel/panel
 import { MAX_BODY_BYTES } from '../../src/bot/internalSetup/utils/panelRequestShape';
 import { requestsOf } from '../helpers/adminRequests';
 import { setBackendKind } from '../helpers/backendKind';
-import { builtAdminJs } from '../helpers/devPageRig';
-import { DEV, DEV2, fakeDiscord, routesOf, send, signIn, VALUES, type Signed } from '../helpers/s5DevSite';
+import { BACKUPS, botFor, FakeChild, put, readJson } from '../helpers/configRig';
+import { builtAdminJs, openPage, type Node } from '../helpers/devPageRig';
+import { DEV, DEV2, fakeDiscord, ORIGIN, routesOf, send, signIn, VALUES, type Discord, type Signed } from '../helpers/s5DevSite';
+import { settle } from '../helpers/jsxRig';
+import { flushAll } from '../../src/bot/internalSetup/utils/dataManager';
+import { ROOT_CONFIG_PATH } from '../../src/bot/internalSetup/utils/configManager';
+import { getCatalog, TEMPLATES } from '../../src/bot/modules/plugin-runtime/engine/catalog';
 
 const PUBLIC_DIR = path.join(__dirname, '../../src/webui/public');
 const GUILD = '555555555555555555';
@@ -42,6 +47,7 @@ let app: unknown;
 let server: http.Server;
 let port = 0;
 let signed: Signed;
+let discord: Discord;
 
 /** One dev-only server panel, so that only the devs' site's mark opens it for a dev's own id. */
 function panelWorld() {
@@ -65,6 +71,7 @@ function panelWorld() {
 }
 
 const bot: any = {
+  ...botFor(new FakeChild()),
   getStatus: () => ({ running: true }),
   isRunning: () => true,
   migrationRunning: () => null,
@@ -83,7 +90,7 @@ const post = (route: string, body: Record<string, unknown> | string, headers: Re
 beforeAll(async () => {
   Object.assign(process.env, VALUES, { SESSION_SECRET: 'test-only-s5-secret' });
   for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
-  const discord = fakeDiscord();
+  discord = fakeDiscord();
   const site = (readDevSite() as { site: DevSite }).site;
   const dev = createDevApp(bot, site, createOwnerApi(bot, new MigrationService(bot)));
   app = dev.app;
@@ -167,6 +174,88 @@ describe('a panel used on the real dev app', () => {
     const over = await post('modal', sized(MAX_BODY_BYTES + 1));
     expect([over.status, over.json]).toEqual([413, { success: false, error: PANEL_SUBMIT_TOO_LARGE }]);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('a Save of the built page on the real dev app', () => {
+  let adminJs = '';
+  beforeAll(async () => { adminJs = await builtAdminJs(); });
+
+  /** The page's fetch as a browser behind the gate sends it: the page's own headers, the cookie, and the Origin of a change. */
+  function browser(first: Signed) {
+    const now = { signed: first, answers: [] as string[] };
+    const fetch = async (url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
+      const method = init.method ?? 'GET';
+      const own = Object.fromEntries(Object.entries(init.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+      const out = await send(port, {
+        method, url, body: init.body,
+        headers: { ...(init.body === undefined ? {} : { 'content-type': 'text/plain;charset=UTF-8' }), ...own, cookie: now.signed.cookie, ...(method === 'GET' ? {} : { origin: ORIGIN }) },
+      });
+      now.answers.push(`${method} ${url.split('?')[0]} ${out.status}`);
+      return new Response(out.text, { status: out.status, headers: { 'Content-Type': String(out.headers['content-type']) } });
+    };
+    return Object.assign(now, { fetch });
+  }
+  type Page = Awaited<ReturnType<typeof openPage>>;
+  const until = (check: () => void) => vi.waitFor(async () => { await settle(); check(); }, { timeout: 5000, interval: 20 });
+  const pressed = async (page: Page, label: RegExp) => {
+    await until(() => expect(page.button(label)?.props.disabled, page.text().slice(0, 300)).toBeFalsy());
+    await page.press(label);
+  };
+
+  const PLUGIN = { ...structuredClone(TEMPLATES.find(t => ((t.plugin as any).triggers ?? []).length > 0)!.plugin), id: 'mine', name: 'Before', description: 'x'.repeat(11_000) } as any;
+  async function openPlugin(first: Signed) {
+    const saves: any[] = [];
+    vi.spyOn(bot, 'panelIpc').mockImplementation((async (type: string, data: any) => {
+      if (type === 'plugins:save') saves.push(data);
+      const answers: Record<string, object> = {
+        'plugins:catalog': { catalog: getCatalog(), testGuild: true }, 'plugins:guildInfo': { guild: null },
+        'plugins:list': { plugins: [{ id: 'mine', name: 'Before', enabled: true, triggers: 1, commands: [] }], unpublished: [], intentNeeds: { needs: [] } },
+        'plugins:get': { plugin: PLUGIN }, 'plugins:save': { plugin: data?.plugin, unpublished: [] }, 'plugins:validate': { errors: [], warnings: [] },
+      };
+      return { success: true, ...answers[type] };
+    }) as any);
+    const client = browser(first);
+    const page = await openPage(adminJs, client as any, '/devmodules');
+    await pressed(page, /^Open$/);
+    const isName = (el: Node) => el.type === 'input' && el.props.className === 'ps-name';
+    await until(() => expect(page.all(isName)).toHaveLength(1));
+    await page.type(isName, 'After');
+    return { saves, client, page };
+  }
+  afterEach(() => { vi.mocked(bot.panelIpc).mockRestore?.(); });
+
+  it('a plugin above 10 KB reaches the bot once, whole', async () => {
+    const { saves, page } = await openPlugin(signed);
+    await pressed(page, /^Save$/);
+    await until(() => expect(page.toasts.at(-1)?.type).toBe('success'));
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({ isNew: false, plugin: { id: 'mine', name: 'After', description: PLUGIN.description, triggers: [{ type: PLUGIN.triggers[0].type }] } });
+  });
+
+  it('a config file of 40 KB is stored', async () => {
+    const wide = { filler: 'x'.repeat(40_000) };
+    fs.mkdirSync(BACKUPS(), { recursive: true });
+    put(ROOT_CONFIG_PATH, { filler: 'before' });
+    const client = browser(signed);
+    const page = await openPage(adminJs, client as any, '/config');
+    const isText = (el: Node) => el.type === 'textarea';
+    await until(() => expect(page.all(isText)[0]?.props.value).toContain('before'));
+    await page.type(isText, JSON.stringify(wide));
+    await pressed(page, /Save Config/);
+    await until(() => expect(client.answers).toContain('POST /api/config/update 200'));
+    await flushAll();
+    expect(readJson(ROOT_CONFIG_PATH)).toEqual(wide);
+  });
+
+  it('after a new sign-in of the same dev, one press of Save stores the plugin once', async () => {
+    const { saves, client, page } = await openPlugin(await signIn(port, discord, DEV));
+    client.signed = await signIn(port, discord, DEV);
+    client.answers.length = 0;
+    await pressed(page, /^Save$/);
+    await until(() => expect(page.toasts.at(-1)?.type).toBe('success'));
+    expect(client.answers.slice(0, 3)).toEqual(['POST /api/plugins/save 403', 'GET /api/site 200', 'POST /api/plugins/save 200']);
+    expect(saves.map(s => s.plugin.name)).toEqual(['After']);
   });
 });
 

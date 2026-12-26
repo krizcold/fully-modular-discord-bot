@@ -431,4 +431,188 @@ describe('Panels', () => {
     await page.press(/Panel P/);
     expect(port.ranOf('POST', '/api/panels/execute').map(a => Object.keys(a.body).sort())).toEqual([['channelId', 'guildId', 'panelId']]);
   });
+
+  const row = (...components: object[]) => ({ type: 'action_row', components });
+  const FIRST = { embeds: [{ title: 'first' }], components: [row({ type: 'button', customId: 'panel_p_btn_go', label: 'Go', style: 1 }, { type: 'select', customId: 'panel_p_dropdown_pick', options: [{ label: 'A', value: 'a' }] })] };
+  const FORM = { modal: { customId: 'm', title: 'The form', components: [row({ type: 'text_input', customId: 'name', label: 'Name', style: 1 })] } };
+  const PANELS = [
+    { id: 'p', name: 'Panel P', scope: 'system', category: 'System' },
+    { id: 'g', name: 'Panel G', scope: 'guild', category: 'Moderation' },
+    { id: 'h', name: 'Panel H', scope: 'guild', category: 'Fun' },
+  ];
+  const panelsPort = (routes: Record<string, (body: any, asked?: any) => unknown> = {}) => store({ routes: {
+    'GET /api/panels/list': () => ({ success: true, panels: PANELS }),
+    'POST /api/panels/execute': () => ({ success: true, panel: FIRST }),
+    'POST /api/panels/button': () => ({ success: true, panel: FORM }),
+    ...routes,
+  } }).port;
+  const field = (page: Page) => page.all(el => el.type === 'input')[0];
+  const submit = async (page: Page) => {
+    page.all(el => el.type === 'form')[0].props.onSubmit({ preventDefault() {} });
+    await page.tick(0);
+  };
+  type Page = Awaited<ReturnType<typeof openPage>>;
+
+  async function withForm(routes?: Parameters<typeof panelsPort>[0]) {
+    const port = panelsPort(routes);
+    const page = await openPage(adminJs, port, '/panels');
+    await page.press(/Panel P/);
+    await page.press(/^Go$/);
+    await page.type(el => el.type === 'input', 'typed');
+    return { port, page };
+  }
+  const update = (title: string, more: object = {}) => ({ panelId: 'p', guildId: null, panel: { embeds: [{ title }], components: [], ...more } });
+
+  describe('a live update while a pop-up form is open', () => {
+    it('leaves the form and its text, and Cancel shows the newest panel without its old message', async () => {
+      const { page } = await withForm();
+      await page.event('panel:updated', update('second'));
+      await page.event('panel:updated', update('third', { notification: { type: 'info', message: 'OLD NEWS' } }));
+      expect(field(page).props.value).toBe('typed');
+      expect(page.text()).not.toContain('third');
+      await page.press(/^Cancel$/);
+      expect(page.text()).toContain('third');
+      expect(page.text()).not.toContain('OLD NEWS');
+      expect(page.all(el => el.type === 'form')).toEqual([]);
+      await page.event('panel:updated', update('fourth'));
+      expect(page.text()).toContain('fourth');
+    });
+
+    it('is under the form too when it comes while the button that opens it, or its submit, waits for an answer', async () => {
+      const port = panelsPort({
+        'POST /api/panels/button': async () => { await page.event('panel:updated', update('second')); return { success: true, panel: FORM }; },
+        'POST /api/panels/modal': async () => { await page.event('panel:updated', update('third')); return { success: true, panel: { panelUnchanged: true, notification: { type: 'info', message: 'only you' } } }; },
+      });
+      const page: Page = await openPage(adminJs, port, '/panels');
+      await page.press(/Panel P/);
+      await page.press(/^Go$/);
+      await page.tick(0);
+      await page.press(/^Cancel$/);
+      expect(page.text()).toContain('second');
+      await page.event('panel:updated', { ...update('x'), panel: FIRST });
+      await page.press(/^Go$/);
+      await page.tick(0);
+      await submit(page);
+      await page.tick(0);
+      expect(port.ranOf('POST', '/api/panels/modal')).toHaveLength(1);
+      expect(page.text()).toContain('third');
+      expect(page.text()).toContain('only you');
+    });
+  });
+
+  describe('a panel that closes itself', () => {
+    const CLOSED = { success: true, panel: { returnToPanelList: true, notification: { type: 'success', message: 'All done' } } };
+    const ACTIONS: Record<string, (page: Page) => Promise<void>> = {
+      button: page => page.press(/^Go$/),
+      dropdown: page => page.type(el => el.type === 'select', 'a'),
+      modal: async page => { await page.press(/^Go$/); await submit(page); },
+    };
+    it.each(Object.keys(ACTIONS))('after a %s shows its message and the list', async action => {
+      const port = panelsPort({ [`POST /api/panels/${action}`]: () => CLOSED });
+      const page = await openPage(adminJs, port, '/panels');
+      await page.press(/Panel P/);
+      await ACTIONS[action](page);
+      expect(port.ranOf('POST', `/api/panels/${action}`)).toHaveLength(1);
+      expect(page.notices).toEqual(['All done']);
+      expect(page.button(/Back to Panels/)).toBeUndefined();
+      expect(page.button(/Panel P/)).toBeDefined();
+    });
+  });
+
+  describe('a first read that failed', () => {
+    const READ = 'Your sign-in ended, so this could not be read. Sign in again in a new tab, then try again here.';
+    const context = (page: Page) => page.all(el => el.type === 'select')[0];
+    const ended = async () => {
+      const port = panelsPort();
+      const page = await openPage(adminJs, port, '/appstore');
+      port.session = null;
+      await page.press(/^Panels$/);
+      expect(page.text()).toContain(READ);
+      expect(page.text()).not.toContain('No panels available');
+      expect(context(page)).toBeUndefined();
+      port.signIn(MAYA);
+      return { port, page };
+    };
+    const whole = (page: Page) => {
+      expect(page.text()).not.toContain('could not be read');
+      expect(page.button(/^Try again$/)).toBeUndefined();
+      expect(page.button(/Panel P/)).toBeDefined();
+      expect(context(page)).toBeDefined();
+    };
+
+    it('Try again reads the list and the servers', async () => {
+      const { page } = await ended();
+      await page.press(/^Try again$/);
+      whole(page);
+    });
+
+    it('after the next sign-in both are read by themselves', async () => {
+      const { page } = await ended();
+      await page.connect();
+      whole(page);
+    });
+
+    it('servers that could not be read are named with the reason, and an open form stays while they are read again', async () => {
+      let broken = false;
+      const port = panelsPort({ 'GET /api/site': () => (broken
+        ? { status: 500, body: { success: false, error: 'EIO' } }
+        : { success: true, user: MAYA, endsAt: Date.now() + 3600_000, csrfToken: 'token-1', ...port.site }) });
+      const page = await openPage(adminJs, port, '/appstore');
+      broken = true;
+      await page.press(/^Panels$/);
+      expect(page.text()).toContain("The bot's servers could not be read, so only the system panels are listed: EIO");
+      await page.press(/Panel P/);
+      await page.press(/^Go$/);
+      await page.type(el => el.type === 'input', 'typed');
+      broken = false;
+      await page.connect();
+      expect(field(page).props.value).toBe('typed');
+      await page.press(/^Cancel$/);
+      await page.press(/Back to Panels/);
+      whole(page);
+    });
+
+    it('a stopped bot is said to be that, without the hint that there are no panels', async () => {
+      const page = await openPage(adminJs, panelsPort({ 'GET /api/panels/list': () => ({ status: 503, body: { success: false, error: 'Bot is not running' } }) }), '/panels');
+      expect(page.text()).toContain('Bot is not running. Please start the bot from the Dashboard tab to use panels.');
+      expect(page.text()).not.toContain('No panels available');
+    });
+  });
+
+  it('a category chosen for one server is not kept for another context', async () => {
+    const MAIN = '222222222222222222';
+    const port = panelsPort({ 'GET /api/panels/list': (_body, asked) => ({ success: true, panels: asked.path.includes(MAIN) ? PANELS.filter(p => p.id !== 'g') : PANELS }) });
+    port.site.guildIds = { GUILD_ID: '111111111111111111', MAIN_GUILD_ID: MAIN };
+    const page = await openPage(adminJs, port, '/panels');
+    const choose = async (nth: number, value: string) => {
+      page.all(el => el.type === 'select')[nth].props.onChange({ target: { value } });
+      await page.tick(0);
+    };
+    await choose(0, 'test');
+    await choose(1, 'Moderation');
+    expect(page.button(/Panel G/)).toBeDefined();
+    expect(page.button(/Panel H/)).toBeUndefined();
+    await choose(0, 'main');
+    expect(page.button(/Panel H/)).toBeDefined();
+    await choose(1, 'Fun');
+    await choose(0, 'system');
+    expect(page.button(/Panel P/)).toBeDefined();
+  });
+
+  it('a bot that stops while a panel is open is told in words', async () => {
+    let stopped = false;
+    const port = panelsPort({
+      'POST /api/panels/execute': () => (stopped ? { status: 503, body: { success: false, error: 'Bot is not running' } } : { success: true, panel: FIRST }),
+      'POST /api/panels/modal': () => ({ success: true, panel: { embeds: [{ title: 'Config Saved', description: 'Saved' }] } }),
+    });
+    const page = await openPage(adminJs, port, '/panels');
+    await page.press(/Panel P/);
+    await page.press(/^Go$/);
+    stopped = true;
+    await submit(page);
+    await page.tick(500);
+    expect(page.button(/Back to Panels/)).toBeDefined();
+    expect(page.text()).toContain('Bot is not running. Please start the bot from the Dashboard tab to use panels.');
+    expect(page.text()).not.toContain('bot_not_running');
+  });
 });
