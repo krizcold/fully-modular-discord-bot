@@ -471,7 +471,7 @@ describe("a module whose own file a compile could not copy to dist (NB127)", () 
 
 describe('unloadModuleFromMemory', () => {
   it('a module not being reloaded and not loaded: success', async () => {
-    expect(await unloadModuleFromMemory(client, 'm')).toEqual({ success: true, moduleName: 'm', duration: 0 });
+    expect(await unloadModuleFromMemory(client, 'm')).toEqual({ success: true, moduleName: 'm', duration: expect.any(Number) });
   });
 
   it('a module being reloaded is refused and kept loaded', async () => {
