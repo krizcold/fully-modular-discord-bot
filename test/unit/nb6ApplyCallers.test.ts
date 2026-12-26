@@ -322,7 +322,7 @@ describe('row 146: the update panel on a Postgres bot', () => {
     accessMethod: 'direct_command', navigationStack: [],
   } as never, button);
   const settled = () => vi.waitFor(() => { if (h.stamps.length === 0 && !rig.state.lines.some(l => l.includes('Error updating'))) throw new Error('not settled'); }, { timeout: 10_000, interval: 5 });
-  const panelLines = () => rig.state.lines.filter(l => l.startsWith('[UpdateManagerPanel]') && !l.includes('pressed by'));
+  const panelLines = () => rig.state.lines.filter(l => l.startsWith('[UpdateManagerPanel]') && !l.endsWith(' pressed'));
 
   it('one module: no second reload; logged from the apply', async () => {
     await installed(V2);

@@ -113,7 +113,7 @@ describe('rt7: switch-notice answers before any post', () => {
     const now = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(now);
     const res = await post(ok);
-    expect(res).toEqual({ status: 503, body: { success: false, error: 'This switch notice waited for an earlier one and ran out of time; nothing was posted; try again' } });
+    expect(res).toEqual({ status: 503, body: { success: false, error: "Reading the earlier switch notices in the owner's DMs used up this switch notice's time; nothing was posted; try again" } });
     expect(rest.calls).toHaveLength(0);
   });
 });

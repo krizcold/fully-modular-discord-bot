@@ -129,6 +129,8 @@ export function mount(file: string, name: string, props: Record<string, any>, gl
     button: (label: RegExp) => all(el => el.type === 'button' && label.test(text(el)))[0],
     selects: () => all(el => el.type === 'select'),
     textarea: () => all(el => el.type === 'textarea')[0],
+    /** Renders again, as React does when the parent passes new props (the test changes the props object). */
+    rerender: () => schedule(),
     /** Runs every effect cleanup, as React does when the component leaves the page. */
     unmount: () => { for (const cleanup of cleanups.values()) cleanup(); cleanups.clear(); },
   };

@@ -175,6 +175,10 @@ export interface PanelOptions {
   // Main panel handler - called when panel is first accessed
   callback: (context: PanelContext) => Promise<PanelResponse>;
   
+  // The names of several words that this panel's button, menu and pop-up ids start with, such as 'confirm_leave'.
+  // A log line names a declared one whole, or else the id's first word, and never what follows it
+  handlerNames?: string[];
+
   // Button interaction handlers
   // Return null if the interaction was handled directly (e.g., file downloads)
   handleButton?: (context: PanelContext, buttonId: string) => Promise<PanelResponse | null>;

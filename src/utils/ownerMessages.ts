@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { RateLimitError, REST } from 'discord.js';
+import { RateLimitError, REST, RESTJSONErrorCodes } from 'discord.js';
 import { credentialsReadError, loadCredentials } from './envLoader';
 
 /**
@@ -405,6 +405,25 @@ export function channelCause(failure: RequestFailureInfo): string {
   if (failure.code === 50001) return 'the bot cannot see that channel';
   if (failure.code === 50013) return 'the bot lacks the Send Messages permission there';
   return `Discord answered ${discordWords(failure)}`;
+}
+
+const CHANNEL_CODES = new Set<number | undefined>([
+  RESTJSONErrorCodes.UnknownChannel,
+  RESTJSONErrorCodes.MissingAccess,
+  RESTJSONErrorCodes.MissingPermissions,
+  RESTJSONErrorCodes.CannotSendAMessageInAForumChannel,
+  RESTJSONErrorCodes.TagRequiredToCreateAForumPostInThisChannel,
+  RESTJSONErrorCodes.CannotExecuteActionOnDMChannel,
+  RESTJSONErrorCodes.CannotSendMessagesInNonTextChannel,
+  RESTJSONErrorCodes.ChannelVerificationLevelTooHighForYouToGainAccess,
+  RESTJSONErrorCodes.CannotExecuteActionOnThisChannelType,
+  RESTJSONErrorCodes.InvalidActionOnArchivedThread,
+  RESTJSONErrorCodes.ThreadLocked,
+]);
+
+/** Whether Discord refused a message because of the channel; any other refusal says nothing about the channel. */
+export function refusedByChannel(failure: RequestFailureInfo): boolean {
+  return failure.status === 403 || failure.status === 404 || CHANNEL_CODES.has(failure.code);
 }
 
 /** The owner's DM channel id, from the cache or Discord. */

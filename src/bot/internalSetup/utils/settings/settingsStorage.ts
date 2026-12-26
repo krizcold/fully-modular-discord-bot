@@ -2,6 +2,7 @@
  * Settings Storage - File I/O for module settings
  */
 
+import { createHash } from 'crypto';
 import type { SettingValue, MergedSettings, HardLimitOverride } from '@bot/types/settingsTypes';
 import { deleteDataOutcome, loadData, saveData } from '../dataManager';
 import { getSettingsSchema } from './settingsDiscovery';
@@ -191,6 +192,22 @@ export function saveModuleSettings(moduleName: string, updates: Record<string, S
   } catch {
     return false;
   }
+}
+
+/** What Reset All deletes and Upload writes over: the server's own values, or the global ones without caps and switches. */
+export function loadOwnSettings(moduleName: string, guildId?: string | null): Record<string, SettingValue> {
+  const raw = loadRawSettings(moduleName, guildId);
+  return guildId ? raw : globalModuleConfigFrom(raw).values;
+}
+
+/** Characters of savedMark, each a digit or A to F */
+export const SAVED_MARK_LENGTH = 12;
+
+/** A short mark of saved values, the same for equal values in any key order. */
+export function savedMark(values: Record<string, SettingValue>): string {
+  const text = JSON.stringify(values, (_key, value: unknown) => (value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value));
+  return createHash('sha256').update(text).digest('hex').slice(0, SAVED_MARK_LENGTH).toUpperCase();
 }
 
 /** Reset a single setting to default */

@@ -69,6 +69,8 @@ export interface SettingsPanelOptions {
   moduleEnabled?: boolean;
   /** Tells which custom emojis the bot can use as a section icon; without it none is shown */
   client?: Client;
+  /** The mark of the saved values this panel is drawn from; the Reset All and Upload buttons carry it */
+  drawnFrom?: string;
 }
 
 function getSortedSections(schema: SettingsSchema): SectionDefinition[] {
@@ -130,7 +132,7 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
     schema, settings, currentSection, currentPage,
     moduleName, category, panelId,
     isDirty = false, isSystemPanel = false, hardLimits = {},
-    moduleEnabled = true, client,
+    moduleEnabled = true, client, drawnFrom = '',
   } = options;
 
   // Determine color based on state:
@@ -245,17 +247,19 @@ export function buildSettingsPanel(options: SettingsPanelOptions): ContainerBuil
   // Enabled/Disabled" button that sets the global `_moduleEnabled` flag
   // for this module (the deployment-wide on/off switch).
   const actionButtons: ButtonBuilder[] = [];
-  const addAction = (action: string, label: string, style: ButtonStyle, extra: { popup?: boolean; disabled?: boolean; longest?: string } = {}) => {
+  const addAction = (action: string, label: string, style: ButtonStyle, extra: { popup?: boolean; disabled?: boolean; longest?: string; mark?: string } = {}) => {
     const id = (kind: string, name = action) => `panel_${panelId}_${kind}_${name}_${moduleName}_${category}`;
     if (!fitsCustomId(id('btn', extra.longest)) || (extra.popup && !fitsCustomId(id('modal')))) {
       moduleControlsLeftOut.push(`the "${label}" button`);
       return;
     }
-    actionButtons.push(new ButtonBuilder().setCustomId(id('btn')).setLabel(label).setStyle(style).setDisabled(extra.disabled ?? false));
+    // Where the mark does not fit, the id loses its end, which no press needs
+    const marked = id('btn', `${action}${extra.mark ?? ''}`).slice(0, DISCORD_LIMITS.customId);
+    actionButtons.push(new ButtonBuilder().setCustomId(marked).setLabel(label).setStyle(style).setDisabled(extra.disabled ?? false));
   };
   addAction('save', 'Save', ButtonStyle.Success, { disabled: !isDirty });
-  addAction('reset', 'Reset All', ButtonStyle.Danger, { popup: true });
-  addAction('upload', 'Upload', ButtonStyle.Secondary, { popup: true });
+  addAction('reset', 'Reset All', ButtonStyle.Danger, { popup: true, mark: drawnFrom });
+  addAction('upload', 'Upload', ButtonStyle.Secondary, { popup: true, mark: drawnFrom });
   addAction('download', 'Download', ButtonStyle.Secondary);
   if (isSystemPanel) {
     // Shown only when the longer id fits, so a module this button turns on can be turned off again
@@ -399,10 +403,18 @@ export function buildResetModal(panelId: string, moduleName: string, category: s
     );
 }
 
-export function buildUploadModal(panelId: string, moduleName: string, category: string, schemaName: string): ModalBuilder {
+export function buildUploadModal(
+  panelId: string, moduleName: string, category: string, schemaName: string,
+  /** The settings with unsaved changes, which an upload drops */
+  unsaved = ''
+): ModalBuilder {
   const modal = new ModalBuilder()
     .setCustomId(`panel_${panelId}_modal_upload_${moduleName}_${category}`)
     .setTitle(cutText(`Upload ${schemaName} Settings`, DISCORD_LIMITS.modalTitle));
+
+  if (unsaved) {
+    modal.addComponents(new TextDisplayBuilder().setContent(`This panel holds unsaved changes to ${unsaved}. They are dropped when the upload is applied. To keep them, close this and press Save first.`));
+  }
 
   const fileUpload = new FileUploadBuilder()
     .setCustomId('json_file')

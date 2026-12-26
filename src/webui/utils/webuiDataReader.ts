@@ -9,13 +9,12 @@ import { loadCredentials, validateCredentials } from '../../utils/envLoader';
 import { canonicalGuildKey } from '../../bot/internalSetup/utils/dataKeys';
 import { HOLDER_CHECK_SQL, HOLDER_MAP_SQL } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { addressListInUse, parseAddressList, pgConfig, showEntry, type ListEntry } from '../../utils/databaseAddress';
-import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, refusedByTie, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, READER_ERROR, tieRefusalText, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { memoryTieFile, tieKeeper, TieKeeper } from '../../bot/internalSetup/utils/dataBackends/tieRecord';
 import { MarkerUnreadable, readMarkerStoreId, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { NO_STORE_MADE, noStoreRefusal, noStoreStep, readFoundList, type FoundList } from '../../bot/internalSetup/utils/dataBackends/storeShape';
 import { machineList, readNewestNotice, type NoticeRead } from '../../utils/ownerMessages';
 
-const READER_ERROR = 'data backend unreachable';
 const READER_MAX = 2;
 const QUERY_BOUND_MS = 5000;
 const OWN_CHOICE_EVERY_MS = 10_000;
@@ -340,17 +339,10 @@ function noStoreText(cause: string, what: string, nothing: string): string | nul
   return `Can't read ${what} from the database (${cause.slice(0, cut)}); ${nothing}. ${sentence(cause.slice(cut + 2))}`;
 }
 
-/** The answer to a read or a save that a tie on record refuses; null for any other cause. */
-function tieText(cause: string, what: string, nothing: string): string | null {
-  if (!refusedByTie(cause)) return null;
-  const why = cause.startsWith(`${READER_ERROR} (`) ? cause.slice(READER_ERROR.length + 2, -1) : cause;
-  return `Can't read ${what} from the database; ${nothing}. ${sentence(why)}`;
-}
-
 /** The answer to a read or a save whose cause no retry gets past, ending with the way out; null for any other cause. */
 export function noRetryText(cause: string, what: string, nothing: string): string | null {
   // A NoStoreRead's step can hold the token's step, so it is asked first.
-  return noStoreText(cause, what, nothing) ?? noTokenText(cause, what, nothing) ?? tieText(cause, what, nothing);
+  return noStoreText(cause, what, nothing) ?? noTokenText(cause, what, nothing) ?? tieRefusalText(cause, what, nothing);
 }
 
 /** The 503 of a route whose read found no database to use, or no store in it. */

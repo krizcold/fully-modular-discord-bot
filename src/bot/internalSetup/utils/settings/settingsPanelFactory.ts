@@ -12,10 +12,10 @@ import {
   GatewayIntentBits,
 } from 'discord.js';
 import type { PanelOptions, PanelContext, PanelResponse } from '@bot/types/panelTypes';
-import type { ModuleWithSettings, SettingsSchema, MergedSettings } from '@bot/types/settingsTypes';
+import type { ModuleWithSettings, SettingsSchema, MergedSettings, SettingValue } from '@bot/types/settingsTypes';
 import { createV2Response } from '../panel/v2';
 import { buildSettingsPanel, buildErrorPanel } from './settingsBuilder';
-import { loadModuleSettings, getMergedHardLimits, loadGlobalModuleConfig } from './settingsStorage';
+import { loadModuleSettings, loadOwnSettings, savedMark, getMergedHardLimits, loadGlobalModuleConfig } from './settingsStorage';
 import {
   handleSettingsButton,
   handleSettingsDropdown,
@@ -44,18 +44,23 @@ interface StateEntry {
 
 const settingsStateStore = new Map<string, StateEntry>();
 
+/** The saved values the panels were drawn from, by server, panel and mark: a refusal names what changed since */
+const drawnStore = new Map<string, { values: Record<string, SettingValue>; timestamp: number }>();
+
 // Periodic cleanup of stale state entries
 setInterval(() => {
   const now = Date.now();
-  for (const [key, entry] of settingsStateStore.entries()) {
-    if (now - entry.timestamp > STATE_TTL) {
-      settingsStateStore.delete(key);
+  for (const store of [settingsStateStore, drawnStore]) {
+    for (const [key, entry] of store.entries()) {
+      if (now - entry.timestamp > STATE_TTL) {
+        store.delete(key);
+      }
     }
   }
 }, 5 * 60 * 1000);
 
-function getStateKey(guildId: string | null | undefined, userId: string, panelId: string): string {
-  return `${guildId || 'global'}:${userId}:${panelId}`;
+function getStateKey(guildId: string | null | undefined, userIdOrMark: string, panelId: string): string {
+  return `${guildId || 'global'}:${userIdOrMark}:${panelId}`;
 }
 
 export function getStoredState(
@@ -116,7 +121,10 @@ export function createSettingsPanel(options: CreatePanelOptions): PanelOptions {
   const createRenderFn = (context: PanelContext): RenderFunction => {
     return (state: SettingsPanelState): PanelResponse => {
       const effectiveGuildId = getEffectiveGuildId(context);
-      return renderSettingsPanel(effectiveGuildId, moduleName, category, schema, state, panelId, isSystemScope, context.client);
+      const values = loadOwnSettings(moduleName, effectiveGuildId);
+      const mark = savedMark(values);
+      drawnStore.set(getStateKey(effectiveGuildId, mark, panelId), { values, timestamp: Date.now() });
+      return renderSettingsPanel(effectiveGuildId, moduleName, category, schema, state, panelId, isSystemScope, mark, context.client);
     };
   };
 
@@ -141,6 +149,7 @@ export function createSettingsPanel(options: CreatePanelOptions): PanelOptions {
       panelId,
       getState,
       setState,
+      getDrawn: mark => drawnStore.get(getStateKey(effectiveGuildId, mark, panelId))?.values,
       render: createRenderFn(context),
     };
   };
@@ -165,8 +174,7 @@ export function createSettingsPanel(options: CreatePanelOptions): PanelOptions {
 
     callback: async (context: PanelContext): Promise<PanelResponse> => {
       const effectiveGuildId = getEffectiveGuildId(context);
-      const state = getStoredState(effectiveGuildId, context.userId, panelId, defaultSection);
-      return renderSettingsPanel(effectiveGuildId, moduleName, category, schema, state, panelId, isSystemScope, context.client);
+      return createRenderFn(context)(getStoredState(effectiveGuildId, context.userId, panelId, defaultSection));
     },
 
     handleButton: async (context: PanelContext, buttonId: string): Promise<PanelResponse | null> => {
@@ -196,6 +204,7 @@ function renderSettingsPanel(
   state: SettingsPanelState,
   panelId: string,
   isGlobal: boolean,
+  drawnFrom: string,
   client?: Client
 ): PanelResponse {
   const settings = loadModuleSettings(moduleName, guildId);
@@ -258,6 +267,7 @@ function renderSettingsPanel(
     hardLimits,
     moduleEnabled,
     client,
+    drawnFrom,
   });
 
   return createV2Response(containers);

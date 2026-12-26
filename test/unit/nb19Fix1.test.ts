@@ -131,7 +131,7 @@ describe('F2: the panel logs T9 for a single update whatever the reload did', ()
     accessMethod: 'direct_command', navigationStack: [],
   } as never, 'update_module_alpha');
   const settled = () => vi.waitFor(() => { if (!h.stamps.some((s: any) => s[1] === 'module_updated')) throw new Error('not settled'); }, { timeout: 10_000, interval: 5 });
-  const panel = (list: string[]) => list.filter(l => l.startsWith('[UpdateManagerPanel]') && !l.includes('pressed by'));
+  const panel = (list: string[]) => list.filter(l => l.startsWith('[UpdateManagerPanel]') && !l.endsWith(' pressed'));
 
   beforeEach(() => {
     h.update = { success: true, moduleName: 'alpha', oldVersion: '1.0.0', newVersion: '2.0.0', listUnconfirmed: T9 };

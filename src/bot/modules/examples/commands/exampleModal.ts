@@ -69,7 +69,7 @@ async function handleModalSubmission(client: Client, interaction: ModalSubmitInt
   const favoriteColor = interaction.fields.getTextInputValue('favoriteColorInput');
   const feedback = interaction.fields.getTextInputValue('feedbackInput');
 
-  console.log(`Modal submitted: Color='${favoriteColor}', Feedback='${feedback}' (Custom ID: ${interaction.customId})`);
+  console.log(`[ExampleModal] Pop-up submitted: ${MODAL_ID}`);
 
   let responseMessage = `Thanks for submitting! Your favorite color is ${favoriteColor}.`;
   if (feedback) {

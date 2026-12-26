@@ -270,6 +270,15 @@ export function tieUnreadableText(cause: string): string {
 /** Whether T1 or T2 refused a choice: no retry gets past either, and both end with the way out. */
 export const refusedByTie = (reason: string): boolean => reason.includes(TIE_FILE_SHOWN);
 
+export const READER_ERROR = 'data backend unreachable';
+
+/** The answer to a read or a save that a tie on record refuses; null for any other cause. */
+export function tieRefusalText(cause: string, what: string, nothing: string): string | null {
+  if (!refusedByTie(cause)) return null;
+  const why = cause.startsWith(`${READER_ERROR} (`) ? cause.slice(READER_ERROR.length + 2, -1) : cause;
+  return `Can't read ${what} from the database; ${nothing}. ${why[0].toUpperCase()}${why.slice(1)}.`;
+}
+
 /** T4: a serving bot goes on after one sight of a tie. */
 function tieServingText(record: TieRecord, address: string, machine: string | null, mine: string[]): string {
   const own = record.sides.find(s => s.addresses.some(a => mine.includes(a)));

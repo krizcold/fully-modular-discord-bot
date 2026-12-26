@@ -11,7 +11,7 @@ import { FolderSyncError, writeErrorText } from '../../bot/internalSetup/utils/f
 import { decideMain, machinesOf } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import {
   channelCause, DEFAULT_REQUEST_MS, discordWords, hashNonce, machineList, machinesAt, namesOf, noticeEmbed, pinMessage, placeWords, postInPlace,
-  readNewestNotice, readNoticesIn, sortedMachines, unpinMessages, unsentWords,
+  readNewestNotice, readNoticesIn, refusedByChannel, sortedMachines, unpinMessages, unsentWords,
   type FoundNotice, type Notice, type RequestFailureInfo,
 } from '../../utils/ownerMessages';
 import { noteChannelPosted, noteChannelRefusal } from '../utils/ownerChannel';
@@ -68,7 +68,17 @@ export function _setManagedTiming(over: { notifyMs?: number; switchMs?: number; 
 const FILE_BOT = 'This bot keeps its data in files, so it has no main database';
 
 const SWITCH_BUSY = 'Another switch notice is still being posted; try again';
-const SWITCH_LAPSED = 'This switch notice waited for an earlier one and ran out of time; nothing was posted; try again';
+const SWITCH_LAPSED = {
+  wait: 'This switch notice waited for an earlier one and ran out of time; nothing was posted; try again',
+  check: "The check of the bot's databases used up this switch notice's time; nothing was posted; try again",
+  read: "Reading the earlier switch notices in the owner's DMs used up this switch notice's time; nothing was posted; try again",
+};
+
+/** The 503 of a switch notice that ran out of time, naming the step that took the most of it. */
+function switchLapsed(spent: Partial<Record<keyof typeof SWITCH_LAPSED, number>>): Answer {
+  const [longest] = (Object.entries(spent) as Array<[keyof typeof SWITCH_LAPSED, number]>).sort((a, b) => b[1] - a[1])[0];
+  return lapsedAnswer(SWITCH_LAPSED[longest]);
+}
 
 /** Decision 15's checks of the body; null when it is valid. */
 function switchBody(body: any): { notice: Notice; repeat: boolean } | null {
@@ -145,7 +155,7 @@ async function copyStep(ownerChannel: OwnerChannel, notice: Notice, others: stri
       shown = 'the channel shows the bot no messages (it may lack Read Message History there)';
     } else {
       shown = `the channel could not be read (${unsentCause(there.failure)})`;
-      if (there.failure.status === 403 || there.failure.status === 404) noteChannelRefusal(id, channelCause(there.failure));
+      if (refusedByChannel(there.failure)) noteChannelRefusal(id, channelCause(there.failure));
     }
     notes.push(`can't confirm that the copy in channel ${id} of the notice saying that two machines announced generation ${notice.generation} is still there: ${shown}; this web UI process posted it earlier and did not post it again`);
     return 'already';
@@ -164,7 +174,7 @@ async function copyStep(ownerChannel: OwnerChannel, notice: Notice, others: stri
       return 'failed';
     }
     const cause = channelCause(copy.failure);
-    noteChannelRefusal(id, cause);
+    if (refusedByChannel(copy.failure)) noteChannelRefusal(id, cause);
     return failed(`${discordWords(copy.failure)}: ${cause}`);
   }
   if (copy.channelId !== id) {
@@ -181,10 +191,13 @@ async function copyStep(ownerChannel: OwnerChannel, notice: Notice, others: stri
 type DmRead = { channel: string; found: FoundNotice[]; pinned: Array<{ messageId: string; generation: number }> };
 type TieCreate = { kind: 'refused'; cause: string } | { kind: 'unconfirmed'; cause: string } | { kind: 'other'; other: string };
 
-async function switchNotice(notice: Notice, repeat: boolean, deadline: number): Promise<Answer> {
+async function switchNotice(notice: Notice, repeat: boolean, arrivedAt: number, deadline: number): Promise<Answer> {
+  const startedAt = Date.now();
+  const wait = startedAt - arrivedAt;
   const deps = webuiChoiceDeps();
   const pass = await beforeDeadline(deps.keeper.pass(() => deps.probe(deps.entries())), deadline);
-  if (pass === 'lapsed') return lapsedAnswer(SWITCH_LAPSED);
+  const check = Date.now() - startedAt;
+  if (pass === 'lapsed') return switchLapsed({ check, wait });
   const { answers } = pass;
   let markerStoreId: string | null;
   try {
@@ -350,7 +363,7 @@ async function switchNotice(notice: Notice, repeat: boolean, deadline: number): 
     return done(false, best.generation > g ? { newer: { generation: best.generation, machines: machinesAt(existing.found, best.generation) } } : {});
   }
 
-  if (Date.now() >= deadline) return lapsedAnswer(SWITCH_LAPSED);
+  if (Date.now() >= deadline) return switchLapsed({ read: Date.now() - startedAt - check, check, wait });
   const post = await postInPlace({ kind: 'dm' }, { embeds: [noticeEmbed(notice)] }, hashNonce(JSON.stringify(['main', g, machine])), deadline);
   if (!post.ok) {
     const notPosted = notPostedCause(post);
@@ -501,8 +514,9 @@ export function createManagedRoutes(botManager: BotManager, migration: Migration
       res.status(409).json({ success: false, error: FILE_BOT });
       return;
     }
-    const deadline = Date.now() + managedTiming.switchMs;
-    const answer = await inLine('switch', deadline, SWITCH_BUSY, () => switchNotice(parsed.notice, parsed.repeat, deadline));
+    const arrivedAt = Date.now();
+    const deadline = arrivedAt + managedTiming.switchMs;
+    const answer = await inLine('switch', deadline, SWITCH_BUSY, () => switchNotice(parsed.notice, parsed.repeat, arrivedAt, deadline));
     res.status(answer.status).json(answer.body);
   });
 

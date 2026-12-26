@@ -15,14 +15,12 @@ import {
 } from 'discord.js';
 import type { PanelContext, PanelResponse } from '@bot/types/panelTypes';
 import type { SettingsSchema, SettingDefinition, SettingValue, SingleValidationResult, HardLimitOverride } from '@bot/types/settingsTypes';
-import { createV2Response } from '../panel/v2';
 import { parsePageFromCustomId } from '../panel/paginationUtils';
 import { validateAndSanitizeJson } from '../json';
 import {
   buildEditModal,
   buildResetModal,
   buildUploadModal,
-  buildErrorPanel,
   buildSelectEditModal,
   buildChannelEditModal,
   buildRoleEditModal,
@@ -37,6 +35,9 @@ import {
 } from './settingsBuilder';
 import {
   loadModuleSettings,
+  loadOwnSettings,
+  savedMark,
+  SAVED_MARK_LENGTH,
   saveModuleSettings,
   resetAllModuleSettings,
   exportModuleSettings,
@@ -49,7 +50,6 @@ import {
 import { OPENING_MARK_LENGTH, PICKER_TYPES, listedOptions } from './settingComponents';
 import { DISCORD_LIMITS, cutText } from './settingsText';
 import { getPremiumManager } from '../premiumManager';
-import { logLostAnswer } from '../lostAnswer';
 import { parseSettingValue, parseWholeNumber, validateSettingValue, validateValueWithEffectiveLimits, validateHardLimits, getEffectiveLimits } from './settingsValidation';
 
 // Types duplicated here to avoid circular dependency with settingsPanelFactory
@@ -61,6 +61,16 @@ export interface SettingsPanelState {
   bases?: Map<string, SettingBasis>;
   /** The pop-ups opened from this panel, by modal id */
   openings?: Map<string, PopUpOpening>;
+  /** The Reset All and Upload pop-ups opened from this panel, by modal id */
+  replacements?: Map<string, ReplaceOpening>;
+  /** The unsaved changes a console upload was told it would drop */
+  toldUnsaved?: Record<string, SettingValue>;
+}
+
+/** What was saved when a Reset All or Upload pop-up opened, and the unsaved changes the pop-up named. */
+export interface ReplaceOpening {
+  saved: Record<string, SettingValue>;
+  unsaved: Record<string, SettingValue>;
 }
 
 /** The saved value of a setting, before a limit lowers it, and the hard limit in force. */
@@ -80,6 +90,9 @@ const MAX_OPENINGS = 25;
 const SETTING_POPUPS = new Set(['edit', 'sysedit', 'select', 'multiselect', 'channel', 'multichannel', 'role', 'multirole', 'color']);
 /** Marks one opening of a pop-up, right after the action in its modal id */
 const OPENING_MARK = new RegExp(`[0-9A-Z]{${OPENING_MARK_LENGTH}}$`);
+
+/** Marks what a panel was drawn from, right after the action in its Reset All and Upload button ids */
+const DRAWN_MARK = new RegExp(`[0-9A-F]{${SAVED_MARK_LENGTH}}$`);
 
 const SYSTEM_CAP_FIELDS: Record<string, Array<{ id: string; key: keyof HardLimitOverride; label: string; integer: boolean }>> = {
   number: [
@@ -132,14 +145,13 @@ function sameBasis(a: SettingBasis, b: SettingBasis): boolean {
 }
 
 /**
- * Remembers what a pop-up shows, under a modal id of this opening. A mark that does not fit takes the place of the
- * category's end, which no submit needs; the panel leaves out a setting whose category is too short for that.
+ * Keeps an opening under a modal id of its own. A mark that does not fit takes the place of the category's end, which
+ * no submit needs; the panel leaves out a setting whose category is too short for that.
  */
-function rememberOpening(ctx: HandlerContext, state: SettingsPanelState, modal: ModalBuilder, key: string, value: SettingValue | undefined): void {
+function keepOpening<T>(ctx: HandlerContext, modal: ModalBuilder, openings: Map<string, T>, opening: T): void {
   const prefix = `panel_${ctx.panelId}_modal_`;
   const plain = modal.data.custom_id!.slice(prefix.length);
   const actionEnd = plain.indexOf('_');
-  const openings = (state.openings ??= new Map());
   let modalId: string;
   do {
     const mark = randomInt(36 ** OPENING_MARK_LENGTH).toString(36).toUpperCase().padStart(OPENING_MARK_LENGTH, '0');
@@ -147,8 +159,13 @@ function rememberOpening(ctx: HandlerContext, state: SettingsPanelState, modal: 
   } while (openings.has(modalId));
   modal.setCustomId(prefix + modalId);
 
-  openings.set(modalId, { key, value: structuredClone(value), basis: basisOf(ctx, key) });
+  openings.set(modalId, opening);
   if (openings.size > MAX_OPENINGS) openings.delete(openings.keys().next().value!);
+}
+
+/** Remembers what a pop-up of one setting shows. */
+function rememberOpening(ctx: HandlerContext, state: SettingsPanelState, modal: ModalBuilder, key: string, value: SettingValue | undefined): void {
+  keepOpening(ctx, modal, (state.openings ??= new Map()), { key, value: structuredClone(value), basis: basisOf(ctx, key) });
   ctx.setState(state);
 }
 
@@ -165,6 +182,7 @@ function forget(state: SettingsPanelState, key: string): void {
 function clearChanges(state: SettingsPanelState): void {
   state.pendingChanges = {};
   state.bases = undefined;
+  state.toldUnsaved = undefined;
 }
 
 const NAME_LIMIT = 45;
@@ -172,6 +190,38 @@ const REPEATED_LIMIT = 700;
 
 function quotedName(key: string, definition: SettingDefinition | undefined): string {
   return `"${cutText(definition?.label || key, NAME_LIMIT)}"`;
+}
+
+/** A setting's name in an answer; the web panel and the console show no bold. */
+function shownName(ctx: HandlerContext, key: string): string {
+  const definition = ctx.schema.settings[key];
+  return ctx.context.accessMethod === 'web_ui' || ctx.context.withoutPopUp ? quotedName(key, definition) : `**${definition?.label || key}**`;
+}
+
+const MAX_NAMES = 10;
+
+function quotedNames(ctx: HandlerContext, keys: string[]): string {
+  const names = keys.slice(0, MAX_NAMES).map(key => quotedName(key, ctx.schema.settings[key])).join(', ');
+  return keys.length > MAX_NAMES ? `${names} and ${keys.length - MAX_NAMES} more` : names;
+}
+
+const REPLACE_BUTTONS = { reset: 'Reset All', upload: 'Upload' } as const;
+type ReplaceAction = keyof typeof REPLACE_BUTTONS;
+
+const notApplied = (action: ReplaceAction) => `${action === 'reset' ? 'Reset' : 'Upload'} not applied`;
+
+const pressAgain = (action: ReplaceAction) => `The panel shows what is saved now; press ${REPLACE_BUTTONS[action]} again.`;
+
+/** Why a Reset All or an Upload would replace a value the operator has not seen; undefined when it would not. */
+function unseenChange(
+  ctx: HandlerContext, action: ReplaceAction, seen: Record<string, SettingValue> | undefined,
+  when: 'this panel was drawn' | 'this pop-up was opened', replaced?: string[]
+): string | undefined {
+  const again = pressAgain(action);
+  if (!seen) return `${notApplied(action)}: the bot does not know what was saved when ${when}. That may be long ago, before the bot restarted or by someone else. ${again}`;
+  const now = loadOwnSettings(ctx.moduleName, ctx.context.guildId);
+  const changed = (replaced ?? [...new Set([...Object.keys(seen), ...Object.keys(now)])]).filter(key => !isDeepStrictEqual(seen[key], now[key]));
+  return changed.length > 0 ? `${notApplied(action)}: the saved value of ${quotedNames(ctx, changed)} changed after ${when}. ${again}` : undefined;
 }
 
 /** The operator's own entries, one line each, so that a refusal does not lose them. */
@@ -258,7 +308,8 @@ function getModalFieldValue(context: PanelContext, fieldId: string): string {
   const interaction = context.interaction as ModalSubmitInteraction | null;
   if (!interaction || !('fields' in interaction)) return '';
   try {
-    return interaction.fields.getTextInputValue(fieldId) || '';
+    const text: unknown = interaction.fields.getTextInputValue(fieldId);
+    return typeof text === 'string' ? text : '';
   } catch {
     return '';
   }
@@ -296,15 +347,35 @@ function getModalEntityValues(context: PanelContext, fieldId: string): string[] 
 
 const NUMBER_FOR_TEXT = 'a number must be sent as text, in quotes, or it can lose digits';
 
-/** Whether the console sent this field as a JSON number, whose text can differ from what the operator typed. */
-function sentAsNumber(context: PanelContext, fieldId: string): boolean {
-  if (!context.withoutPopUp) return false;
+/** The JSON value the console sent for this field; undefined in a submit of a pop-up. */
+function consoleValue(context: PanelContext, fieldId: string): unknown {
+  if (!context.withoutPopUp) return undefined;
   try {
-    const field = (context.interaction as ModalSubmitInteraction).fields.getField(fieldId);
-    return typeof (field as { value?: unknown } | null)?.value === 'number';
+    return ((context.interaction as ModalSubmitInteraction).fields.getField(fieldId) as { value?: unknown } | null)?.value;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** Whether the console sent this field as a JSON number, whose text can differ from what the operator typed. */
+const sentAsNumber = (context: PanelContext, fieldId: string): boolean => typeof consoleValue(context, fieldId) === 'number';
+
+const TEXT_POPUPS = new Set(['edit', 'sysedit']);
+
+/** What is wrong with a list or an object the console sent for a field that takes neither. */
+function wrongKind(context: PanelContext, action: string, definition: SettingDefinition): string | undefined {
+  const kindOf = (value: unknown) => (Array.isArray(value) ? 'a list' : typeof value === 'object' && value !== null ? 'an object' : undefined);
+  for (const id of popUpFields(action, definition)) {
+    const value = consoleValue(context, id);
+    if (TEXT_POPUPS.has(action) || id === 'custom_hex') {
+      const kind = kindOf(value);
+      if (kind) return `the field ${id} takes one value, not ${kind}`;
+    } else {
+      const kind = (Array.isArray(value) ? value : [value]).map(kindOf).find(Boolean);
+      if (kind) return `the field ${id} takes a text or a list of texts, not ${Array.isArray(value) ? `a list that holds ${kind}` : kind}`;
+    }
+  }
+  return undefined;
 }
 
 /** Whether a submit holds this field; only one sent without its pop-up can lack it. */
@@ -396,6 +467,8 @@ export interface HandlerContext {
   panelId: string;
   getState: () => SettingsPanelState;
   setState: (state: SettingsPanelState) => void;
+  /** The saved values a panel with this mark was drawn from; undefined when the bot does not remember them */
+  getDrawn?: (mark: string) => Record<string, SettingValue> | undefined;
   render: RenderFunction;
 }
 
@@ -412,31 +485,6 @@ function sameHardLimits(a: HardLimitOverride, b: HardLimitOverride): boolean {
 }
 
 /**
- * Send an ephemeral error message to the user
- * Following the pattern from jsonEditorSubpanel.ts
- */
-async function sendEphemeralError(context: PanelContext, message: string): Promise<void> {
-  const interaction = context.interaction as any;
-  if (!interaction) return;
-
-  try {
-    // Defer the update first so the panel can be updated afterward
-    if (!interaction.deferred && !interaction.replied) {
-      try {
-        await interaction.deferUpdate();
-      } catch (error) {
-        logLostAnswer(interaction, error);
-        return;
-      }
-    }
-    // Send error as ephemeral followUp
-    await interaction.followUp({ content: cutText(`❌ ${message}`, DISCORD_LIMITS.messageContent), flags: MessageFlags.Ephemeral });
-  } catch {
-    // Ignore errors - ephemeral message is best-effort
-  }
-}
-
-/**
  * Handle button interactions
  */
 export async function handleSettingsButton(
@@ -445,7 +493,9 @@ export async function handleSettingsButton(
 ): Promise<PanelResponse | null> {
   const { context, moduleName, category, schema, panelId, getState, setState, render } = ctx;
   const state = getState();
-  const action = buttonId.split('_')[0];
+  const pressed = buttonId.split('_')[0];
+  const drawnFrom = DRAWN_MARK.exec(pressed)?.[0] ?? '';
+  const action = pressed.slice(0, pressed.length - drawnFrom.length);
 
   switch (action) {
     case 'nav': {
@@ -463,8 +513,8 @@ export async function handleSettingsButton(
     // An on/off button posted before its id said which of the two it offers
     case 'toggle': {
       const settingKey = settingKeyOf(ctx, buttonId);
-      if (!schema.settings[settingKey]) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
-      if (!loadModuleSettings(moduleName, context.guildId)) return createV2Response(buildErrorPanel('Failed to load settings.'));
+      if (!schema.settings[settingKey]) return withNotice(render(state), `Setting "${settingKey}" not found.`);
+      if (!loadModuleSettings(moduleName, context.guildId)) return withNotice(render(state), 'Failed to load settings.');
       const dropped = dropStale(ctx, state, [settingKey]);
       if (dropped) return withNotice(render(state), dropped);
 
@@ -479,7 +529,7 @@ export async function handleSettingsButton(
     case 'edit': {
       const settingKey = settingKeyOf(ctx, buttonId);
       const definition = schema.settings[settingKey];
-      if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
+      if (!definition) return withNotice(render(state), `Setting "${settingKey}" not found.`);
       const dropped = dropStale(ctx, state, [settingKey]);
       if (dropped) return withNotice(render(state), dropped);
 
@@ -499,7 +549,7 @@ export async function handleSettingsButton(
         case 'role':
         case 'multiRole':
           if (Array.isArray(currentValue) && currentValue.length > DISCORD_SELECT_MAX) {
-            return createV2Response(buildErrorPanel(`**${definition.label || settingKey}** holds more entries than Discord can edit (at most ${DISCORD_SELECT_MAX}). Change it with Upload.`));
+            return withNotice(render(state), `${shownName(ctx, settingKey)} holds more entries than Discord can edit (at most ${DISCORD_SELECT_MAX}). Change it with Upload.`);
           }
           modal = definition.type === 'channel' || definition.type === 'multiChannel'
             ? buildChannelEditModal(panelId, settingKey, moduleName, category, definition, currentValue)
@@ -511,10 +561,10 @@ export async function handleSettingsButton(
         default: {
           const saved = settings?.sources[settingKey] === 'guild' ? shortenedText(settings, state, settingKey) : undefined;
           if (saved !== undefined) {
-            return createV2Response(buildErrorPanel(`**${definition.label || settingKey}** is saved with ${saved.length} characters, more than its limit of ${String(currentValue).length}. An edit here would lose the rest. Change it with Upload.`));
+            return withNotice(render(state), `${shownName(ctx, settingKey)} is saved with ${saved.length} characters, more than its limit of ${String(currentValue).length}. An edit here would lose the rest. Change it with Upload.`);
           }
           if (String(currentValue ?? '').length > DISCORD_LIMITS.inputValue) {
-            return createV2Response(buildErrorPanel(`**${definition.label || settingKey}** is longer than Discord can edit (at most ${DISCORD_LIMITS.inputValue} characters). Change it with Upload.`));
+            return withNotice(render(state), `${shownName(ctx, settingKey)} is longer than Discord can edit (at most ${DISCORD_LIMITS.inputValue} characters). Change it with Upload.`);
           }
           modal = buildEditModal(panelId, settingKey, moduleName, category, definition, currentValue);
         }
@@ -527,7 +577,7 @@ export async function handleSettingsButton(
     case 'sysedit': {
       const settingKey = settingKeyOf(ctx, buttonId);
       const definition = schema.settings[settingKey];
-      if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
+      if (!definition) return withNotice(render(state), `Setting "${settingKey}" not found.`);
       const dropped = dropStale(ctx, state, [settingKey]);
       if (dropped) return withNotice(render(state), dropped);
 
@@ -569,8 +619,12 @@ export async function handleSettingsButton(
     }
 
     case 'save': {
-      const dropped = dropStale(ctx, state, Object.keys(state.pendingChanges));
-      const answer = () => (dropped ? withNotice(render(state), dropped) : render(state));
+      const before = { pendingChanges: { ...state.pendingChanges }, bases: state.bases && new Map(state.bases) };
+      let dropped = dropStale(ctx, state, Object.keys(state.pendingChanges));
+      const answer = (refusal?: string) => {
+        const reasons = [refusal, dropped].filter(Boolean);
+        return reasons.length > 0 ? withNotice(render(state), reasons.join('\n')) : render(state);
+      };
       if (Object.keys(state.pendingChanges).length === 0) {
         return dropped ? answer() : withNotice(render(state), 'Nothing was saved: this panel holds no unsaved changes. Changes made before the bot restarted, or left for more than 30 minutes, are forgotten.');
       }
@@ -595,20 +649,19 @@ export async function handleSettingsButton(
         if (definition) {
           const result = validateUnsaved(value, definition, mergedLimits[key]);
           if (!result.valid && result.error) {
-            errorMessages.push(`**${definition.label || key}**: ${result.error}`);
+            errorMessages.push(`${shownName(ctx, key)}: ${result.error}`);
           }
         }
       }
 
-      if (errorMessages.length > 0) {
-        // Send ephemeral error with all validation errors
-        await sendEphemeralError(context, errorMessages.join('\n'));
-        return answer();
-      }
+      if (errorMessages.length > 0) return answer(errorMessages.join('\n'));
 
       if (Object.keys(updates).length > 0 && !saveModuleSettings(moduleName, updates, context.guildId)) {
-        await sendEphemeralError(context, 'Save not applied: the settings could not be written now (the data is not ready or the database is unavailable); your changes are kept, try again shortly.');
-        return answer();
+        // The answer to a refused write may be the data layer's reason alone, so a later Save drops and names them.
+        Object.assign(state, before);
+        dropped = undefined;
+        setState(state);
+        return answer('Save not applied: the settings could not be written now (the data is not ready or the database is unavailable); your changes are kept, try again shortly.');
       }
 
       clearChanges(state);
@@ -617,17 +670,30 @@ export async function handleSettingsButton(
     }
 
     case 'reset':
-      return { modal: buildResetModal(panelId, moduleName, category, !context.guildId) } as any;
-
-    case 'upload':
-      return { modal: buildUploadModal(panelId, moduleName, category, schema.name) } as any;
+    case 'upload': {
+      if (drawnFrom !== savedMark(loadOwnSettings(moduleName, context.guildId))) {
+        const drawn = ctx.getDrawn?.(drawnFrom);
+        const unseen = drawnFrom && !drawn
+          ? `${notApplied(action)}: the saved values changed after this panel was drawn. ${pressAgain(action)}`
+          : unseenChange(ctx, action, drawn, 'this panel was drawn');
+        if (unseen) return withNotice(render(state), unseen);
+      }
+      const modal = action === 'reset'
+        ? buildResetModal(panelId, moduleName, category, !context.guildId)
+        : buildUploadModal(panelId, moduleName, category, schema.name, quotedNames(ctx, Object.keys(state.pendingChanges)));
+      keepOpening(ctx, modal, (state.replacements ??= new Map()), {
+        saved: loadOwnSettings(moduleName, context.guildId), unsaved: structuredClone(state.pendingChanges),
+      });
+      setState(state);
+      return { modal } as any;
+    }
 
     case 'download': {
       const exported = exportModuleSettings(moduleName, context.guildId);
-      if (!exported) return createV2Response(buildErrorPanel('Failed to export settings.'));
+      if (!exported) return withNotice(render(state), 'Failed to export settings.');
 
       const interaction = context.interaction as any;
-      if (!interaction) return createV2Response(buildErrorPanel('Cannot send download in this context.'));
+      if (!interaction) return withNotice(render(state), 'Cannot send download in this context.');
 
       const filename = context.guildId
         ? `${moduleName}_settings_${context.guildId}.json`
@@ -657,19 +723,20 @@ export async function handleSettingsButton(
       // Global config (the deployment baseline). Saves what the button offers
       // and re-renders so its label updates. Per-guild and tier
       // edits use other surfaces; this one is the host's quick on/off.
+      const enabled = loadGlobalModuleConfig(moduleName).moduleEnabled;
+      const wanted = action === 'modtoggle' ? !enabled : action === 'modon';
+      if (wanted === enabled) return render(state);
+      const failed = `Module not turned ${wanted ? 'on' : 'off'}`;
       try {
-        const enabled = loadGlobalModuleConfig(moduleName).moduleEnabled;
-        const wanted = action === 'modtoggle' ? !enabled : action === 'modon';
-        if (wanted !== enabled) getPremiumManager().setGlobalModuleConfig(moduleName, { moduleEnabled: wanted });
+        if (getPremiumManager().setGlobalModuleConfig(moduleName, { moduleEnabled: wanted })) return render(state);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to toggle module';
-        await sendEphemeralError(context, msg);
+        return withNotice(render(state), `${failed}: ${err instanceof Error ? err.message : String(err)}`);
       }
-      return render(state);
+      return withNotice(render(state), `${failed}: the switch could not be written now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.`);
     }
 
     default:
-      return createV2Response(buildErrorPanel(`Unknown action: ${action}`));
+      return withNotice(render(state), `Unknown action: ${action}`);
   }
 }
 
@@ -684,10 +751,10 @@ export async function handleSettingsDropdown(
   const { defaultSection, getState, setState, render } = ctx;
   const state = getState();
 
-  if (!dropdownId) return createV2Response(buildErrorPanel('Missing dropdown ID'));
+  if (!dropdownId) return withNotice(render(state), 'Missing dropdown ID');
 
   const type = dropdownId.split('_')[0];
-  if (type !== 'section') return createV2Response(buildErrorPanel(`Unknown menu: ${type}`));
+  if (type !== 'section') return withNotice(render(state), `Unknown menu: ${type}`);
 
   state.currentSection = values[0] || defaultSection;
   state.currentPage = 0;
@@ -703,21 +770,21 @@ async function submitSetting(
   settingKey: string,
   definition: SettingDefinition,
   opening: PopUpOpening,
-  refuse: (reason: string) => Promise<void>
+  refuse: (reason: string) => void
 ): Promise<PanelResponse> {
   const { context, moduleName, setState, render } = ctx;
-  const name = context.withoutPopUp ? quotedName(settingKey, definition) : `**${definition.label || settingKey}**`;
+  const name = shownName(ctx, settingKey);
 
   switch (action) {
     case 'edit': {
       const rawValue = getModalFieldValue(context, 'value');
       const parsed = parseSettingValue(rawValue, definition.type);
       if (definition.type === 'boolean' && parsed === null) {
-        await refuse(`${name}: ${rawValue === '' ? 'an empty text' : `"${rawValue}"`} is neither true nor false; the value was not changed.`);
+        refuse(`${name}: ${rawValue === '' ? 'an empty text' : `"${rawValue}"`} is neither true nor false; the value was not changed.`);
         return render(state);
       }
       if (definition.type === 'string' && sentAsNumber(context, 'value')) {
-        await refuse(`${name}: ${NUMBER_FOR_TEXT}; the value was not changed.`);
+        refuse(`${name}: ${NUMBER_FOR_TEXT}; the value was not changed.`);
         return render(state);
       }
       if (leftAsShown(rawValue, opening.value, definition.type)) return render(state);
@@ -725,13 +792,13 @@ async function submitSetting(
       // shown in the modal label is also enforced on submit.
       const mergedLimits = getMergedHardLimits(moduleName, context.guildId);
       if (definition.type === 'number' && rawValue.trim() !== '' && parsed === null) {
-        await refuse(`${name}: "${rawValue.trim()}" is not a number${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`);
+        refuse(`${name}: "${rawValue.trim()}" is not a number${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`);
         return render(state);
       }
       const result = validateValueWithEffectiveLimits(parsed, definition, mergedLimits[settingKey]);
 
       if (!result.valid && result.error) {
-        await refuse(definition.type === 'number'
+        refuse(definition.type === 'number'
           ? `${name}: "${rawValue.trim()}" refused: ${result.error}${rangeText(getEffectiveLimits(definition, mergedLimits[settingKey]))}; the value was not changed.`
           : result.error);
       } else {
@@ -811,7 +878,7 @@ async function submitSetting(
       }
 
       if (errors.length > 0) {
-        await refuse([...errors, ...notes].join('\n'));
+        refuse([...errors, ...notes].join('\n'));
       }
 
       setState(state);
@@ -843,7 +910,7 @@ async function submitSetting(
       if (values === null) return render(state);
       // A JSON number cannot hold a whole id
       if (values.some(id => typeof id !== 'string')) {
-        await refuse(`${name}: an id must be sent as text, in quotes; the value was not changed.`);
+        refuse(`${name}: an id must be sent as text, in quotes; the value was not changed.`);
         return render(state);
       }
       const isSingle = action === 'channel' || action === 'role';
@@ -873,7 +940,7 @@ async function submitSetting(
         if (customHex === shown.customHex) return render(state);
         const normalized = parseHexColor(customHex);
         if (!normalized) {
-          await refuse('Invalid hex color format');
+          refuse('Invalid hex color format');
           return render(state);
         }
         finalHex = normalized;
@@ -882,12 +949,12 @@ async function submitSetting(
         // Use preset if selected and not the "Custom" placeholder
         finalHex = parseHexColor(presetHex);
         if (!finalHex) {
-          await refuse('Invalid preset color; the value was not changed');
+          refuse('Invalid preset color; the value was not changed');
           return render(state);
         }
       } else {
         // "Custom" selected but no hex entered
-        await refuse('Please enter a custom hex value');
+        refuse('Please enter a custom hex value');
         return render(state);
       }
 
@@ -915,9 +982,11 @@ export async function handleSettingsModal(
   if (SETTING_POPUPS.has(action)) {
     const settingKey = state.openings?.get(modalId)?.key ?? settingKeyOf(ctx, modalId);
     const definition = schema.settings[settingKey];
-    if (!definition) return createV2Response(buildErrorPanel(`Setting "${settingKey}" not found.`));
+    if (!definition) return withNotice(render(state), `Setting "${settingKey}" not found.`);
 
     const basis = basisOf(ctx, settingKey);
+    const reasons: string[] = [];
+    const refuse = (reason: string) => { reasons.push(reason); };
     if (context.withoutPopUp) {
       const own = PICKER_TYPES.includes(definition.type) ? definition.type.toLowerCase() : 'edit';
       if (action !== own && !(action === 'sysedit' && SYSTEM_CAP_FIELDS[definition.type])) {
@@ -927,10 +996,11 @@ export async function handleSettingsModal(
       if (!known.some(id => wasSent(context, id))) {
         return withNotice(render(state), `Nothing was recorded: the submit holds no field of this pop-up. Its fields: ${known.join(', ')}.`);
       }
+      const wrong = wrongKind(context, action, definition);
+      if (wrong) return withNotice(render(state), `Nothing was recorded for ${quotedName(settingKey, definition)}: ${wrong}.`);
       const dropped = dropStale(ctx, state, [settingKey]);
-      const reasons: string[] = [];
       const present = { key: settingKey, value: currentValueOf(ctx, state, settingKey), basis };
-      const answer = await submitSetting(ctx, state, action, settingKey, definition, present, async reason => { reasons.push(reason); });
+      const answer = await submitSetting(ctx, state, action, settingKey, definition, present, refuse);
       if (dropped) reasons.push(dropped);
       return reasons.length > 0 ? withNotice(answer, reasons.join('\n')) : answer;
     }
@@ -946,23 +1016,23 @@ export async function handleSettingsModal(
       const dropped = dropStale(ctx, state, [settingKey]);
       return withNotice(render(state), dropped ? `${notice}\n${dropped}` : notice);
     }
-    return submitSetting(ctx, state, action, settingKey, definition, opening, reason => sendEphemeralError(context, reason));
+    const answer = await submitSetting(ctx, state, action, settingKey, definition, opening, refuse);
+    return reasons.length > 0 ? withNotice(answer, reasons.join('\n')) : answer;
   }
+
+  const refused = (reason: string) => withNotice(render(state), reason);
+  const opening = state.replacements?.get(modalId);
 
   switch (action) {
     case 'reset': {
       const confirmText = getModalFieldValue(context, 'confirm_text');
-      if (confirmText.toUpperCase() !== 'RESET') {
-        await sendEphemeralError(context, 'Reset cancelled. Type RESET to confirm.');
-        return render(state);
-      }
+      if (confirmText.toUpperCase() !== 'RESET') return refused('Reset cancelled. Type RESET to confirm.');
+      const unseen = context.withoutPopUp ? undefined : unseenChange(ctx, 'reset', opening?.saved, 'this pop-up was opened');
+      if (unseen) return refused(unseen);
       const reset = context.guildId
         ? resetAllModuleSettings(moduleName, context.guildId)
         : getPremiumManager().setGlobalModuleConfig(moduleName, { values: {} });
-      if (!reset) {
-        await sendEphemeralError(context, 'Reset not applied: the settings could not be deleted now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.');
-        return render(state);
-      }
+      if (!reset) return refused('Reset not applied: the settings could not be deleted now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.');
       clearChanges(state);
       setState(state);
       return render(state);
@@ -974,22 +1044,22 @@ export async function handleSettingsModal(
       const uploadedFiles = modalFields.getUploadedFiles?.('json_file');
 
       if (!uploadedFiles || uploadedFiles.size === 0) {
-        return createV2Response(buildErrorPanel('No file uploaded. Please select a JSON file.'));
+        return refused('No file uploaded. Please select a JSON file.');
       }
 
       const attachment = uploadedFiles.first();
       if (!attachment?.url) {
-        return createV2Response(buildErrorPanel('Could not access uploaded file.'));
+        return refused('Upload not applied: the bot could not open the file; nothing was changed.');
       }
 
       try {
         const response = await fetch(attachment.url);
-        if (!response.ok) return createV2Response(buildErrorPanel('Failed to download the uploaded file.'));
+        if (!response.ok) return refused('Upload not applied: the bot could not download the file; nothing was changed.');
 
         const jsonText = await response.text();
         const result = validateAndSanitizeJson<Record<string, any>>(jsonText, { requiredType: 'object' });
         if (!result.valid) {
-          return createV2Response(buildErrorPanel(result.error));
+          return refused(`Upload not applied: ${result.error}`);
         }
         const parsedSettings = result.data;
 
@@ -998,7 +1068,7 @@ export async function handleSettingsModal(
         for (const [key, value] of Object.entries(parsedSettings)) {
           const definition = schema.settings[key];
           if (definition && isEntityList(definition.type) && Array.isArray(value) && value.length > DISCORD_SELECT_MAX) {
-            return createV2Response(buildErrorPanel(`Upload refused: **${definition.label || key}** lists ${value.length} entries; Discord allows at most ${DISCORD_SELECT_MAX}. Nothing was changed.`));
+            return refused(`Upload refused: ${shownName(ctx, key)} lists ${value.length} entries; Discord allows at most ${DISCORD_SELECT_MAX}. Nothing was changed.`);
           }
         }
 
@@ -1010,31 +1080,35 @@ export async function handleSettingsModal(
           if (definition && validateValueWithEffectiveLimits(value, definition, mergedLimits[key]).valid) accepted[key] = value;
           else notRestored.push(key);
         }
-        if (Object.keys(accepted).length > 0 && !saveModuleSettings(moduleName, accepted, context.guildId)) {
-          return createV2Response(buildErrorPanel('Upload failed: the settings could not be written now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.'));
+        if (Object.keys(parsedSettings).length === 0) return refused('Upload not applied: the file holds no settings; nothing was changed.');
+        if (Object.keys(accepted).length === 0) {
+          return refused(`Upload not applied: none of the keys could be restored (no matching setting, or the value is invalid): ${notRestored.join(', ')}; nothing was changed.`);
         }
 
-        if (Object.keys(parsedSettings).length === 0) {
-          await sendEphemeralError(context, 'Upload not applied: the file holds no settings; nothing was changed.');
-          return render(state);
+        const unseen = context.withoutPopUp ? undefined : unseenChange(ctx, 'upload', opening?.saved, 'this pop-up was opened', Object.keys(accepted));
+        if (unseen) return refused(unseen);
+        const unsaved = Object.keys(state.pendingChanges);
+        if (unsaved.length > 0 && !isDeepStrictEqual(context.withoutPopUp ? state.toldUnsaved : opening?.unsaved, state.pendingChanges)) {
+          if (context.withoutPopUp) state.toldUnsaved = structuredClone(state.pendingChanges);
+          setState(state);
+          return refused(`Upload not applied: this panel holds unsaved changes to ${quotedNames(ctx, unsaved)}, and an upload drops them. Save them first, or ${context.withoutPopUp ? 'send the upload' : 'press Upload'} again to drop them.`);
         }
-        if (Object.keys(accepted).length === 0) {
-          await sendEphemeralError(context, `Upload not applied: none of the keys could be restored (no matching setting, or the value is invalid): ${notRestored.join(', ')}; nothing was changed.`);
-          return render(state);
-        }
-        if (notRestored.length > 0) {
-          await sendEphemeralError(context, `Upload applied, but these keys were not restored (no matching setting, or the value is invalid): ${notRestored.join(', ')}`);
+
+        if (!saveModuleSettings(moduleName, accepted, context.guildId)) {
+          return refused('Upload not applied: the settings could not be written now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.');
         }
         clearChanges(state);
         setState(state);
-        return render(state);
+        return notRestored.length > 0
+          ? refused(`Upload applied, but these keys were not restored (no matching setting, or the value is invalid): ${notRestored.join(', ')}`)
+          : render(state);
       } catch (error) {
         console.error('[SettingsPanel] Upload error:', error);
-        return createV2Response(buildErrorPanel(`Upload failed: ${error instanceof Error ? error.message : 'Unknown error'}`));
+        return refused(`Upload failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
       }
     }
 
     default:
-      return createV2Response(buildErrorPanel(`Unknown modal action: ${action}`));
+      return withNotice(render(state), `Unknown modal action: ${action}`);
   }
 }

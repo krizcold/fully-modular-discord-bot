@@ -77,7 +77,7 @@ async function press(button: string): Promise<void> {
   await vi.waitFor(() => expect(api.stamp).toHaveBeenCalled(), { interval: 2 });
 }
 
-const panelLines = (lines: string[]) => lines.filter(l => l.startsWith('[UpdateManagerPanel]') && !/ pressed by /.test(l));
+const panelLines = (lines: string[]) => lines.filter(l => l.startsWith('[UpdateManagerPanel]') && !/ pressed$/.test(l));
 
 describe('update all modules: the log names what was applied and what was reloaded', () => {
   it('an update applied inside updateModule with no text logs only the hot-reload count, no warning, no second reload', async () => {

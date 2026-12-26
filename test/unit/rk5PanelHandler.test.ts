@@ -96,12 +96,12 @@ describe('the rate limit', () => {
     expect(_bucketCount()).toBe(0);
   });
 
-  it('the sixth action within a second answers the rate limit with ran false, runs nothing and logs the user', async () => {
+  it('the sixth action within a second answers the rate limit with ran false, runs nothing and logs what was refused, not the user', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     for (let i = 0; i < 5; i++) expect(await answerPanelMessage('panel:execute', { panelId: 'p', userId: 'busy' }, 'ipc')).toEqual(VIEW);
     expect(await answerPanelMessage('panel:execute', { panelId: 'p', userId: 'busy' }, 'ipc')).toEqual({ success: false, ran: false, error: RATE_TEXT });
     expect(pm.manager.executePanelForWebUI).toHaveBeenCalledTimes(5);
-    expect(warn).toHaveBeenCalledWith('[IPCPanelHandler] Rate limit exceeded for user busy');
+    expect(warn.mock.calls).toEqual([['[IPCPanelHandler] Rate limit of one user exceeded; refused panel:execute']]);
   });
 });
 

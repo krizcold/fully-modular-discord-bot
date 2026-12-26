@@ -7,15 +7,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // setting key may hold underscores, and an error reply fits a Discord message. The panel is driven as the bot drives
 // it: a press takes the custom id the panel drew, a submit answers the pop-up that press opened; data files in memory.
 const files = vi.hoisted(() => new Map<string, any>());
+/** The data layer refuses every write and delete while this is on. */
+const refusing = vi.hoisted(() => ({ on: false }));
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async importOriginal => {
   const key = (o: any) => `${o.scope === 'global' ? 'global' : o.guildId}/${o.category}`;
   const copy = (value: any) => JSON.parse(JSON.stringify(value));
   return {
     ...(await importOriginal<object>()),
     loadData: (_name: string, o: any, fallback: any) => (files.has(key(o)) ? copy(files.get(key(o))) : fallback),
-    saveData: (_name: string, o: any, data: any) => { files.set(key(o), copy(data)); return true; },
+    saveData: (_name: string, o: any, data: any) => { if (!refusing.on) files.set(key(o), copy(data)); return !refusing.on; },
+    deleteDataOutcome: (_name: string, o: any) => (refusing.on ? 'refused' : files.delete(key(o)) ? 'deleted' : 'absent'),
   };
 });
+// Who may open a panel on the web is s4PanelChecks.test.ts's; here any user may, so each test has a viewer of its own.
+vi.mock('../../src/bot/internalSetup/utils/panel/panelPermissions', async importOriginal => ({
+  ...(await importOriginal<object>()), webMemberRefusal: async () => null, checkPanelPermissions: () => true,
+}));
 
 import { isComponentEmoji } from '../../src/bot/internalSetup/utils/emojiHandler';
 import { parseButtonCustomId, parseDropdownCustomId, parseModalCustomId } from '../../src/bot/internalSetup/utils/panel/panelCustomIds';
@@ -25,6 +32,8 @@ import { ChannelType } from 'discord.js';
 import { evaluateConditions } from '../../src/bot/internalSetup/utils/settings/settingsValidation';
 import { loadSchemaFromPath, registerSettingsSchema, unregisterSettingsSchema } from '../../src/bot/internalSetup/utils/settings/settingsDiscovery';
 import { createAllSettingsPanels } from '../../src/bot/internalSetup/utils/settings/settingsPanelFactory';
+import { handleSettingsButton } from '../../src/bot/internalSetup/utils/settings/settingsHandlers';
+import { savedMark } from '../../src/bot/internalSetup/utils/settings/settingsStorage';
 
 const MODULE = 'nb117mod';
 const GUILD = '700000000000000001';
@@ -54,7 +63,7 @@ function look(response: any) {
     if (node.type === 10) texts.push(node.content);
     if (node.custom_id) parts.push(node);
   });
-  const row = (action: string) => parts.filter(p => new RegExp(`_btn_${action}_`).test(p.custom_id));
+  const row = (action: string) => parts.filter(p => new RegExp(`_btn_${action}([0-9A-F]{12})?_`).test(p.custom_id));
   return { texts, all: texts.join('\n'), sectionList: parts.find(p => p.type === 3), row };
 }
 
@@ -62,6 +71,7 @@ let user = 0;
 let dir: string;
 beforeEach(() => {
   files.clear();
+  refusing.on = false;
   user += 1;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb117-'));
 });
@@ -370,7 +380,7 @@ describe('a pop-up saves only what the operator changed', () => {
     expect((await rig.popUp('edit')).components[0].component.options.filter((o: any) => o.default).map((o: any) => o.value)).toEqual(['x2', 'y', 'z']);
     saved({ m: ['x', 'y', 'z'] });
     expect(await rig.edit('edit', { value: ['x2', 'y', 'z', 'w'] })).toEqual({ m: ['x', 'y', 'z'] });
-    expect(rig.errors).toEqual(['\u274C **multiSelect**: Select at most 3 item(s)']);
+    expect(rig.notices).toEqual(['**multiSelect**: Select at most 3 item(s)']);
   });
 
   it('a saved value gone from the schema that would take effect over the schema limit is named in the refusal', async () => {
@@ -378,9 +388,9 @@ describe('a pop-up saves only what the operator changed', () => {
     saved({ m: ['old', 'a'] });
     const rig = open(schemaOf({ m: definition }));
     expect(await rig.edit('edit', { value: ['a', 'b'] })).toEqual({ m: ['old', 'a'] });
-    expect(rig.errors).toEqual(['\u274C **multiSelect**: Select at most 2 item(s), counting 1 saved value the pop-up cannot list: `old`. Change the list with Upload to remove it.']);
+    expect(rig.notices).toEqual(['**multiSelect**: Select at most 2 item(s), counting 1 saved value the pop-up cannot list: `old`. Change the list with Upload to remove it.']);
     expect(await rig.edit('edit', { value: ['a', 'b', 'c'] })).toEqual({ m: ['old', 'a'] });
-    expect(rig.errors[1]).toBe('\u274C **multiSelect**: Select at most 2 item(s)');
+    expect(rig.notices[1]).toBe('**multiSelect**: Select at most 2 item(s)');
   });
 
   it('a list emptied in its pop-up brings no option the limit hid into effect', async () => {
@@ -840,7 +850,7 @@ describe('a pop-up saves only what the operator changed', () => {
     expect(guildFile()).toEqual({ v: value });
   });
 
-  it("a value refused in the console's submit comes back with its reason, and one refused in Discord as a message", async () => {
+  it("a value refused in the console's submit and one refused in Discord both come back with their reason", async () => {
     global({ _hardLimits: { n: { max: 10 } } });
     saved({ n: 5, c: '#112233' });
     const schema = schemaOf({ n: def('number', { label: 'Count' }), c: def('color') });
@@ -861,8 +871,7 @@ describe('a pop-up saves only what the operator changed', () => {
 
     const rig = open(schema);
     await rig.submit(await rig.popUp('edit'), { value: '10m' });
-    expect(rig.notices).toEqual([]);
-    expect(rig.errors).toEqual(['\u274C **Count**: "10m" is not a number (allowed up to 10); the value was not changed.']);
+    expect(rig.notices).toEqual(['**Count**: "10m" is not a number (allowed up to 10); the value was not changed.']);
   });
 
   it('the module button does what its label offered when the module was switched after it was drawn', async () => {
@@ -965,7 +974,9 @@ describe('a setting key with underscores', () => {
 
   it('a menu other than the section list is refused and records nothing', async () => {
     const rig = open(schemaOf({ [KEY]: def('select', { options: OPTIONS }) }));
-    expect(look(await rig.pick(`panel_settings_${MODULE}_dropdown_select_${KEY}_${MODULE}_cat`, ['b'])).all).toContain('Unknown menu: select');
+    const answer = await rig.pick(`panel_settings_${MODULE}_dropdown_select_${KEY}_${MODULE}_cat`, ['b']);
+    expect(answer.notification!.message).toBe('Unknown menu: select');
+    expect(look(answer).all).toContain('Mod Settings');
     expect((await rig.show()).row('save')[0].disabled).toBe(true);
     await rig.save();
     expect(files.size).toBe(0);
@@ -977,9 +988,10 @@ describe('a setting key with underscores', () => {
     expect(await title('max')).toMatch(/_edit[0-9A-Z]{4}_max_nb117mod_cat$/);
     expect(await title('max_items')).toMatch(/_edit[0-9A-Z]{4}_max_items_nb117mod_cat$/);
     const gone = await rig.press(`panel_settings_${MODULE}_btn_edit_max_gone_${MODULE}_cat`);
-    expect(look(gone).all).toContain('Setting "max_gone" not found.');
+    expect(gone.notification.message).toBe('Setting "max_gone" not found.');
+    expect(look(gone).all).toContain('Mod Settings');
     for (const action of ['toggle', 'on', 'off', 'sysedit']) {
-      expect(look(await rig.press(`panel_settings_${MODULE}_btn_${action}_max_gone_${MODULE}_cat`)).all).toContain('Setting "max_gone" not found.');
+      expect((await rig.press(`panel_settings_${MODULE}_btn_${action}_max_gone_${MODULE}_cat`)).notification.message).toBe('Setting "max_gone" not found.');
     }
   });
 
@@ -987,7 +999,8 @@ describe('a setting key with underscores', () => {
     const rig = open(schemaOf({ max: def('string') }));
     const answers = ['edit', 'sysedit', 'select', 'multiselect', 'channel', 'multirole', 'color'].map(action =>
       rig.submit({ custom_id: `panel_settings_${MODULE}_modal_${action}_max_gone_${MODULE}_cat`, components: [] }));
-    for (const answer of await Promise.all(answers)) expect(answer.all).toContain('Setting "max_gone" not found.');
+    for (const answer of await Promise.all(answers)) expect(answer.all).toContain('Mod Settings');
+    expect(rig.notices).toEqual(answers.map(() => 'Setting "max_gone" not found.'));
     await rig.save();
     expect(files.size).toBe(0);
   });
@@ -1001,15 +1014,355 @@ describe('a setting key with underscores', () => {
 });
 
 describe('an error reply', () => {
-  it('built from many long labels is cut to the 2000 characters of a message', async () => {
+  it('built from many long labels is cut to the 2000 characters of a message, its sign included', async () => {
     const OPTIONS = ['a', 'b'].map(value => ({ label: value, value }));
     const settings = Object.fromEntries(numbered(6, n => [`n${n}`, def('multiSelect', { label: `${n}${'l'.repeat(500)}`, order: n, options: OPTIONS, validation: { maxItems: 1 } })]) as Array<[string, unknown]>);
     const rig = open(schemaOf(settings));
     for (const button of (await rig.show()).row('edit')) await rig.submit((await rig.press(button.custom_id)).modal.toJSON(), { value: ['a', 'b'] });
     await rig.save();
-    expect(rig.errors).toHaveLength(1);
-    expect(rig.errors[0]).toHaveLength(2000);
-    expect(rig.errors[0].endsWith('...')).toBe(true);
+    expect(rig.notices).toHaveLength(1);
+    expect(rig.notices[0]).toHaveLength(1998);
+    expect(rig.notices[0].endsWith('...')).toBe(true);
     expect(files.has(`${GUILD}/${MODULE}`)).toBe(false);
+  });
+});
+
+describe('NB134: Reset All, Upload, Save and the module button', () => {
+  const guildFile = () => files.get(`${GUILD}/${MODULE}`);
+  const globalFile = () => files.get(`global/${MODULE}`);
+  const NOW = 'the settings could not be written now (the data is not ready or the database is unavailable)';
+  const schema = schemaOf({ n: def('number', { label: 'Count' }), t: def('string', { label: 'Title', order: 1 }) });
+  const WAYS = ['Discord', 'web', 'console'] as const;
+  type Way = typeof WAYS[number];
+
+  /** One viewer's presses and submits by one way in; every answer is the drawn panel with its message. */
+  function viewer(scope: 'guild' | 'system', way: Way, who = `u${user}`) {
+    const { panel } = open(schema, scope);
+    const adapter = new PanelWebUIAdapter(client, new Map([[panel.id, panel]]) as never, {} as never);
+    const followUps: unknown[] = [];
+    const context = (fields?: unknown): any => ({
+      client, guildId: GUILD, userId: who,
+      interaction: { fields, deferUpdate: async () => {}, followUp: async (m: unknown) => { followUps.push(m); } },
+    });
+    /** The view this viewer looks at; a pop-up opens over it. */
+    let view = '';
+    const seen = (answer: any) => {
+      if (!answer.modal) view = JSON.stringify(answer);
+      return answer;
+    };
+    const show = async () => { seen(await panel.callback(context())); };
+    /** Presses the button as this viewer's view drew it. */
+    const press = async (action: string): Promise<any> => {
+      const mark = new RegExp(`_btn_${action}([0-9A-F]{12})_`).exec(view)?.[1] ?? '';
+      const id = `${action}${mark}_${MODULE}_cat`;
+      if (way === 'Discord') return seen(await panel.handleButton!(context(), id));
+      const answer = await adapter.handleWebUIButton(panel.id, `panel_${panel.id}_btn_${id}`, who, GUILD);
+      expect(answer.success).toBe(true);
+      return seen(answer.data);
+    };
+    const idOf = (opened: any) => parseModalCustomId(way === 'Discord' ? opened.modal.toJSON().custom_id : opened.modal.customId)!.modalId;
+    const submit = async (modalId: string, fields: Record<string, unknown>): Promise<any> => {
+      if (way === 'Discord') return seen(await panel.handleModal!(context(await buildWebModalFields(fields, client, null)), modalId));
+      const answer = await adapter.handleWebUIModal(panel.id, modalId, fields, who, GUILD);
+      expect(answer.success).toBe(true);
+      return seen(answer.data);
+    };
+    const text = (id: string, value: string) => (way === 'console' ? { [id]: value } : { [id]: value, [`_type_${id}`]: 4 });
+    const upload = (settings: unknown) => {
+      const body = JSON.stringify(settings);
+      return way === 'console' ? { _file_json_file: body } : { _type_json_file: 19, _file_json_file: Buffer.from(body).toString('base64'), _filename_json_file: 'x.json' };
+    };
+    /** Opens the pop-up as this way does (the console has none) and gives the id its submit goes to. */
+    const opened = async (action: string) => (way === 'console' ? `${action}_${MODULE}_cat` : idOf(await press(action)));
+    const change = async (value: string) => submit(await opened(`${scope === 'guild' ? 'edit' : 'sysedit'}_n`), text('value', value));
+    const reset = async (typed = 'RESET') => submit(await opened('reset'), text('confirm_text', typed));
+    const send = async (settings: unknown) => submit(await opened('upload'), upload(settings));
+    return { show, press, idOf, submit, text, upload, opened, change, reset, send, followUps };
+  }
+
+  const reason = (answer: any) => answer?.notification?.message;
+  const drawnPanel = (answer: any) => expect(JSON.stringify(answer)).toContain('Mod Settings');
+
+  it.each(WAYS)('%s: each refused write draws the panel with its reason and leaves what is saved', async way => {
+    for (const scope of ['guild', 'system'] as const) {
+      saved({ n: 5 });
+      global({ n: 6 });
+      const v = viewer(scope, way);
+      await v.show();
+      const resetId = await v.opened('reset');
+      const uploadId = await v.opened('upload');
+      await v.change('7');
+      const uploadWithChange = await v.opened('upload');
+      refusing.on = true;
+      const answers = {
+        save: await v.press('save'),
+        reset: await v.submit(resetId, v.text('confirm_text', 'reset')),
+        cancelled: await v.submit(resetId, v.text('confirm_text', 'no')),
+        told: await v.submit(uploadId, v.upload({ n: 9 })),
+        upload: await v.submit(uploadWithChange, v.upload({ n: 9 })),
+      };
+      for (const answer of Object.values(answers)) drawnPanel(answer);
+      expect(reason(answers.save)).toBe(`Save not applied: ${NOW}; your changes are kept, try again shortly.`);
+      expect(reason(answers.reset)).toBe('Reset not applied: the settings could not be deleted now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.');
+      expect(reason(answers.cancelled)).toBe('Reset cancelled. Type RESET to confirm.');
+      expect(reason(answers.told)).toContain('an upload drops them');
+      expect(reason(answers.upload)).toBe(`Upload not applied: ${NOW}; nothing was changed, try again shortly.`);
+      expect([guildFile(), globalFile()]).toEqual([{ n: 5 }, { n: 6 }]);
+      expect(v.followUps).toEqual([]);
+      refusing.on = false;
+      user += 1;
+    }
+  });
+
+  it.each(WAYS)('%s: a refused value names the setting as that way shows it, and an unsaved one stays', async way => {
+    saved({ n: 5 });
+    const v = viewer('guild', way);
+    await v.show();
+    await v.change('7');
+    const answer = await v.change('10m');
+    drawnPanel(answer);
+    expect(reason(answer)).toBe(`${way === 'Discord' ? '**Count**' : '"Count"'}: "10m" is not a number; the value was not changed.`);
+    await v.press('save');
+    expect(guildFile()).toEqual({ n: 7 });
+  });
+
+  it.each(WAYS)('%s: the module button says why a refused switch did not turn', async way => {
+    for (const [enabled, action, word] of [[true, 'modoff', 'off'], [false, 'modon', 'on']] as const) {
+      global({ _moduleEnabled: enabled });
+      const v = viewer('system', way);
+      await v.show();
+      refusing.on = true;
+      const answer = await v.press(action);
+      drawnPanel(answer);
+      expect(reason(answer)).toBe(`Module not turned ${word}: the switch could not be written now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.`);
+      expect(globalFile()).toEqual({ _moduleEnabled: enabled });
+      refusing.on = false;
+      expect(reason(await v.press(action))).toBeUndefined();
+      expect(globalFile()._moduleEnabled ?? true).toBe(!enabled);
+    }
+  });
+
+  it.each(WAYS)('%s: a file that cannot be used draws the panel with the reason', async way => {
+    saved({ n: 5 });
+    const v = viewer('guild', way);
+    await v.show();
+    for (const [file, why] of [[[], /^Upload not applied: /], [{}, /holds no settings; nothing was changed\.$/], [{ x: 1 }, /none of the keys could be restored .*: x; nothing was changed\.$/]] as const) {
+      const answer = await v.send(file);
+      drawnPanel(answer);
+      expect(reason(answer)).toMatch(why);
+    }
+    const none = await v.submit(await v.opened('upload'), way === 'console' ? {} : { _type_json_file: 19 });
+    drawnPanel(none);
+    expect(reason(none)).toBe('No file uploaded. Please select a JSON file.');
+    expect(guildFile()).toEqual({ n: 5 });
+    expect(reason(await v.send({ n: 8, x: 1 }))).toBe('Upload applied, but these keys were not restored (no matching setting, or the value is invalid): x');
+    expect(guildFile()).toEqual({ n: 8 });
+  });
+
+  const BUTTONS = [['reset', 'Reset All', 'Reset'], ['upload', 'Upload', 'Upload']] as const;
+
+  it.each(BUTTONS)('%s is not opened over a value another person saved after the panel was drawn', async (action, label, noun) => {
+    for (const way of ['Discord', 'web'] as const) {
+      for (const scope of ['guild', 'system'] as const) {
+        const store = scope === 'guild' ? saved : global;
+        store({ n: 5 });
+        const v = viewer(scope, way);
+        await v.show();
+        store({ n: 6 });
+        const answer = await v.press(action);
+        expect(answer.modal).toBeUndefined();
+        drawnPanel(answer);
+        expect(reason(answer)).toBe(`${noun} not applied: the saved value of "Count" changed after this panel was drawn. The panel shows what is saved now; press ${label} again.`);
+        expect((await v.press(action)).modal).toBeDefined();
+        user += 1;
+      }
+    }
+  });
+
+  it.each(BUTTONS)('%s submitted over a value saved after its pop-up opened changes nothing and names the setting', async (action, label, noun) => {
+    for (const way of ['Discord', 'web'] as const) {
+      for (const scope of ['guild', 'system'] as const) {
+        const store = scope === 'guild' ? saved : global;
+        const file = scope === 'guild' ? guildFile : globalFile;
+        store({ n: 5 });
+        const v = viewer(scope, way);
+        await v.show();
+        const id = await v.opened(action);
+        store({ n: 6, t: 'new' });
+        const answer = await v.submit(id, action === 'reset' ? v.text('confirm_text', 'RESET') : v.upload({ n: 9 }));
+        drawnPanel(answer);
+        const names = action === 'reset' ? '"Count", "Title"' : '"Count"';
+        expect(reason(answer)).toBe(`${noun} not applied: the saved value of ${names} changed after this pop-up was opened. The panel shows what is saved now; press ${label} again.`);
+        expect(file()).toEqual({ n: 6, t: 'new' });
+        const second = action === 'reset' ? await v.reset() : await v.send({ n: 9 });
+        expect(reason(second)).toBeUndefined();
+        expect(file() ?? {}).toEqual(action === 'reset' ? {} : { n: 9, t: 'new' });
+        user += 1;
+      }
+    }
+  });
+
+  it('an upload goes on when only a setting its file does not hold changed meanwhile', async () => {
+    saved({ n: 5, t: 'one' });
+    const v = viewer('guild', 'Discord');
+    await v.show();
+    const id = await v.opened('upload');
+    saved({ n: 5, t: 'two' });
+    expect(reason(await v.submit(id, v.upload({ n: 9 })))).toBeUndefined();
+    expect(guildFile()).toEqual({ n: 9, t: 'two' });
+  });
+
+  it.each(BUTTONS)('%s on a panel the bot does not remember drawing, or from a pop-up it does not remember opening, is refused', async (action, label, noun) => {
+    saved({ n: 5 });
+    const first = viewer('guild', 'Discord');
+    await first.show();
+    const id = await first.opened(action);
+    user += 1;
+    const v = viewer('guild', 'Discord');
+    const unknown = (when: string) => `${noun} not applied: the bot does not know what was saved when ${when}. That may be long ago, before the bot restarted or by someone else. The panel shows what is saved now; press ${label} again.`;
+    expect(reason(await v.submit(id, action === 'reset' ? v.text('confirm_text', 'RESET') : v.upload({ n: 9 })))).toBe(unknown('this pop-up was opened'));
+    user += 1;
+    const other = viewer('guild', 'Discord');
+    expect(reason(await other.press(action))).toBe(unknown('this panel was drawn'));
+    expect(guildFile()).toEqual({ n: 5 });
+  });
+
+  it("two people with the panel open: one's Reset All is refused after the other's Save", async () => {
+    saved({ n: 5 });
+    const [ann, bob] = [viewer('guild', 'web', 'ann134'), viewer('guild', 'web', 'bob134')];
+    await ann.show();
+    await bob.show();
+    await bob.change('7');
+    expect(reason(await bob.press('save'))).toBeUndefined();
+    expect(reason(await ann.press('reset'))).toContain('"Count" changed after this panel was drawn');
+    expect(guildFile()).toEqual({ n: 7 });
+  });
+
+  it.each(BUTTONS)('%s compares with the view it is pressed on, when one person has the panel open twice', async (action, label, noun) => {
+    for (const way of ['Discord', 'web'] as const) {
+      for (const scope of ['guild', 'system'] as const) {
+        const store = scope === 'guild' ? saved : global;
+        store({ n: 5 });
+        const [older, newer] = [viewer(scope, way, 'web-ui-owner'), viewer(scope, way, 'web-ui-owner')];
+        await older.show();
+        store({ n: 6 });
+        await newer.show();
+        const answer = await older.press(action);
+        expect(answer.modal).toBeUndefined();
+        expect(reason(answer)).toBe(`${noun} not applied: the saved value of "Count" changed after this panel was drawn. The panel shows what is saved now; press ${label} again.`);
+        expect((await newer.press(action)).modal).toBeDefined();
+        expect((await older.press(action)).modal).toBeDefined();
+      }
+    }
+  });
+
+  it.each(BUTTONS)('%s after a restart opens when what is saved is what the panel shows, and is refused when it is not', async (action, label, noun) => {
+    saved({ n: 5, t: 'x' });
+    const press = async (id: string): Promise<any> => handleSettingsButton({
+      context: { client, guildId: GUILD, userId: 'u' }, moduleName: MODULE, category: 'cat', schema, defaultSection: 'main', panelId: 'p',
+      getState: () => ({ currentSection: 'main', currentPage: 0, pendingChanges: {} }), setState: () => undefined, getDrawn: () => undefined, render: () => ({}),
+    } as any, `${id}_${MODULE}_cat`);
+    expect((await press(`${action}${savedMark({ t: 'x', n: 5 })}`)).modal).toBeDefined();
+    const answer = await press(`${action}${savedMark({ t: 'x', n: 4 })}`);
+    expect(answer.modal).toBeUndefined();
+    expect(reason(answer)).toBe(`${noun} not applied: the saved values changed after this panel was drawn. The panel shows what is saved now; press ${label} again.`);
+  });
+
+  it('the Reset All and Upload ids of a module with a long name fit Discord and still work', async () => {
+    saved({ n: 5 });
+    const rig = open(schema, 'guild', 'c'.repeat(100 - `panel_settings_${MODULE}_btn_download_${MODULE}_`.length));
+    const view = await rig.show();
+    for (const action of ['reset', 'upload']) {
+      const id = view.row(action)[0].custom_id;
+      expect(id).toHaveLength(100);
+      expect((await rig.press(id)).modal).toBeDefined();
+    }
+  });
+
+  it("the console's Reset All and Upload are based on what is saved at that moment", async () => {
+    saved({ n: 5 });
+    const v = viewer('guild', 'console');
+    await v.show();
+    saved({ n: 6 });
+    expect(reason(await v.send({ n: 9 }))).toBeUndefined();
+    expect(guildFile()).toEqual({ n: 9 });
+    expect(reason(await v.reset())).toBeUndefined();
+    expect(guildFile()).toBeUndefined();
+  });
+
+  it('an Upload pop-up opened over unsaved changes says that they are dropped, and drops them', async () => {
+    for (const way of ['Discord', 'web'] as const) {
+      saved({ n: 5 });
+      const v = viewer('guild', way);
+      await v.show();
+      expect(JSON.stringify((await v.press('upload')).modal)).not.toContain('unsaved');
+      await v.change('7');
+      const pop = await v.press('upload');
+      expect(JSON.stringify(pop.modal)).toContain('This panel holds unsaved changes to \\"Count\\". They are dropped when the upload is applied. To keep them, close this and press Save first.');
+      expect(reason(await v.submit(v.idOf(pop), v.upload({ t: 'x' })))).toBeUndefined();
+      expect(guildFile()).toEqual({ n: 5, t: 'x' });
+      expect(reason(await v.press('save'))).toContain('holds no unsaved changes');
+      user += 1;
+    }
+  });
+
+  it('an upload never drops unsaved changes nobody was told about: they are kept, and named first', async () => {
+    const told = (again: string) => `Upload not applied: this panel holds unsaved changes to "Count", and an upload drops them. Save them first, or ${again} again to drop them.`;
+    saved({ n: 5 });
+    const v = viewer('guild', 'Discord');
+    await v.show();
+    const early = await v.opened('upload');
+    await v.change('7');
+    expect(reason(await v.submit(early, v.upload({ t: 'x' })))).toBe(told('press Upload'));
+    await v.press('save');
+    expect(guildFile()).toEqual({ n: 7 });
+
+    user += 1;
+    const smdb = viewer('guild', 'console');
+    await smdb.change('8');
+    expect(reason(await smdb.send({ t: 'x' }))).toBe(told('send the upload'));
+    await smdb.change('9');
+    expect(reason(await smdb.send({ t: 'x' }))).toBe(told('send the upload'));
+    expect(guildFile()).toEqual({ n: 7 });
+    expect(reason(await smdb.send({ t: 'x' }))).toBeUndefined();
+    expect(guildFile()).toEqual({ n: 7, t: 'x' });
+  });
+
+  it.each<[string, string, Record<string, unknown>, unknown, string]>([
+    ['edit', 'string', { value: ['a'] }, 'x', 'value takes one value, not a list'], ['edit', 'number', { value: { a: 1 } }, 5, 'value takes one value, not an object'],
+    ['edit', 'boolean', { value: [true] }, true, 'value takes one value, not a list'], ['sysedit', 'number', { hard_max: [9] }, 5, 'hard_max takes one value, not a list'],
+    ['color', 'color', { custom_hex: ['#abc'] }, '#112233', 'custom_hex takes one value, not a list'],
+    ['select', 'select', { value: { a: 1 } }, 'a', 'value takes a text or a list of texts, not an object'],
+    ['multiselect', 'multiSelect', { value: ['a', ['b']] }, ['a'], 'value takes a text or a list of texts, not a list that holds a list'],
+  ])("the console's %s submit of a list or an object for a %s names the setting and records nothing", async (action, type, fields, value, wrong) => {
+    global({ v: value });
+    const { panel } = open(schemaOf({ v: def(type, { label: 'Thing', options: [{ label: 'A', value: 'a' }] }) }), 'system');
+    const adapter = new PanelWebUIAdapter(client, new Map([[panel.id, panel]]) as never, {} as never);
+    const answer = await adapter.handleWebUIModal(panel.id, `${action}_v_${MODULE}_cat`, fields, `u${user}`);
+    expect(answer.success).toBe(true);
+    expect(answer.data?.notification?.message).toBe(`Nothing was recorded for "Thing": the field ${wrong}.`);
+    await adapter.handleWebUIButton(panel.id, `save_${MODULE}_cat`, `u${user}`);
+    expect(globalFile()).toEqual({ v: value });
+  });
+
+  it('an Edit the web panel cannot open is explained to its presser, and the other viewers keep the panel', async () => {
+    const ids = numbered(26, n => String(900000000000000000n + BigInt(n)));
+    saved({ long: 'x'.repeat(4001), roles: ids });
+    const { panel } = open(schemaOf({ long: def('string', { label: 'Long' }), roles: def('multiRole', { label: 'Roles', order: 1 }) }));
+    const adapter = new PanelWebUIAdapter(client, new Map([[panel.id, panel]]) as never, {} as never);
+    for (const [id, why] of [['edit_long', '"Long" is longer than Discord can edit (at most 4000 characters). Change it with Upload.'],
+      ['edit_roles', '"Roles" holds more entries than Discord can edit (at most 25). Change it with Upload.'], ['edit_gone', 'Setting "gone" not found.'], ['fly', 'Unknown action: fly']]) {
+      const answer = await adapter.handleWebUIButton(panel.id, `${id}_${MODULE}_cat`, `u${user}`, GUILD);
+      expect(reason(answer.data)).toBe(why);
+      drawnPanel(answer.data);
+      drawnPanel(answer.liveUpdate!.response);
+    }
+  });
+
+  it("a list sent as the console's confirmation of Reset All cancels it", async () => {
+    saved({ n: 5 });
+    const v = viewer('guild', 'console');
+    expect(reason(await v.submit(`reset_${MODULE}_cat`, { confirm_text: ['RESET'] }))).toBe('Reset cancelled. Type RESET to confirm.');
+    expect(guildFile()).toEqual({ n: 5 });
   });
 });

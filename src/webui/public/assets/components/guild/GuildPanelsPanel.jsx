@@ -129,7 +129,8 @@ function GuildPanelsPanel({ guild, user, onBack }) {
         }
         // If the response contains a modal, save current panel state for cancel restoration
         if (result.panel?.modal) {
-          setPreModalPanelData(panelData);
+          // Without its message, which a cancel would show a second time
+          setPreModalPanelData(panelData && { ...panelData, notification: undefined });
         } else {
           setPreModalPanelData(null);
         }

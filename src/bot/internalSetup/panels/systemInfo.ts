@@ -223,6 +223,11 @@ const systemInfoPanel: PanelOptions = {
     return createV2Response([container]);
   },
 
+  handlerNames: [
+    'guilds_page', 'guilds_filtered_page', 'guild_detail', 'guild_leave', 'guild_blacklist', 'confirm_leave', 'confirm_blacklist',
+    'blacklist_page', 'show_note_modal', 'clear_search', 'show_search_modal',
+  ],
+
   handleButton: async (context: PanelContext, buttonId: string): Promise<PanelResponse> => {
     // Handle guild pagination: guilds_page_{number}
     if (buttonId.startsWith('guilds_page_')) {

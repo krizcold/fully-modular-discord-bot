@@ -658,6 +658,14 @@ describe('R4 (c): a web UI restart after an owner action', () => {
     restarted.stop();
   });
 
+  it('NB134: recordActionView keeps the view without the message for the one who pressed', () => {
+    const since = registerInterest(G, 'p')!;
+    const answer = { success: true, data: { content: 'View', notification: { type: 'error', message: 'Not saved' } } };
+    expect(recordActionView(G, 'p', since, answer)).toBe(1);
+    expect(liveAnswer(G, 'p', since).data).toEqual({ content: 'View' });
+    expect(answer.data.notification.message).toBe('Not saved');
+  });
+
   it('recordActionView keeps nothing for another interest, a modal, a refusal or an unwatched pair', () => {
     expect(recordActionView(G, 'p', 1, { success: true, data: VIEW })).toBeNull();
     const since = registerInterest(G, 'p')!;

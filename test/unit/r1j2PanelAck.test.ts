@@ -10,6 +10,7 @@ import modalEvent from '../../src/bot/internalSetup/events/interactionCreate/mod
 import { registerPanelButtonHandler } from '../../src/bot/internalSetup/utils/panel/panelButtonHandler';
 import { registerPanelDropdownHandler } from '../../src/bot/internalSetup/utils/panel/panelDropdownHandler';
 import { registerPanelModalHandler } from '../../src/bot/internalSetup/utils/panel/panelModalHandler';
+import { handlerName, parseButtonCustomId, parseDropdownCustomId, parseModalCustomId } from '../../src/bot/internalSetup/utils/panel/panelCustomIds';
 import { callbackType, EPHEMERAL, rawButton, rawModal, rig, storeGuild, textOf } from '../helpers/gateRig';
 import { fakeClock } from '../helpers/readinessRig';
 
@@ -50,6 +51,65 @@ const modal = (fromMessage: boolean) => ({ ...rawModal(nextId(), fromMessage), d
 const form = () => new ModalBuilder().setCustomId('panel_p_modal_f').setTitle('Form').addComponents(
   new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('t').setLabel('T').setStyle(TextInputStyle.Short)),
 );
+
+describe('NB137: the log lines of a press', () => {
+  const ID = '123456789012345678';
+  const said = () => [warn, error, console.log as unknown as MockInstance].flatMap(spy => spy.mock.calls.map(call => String(call[0])));
+  const raws: Record<string, () => any> = {
+    button: () => ({ ...button(), data: { custom_id: `panel_p_btn_view_${ID}`, component_type: ComponentType.Button } }),
+    dropdown: () => ({ ...select(), data: { custom_id: `panel_p_dropdown_view_${ID}`, component_type: ComponentType.StringSelect, values: [ID] } }),
+    modal: () => ({ ...modal(true), data: { custom_id: `panel_p_modal_view_${ID}`, components: [] } }),
+  };
+  const HANDLERS = {
+    button: ['PanelButtonHandler', registerPanelButtonHandler, buttonEvent], dropdown: ['PanelDropdownHandler', registerPanelDropdownHandler, dropdownEvent],
+    modal: ['PanelModalHandler', registerPanelModalHandler, modalEvent],
+  } as const;
+  const panels = new Map([['p', { id: 'p', _moduleName: 'mod' }]]);
+
+  it.each([
+    ['button', async () => ({ content: 'View' }), 'Button handled successfully: '], ['button', async () => null, 'No response from button handler: '],
+    ['button', async () => { throw new Error('broken'); }, 'Error handling button '], ['button', async () => ({ modal: form() }), 'Modal shown for button: '],
+    ['dropdown', async () => ({ content: 'View' }), 'Dropdown handled successfully: '], ['dropdown', async () => { throw new Error('broken'); }, 'Error handling dropdown '],
+    ['modal', async () => ({ content: 'View' }), 'Modal handled successfully: '], ['modal', async () => { throw new Error('broken'); }, 'Error handling modal '],
+  ] as Array<[keyof typeof HANDLERS, () => Promise<any>, string]>)('a %s: panel, handler and module are named, and no id is (%#)', async (kind, handler, end) => {
+    const { client, emit } = panelClient();
+    const [tag, register, event] = HANDLERS[kind];
+    (register as any)(client, handler, panels);
+    await emit(raws[kind](), i => (event as any)(client, i));
+    const lines = said().filter(line => line.startsWith(`[${tag}]`));
+    expect(lines.some(line => line.startsWith(`[${tag}] Handling ${kind}: p/view (module mod)`))).toBe(true);
+    expect(lines.some(line => line.startsWith(`[${tag}] ${end}p/view (module mod)`))).toBe(true);
+    expect(said().join('\n')).not.toContain(ID);
+  });
+
+  it('an id out of the panel format is logged without what follows its first word', () => {
+    for (const parse of [parseButtonCustomId, parseDropdownCustomId, parseModalCustomId]) {
+      expect(parse(`view_${ID}`)).toBeNull();
+      expect(parse(`panel_p_x_${ID}`)).toBeNull();
+    }
+    expect(said()).toContain('[PanelButtonHandler] Invalid panel button format: view');
+    expect(said().join('\n')).not.toContain(ID);
+  });
+
+  it.each([['view_1', 'view'], ['editX3QZ_n_mod_cat', 'edit'], [ID, 'unnamed'], ['_x', 'unnamed'], ['addRole_1', 'addRole'], ['resetABCDEF012345_mod_cat', 'reset']])('%s is logged as %s', (id, name) => {
+    expect(handlerName(id)).toBe(name);
+  });
+
+  it.each([
+    ['confirm_leave_1', 'confirm_leave'], ['confirm_leave', 'confirm_leave'], ['confirm_leave_all_1', 'confirm_leave_all'],
+    ['confirm_leaver_1', 'confirm'], ['confirm_john_1', 'confirm'],
+  ])('%s of a panel that declares its names is logged as %s', (id, name) => {
+    expect(handlerName(id, ['confirm_leave', 'confirm_leave_all'])).toBe(name);
+  });
+
+  it('a panel answer with a message edits the view and then tells the member', async () => {
+    const { client, wire, emit } = panelClient();
+    registerPanelButtonHandler(client, async () => ({ content: 'View', notification: { type: 'error', message: 'Save not applied' } }) as never, panels);
+    await emit(button(), i => buttonEvent(client, i));
+    expect(wire.map(textOf).filter(Boolean)).toEqual(['View', '\u274C Save not applied']);
+    expect(wire[wire.length - 1].body.flags & EPHEMERAL).toBe(EPHEMERAL);
+  });
+});
 
 describe('the panel button', () => {
   it('a slow handler is acknowledged at the emit plus 2.5 s, then edits its view', async () => {
@@ -112,7 +172,7 @@ describe('the panel button', () => {
     expect(wire.map(callbackType)[0]).toBe(InteractionResponseType.DeferredMessageUpdate);
     expect(wire.slice(1).map(textOf)).toEqual([LATE_MODAL]);
     expect(wire[1].body.flags & EPHEMERAL).toBe(EPHEMERAL);
-    expect(warn.mock.calls.map(c => String(c[0]))).toContain('[PanelButtonHandler] Cannot show modal after deferring for: panel_p_btn_go');
+    expect(warn.mock.calls.map(c => String(c[0]))).toContain('[PanelButtonHandler] Cannot show modal after deferring for: p/go');
   });
 
   it('a late modal whose follow-up fails logs that the member could not be told, not an error', async () => {
@@ -248,7 +308,7 @@ describe('the panel dropdown', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await done;
     expect(wire.map(callbackType)).toEqual([InteractionResponseType.Modal]);
-    expect((console.log as unknown as MockInstance).mock.calls.map(c => String(c[0]))).toContain('[PanelDropdownHandler] Modal shown for dropdown: panel_p_dropdown_d');
+    expect((console.log as unknown as MockInstance).mock.calls.map(c => String(c[0]))).toContain('[PanelDropdownHandler] Modal shown for dropdown: p/d');
   });
 
   it('a modal returned after the deadline gets the follow-up, not a second response', async () => {
@@ -260,7 +320,7 @@ describe('the panel dropdown', () => {
     await done;
     expect(wire.map(callbackType)[0]).toBe(InteractionResponseType.DeferredMessageUpdate);
     expect(wire.slice(1).map(textOf)).toEqual([LATE_MODAL]);
-    expect(warn.mock.calls.map(c => String(c[0]))).toContain('[PanelDropdownHandler] Cannot show modal after deferring for: panel_p_dropdown_d');
+    expect(warn.mock.calls.map(c => String(c[0]))).toContain('[PanelDropdownHandler] Cannot show modal after deferring for: p/d');
     expect(error).not.toHaveBeenCalled();
   });
 
@@ -277,7 +337,7 @@ describe('the panel dropdown', () => {
     await done;
     expect(acted).toBe(true);
     expect(wire).toEqual([]);
-    expect(warn.mock.calls.map(c => String(c[0]))).toContain('[PanelDropdownHandler] panel_p_dropdown_d acknowledged too late; the action ran');
+    expect(warn.mock.calls.map(c => String(c[0]))).toContain('[PanelDropdownHandler] p/d acknowledged too late; the action ran');
     expect(error).not.toHaveBeenCalled();
   });
 });
@@ -325,7 +385,7 @@ describe('the panel modal', () => {
     await done;
     expect(acted).toBe(true);
     expect(wire).toEqual([]);
-    expect(warn.mock.calls.map(c => String(c[0]))).toContain('[PanelModalHandler] panel_p_modal_m acknowledged too late; the action ran');
+    expect(warn.mock.calls.map(c => String(c[0]))).toContain('[PanelModalHandler] p/m acknowledged too late; the action ran');
     expect(error).not.toHaveBeenCalled();
   });
 });

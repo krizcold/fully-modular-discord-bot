@@ -5,8 +5,9 @@ import { registerModalHandler } from '../../events/interactionCreate/modalSubmit
 import { PanelContext, PanelResponse } from '../../../types/panelTypes';
 import { DISCORD_EPHEMERAL_FLAG } from '../../../constants';
 import { getNavigationContext, storeNavigationContext, detectAccessMethodFromMessage } from './panelButtonHandler';
-import { parseModalCustomId } from './panelCustomIds';
-import { withAutoDefer } from './panelAutoDefer';
+import { panelSite, parseModalCustomId } from './panelCustomIds';
+import { tellPresser, withAutoDefer } from './panelAutoDefer';
+import { answerWrites } from '../dataBackends/replyGate';
 import { refusedOnSharedPanel } from './panelUserGate';
 import { findReturnTargetInMessage } from './adminPanelReturn';
 
@@ -41,8 +42,6 @@ async function handleModalFromModalHandler(
   handleModalInteraction: (context: PanelContext, modalId: string) => Promise<PanelResponse | null>,
   panels: Map<string, any>
 ): Promise<void> {
-  console.log(`[PanelModalHandler] Handling modal: ${interaction.customId}`);
-
   const customId = interaction.customId;
 
   // Parse the panel modal customId
@@ -52,7 +51,8 @@ async function handleModalFromModalHandler(
   }
 
   const { panelId, modalId } = parsed;
-  console.log(`[PanelModalHandler] Parsed - panelId: ${panelId}, modalId: ${modalId}`);
+  const site = panelSite(panels.get(panelId), panelId, modalId);
+  console.log(`[PanelModalHandler] Handling modal: ${site}`);
 
   const navContext = interaction.message ? getNavigationContext(interaction.message.id) : null;
 
@@ -88,7 +88,7 @@ async function handleModalFromModalHandler(
   try {
     const { response, expired } = await withAutoDefer(interaction, handleModalInteraction(context, modalId));
     if (expired) {
-      console.warn(`[PanelModalHandler] ${interaction.customId} acknowledged too late; the action ran`);
+      console.warn(`[PanelModalHandler] ${site} acknowledged too late; the action ran`);
       return;
     }
 
@@ -98,8 +98,14 @@ async function handleModalFromModalHandler(
         if (!interaction.replied && !interaction.deferred) {
           await interaction.deferUpdate();
         }
-        await interaction.editReply(response);
+        // For a write that did not land the reply gate tells the presser, and the panel stays with its buttons.
+        const landed = await answerWrites(interaction);
+        if (landed) await interaction.editReply(response);
         storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo);
+        if (!landed) {
+          console.log(`[PanelModalHandler] Modal ran, but its writes are not confirmed: ${site}`);
+          return;
+        }
       } else {
         // Modal came from slash command - use regular reply
         if (interaction.replied || interaction.deferred) {
@@ -121,28 +127,14 @@ async function handleModalFromModalHandler(
         }
       }
 
-      // Send notification as followUp if present and not silent
-      if (response.notification && !response.notification.silent) {
-        const emoji = response.notification.type === 'error' ? '❌' :
-                      response.notification.type === 'warning' ? '⚠️' :
-                      response.notification.type === 'success' ? '✅' : 'ℹ️';
-        const title = response.notification.title ? `**${response.notification.title}**\n` : '';
-        try {
-          await interaction.followUp({
-            content: `${emoji} ${title}${response.notification.message}`,
-            flags: DISCORD_EPHEMERAL_FLAG
-          });
-        } catch (followUpError) {
-          console.error('[PanelModalHandler] Failed to send notification:', followUpError);
-        }
-      }
+      await tellPresser(interaction, 'PanelModalHandler', response.notification);
 
-      console.log(`[PanelModalHandler] Modal handled successfully: ${customId}`);
+      console.log(`[PanelModalHandler] Modal handled successfully: ${site}`);
     } else {
-      console.log(`[PanelModalHandler] No response from modal handler: ${customId}`);
+      console.log(`[PanelModalHandler] No response from modal handler: ${site}`);
     }
   } catch (error) {
-    console.error(`[PanelModalHandler] Error handling modal ${customId}:`, error);
+    console.error(`[PanelModalHandler] Error handling modal ${site}:`, error);
 
     const errorResponse = {
       content: '❌ An error occurred while processing the modal submission.',

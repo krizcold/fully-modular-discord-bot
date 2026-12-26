@@ -70,6 +70,72 @@ async function openPanel(r: ReturnType<typeof panelsRig>) {
   await settle();
 }
 
+describe('NB134: the message of a panel answer', () => {
+  it('still goes after 5 seconds when a live update without it redraws the panel meanwhile', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const props: any = { panelData: { content: 'View', notification: { type: 'error', message: 'Not saved' } } };
+    const m = mount(path.join(PUBLIC, 'assets/components/panels/PanelViewer.jsx'), 'PanelViewer', props, { PanelRenderer: () => ({ type: 'panel', props: {}, children: [] }) });
+    const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+    const shown = () => m.all((el: El) => el.props.className === 'panel-notification').map(el => m.text(el));
+    await flush();
+    expect(shown().join()).toContain('Not saved');
+    props.panelData = { content: 'View' };
+    m.rerender();
+    await flush();
+    expect(shown()).toHaveLength(1);
+    vi.advanceTimersByTime(4900);
+    await flush();
+    expect(shown()).toHaveLength(1);
+    vi.advanceTimersByTime(200);
+    await flush();
+    expect(shown()).toEqual([]);
+  });
+});
+
+describe('NB134: a refusal, then the pop-up, then Cancel', () => {
+  const REFUSED = { content: 'View', notification: { type: 'error', message: 'Reset not applied' } };
+
+  it('in the main web panel brings the panel back without the refusal', async () => {
+    const answers = [REFUSED, { modal: { title: 'Reset' } }];
+    const r = panelsRig({ '/panels/button': () => ({ success: true, panel: answers.shift() }) });
+    await openPanel(r);
+    r.viewer.props.onButton('reset');
+    await settle();
+    expect(r.viewer.props.panelData).toEqual(REFUSED);
+    r.viewer.props.onButton('reset');
+    await settle();
+    expect(r.viewer.props.panelData).toEqual({ modal: { title: 'Reset' } });
+    r.viewer.props.onModalCancel();
+    await settle();
+    expect(r.viewer.props.panelData).toEqual({ content: 'View' });
+  });
+
+  it("in a server's web panel brings the panel back without the refusal", async () => {
+    const answers = [REFUSED, { modal: { title: 'Reset' } }];
+    const guildApi = {
+      getPanelList: async () => ({ success: true, panels: [{ id: 'p', name: 'Panel P', scope: 'guild' }] }),
+      executePanel: async () => ({ success: true, panel: { content: 'View' } }),
+      handleButton: async () => ({ success: true, panel: answers.shift() }),
+    };
+    const shown: { viewer: any; list: any } = { viewer: null, list: null };
+    const PanelViewer = (props: any) => { shown.viewer = props; return { type: 'panel-viewer', props: {}, children: [] }; };
+    const PanelList = (props: any) => { shown.list = props; return { type: 'panel-list', props: {}, children: [] }; };
+    mount(path.join(PUBLIC, 'assets/components/guild/GuildPanelsPanel.jsx'), 'GuildPanelsPanel', { guild: { id: TEST_GUILD, name: 'G' }, user: { id: '1' }, onBack: () => undefined }, { guildApi, PanelViewer, PanelList });
+    await settle();
+    shown.list.onSelectPanel('p');
+    await settle();
+    shown.viewer.onButton('reset');
+    await settle();
+    expect(shown.viewer.panelData).toEqual(REFUSED);
+    shown.viewer.onButton('reset');
+    await settle();
+    expect(shown.viewer.panelData).toEqual({ modal: { title: 'Reset' } });
+    shown.viewer.onModalCancel();
+    await settle();
+    expect(shown.viewer.panelData).toEqual({ content: 'View' });
+  });
+});
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   vi.spyOn(console, 'error').mockImplementation(() => undefined);

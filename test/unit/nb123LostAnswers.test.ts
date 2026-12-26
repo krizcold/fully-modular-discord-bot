@@ -197,19 +197,19 @@ describe('a button whose answer is lost', () => {
     expect(errors()).toEqual([]);
   });
 
-  it('that saves settings which could not be written, and the panel is drawn all the same', async () => {
+  it('that saves settings which could not be written: the panel comes back with its reason, and sends nothing itself', async () => {
     const { client, wire, emit } = refusing();
     let drawn: unknown;
     await emit(pressed('panel_settings_m_btn_save'), async interaction => {
       const state: any = { pendingChanges: { title: 'x' }, bases: new Map([['title', { saved: undefined, limit: {} }]]) };
       drawn = await handleSettingsButton({
         context: { interaction, client, guildId: '77' }, moduleName: 'm', category: 'c', panelId: 'settings_m',
-        schema: { settings: {} }, getState: () => state, setState: () => undefined, render: () => 'drawn',
+        schema: { settings: {} }, getState: () => state, setState: () => undefined, render: () => ({ content: 'drawn' }),
       } as any, 'save');
     });
-    expect(drawn).toBe('drawn');
+    expect(drawn).toMatchObject({ content: 'drawn', notification: { type: 'error', message: expect.stringMatching(/^Save not applied: /) } });
     expect(wire).toEqual([]);
-    expect(lines()).toEqual([refusedLine('button unregistered')]);
+    expect(lines()).toEqual([]);
   });
 
   it.each([

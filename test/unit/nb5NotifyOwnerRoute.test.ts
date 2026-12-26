@@ -386,7 +386,9 @@ describe('decision 14 with decision 23: the place', () => {
         ? `${refusal}: Discord answered ${code} ${message}. Nothing was posted; give the bot access to that channel in Discord, or choose another place with \`smdb api PUT /api/setup/owner-channel\`.`
         : `${refusal}; nothing was posted`,
     } });
-    expect(ownerChannelState().lastRefusal).toMatchObject({ channelId: C });
+    // NB137: only a refusal about the channel is kept as the channel's.
+    if (advice) expect(ownerChannelState().lastRefusal).toMatchObject({ channelId: C });
+    else expect(ownerChannelState().lastRefusal).toBeNull();
   });
 
   it.each([

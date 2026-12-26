@@ -14,6 +14,7 @@ import {
 import { DISCORD_EPHEMERAL_FLAG } from '../../constants';
 
 import { PanelLoader } from './panel/panelLoader';
+import { panelSite } from './panel/panelCustomIds';
 import { checkPanelPermissions } from './panel/panelPermissions';
 import { generateAdminPanel, getAdminPanelList } from './panel/adminPanelUI';
 import { registerPanelButtonHandler } from './panel/panelButtonHandler';
@@ -320,7 +321,7 @@ export class PanelManager {
 
       return injectReturnButtonIfNeeded(response, context);
     } catch (error) {
-      console.error(`[PanelManager] Error in panel button ${context.panelId}/${buttonId}:`, error);
+      console.error(`[PanelManager] Error in panel button ${panelSite(panel, context.panelId, buttonId)}:`, error);
       return createPanelError(
         'Button Error',
         'An error occurred while processing the button interaction.',
@@ -404,7 +405,7 @@ export class PanelManager {
 
       return injectReturnButtonIfNeeded(response, context);
     } catch (error) {
-      console.error(`[PanelManager] Error in panel modal ${context.panelId}/${modalId}:`, error);
+      console.error(`[PanelManager] Error in panel modal ${panelSite(panel, context.panelId, modalId)}:`, error);
       return createPanelError(
         'Modal Error',
         'An error occurred while processing the modal submission.',

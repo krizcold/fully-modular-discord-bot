@@ -117,6 +117,12 @@ export function isPanelView(data: unknown): boolean {
   return data !== null && typeof data === 'object' && !Array.isArray(data) && !('modal' in data) && !('returnToPanelList' in data);
 }
 
+/** An answer's view as the panel's other viewers get it: its message is for the one who pressed. */
+export function viewForOthers<T extends object>(view: T): Omit<T, 'notification'> {
+  const { notification: _message, ...rest } = view as T & { notification?: unknown };
+  return rest;
+}
+
 /**
  * An owner action's answer, as it is built: its view becomes the pair's kept state under a new version, so the kept
  * state is never older than a view a web panel shows. The new version, or null when the answer holds no view or the
@@ -127,7 +133,7 @@ export function recordActionView(guildId: string, panelId: string, since: number
   if (!interest || interest.since !== since) return null;
   const reply = answer as { success?: unknown; data?: unknown } | null;
   if (!reply || reply.success !== true || !isPanelView(reply.data)) return null;
-  keep(interest, reply.data);
+  keep(interest, viewForOthers(reply.data as object));
   return interest.version;
 }
 

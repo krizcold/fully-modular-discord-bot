@@ -18,6 +18,7 @@ import { applySharedOp } from '../../src/bot/internalSetup/utils/sharedOps';
 import { _resetRowQueue, rowQueue, shaOf, useWebuiSessions, type WebuiSessionDeps } from '../../src/bot/internalSetup/utils/sharedStore';
 import { _resetSharedMirror } from '../../src/bot/internalSetup/utils/sharedMirror';
 import { dataPath } from '../../src/utils/dataRoot';
+import { TIE_FILE_SHOWN } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
 import { setBackendKind } from '../helpers/backendKind';
 import { freshWriterLock } from '../helpers/nb10Rig';
 import { webuiSessions } from '../helpers/nb6WebuiSession';
@@ -124,6 +125,21 @@ describe("decision 42's A11: the land-or-cancel step over row ops", () => {
     expect(rowQueue.keys()).toEqual([]);
     expect(s.sessions()).toBe(0);
     expect(fs.existsSync(writerLockPath())).toBe(false);
+  });
+
+  it('NB142: a tie that appeared before the save ends the answer with its way out, and with no retry', async () => {
+    const tie = `The bot found two databases that accepted writes; delete ${TIE_FILE_SHOWN}, which the bot reads at every check`;
+    control.refusal = { refusal: tie, held: false };
+    const reply = await manager.runLocalOp('write', async () => {
+      expect(writeRawAtomicTracked(FILE, '{"a":1}')).toEqual({ accepted: true });
+      await vi.waitFor(() => expect(rowQueue.entryOf(KEY)?.triesFailed).toBeGreaterThanOrEqual(1));
+      return { ok: true, result: 1 };
+    });
+    expect(reply).toEqual({
+      ok: false, status: 503, code: 'disk',
+      error: `The database did not take the write of r.json, so your change was not saved. The web panel cannot use the bot's main database now: ${tie}.`,
+    });
+    expect(rowQueue.keys()).toEqual([]);
   });
 
   it('row 122: an op whose COMMIT answer was lost and whose landing check gets no answer is dropped and answers can\'t confirm', async () => {

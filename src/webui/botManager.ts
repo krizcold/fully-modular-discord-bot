@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { loadCredentials, validateCredentials, BotCredentials, resolveDataBackend } from '../utils/envLoader';
 import { cancelQueued, droppedByDeposition, fileTicketFailure, fileTicketState, filesPending, queuedFilePaths } from '../bot/internalSetup/utils/dataBackends/fileBackend';
+import { refusedByTie } from '../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { carriedWrites, landed, type LedgerTicket } from '../bot/internalSetup/utils/dataBackends/writeLedger';
 import { EXIT_DEPOSED, isSharedPath, sharedWritesSettled as rowWritesSettled } from '../bot/internalSetup/utils/dataManager';
 import { holderWords, onDeposed, probeWriterLock, readWriterHolder, releaseWriterLock, takeWriterLock, unconfirmedWords, writerLockPath } from '../bot/internalSetup/utils/writerLock';
@@ -2742,19 +2743,27 @@ export class BotManager {
       if (waitLeftOpen && !(rowTickets.length > 0 && rowTickets.every(landed))) return reply;
       return writes?.unknowable ? reply : saved();
     }
+    const inPart = partial || writes?.unknowable === true;
     // NB6 decision 42's A11: a row op whose COMMIT was not sent was cancelled with its session.
     const rowCancelled = cancelled.filter(r => r.row);
     if (rowCancelled.length > 0) {
       const names = [...new Set(rowCancelled.map(r => path.basename(r.path)))].join(', ');
       const causes = [...new Set(rowCancelled.map(r => r.errno).filter((e): e is string => !!e))];
+      const notSaved = `your change was not saved${inPart ? ' in full' : ''}`;
+      const tie = causes.find(refusedByTie);
+      if (tie) {
+        return {
+          ok: false, status: 503, code: 'disk',
+          error: `The database did not take the write of ${names}, so ${notSaved}. ${tie[0].toUpperCase()}${tie.slice(1)}.${sentence}`,
+        };
+      }
       return {
         ok: false, status: 503, code: 'disk',
-        error: `The database did not take the write of ${names} (${causes.length > 0 ? causes.join(', ') : ROW_NOT_SENT}), so your change was not saved${partial || writes?.unknowable === true ? ' in full' : ''}. Try again in a moment.${sentence}`,
+        error: `The database did not take the write of ${names} (${causes.length > 0 ? causes.join(', ') : ROW_NOT_SENT}), so ${notSaved}. Try again in a moment.${sentence}`,
       };
     }
     const files = cancelled.map(r => path.basename(r.path)).join(', ');
     const errnos = [...new Set(cancelled.map(r => r.errno).filter((e): e is string => !!e))];
-    const inPart = partial || writes?.unknowable === true;
     return {
       ok: false, status: 503, code: 'disk',
       error: `The disk did not take the write of ${files} (${errnos.length > 0 ? errnos.join(', ') : 'within 8 s'}), so your change was ${inPart ? `not saved in full. Check the disk. ${partialEnding(landedHere)}` : 'not saved. Check the disk, then try again.'}${sentence}`,

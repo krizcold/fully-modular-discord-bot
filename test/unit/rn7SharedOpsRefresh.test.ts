@@ -28,6 +28,7 @@ vi.mock('../../src/bot/internalSetup/utils/premiumManager', async orig => {
 });
 
 import { applySharedOp, type SharedOpReply } from '../../src/bot/internalSetup/utils/sharedOps';
+import { TIE_FILE_SHOWN } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
 import { setBackendKind } from '../helpers/backendKind';
 import { useTestConfirmWindow } from '../helpers/gateWindow';
 
@@ -50,6 +51,18 @@ afterEach(() => {
 const turns = async (n: number) => {
   for (let i = 0; i < n; i++) await new Promise(resolve => setImmediate(resolve));
 };
+
+describe('NB142: a refresh that a tie on record refuses', () => {
+  const tie = `The bot found two databases that accepted writes; delete ${TIE_FILE_SHOWN}, which the bot reads at every check`;
+  it.each([['the files', `data backend unreachable (${tie})`, true], ['the journal', tie, false]])('%s: the answer ends with the way out and promises nothing from a retry', async (_what, cause, files) => {
+    h.refresh = async () => (files ? { ok: false, cause } : { ok: true });
+    if (!files) h.journal = { ok: false, cause };
+    expect(await applySharedOp({ op: 'premium.setTier', args: { args: [] } })).toEqual({
+      ok: false, code: 'failed', refreshFailed: true,
+      error: `Can't read the current premium settings from the database; nothing was saved. ${tie}.`,
+    });
+  });
+});
 
 describe('a refresh that failed while its pass still writes', () => {
   it('answers only after the pass ended', async () => {

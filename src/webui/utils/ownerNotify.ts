@@ -1,7 +1,7 @@
 import { resolveDataBackend } from '../../utils/envLoader';
 import { atomicWriteFileSync } from '../../bot/internalSetup/utils/atomicWrite';
 import { FolderSyncError, writeErrorText } from '../../bot/internalSetup/utils/folderChain';
-import { channelCause, discordWords, hashNonce, placeWords, postInPlace, unsentWords, type OwnerPlace } from '../../utils/ownerMessages';
+import { channelCause, discordWords, hashNonce, placeWords, postInPlace, refusedByChannel, unsentWords, type OwnerPlace } from '../../utils/ownerMessages';
 import {
   noteChannelPosted, noteChannelRefusal, ownerMessagesFile, readOwnerChannelSetting, readOwnerMessageKey, recordOwnerMessageKey,
 } from './ownerChannel';
@@ -122,7 +122,7 @@ async function notifyOwner(text: string, key: string, deadline: number): Promise
     }
     if (place.kind === 'channel') {
       const cause = channelCause(post.failure);
-      noteChannelRefusal(place.id, cause);
+      if (refusedByChannel(post.failure)) noteChannelRefusal(place.id, cause);
       const refusal = `Discord refused the message in the chosen channel ${place.id} (${discordWords(post.failure)})`;
       if (post.failure.status !== 403 && post.failure.status !== 404) {
         return { status: 502, body: { success: false, error: `${refusal}; nothing was posted` } };

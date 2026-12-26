@@ -451,8 +451,9 @@ describe('a pop-up that could not show everything does not change what it left o
     const { ctx, state } = rig(def('string'), run(4001), {});
     const refused: any = await handleSettingsButton(ctx, 'edit_k_m_c');
     expect(refused.modal).toBeUndefined();
-    expect(refused.components[0].toJSON().components[0].content)
-      .toBe('## Error\n**string** is longer than Discord can edit (at most 4000 characters). Change it with Upload.');
+    expect(refused.content).toBe('view');
+    expect(refused.notification.message)
+      .toBe('**string** is longer than Discord can edit (at most 4000 characters). Change it with Upload.');
     expect(state.pendingChanges).toEqual({});
 
     const opened: any = await handleSettingsButton(rig(def('string'), run(4000), {}).ctx, 'edit_k_m_c');
@@ -506,8 +507,9 @@ describe('a pop-up that could not show everything does not change what it left o
     shorten(run(5000), 3000, 'guild');
     const refused: any = await handleSettingsButton(ctx, 'edit_k_m_c');
     expect(refused.modal).toBeUndefined();
-    expect(refused.components[0].toJSON().components[0].content)
-      .toBe('## Error\n**string** is saved with 5000 characters, more than its limit of 3000. An edit here would lose the rest. Change it with Upload.');
+    expect(refused.content).toBe('view');
+    expect(refused.notification.message)
+      .toBe('**string** is saved with 5000 characters, more than its limit of 3000. An edit here would lose the rest. Change it with Upload.');
 
     state.pendingChanges.k = 'typed';
     state.bases = new Map([['k', { saved: run(5000), limit: {} }]]);

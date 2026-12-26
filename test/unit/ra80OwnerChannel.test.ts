@@ -154,6 +154,12 @@ describe('putOwnerChannel on a JSON bot', () => {
     expect(ownerChannelState().lastRefusal).toMatchObject({ channelId: C, text: 'the bot cannot see that channel' });
   });
 
+  it("NB137: a test post refused because of the message is not kept as the channel's refusal", async () => {
+    ctl.post = { ok: false, failure: { cause: 'c', status: 400, code: 50035, message: 'Invalid Form Body' }, sent: true };
+    expect((await putOwnerChannel(host(), C)).status).toBe(400);
+    expect(ownerChannelState().lastRefusal).toBeNull();
+  });
+
   it('a test post that worked drops the old refusal even when the setting is not saved', async () => {
     noteChannelRefusal(C, 'old');
     const res = await putOwnerChannel(host({ ownerChannelWriteStart: () => ({ ok: false, running: { jobId: 'J', to: 'postgres' } }) }), C);

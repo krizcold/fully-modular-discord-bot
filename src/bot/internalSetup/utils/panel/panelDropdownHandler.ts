@@ -6,8 +6,9 @@ import { PanelContext, PanelResponse } from '../../../types/panelTypes';
 import { DISCORD_EPHEMERAL_FLAG } from '../../../constants';
 import { getNavigationContext, storeNavigationContext, detectAccessMethodFromMessage } from './panelButtonHandler';
 import { isActiveInstance } from './persistentPanelStorage';
-import { parseDropdownCustomId } from './panelCustomIds';
-import { tellLateForm, withAutoDefer } from './panelAutoDefer';
+import { panelSite, parseDropdownCustomId } from './panelCustomIds';
+import { tellLateForm, tellPresser, withAutoDefer } from './panelAutoDefer';
+import { answerWrites } from '../dataBackends/replyGate';
 import { refusedOnSharedPanel } from './panelUserGate';
 import { findReturnTargetInMessage } from './adminPanelReturn';
 
@@ -53,8 +54,6 @@ async function handleDropdownFromDropdownHandler(
   handleDropdownInteraction: (context: PanelContext, values: string[], dropdownId?: string) => Promise<PanelResponse>,
   panels: Map<string, any>
 ): Promise<void> {
-  console.log(`[PanelDropdownHandler] Handling dropdown: ${interaction.customId} (type: ${interaction.componentType})`);
-
   const customId = interaction.customId;
 
   // Parse the panel dropdown customId
@@ -64,9 +63,9 @@ async function handleDropdownFromDropdownHandler(
   }
 
   const { panelId, dropdownId } = parsed;
-  console.log(`[PanelDropdownHandler] Parsed - panelId: ${panelId}, dropdownId: ${dropdownId}`);
-
   const panel = panels.get(panelId);
+  const site = panelSite(panel, panelId, dropdownId);
+  console.log(`[PanelDropdownHandler] Handling dropdown: ${site} (type: ${interaction.componentType})`);
   const isPersistent = panel?.persistent;
   const isUnique = panel?.unique;
 
@@ -131,7 +130,7 @@ async function handleDropdownFromDropdownHandler(
   try {
     const { response, expired } = await withAutoDefer(interaction, handleDropdownInteraction(context, values, dropdownId));
     if (expired) {
-      console.warn(`[PanelDropdownHandler] ${customId} acknowledged too late; the action ran`);
+      console.warn(`[PanelDropdownHandler] ${site} acknowledged too late; the action ran`);
       return;
     }
 
@@ -140,28 +139,34 @@ async function handleDropdownFromDropdownHandler(
       // Show modal directly - only works if we haven't deferred yet
       if (!interaction.deferred && !interaction.replied) {
         await interaction.showModal(response.modal as any);
-        console.log(`[PanelDropdownHandler] Modal shown for dropdown: ${customId}`);
+        console.log(`[PanelDropdownHandler] Modal shown for dropdown: ${site}`);
       } else {
-        await tellLateForm(interaction, 'PanelDropdownHandler');
+        await tellLateForm(interaction, 'PanelDropdownHandler', site);
       }
       return;
     }
 
     if (response) {
-      if (interaction.replied || interaction.deferred) {
-        await interaction.editReply(response);
-      } else {
-        await interaction.update(response);
+      // For a write that did not land the reply gate tells the presser, and the panel stays with its menus.
+      const landed = await answerWrites(interaction);
+      if (landed) {
+        if (interaction.replied || interaction.deferred) await interaction.editReply(response);
+        else await interaction.update(response);
       }
 
       storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo, context.data?.state);
+      if (!landed) {
+        console.log(`[PanelDropdownHandler] Dropdown ran, but its writes are not confirmed: ${site}`);
+        return;
+      }
+      await tellPresser(interaction, 'PanelDropdownHandler', response.notification);
 
-      console.log(`[PanelDropdownHandler] Dropdown handled successfully: ${customId}`);
+      console.log(`[PanelDropdownHandler] Dropdown handled successfully: ${site}`);
     } else {
-      console.log(`[PanelDropdownHandler] No response from dropdown handler: ${customId}`);
+      console.log(`[PanelDropdownHandler] No response from dropdown handler: ${site}`);
     }
   } catch (error) {
-    console.error(`[PanelDropdownHandler] Error handling dropdown ${customId}:`, error);
+    console.error(`[PanelDropdownHandler] Error handling dropdown ${site}:`, error);
 
     const errorResponse = {
       content: '❌ An error occurred while processing the dropdown interaction.',

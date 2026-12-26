@@ -4,6 +4,7 @@
 // Discord's 3 s run out.
 
 import { DiscordAPIError, MessageFlags, RESTJSONErrorCodes } from 'discord.js';
+import type { PanelResponse } from '../../../types/panelTypes';
 import { ledgerOf } from '../dataBackends/writeLedger';
 
 const AUTO_DEFER_MS = 2500;
@@ -49,9 +50,22 @@ async function acknowledgeIfNone(interaction: any): Promise<void> {
 }
 
 /** A modal that came after the acknowledgement: the member is told to try again instead of seeing nothing. */
-export async function tellLateForm(interaction: any, where: string): Promise<void> {
-  console.warn(`[${where}] Cannot show modal after deferring for: ${interaction.customId}`);
+export async function tellLateForm(interaction: any, where: string, site: string): Promise<void> {
+  console.warn(`[${where}] Cannot show modal after deferring for: ${site}`);
   await interaction.followUp({ content: LATE_FORM_TEXT, flags: MessageFlags.Ephemeral }).catch((error: unknown) => {
     console.warn(`[${where}] Could not tell the member the form came too late:`, error);
   });
+}
+
+const SIGNS = { error: '❌', warning: '⚠️', success: '✅', info: 'ℹ️' };
+
+/** Sends an answer's message to the presser alone; a silent one is for the web panel only. */
+export async function tellPresser(interaction: any, where: string, notification: PanelResponse['notification']): Promise<void> {
+  if (!notification || notification.silent) return;
+  const title = notification.title ? `**${notification.title}**\n` : '';
+  try {
+    await interaction.followUp({ content: `${SIGNS[notification.type] ?? SIGNS.info} ${title}${notification.message}`, flags: MessageFlags.Ephemeral });
+  } catch (error) {
+    console.error(`[${where}] Failed to send notification:`, error);
+  }
 }

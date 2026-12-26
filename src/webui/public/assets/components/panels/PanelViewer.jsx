@@ -7,13 +7,15 @@ function PanelViewer({ panelData, onButton, onDropdown, onModal, onBack, onRefre
 
   // Show notification when panelData has one
   useEffect(() => {
-    if (panelData?.notification) {
-      setNotification(panelData.notification);
-      // Auto-dismiss after 5 seconds
-      const timer = setTimeout(() => setNotification(null), 5000);
-      return () => clearTimeout(timer);
-    }
+    if (panelData?.notification) setNotification(panelData.notification);
   }, [panelData?.notification]);
+
+  // Auto-dismiss after 5 seconds, also when a live update without the message redraws the panel meanwhile
+  useEffect(() => {
+    if (!notification) return undefined;
+    const timer = setTimeout(() => setNotification(null), 5000);
+    return () => clearTimeout(timer);
+  }, [notification]);
 
   const notificationStyles = {
     error: { background: '#ff4444', borderColor: '#cc0000' },

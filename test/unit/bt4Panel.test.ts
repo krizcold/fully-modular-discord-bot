@@ -1,4 +1,4 @@
-import type { Client } from 'discord.js';
+import { ActionRowBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, type Client } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WAIT_MS } from '../helpers/time.mjs';
 
@@ -116,6 +116,26 @@ describe('a panel run with no write', () => {
       const answer = await run(type, async () => VIEW);
       expect(answer).not.toHaveProperty('liveUpdate');
       expect(broadcasts.map(b => b.data.response)).toEqual([{ content: 'View' }]);
+    }
+  });
+
+  it('NB134: the message of an answer goes to the one who pressed, never to the panel\'s other viewers', async () => {
+    for (const type of ['panel:dropdown', 'panel:modal', 'panel:button'] as const) {
+      broadcasts = [];
+      const notification = { type: 'error', message: 'Not saved' };
+      expect(await run(type, async () => ({ ...VIEW, notification }))).toEqual({ success: true, data: { content: 'View', notification } });
+      expect(broadcasts.map(b => b.data.response)).toEqual([{ content: 'View' }]);
+    }
+  });
+
+  it('NB134: a pop-up opens only for the one who pressed: its answer carries no live update', async () => {
+    for (const type of ['panel:dropdown', 'panel:modal', 'panel:button'] as const) {
+      const modal = new ModalBuilder().setCustomId('panel_p_modal_f').setTitle('Form').addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('t').setLabel('T').setStyle(TextInputStyle.Short)),
+      );
+      const answer: any = await run(type, async () => ({ modal }));
+      expect(answer.data.modal.title).toBe('Form');
+      expect(broadcasts).toEqual([]);
     }
   });
 

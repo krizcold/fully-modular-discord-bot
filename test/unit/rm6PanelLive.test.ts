@@ -26,7 +26,7 @@ vi.mock('../../src/bot/internalSetup/utils/panelSerializer', async importOrigina
 
 import { _resetPanelLive, liveAnswer, liveVersionOf, registerInterest } from '../../src/bot/internalSetup/fleet/panelLive';
 import { PanelWebUIAdapter, sendLiveUpdate } from '../../src/bot/internalSetup/utils/panel/panelWebUIAdapter';
-import { updatePersistentPanel } from '../../src/bot/internalSetup/utils/panel/persistentPanelResponse';
+import { broadcastPanelUpdate, updatePersistentPanel } from '../../src/bot/internalSetup/utils/panel/persistentPanelResponse';
 import { serializePanelResponse } from '../../src/bot/internalSetup/utils/panelSerializer';
 
 const G = '4194304';
@@ -122,6 +122,21 @@ describe('rm6 updatePersistentPanel sends the live update after the edit', () =>
     const serialized = serializePanelResponse(response);
     expect(sent).toEqual([{ type: 'panel:live_update', data: { panelId: 'p1', guildId: G, sessionId: 's1', response: serialized } }]);
     expect(liveAnswer(G, 'p1', since)).toMatchObject({ success: true, data: serialized, version: 1 });
+  });
+
+  it.each([
+    ['a persistent panel pressed in Discord', (response: never) => updatePersistentPanel(client, 'p1', response, G)],
+    ['a broadcast', async (response: never) => broadcastPanelUpdate('p1', response, G)],
+  ] as const)('NB134: %s sends the other viewers the view without its message, and never a pop-up', async (_name, change) => {
+    const since = registerInterest(G, 'p1');
+    await change({ content: 'v', notification: { type: 'warning', message: 'for the presser' } } as never);
+    expect(sent).toEqual([{ type: 'panel:live_update', data: { panelId: 'p1', guildId: G, sessionId: null, response: { content: 'v' } } }]);
+    expect(liveAnswer(G, 'p1', since)).toMatchObject({ data: { content: 'v' }, version: 1 });
+    expect(JSON.stringify(liveAnswer(G, 'p1', since))).not.toContain('for the presser');
+
+    await change({ content: 'v', modal: { title: 'Form' } } as never);
+    expect(sent).toHaveLength(1);
+    expect(liveVersionOf(G, 'p1', since!)).toBe(1);
   });
 
   it('rm6 a live update that cannot be built is logged, and the panel update still reports the saved record', async () => {

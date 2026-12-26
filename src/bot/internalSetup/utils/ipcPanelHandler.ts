@@ -142,7 +142,7 @@ export async function answerPanelMessage(type: string, data: any, from: AnswerFr
 
   if (!READ_ONLY_TYPES.includes(type) && data && data.userId) {
     if (!consumeToken(String(data.userId))) {
-      console.warn(`[IPCPanelHandler] Rate limit exceeded for user ${data.userId}`);
+      console.warn(`[IPCPanelHandler] Rate limit of one user exceeded; refused ${type}`);
       return { success: false, ran: false, error: 'Rate limit exceeded. Please wait before trying again.' };
     }
   }

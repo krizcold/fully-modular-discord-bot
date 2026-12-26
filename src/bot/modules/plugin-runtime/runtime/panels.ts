@@ -351,6 +351,18 @@ function dropdownIdOf(context: PanelContext, given: string | undefined): string 
   return customId.split('_dropdown_')[1];
 }
 
+/** A press for a log line, without the value or the place its id carries; a button is named only as the plugin names it. */
+function pressSite(plugin: PluginDef, buttonId: string): string {
+  const p = parsePanelPress(buttonId);
+  if (p?.kind !== 'button') return p ? `button of a list (${p.kind})` : 'button';
+  return plugin.triggers.some(t => t.type === 'panelButton' && t.buttonId === p.buttonId) ? `button ${p.buttonId}` : 'button';
+}
+
+function formSite(plugin: PluginDef, modalId: string): string {
+  const formId = parseFormModal(modalId);
+  return plugin.triggers.some(t => t.type === 'form' && t.formId === formId) ? `form ${formId}` : 'form';
+}
+
 function build(client: Client, plugin: PluginDef, panel: PanelDef): PanelOptions {
   const pluginId = plugin.id;
   const panelId = panel.id;
@@ -380,14 +392,14 @@ function build(client: Client, plugin: PluginDef, panel: PanelDef): PanelOptions
     ...(panel.requiresChannel ? { requiresChannel: true } : {}),
     ...(panel.persistent ? { persistent: true } : {}),
     callback: context => guard('open', () => opened(client, pluginId, panelId, context)),
-    handleButton: (context, buttonId) => guard(`button ${buttonId}`, () => press(client, pluginId, panelId, context, buttonId)),
+    handleButton: (context, buttonId) => guard(pressSite(plugin, buttonId), () => press(client, pluginId, panelId, context, buttonId)),
     handleDropdown: (context, values, dropdownId) => guard('menu', () => {
       const id = dropdownIdOf(context, dropdownId);
       const list = id ? parseListDropdown(id) : null;
       const index = Number(values[0]);
       return list && Number.isInteger(index) ? openItem(client, pluginId, panelId, context, list.trigger, list.value, index) : opened(client, pluginId, panelId, context);
     }),
-    handleModal: (context, modalId) => guard(`form ${modalId}`, () => submitForm(client, pluginId, panelId, context, modalId)),
+    handleModal: (context, modalId) => guard(formSite(plugin, modalId), () => submitForm(client, pluginId, panelId, context, modalId)),
   };
 }
 

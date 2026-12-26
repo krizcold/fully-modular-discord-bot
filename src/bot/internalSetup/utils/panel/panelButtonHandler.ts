@@ -8,9 +8,10 @@ import {
 } from './persistentPanelWarning';
 import { getPersistentPanel, updatePersistentPanelState, isActiveInstance } from './persistentPanelStorage';
 import { createTitledContainer, createText, V2Colors } from './v2';
-import { parseButtonCustomId } from './panelCustomIds';
+import { panelSite, parseButtonCustomId } from './panelCustomIds';
 import { logLostAnswer } from '../lostAnswer';
-import { tellLateForm, withAutoDefer } from './panelAutoDefer';
+import { tellLateForm, tellPresser, withAutoDefer } from './panelAutoDefer';
+import { answerWrites } from '../dataBackends/replyGate';
 import { refusedOnSharedPanel } from './panelUserGate';
 import { PanelReturnTarget, findReturnTargetInMessage, parsePersistentWarningId } from './adminPanelReturn';
 
@@ -187,8 +188,6 @@ async function handleButtonFromButtonHandler(
   handleButtonInteraction: (context: PanelContext, buttonId: string) => Promise<PanelResponse | null>,
   panels: Map<string, any>
 ): Promise<void> {
-  console.log(`[PanelButtonHandler] Handling button: ${interaction.customId}`);
-
   const customId = interaction.customId;
 
   const parsed = parseButtonCustomId(customId);
@@ -197,9 +196,9 @@ async function handleButtonFromButtonHandler(
   }
 
   const { panelId, buttonId } = parsed;
-  console.log(`[PanelButtonHandler] Parsed - panelId: ${panelId}, buttonId: ${buttonId}`);
-
   const panel = panels.get(panelId);
+  const site = panelSite(panel, panelId, buttonId);
+  console.log(`[PanelButtonHandler] Handling button: ${site}`);
   const isPersistent = panel?.persistent;
   const isUnique = panel?.unique;
 
@@ -266,7 +265,7 @@ async function handleButtonFromButtonHandler(
     // A modal must be the first response, so the handler races the auto-defer instead of deferring at once.
     const { response, expired } = await withAutoDefer<PanelResponse | null>(interaction, handleButtonInteraction(context, buttonId));
     if (expired) {
-      console.warn(`[PanelButtonHandler] ${customId} acknowledged too late; the action ran`);
+      console.warn(`[PanelButtonHandler] ${site} acknowledged too late; the action ran`);
       return;
     }
 
@@ -275,9 +274,9 @@ async function handleButtonFromButtonHandler(
       // Show modal directly - only works if we haven't deferred yet
       if (!interaction.deferred && !interaction.replied) {
         await interaction.showModal(response.modal as any);
-        console.log(`[PanelButtonHandler] Modal shown for button: ${customId}`);
+        console.log(`[PanelButtonHandler] Modal shown for button: ${site}`);
       } else {
-        await tellLateForm(interaction, 'PanelButtonHandler');
+        await tellLateForm(interaction, 'PanelButtonHandler', site);
       }
       return;
     }
@@ -291,20 +290,7 @@ async function handleButtonFromButtonHandler(
     if (response && 'closePanel' in response && response.closePanel) {
       // Send notification as followUp BEFORE deleting (if present and not silent)
       // Silent notifications skip the Discord ephemeral message (Web-UI still shows popup)
-      if (response.notification && !response.notification.silent) {
-        const emoji = response.notification.type === 'error' ? '❌' :
-                      response.notification.type === 'warning' ? '⚠️' :
-                      response.notification.type === 'success' ? '✅' : 'ℹ️';
-        const title = response.notification.title ? `**${response.notification.title}**\n` : '';
-        try {
-          await interaction.followUp({
-            content: `${emoji} ${title}${response.notification.message}`,
-            flags: DISCORD_EPHEMERAL_FLAG
-          });
-        } catch (followUpError) {
-          console.error('[PanelButtonHandler] Failed to send close notification:', followUpError);
-        }
-      }
+      await tellPresser(interaction, 'PanelButtonHandler', response.notification);
       try {
         await interaction.deleteReply();
       } catch (deleteError) {
@@ -314,35 +300,22 @@ async function handleButtonFromButtonHandler(
     }
 
     if (response) {
-      if (isPersistent) {
-        storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo, context.data?.state);
-      } else {
-        await interaction.editReply(response);
-        storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo, context.data?.state);
+      // For a write that did not land the reply gate tells the presser, and the panel stays with its buttons.
+      const landed = await answerWrites(interaction);
+      if (landed && !isPersistent) await interaction.editReply(response);
+      storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo, context.data?.state);
+      if (!landed) {
+        console.log(`[PanelButtonHandler] Button ran, but its writes are not confirmed: ${site}`);
+        return;
       }
+      await tellPresser(interaction, 'PanelButtonHandler', response.notification);
 
-      // Send notification as followUp if present and not silent
-      if (response.notification && !response.notification.silent) {
-        const emoji = response.notification.type === 'error' ? '❌' :
-                      response.notification.type === 'warning' ? '⚠️' :
-                      response.notification.type === 'success' ? '✅' : 'ℹ️';
-        const title = response.notification.title ? `**${response.notification.title}**\n` : '';
-        try {
-          await interaction.followUp({
-            content: `${emoji} ${title}${response.notification.message}`,
-            flags: DISCORD_EPHEMERAL_FLAG
-          });
-        } catch (followUpError) {
-          console.error('[PanelButtonHandler] Failed to send notification:', followUpError);
-        }
-      }
-
-      console.log(`[PanelButtonHandler] Button handled successfully: ${customId}`);
+      console.log(`[PanelButtonHandler] Button handled successfully: ${site}`);
     } else {
-      console.log(`[PanelButtonHandler] No response from button handler: ${customId}`);
+      console.log(`[PanelButtonHandler] No response from button handler: ${site}`);
     }
   } catch (error) {
-    console.error(`[PanelButtonHandler] Error handling button ${customId}:`, error);
+    console.error(`[PanelButtonHandler] Error handling button ${site}:`, error);
 
     // Try to defer if not already done
     if (!interaction.deferred && !interaction.replied) {
@@ -372,14 +345,15 @@ async function handlePersistentWarningButtonFromHandler(
   panels: Map<string, any>
 ): Promise<void> {
   const customId = interaction.customId;
-  console.log(`[PanelButtonHandler] Handling persistent warning button: ${customId}`);
 
   if (customId === 'persistent_warning_cancel') {
+    console.log('[PanelButtonHandler] Handling persistent warning button: cancel');
     await handlePersistentWarningCancel(interaction);
     return;
   }
 
   const parsed = parsePersistentWarningId(customId);
+  console.log(`[PanelButtonHandler] Handling persistent warning button: ${parsed ? parsed.panelId : 'the id is malformed'}`);
   if (!parsed) {
     const c = createTitledContainer('❌ Invalid button format', undefined, V2Colors.danger);
     c.addTextDisplayComponents(createText('The interaction id is malformed.'));

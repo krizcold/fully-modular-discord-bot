@@ -22,6 +22,7 @@ import {
   refreshLastUpdate,
   CombinedUpdateCheckResult
 } from '../utils/botManagerAPI';
+import { handlerName } from '../utils/panel/panelCustomIds';
 import { updatePanelDynamic } from '../utils/panel/persistentPanelResponse';
 import { updatePersistentPanelState, removePersistentPanel, getAllPersistentPanels } from '../utils/panel/persistentPanelStorage';
 import { stoppedServing } from '../utils/servingGate';
@@ -179,8 +180,10 @@ const updateManagerPanel: PanelOptions = {
     });
   },
 
+  handlerNames: ['update_system', 'update_modules', 'update_everything', 'update_module', 'check_updates', 'back_to_main'],
+
   handleButton: async (context: PanelContext, buttonId: string): Promise<PanelResponse> => {
-    console.log(`[UpdateManagerPanel] Button ${buttonId} pressed by ${context.userId}`);
+    console.log(`[UpdateManagerPanel] Button ${handlerName(buttonId, updateManagerPanel.handlerNames)} pressed`);
 
     // Security check: Only panel owner can interact
     if (context.interaction && 'message' in context.interaction && context.interaction.message) {

@@ -7,9 +7,9 @@ import { serializePanelResponse, SerializedPanelResponse, extractUserIdsFromResp
 import { getAdminPanelList } from './adminPanelUI';
 import { PanelManagerConfig, PanelListItem } from '../../../types/panelTypes';
 import { loadCredentials } from '../../../../utils/envLoader';
-import { parseButtonCustomId } from './panelCustomIds';
+import { panelSite, parseButtonCustomId } from './panelCustomIds';
 import { checkPanelPermissions, isFromRequest, webMemberRefusal } from './panelPermissions';
-import { noteLiveChange } from '../../fleet/panelLive';
+import { isPanelView, noteLiveChange, viewForOthers } from '../../fleet/panelLive';
 import type { RegisteredButtonInfo } from '../../../types/commandTypes';
 import { withModule } from '../dataBackends/writeLedger';
 import { copyOfPanel, runAsModule } from '../moduleHandlers';
@@ -33,17 +33,20 @@ export function broadcastWebUIPanelUpdate(
 
 /**
  * NB15 decision 15: the one sender of 'panel:live_update'. The message goes to this machine's web UI as before, and
- * a change to a guild panel that another machine's web UI watches is kept for its next fetch.
+ * a change to a guild panel that another machine's web UI watches is kept for its next fetch. The other viewers get
+ * the view alone: a pop-up or a message is for the one who pressed.
  */
 export function sendLiveUpdate(data: { panelId: string; guildId: string | null; sessionId: string | null; response: unknown }): void {
+  if (!isPanelView(data.response)) return;
+  const response = viewForOthers(data.response as object);
   if (process.send) {
     try {
-      process.send({ type: 'panel:live_update', data });
+      process.send({ type: 'panel:live_update', data: { ...data, response } });
     } catch (error) {
       console.error('[PanelWebUIAdapter] Error broadcasting panel update:', error);
     }
   }
-  noteLiveChange(data.guildId, data.panelId, data.response);
+  noteLiveChange(data.guildId, data.panelId, response);
 }
 
 /**
@@ -189,7 +192,7 @@ async function executeWebUIPanel(
     return {
       success: true,
       data: serialized,
-      ...(broadcast && serialized && { liveUpdate: { panelId: context.panelId, guildId: context.guildId || null, response: serialized } })
+      ...(broadcast && { liveUpdate: { panelId: context.panelId, guildId: context.guildId || null, response: serialized } })
     };
   } catch (error) {
     console.error(`[PanelWebUIAdapter] Error executing panel ${context.panelId}:`, error);
@@ -413,10 +416,10 @@ export class PanelWebUIAdapter {
       return {
         success: true,
         data: serialized,
-        ...(serialized && { liveUpdate: { panelId, guildId: guildId || null, response: serialized } })
+        liveUpdate: { panelId, guildId: guildId || null, response: serialized }
       };
     } catch (error) {
-      console.error(`[PanelWebUIAdapter] Error executing button ${parsedButtonId}:`, error);
+      console.error(`[PanelWebUIAdapter] Error executing button ${panelSite(panel, panelId, parsedButtonId)}:`, error);
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error'
@@ -616,7 +619,7 @@ export class PanelWebUIAdapter {
       return null;
 
     } catch (error) {
-      console.error(`[PanelWebUIAdapter] Error executing registered handler for ${buttonId}:`, error);
+      console.error(`[PanelWebUIAdapter] Error executing registered handler ${matchedKey}:`, error);
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error'

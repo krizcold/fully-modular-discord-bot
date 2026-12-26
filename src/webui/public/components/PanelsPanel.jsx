@@ -279,7 +279,8 @@ function PanelsPanel() {
         }
         // If the response contains a modal, save current panel state for cancel restoration
         if (res.panel?.modal) {
-          setPreModalPanelData(panelData);
+          // Without its message, which a cancel would show a second time
+          setPreModalPanelData(panelData && { ...panelData, notification: undefined });
         } else {
           // Clear pre-modal state when showing regular panel
           setPreModalPanelData(null);

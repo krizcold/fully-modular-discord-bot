@@ -240,6 +240,29 @@ describe('review round 1, lane D: switch-notice', () => {
     expect((await first).body.unknown).toBe(true);
     expect(rest.creates()).toHaveLength(1);
   });
+
+  it('NB137: a notice that waited for none names the check of the databases when that used up its time', async () => {
+    _setWebuiChoiceDeps({
+      entries: () => parseAddressList(`${A},${W}`),
+      probe: async () => { await new Promise(resolve => setTimeout(resolve, 2_000)); return answers; },
+      readNotice: async () => ({ kind: 'none' }),
+      markerStoreId: () => 'store-1',
+      noticeCheckOff: () => false,
+    });
+    expect(await post(ok)).toEqual({ status: 503, body: { success: false, error: "The check of the bot's databases used up this switch notice's time; nothing was posted; try again" } });
+    expect(rest.creates()).toHaveLength(0);
+  });
+
+  it("NB137: a copy refused because of the message is not kept as the channel's refusal, one refused because of the channel is", async () => {
+    answers = [main(A, 2, 'M', { ownerChannel: { kind: 'id', id: C } })];
+    let refusal = discordError(400, 50035, 'Invalid Form Body');
+    rest.on('post', new RegExp(`^/channels/${C}/messages$`), () => { throw refusal; });
+    expect((await post(ok)).body).toMatchObject({ posted: true, channel: 'failed' });
+    expect(ownerChannelState().lastRefusal).toBeNull();
+    refusal = discordError(400, 50008, 'Cannot send messages in a non-text channel');
+    expect((await post(ok)).body).toMatchObject({ posted: false, channel: 'failed' });
+    expect(ownerChannelState().lastRefusal).toMatchObject({ channelId: C, text: 'Discord answered 50008 Cannot send messages in a non-text channel' });
+  });
 });
 
 describe("decision 15 with decision 23: the copy in the chosen channel", () => {
