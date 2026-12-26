@@ -1,7 +1,6 @@
 // Manager-facing surface. It takes the per-instance token both sides already hold;
 // the browser's routes are authenticated at the deployment boundary instead.
 
-import crypto from 'crypto';
 import { Router, Request, Response, NextFunction } from 'express';
 import { addressesTiming, type BotManager } from '../botManager';
 import { resolveDataBackend } from '../../utils/envLoader';
@@ -16,21 +15,12 @@ import {
 } from '../../utils/ownerMessages';
 import { noteChannelPosted, noteChannelRefusal } from '../utils/ownerChannel';
 import { beforeDeadline, inLine, lapsedAnswer, postOwnerMessage, type Answer } from '../utils/ownerNotify';
+import { sameSecret } from '../utils/sameSecret';
 import { unknownStoreWords, webuiChoiceDeps } from '../utils/webuiDataReader';
 import { DEFAULT_MAINTENANCE_MESSAGE } from '../../bot/internalSetup/utils/maintenanceGate';
 import { MAINTENANCE_MESSAGE_MAX, readMaintenanceFile, writeMaintenanceFile } from '../../utils/maintenanceFile';
 import { MigrationService } from '../../bot/internalSetup/utils/dataMigration';
 import { gateWriteText, restoreGate } from '../backups/restoreState';
-
-function tokensMatch(given: string, expected: string): boolean {
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  // Compare a fixed-width digest so the length itself is not an oracle.
-  return crypto.timingSafeEqual(
-    crypto.createHash('sha256').update(a).digest(),
-    crypto.createHash('sha256').update(b).digest(),
-  );
-}
 
 /**
  * An unset token means NO manager owns this instance (a hand deployment), and
@@ -43,7 +33,7 @@ function requireManagerToken(req: Request, res: Response, next: NextFunction): v
     return;
   }
   const given = String(req.headers['x-bot-token'] || '').trim();
-  if (!given || !tokensMatch(given, expected)) {
+  if (!given || !sameSecret(given, expected)) {
     res.status(403).json({ success: false, error: 'invalid manager token' });
     return;
   }

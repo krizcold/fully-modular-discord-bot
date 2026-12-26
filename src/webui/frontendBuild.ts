@@ -7,7 +7,7 @@ import * as path from 'path';
 // The package root's webui-built folder, the same from src/webui, dist/webui and /app/dist/webui.
 export const BUILT_DIR = path.resolve(__dirname, '..', '..', 'webui-built');
 
-/** The files scripts/buildFrontend.cjs writes. admin.js is built for S5's dev site; no listener serves it. */
+/** The files scripts/buildFrontend.cjs writes. admin.js is the devs' page. */
 export const BUILT_FILES = ['assets/vendor.js', 'assets/guild.js', 'admin.js'];
 
 export const MISSING_BUILD_MESSAGE =
@@ -20,6 +20,11 @@ export function missingBuiltFiles(builtDir: string): string[] {
 /** The built scripts the member page loads. */
 export function missingMemberFiles(builtDir: string): string[] {
   return missingBuiltFiles(builtDir).filter(file => file.startsWith('assets/'));
+}
+
+/** The built scripts the devs' page loads. */
+export function missingDevFiles(builtDir: string): string[] {
+  return missingBuiltFiles(builtDir).filter(file => file !== 'assets/guild.js');
 }
 
 const MEMBER_PAGE = /^\/guild(?:\/|$)/i;

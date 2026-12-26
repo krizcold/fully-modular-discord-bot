@@ -97,7 +97,7 @@ async function overNetwork(l: WebUiListeners, method: string, url: string, clien
 
 function closeAll(l: WebUiListeners | undefined) {
   if (!l) return Promise.resolve();
-  return Promise.all([l.network, l.socket].map(s => new Promise<void>(done => {
+  return Promise.all([l.network, l.socket, ...(l.dev ? [l.dev] : [])].map(s => new Promise<void>(done => {
     s.closeAllConnections();
     if (s.listening) s.close(() => done()); else done();
   })));
@@ -151,7 +151,7 @@ function routesOf(stack: any[], prefix = ''): Array<{ method: string; path: stri
 const appOf = (server: http.Server) => server.listeners('request')[0] as any;
 
 describe('test 1: the network port answers no owner route', () => {
-  it('every operator and dev row, at its path and method, gets the no-row 404 there', async () => {
+  it('every operator, console and dev row, at its path and method, gets the no-row 404 there', async () => {
     const socketRows = (accessTableFor('socket', PUBLIC_DIR, BUILT_DIR).rows as Row[]).filter(r => r.method !== 'WS');
     expect(socketRows.length).toBeGreaterThan(130);
     const wrong: string[] = [];
@@ -221,7 +221,7 @@ describe('test 4: each app has its own table, and the table covers it', () => {
       expect(routes.length).toBeGreaterThan(which === 'socket' ? 130 : 30);
       const missing = routes.filter(r => table.find(r.method, sample(r.path))?.path !== r.path).map(r => `${r.method} ${r.path}`);
       expect(missing).toEqual([]);
-      for (const r of routes) expect(LISTENER_OF[table.find(r.method, sample(r.path))!.who as keyof typeof LISTENER_OF], `${r.method} ${r.path}`).toBe(which);
+      for (const r of routes) expect(LISTENER_OF[table.find(r.method, sample(r.path))!.who as keyof typeof LISTENER_OF], `${r.method} ${r.path}`).toContain(which);
       const have = new Set(routes.map(r => `${r.method} ${r.path}`));
       const stale = (table.rows as Row[]).filter(r => !r.served && !have.has(`${r.method} ${r.path}`)).map(r => `${r.method} ${r.path}`);
       expect(stale).toEqual([]);
@@ -246,7 +246,6 @@ describe('test 4: each app has its own table, and the table covers it', () => {
 const OPERATOR_ROWS = [
   'GET /api/setup/status',
   'POST /api/setup/credentials',
-  'GET /api/setup/instructions',
   'POST /api/appstore/repos',
   'PUT /api/appstore/repos/:id',
   'DELETE /api/appstore/repos/:id',
@@ -271,11 +270,14 @@ describe('test 5: the operator rows', () => {
   });
 
   it('no TCP listener the server creates serves one: operator is a socket kind, and the socket listener has no port', () => {
-    expect(LISTENER_OF.operator).toBe('socket');
-    expect((accessTableFor('network', PUBLIC_DIR, BUILT_DIR).rows as Row[]).filter(r => r.who === 'operator' || r.who === 'dev')).toEqual([]);
+    expect(LISTENER_OF.operator).toEqual(['socket']);
+    expect(LISTENER_OF.console).toEqual(['socket']);
+    expect((accessTableFor('network', PUBLIC_DIR, BUILT_DIR).rows as Row[]).filter(r => ['operator', 'console', 'dev', 'signed-dev', 'gate'].includes(r.who))).toEqual([]);
+    expect((accessTableFor('dev', PUBLIC_DIR, BUILT_DIR).rows as Row[]).filter(r => r.who === 'operator' || r.who === 'console')).toEqual([]);
     expect(typeof listeners.network.address()).toBe('object');
     expect(listeners.socket.address()).toBe(file);
-    expect(readSourceText(__dirname, '../../src/webui/index.ts').match(/createHTTPServer\(/g)).toHaveLength(2);
+    expect(readSourceText(__dirname, '../../src/webui/index.ts').match(/createHTTPServer\(/g)).toHaveLength(3);
+    expect(listeners.dev).toBeNull();
   });
 });
 

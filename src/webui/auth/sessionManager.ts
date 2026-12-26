@@ -3,10 +3,16 @@
 import session from 'express-session';
 import crypto from 'crypto';
 import { loadCredentials } from '../../utils/envLoader';
-import { FileSessionStore } from './fileSessionStore';
+import { dataPath } from '../../utils/dataRoot';
+import { SIGN_IN_MS } from './devSite';
+import { FileSessionStore, type FileSessionStoreOptions } from './fileSessionStore';
 
 let sessionStore: FileSessionStore | undefined;
 let sessionStoreConfigured = false;
+let devSessionStore: FileSessionStore | undefined;
+
+/** "__Host-" makes a browser refuse this cookie from any other host, a neighbour bot's among them. */
+export const DEV_SESSION_COOKIE = '__Host-smdb-dev';
 
 /**
  * Last-resort fallback session secret. ensureDurableSessionSecret() persists
@@ -28,33 +34,38 @@ function getBootFallbackSecret(): string {
 export async function configureSessionStore(): Promise<session.Store | undefined> {
   if (sessionStoreConfigured) return sessionStore;
   sessionStoreConfigured = true;
-  const store = new FileSessionStore();
-  if (!store.probeOk) {
-    store.stop();
-    console.warn('[SessionManager] Session directory not writable - using in-memory session store; sessions will not survive a restart.');
-    return undefined;
-  }
-  sessionStore = store;
+  sessionStore = openStore();
   return sessionStore;
 }
 
-/** Stop the session store's sweep timer (clean shutdown). */
+function openStore(options?: FileSessionStoreOptions): FileSessionStore | undefined {
+  const store = new FileSessionStore(options);
+  if (store.probeOk) return store;
+  store.stop();
+  console.warn('[SessionManager] Session directory not writable - using in-memory session store; sessions will not survive a restart.');
+  return undefined;
+}
+
+/** Stop the session stores' sweep timers (clean shutdown). */
 export function stopSessionStore(): void {
   sessionStore?.stop();
+  devSessionStore?.stop();
+}
+
+function sessionSecret(): string {
+  return loadCredentials().SESSION_SECRET || getBootFallbackSecret();
 }
 
 /**
  * Get session middleware configuration
  */
 export async function getSessionMiddleware(): Promise<session.SessionOptions> {
-  const credentials = loadCredentials();
-  const sessionSecret = credentials.SESSION_SECRET || getBootFallbackSecret();
-
+  const secret = sessionSecret();
   const store = await configureSessionStore();
 
   return {
     store,
-    secret: sessionSecret,
+    secret,
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -64,5 +75,19 @@ export async function getSessionMiddleware(): Promise<session.SessionOptions> {
       sameSite: 'lax'
     },
     name: 'smdb.sid' // Custom session cookie name
+  };
+}
+
+/** The devs' site's sessions, in a folder of their own, so neither page can read a session of the other. */
+export function getDevSessionOptions(): session.SessionOptions {
+  devSessionStore?.stop();
+  devSessionStore = openStore({ dir: dataPath('_sessions', 'dev'), defaultTtlMs: SIGN_IN_MS });
+  return {
+    store: devSessionStore,
+    secret: sessionSecret(),
+    resave: false,
+    saveUninitialized: false,
+    cookie: { secure: true, httpOnly: true, sameSite: 'lax', path: '/', maxAge: SIGN_IN_MS },
+    name: DEV_SESSION_COOKIE,
   };
 }

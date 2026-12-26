@@ -13,8 +13,8 @@ import { onIpcMessage } from '../../../utils/ipcRouter';
 const BTN_SHUTDOWN_BOT = 'seclog:shutdown-bot';
 const BTN_STOP_WEBUI = 'seclog:stop-webui';
 
-export const STOP_LISTENER_TEXT = "Stopping the bot's network listener: the member page, payment webhooks and the manager's hooks stop answering. smdb keeps working. Start it again with `/webui start`.";
-export const START_LISTENER_TEXT = "Starting the bot's network listener: the member page, payment webhooks and the manager's hooks answer again once it opens.";
+export const STOP_LISTENER_TEXT = "Stopping the bot's network listener: the member page, payment webhooks and the manager's hooks stop answering. If this bot has a devs' site, that closes too and everyone on it is cut off. smdb keeps working. Start it again with `/webui start`.";
+export const START_LISTENER_TEXT = "Starting the bot's network listener: the member page, payment webhooks and the manager's hooks answer again once it opens. If this bot has a devs' site, that opens again too.";
 
 interface AccessLogInfo {
   ip?: string;

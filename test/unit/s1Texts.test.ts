@@ -83,10 +83,10 @@ describe('S1 decision 9: /webui names what stops', () => {
   }
 
   it('stop says the member page, webhooks and hooks stop and smdb keeps working', async () => {
-    expect(await reply('stop')).toBe("Stopping the bot's network listener: the member page, payment webhooks and the manager's hooks stop answering. smdb keeps working. Start it again with `/webui start`.");
+    expect(await reply('stop')).toBe("Stopping the bot's network listener: the member page, payment webhooks and the manager's hooks stop answering. If this bot has a devs' site, that closes too and everyone on it is cut off. smdb keeps working. Start it again with `/webui start`.");
   });
 
   it('start names the same listener', async () => {
-    expect(await reply('start')).toBe("Starting the bot's network listener: the member page, payment webhooks and the manager's hooks answer again once it opens.");
+    expect(await reply('start')).toBe("Starting the bot's network listener: the member page, payment webhooks and the manager's hooks answer again once it opens. If this bot has a devs' site, that opens again too.");
   });
 });

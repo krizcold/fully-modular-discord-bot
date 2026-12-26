@@ -339,8 +339,12 @@ From the host:
 
 `smdb.ps1` does the same on Windows. The bot manager's Bot settings screen runs
 `smdb` the same way. The bot's devs (env `DEVS`) use the System panels in
-Discord for updates, the config editors and the data browsers. `/webui stop` in
-Discord stops the network listener; `smdb` keeps working.
+Discord for updates, the config editors and the data browsers. When the bot
+manager gives the bot a devs' site (`DEV_SITE_URL`), a second port (8081 in the
+container, never published on the host) also serves them part of what `smdb`
+reaches, behind the manager's gate and a Discord sign-in. `/webui stop` in
+Discord stops the network listener and closes the devs' site; `smdb` keeps
+working.
 
 **Docker Deployment (standalone, local):** the port is published on
 `127.0.0.1:8080`, so only this machine reaches the member page.

@@ -7,23 +7,27 @@ import { BUILT_FILES } from '../frontendBuild';
 import { requireGuildWebUIEnabled, checkGuildAdmin, answerGuildListError } from '../auth/oauthMiddleware';
 import { MAX_BODY_BYTES, validGuildId } from '../../bot/internalSetup/utils/panelRequestShape';
 
-export type AccessKind = 'public' | 'manager' | 'signed-in' | 'admin' | 'operator' | 'dev';
+export type AccessKind = 'public' | 'manager' | 'signed-in' | 'admin' | 'operator' | 'console' | 'dev' | 'signed-dev' | 'gate';
 export type AccessMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'WS';
-export type Listener = 'network' | 'socket';
+export type Listener = 'network' | 'socket' | 'dev';
 
-// operator: never on a TCP listener, through S5 too. dev: on the socket until S5's dev port.
-export const LISTENER_OF: Record<AccessKind, Listener> = {
-  public: 'network',
-  manager: 'network',
-  'signed-in': 'network',
-  admin: 'network',
-  operator: 'socket',
-  dev: 'socket',
+// operator: the owner's settings, never on a TCP listener. console: routes no screen of the devs' site calls.
+// signed-dev: a signed-in dev, on the dev port alone. gate: anyone the manager's gate let through, before the sign-in.
+export const LISTENER_OF: Record<AccessKind, Listener[]> = {
+  public: ['network'],
+  manager: ['network'],
+  'signed-in': ['network'],
+  admin: ['network'],
+  operator: ['socket'],
+  console: ['socket'],
+  dev: ['socket', 'dev'],
+  'signed-dev': ['dev'],
+  gate: ['dev'],
 };
 
 export interface AccessRow {
   method: AccessMethod;
-  /** Express syntax: ':name' is one segment, a trailing '*' the rest. */
+  /** Express syntax: ':name' is one segment, a trailing '*' the rest; '*' alone is the devs' page (isPagePath). */
   path: string;
   who: AccessKind;
   guildFrom?: 'param' | 'query' | 'body';
@@ -85,7 +89,11 @@ export const ROUTE_ROWS: AccessRow[] = [
   { method: 'GET', path: '/', who: 'public' },
   { method: 'GET', path: '/guild', who: 'public' },
   { method: 'GET', path: '/guild/*', who: 'public', except: '/guild/api' },
-  ...under('/api/setup', 'operator', [['GET', '/status'], ['POST', '/credentials'], ['GET', '/instructions']]),
+  ...under('/auth', 'gate', [['GET', '/discord'], ['GET', '/discord/callback']]),
+  { method: 'POST', path: '/auth/logout', who: 'signed-dev' },
+  { method: 'GET', path: '/api/site', who: 'signed-dev' },
+  { method: 'GET', path: '*', who: 'gate' },
+  ...under('/api/setup', 'operator', [['GET', '/status'], ['POST', '/credentials']]),
   ...under('/api/appstore', 'operator', [
     ['POST', '/repos'], ['PUT', '/repos/:id'], ['DELETE', '/repos/:id'],
     ['GET', '/credentials/:name'], ['PATCH', '/credentials/:name'], ['DELETE', '/credentials/:name'],
@@ -93,21 +101,26 @@ export const ROUTE_ROWS: AccessRow[] = [
   ]),
   ...under('/api/backups', 'operator', [['POST', '/restore'], ['PUT', '/settings'], ['GET', '/:name/archive'], ['POST', '/restore-file']]),
   ...under('/api/keyfiles', 'operator', [['GET', '/'], ['GET', '/file'], ['PUT', '/file']]),
-  { method: 'GET', path: '/api/health', who: 'dev' },
+  { method: 'GET', path: '/api/health', who: 'console' },
+  { method: 'POST', path: '/api/bot/restart-server', who: 'console' },
+  { method: 'GET', path: '/api/setup/deployment-mode', who: 'console' },
   ...under('/api/bot', 'dev', [
-    ['GET', '/status'], ['POST', '/start'], ['POST', '/restart'], ['POST', '/shutdown'], ['POST', '/restart-server'], ['GET', '/logs'],
+    ['GET', '/status'], ['POST', '/start'], ['POST', '/restart'], ['POST', '/shutdown'], ['GET', '/logs'],
     ['GET', '/logs/webui'], ['POST', '/logs/clear'],
   ]),
-  ...under('/api/setup', 'dev', [['GET', '/deployment-mode'], ['GET', '/owner-channel'], ['PUT', '/owner-channel']]),
+  ...under('/api/setup', 'dev', [['GET', '/owner-channel'], ['PUT', '/owner-channel']]),
   ...under('/api/config', 'dev', [
     ['GET', '/list'], ['GET', '/get'], ['POST', '/update'], ['GET', '/backups'], ['POST', '/restore'],
   ]),
   ...under('/api/config/data', 'dev', [['GET', '/get'], ['POST', '/update'], ['POST', '/delete'], ['POST', '/delete-guild']]),
   ...under('/api/appstore', 'dev', [
-    ['GET', '/bundle'], ['GET', '/repos'], ['POST', '/repos/:id/refresh'],
-    ['GET', '/modules'], ['GET', '/modules/:name'], ['POST', '/modules/:name/install'], ['DELETE', '/modules/:name/install'],
-    ['DELETE', '/modules/:name/uninstall'], ['GET', '/install-queue'], ['DELETE', '/modules/:name'], ['GET', '/installed'],
-    ['GET', '/credentials'],
+    ['GET', '/bundle'], ['POST', '/repos/:id/refresh'],
+    ['GET', '/modules/:name'], ['POST', '/modules/:name/install'], ['DELETE', '/modules/:name/install'],
+    ['DELETE', '/modules/:name/uninstall'], ['DELETE', '/modules/:name'], ['GET', '/installed'],
+    ['GET', '/components'], ['PUT', '/components/:module/:type/:name'], ['GET', '/components/:module/:type/:name/switch'], ['GET', '/config'], ['PUT', '/config'],
+  ]),
+  ...under('/api/appstore', 'console', [
+    ['GET', '/repos'], ['GET', '/modules'], ['GET', '/install-queue'], ['GET', '/credentials'],
     ['GET', '/premium/tiers'], ['PUT', '/premium/tiers/:id'], ['DELETE', '/premium/tiers/:id'],
     ['GET', '/premium/messages'], ['PUT', '/premium/messages'], ['POST', '/premium/messages/reset'],
     ['GET', '/global-config/:moduleName'], ['PUT', '/global-config/:moduleName'],
@@ -133,19 +146,20 @@ export const ROUTE_ROWS: AccessRow[] = [
     ['GET', '/premium/migrations'], ['POST', '/premium/migrations'], ['DELETE', '/premium/migrations/:migrationId'],
     ['GET', '/premium/migration-silence-policy'], ['PUT', '/premium/migration-silence-policy'],
     ['PUT', '/premium/providers/:providerId/activation'],
-    ['GET', '/components'], ['PUT', '/components/:module/:type/:name'], ['GET', '/components/:module/:type/:name/switch'], ['GET', '/config'], ['PUT', '/config'],
   ]),
   ...under('/api/panels', 'dev', [
     ['GET', '/list'], ['POST', '/execute'], ['POST', '/button'], ['POST', '/dropdown'], ['POST', '/modal'], ['GET', '/roles'],
     ['GET', '/channels'], ['POST', '/watch'],
   ]),
-  ...under('/api/commands', 'dev', [['POST', '/invoke']]),
+  ...under('/api/commands', 'console', [['POST', '/invoke']]),
   ...under('/api/update', 'dev', [
-    ['GET', '/status'], ['POST', '/check'], ['POST', '/trigger'], ['GET', '/progress'], ['POST', '/check-all'], ['POST', '/modules/:name'],
-    ['POST', '/modules'],
-    ['POST', '/modules-and-reload'], ['POST', '/module-and-reload/:name'], ['POST', '/reload/:name'], ['POST', '/reload'],
-    ['GET', '/loaded-modules'], ['GET', '/backups'], ['POST', '/backup'], ['POST', '/rollback/:timestamp'], ['DELETE', '/backup/:timestamp'],
+    ['GET', '/status'], ['POST', '/trigger'], ['GET', '/progress'], ['POST', '/check-all'], ['POST', '/modules'],
+    ['POST', '/modules-and-reload'], ['POST', '/module-and-reload/:name'],
+    ['GET', '/backups'], ['POST', '/backup'], ['POST', '/rollback/:timestamp'], ['DELETE', '/backup/:timestamp'],
     ['POST', '/clear-crash-history'],
+  ]),
+  ...under('/api/update', 'console', [
+    ['POST', '/check'], ['POST', '/modules/:name'], ['POST', '/reload/:name'], ['POST', '/reload'], ['GET', '/loaded-modules'],
   ]),
   ...under('/api/devmodules', 'dev', [['GET', '/list'], ['POST', '/:name/reload'], ['POST', '/reload-all']]),
   ...under('/api/plugins', 'dev', [
@@ -155,7 +169,7 @@ export const ROUTE_ROWS: AccessRow[] = [
   ...under('/api/usage', 'dev', [['GET', '/global'], ['GET', '/guilds'], ['GET', '/guild/:guildId']]),
   ...under('/api/fleet', 'dev', [['GET', '/state']]),
   ...under('/api/data/graveyard', 'dev', [['GET', '/'], ['POST', '/restore']]),
-  ...under('/api/data/migrate', 'dev', [['POST', '/'], ['GET', '/']]),
+  ...under('/api/data/migrate', 'console', [['POST', '/'], ['GET', '/']]),
   ...under('/api/backups', 'dev', [['GET', '/']]),
 ];
 
@@ -178,15 +192,25 @@ function filesUnder(dir: string, rel = ''): string[] {
   return out;
 }
 
-/** One GET row per file the static handlers serve: the member page's, under assets/. */
+/** The GET rows of the files the static handlers serve: those under assets/ on the network port, every one on the dev port. */
 export function fileRows(publicDir: string, builtDir: string): AccessRow[] {
-  const files = new Set([...filesUnder(publicDir), ...filesUnder(builtDir), ...BUILT_FILES].filter(file => file.startsWith('assets/')));
-  return [...files].sort().map(file => ({ method: 'GET', path: `/${file}`, who: 'public', served: 'file' }));
+  const files = [...new Set([...filesUnder(publicDir), ...filesUnder(builtDir), ...BUILT_FILES])].sort();
+  const row = (file: string, who: AccessKind): AccessRow => ({ method: 'GET', path: `/${file}`, who, served: 'file' });
+  return [...files.filter(file => file.startsWith('assets/')).map(file => row(file, 'public')), ...files.map(file => row(file, 'gate'))];
+}
+
+/** First segments that are never a tab of the devs' page. */
+const NOT_A_TAB = new Set(['api', 'auth', 'assets', 'guild', 'webhook', 'ws']);
+
+/** "/" and the page's tabs: plain segments of letters, digits, "-" and "_". */
+function isPagePath(urlPath: string): boolean {
+  return /^\/(?:[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?)?$/.test(urlPath) && !NOT_A_TAB.has(segmentsOf(urlPath.toLowerCase())[0]);
 }
 
 const segmentsOf = (p: string) => p.split('/').filter(s => s.length > 0);
 
 function matchRow(row: AccessRow, urlPath: string): Record<string, string> | null {
+  if (row.path === '*') return isPagePath(urlPath) ? {} : null;
   const lower = urlPath.toLowerCase();
   if (row.except && (lower === row.except || lower.startsWith(`${row.except}/`))) return null;
   const pattern = segmentsOf(row.path);
@@ -204,7 +228,7 @@ function matchRow(row: AccessRow, urlPath: string): Record<string, string> | nul
 
 /** The rows one listener serves; its app answers no other path. */
 export function accessTableFor(listener: Listener, publicDir: string, builtDir: string): AccessTable {
-  const rows = [...ROUTE_ROWS, ...fileRows(publicDir, builtDir), WS_ROW].filter(row => LISTENER_OF[row.who] === listener);
+  const rows = [...ROUTE_ROWS, ...fileRows(publicDir, builtDir), WS_ROW].filter(row => LISTENER_OF[row.who].includes(listener));
   const match = (method: string, urlPath: string) => {
     const m = method.toUpperCase() === 'HEAD' ? 'GET' : method.toUpperCase();
     for (const row of rows) {
@@ -217,7 +241,7 @@ export function accessTableFor(listener: Listener, publicDir: string, builtDir: 
   return { rows, match, find: (method, urlPath) => match(method, urlPath)?.row };
 }
 
-function refuse(res: Response, status: number, error: string, extra: Record<string, unknown> = {}): void {
+export function refuse(res: Response, status: number, error: string, extra: Record<string, unknown> = {}): void {
   res.setHeader('Cache-Control', 'no-store');
   res.status(status).json({ success: false, error, ...extra });
 }
@@ -247,12 +271,13 @@ function guildIdOf(row: AccessRow, req: Request, params: Record<string, string>)
   return (req.body as { guildId?: unknown } | undefined)?.guildId;
 }
 
+/** For the network port and the socket; the dev port's check is devGate.ts's devAccess. */
 export function accessControl(table: AccessTable): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     const found = table.match(req.method, req.path);
     if (!found) return refuse(res, 404, ACCESS_TEXTS.noRow);
     const { row, params } = found;
-    if (row.who === 'public' || row.who === 'manager' || row.who === 'operator' || row.who === 'dev') return next();
+    if (row.who === 'public' || row.who === 'manager' || row.who === 'operator' || row.who === 'console' || row.who === 'dev') return next();
     requireGuildWebUIEnabled(req, res, () => {
       if (typeof req.isAuthenticated !== 'function' || !req.isAuthenticated() || !req.user) {
         return refuse(res, 401, ACCESS_TEXTS.signIn, { redirectTo: '/auth/discord' });

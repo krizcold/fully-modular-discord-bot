@@ -20,7 +20,7 @@ vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety 
 vi.mock('../../src/utils/envLoader', async orig => ({ ...(await orig<any>()), ensureDurableSessionSecret: () => undefined }));
 vi.mock('../../src/webui/server', () => {
   const answer404 = (_req: any, res: any) => { res.statusCode = 404; res.end(); };
-  return { createNetworkApp: async () => answer404, createSocketApp: () => answer404 };
+  return { createNetworkApp: async () => answer404, createSocketApp: () => answer404, createOwnerApi: () => answer404 };
 });
 vi.mock('../../src/webui/auth/sessionManager', async orig => ({ ...(await orig<any>()), stopSessionStore: () => undefined }));
 vi.mock('../../src/webui/backups/scheduler', async orig => ({ ...(await orig<any>()), startScheduler: () => undefined }));

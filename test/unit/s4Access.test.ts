@@ -386,7 +386,7 @@ describe('the table gives each route the role the plan gives it', () => {
     for (const [method, p, who] of PINNED) expect(table.find(method, sample(p))?.who, `${method} ${p}`).toBe(who);
   });
 
-  it('the only /api routes on the network are /api/managed, the manager; every other /api row is operator or dev', () => {
+  it('the only /api routes on the network are /api/managed, the manager; every other /api row is operator, console or dev, and /api/site the dev port\'s', () => {
     const api = routesOf((app as any)._router.stack).filter(r => r.path.startsWith('/api/'));
     expect(api.length).toBeGreaterThan(0);
     for (const r of api) {
@@ -395,7 +395,7 @@ describe('the table gives each route the role the plan gives it', () => {
     }
     const ownerApi = ROUTE_ROWS.filter(r => r.path.startsWith('/api/') && !r.path.startsWith('/api/managed/'));
     expect(ownerApi.length).toBeGreaterThan(130);
-    for (const r of ownerApi) expect(['operator', 'dev'], `${r.method} ${r.path}`).toContain(r.who);
+    for (const r of ownerApi) expect(r.path === '/api/site' ? ['signed-dev'] : ['operator', 'console', 'dev'], `${r.method} ${r.path}`).toContain(r.who);
   });
 
   it('/ is the public notice; the old page tabs and paths outside the table have no row on either listener', () => {
@@ -435,9 +435,10 @@ describe('each row, each role: the middleware applies the kind', () => {
     }
   });
 
-  // operator and dev rows are served on the socket only, where whoever can open it runs code in the container.
+  // This middleware meets operator, console and dev rows on the socket only, where whoever can open it runs code in the
+  // container; the dev port has its own (s5-1-gate.test.ts).
   const expected = (who: string, role: Role): number => {
-    if (who === 'public' || who === 'manager' || who === 'operator' || who === 'dev') return 299;
+    if (who === 'public' || who === 'manager' || who === 'operator' || who === 'console' || who === 'dev') return 299;
     if (role === 'signedOut') return 401;
     if (who === 'signed-in') return 299;
     return role === 'owner' || role === 'admin' ? 299 : 403;

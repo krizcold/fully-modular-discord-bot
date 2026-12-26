@@ -104,3 +104,9 @@ export function mountRateLimits(app: Express): void {
   app.use('/api/setup/credentials', authLimiter);
   app.use(['/guild', '/auth', '/assets'], publicLimiter);
 }
+
+/** The devs' site: its page starts with several files and calls at once; a sign-in is two requests. */
+export function mountDevRateLimits(app: Express): void {
+  app.use(createTokenLimiter({ label: 'dev site', capacity: 100, refillMs: 200 }));
+  app.use('/auth', createTokenLimiter({ label: 'dev site sign-in', capacity: 20, refillMs: 30_000 }));
+}

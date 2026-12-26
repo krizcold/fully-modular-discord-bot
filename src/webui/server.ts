@@ -1,10 +1,10 @@
 // src/webui/server.ts
 
-import express, { Express, NextFunction, Request, Response } from 'express';
+import express, { Express, NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import cors from 'cors';
 import { securityHeaders } from './securityHeaders';
-import { BUILT_DIR, MISSING_BUILD_LOG, missingMemberFiles, mountFrontendBuild } from './frontendBuild';
-import { mountRateLimits, TRUST_PROXY } from './middleware/tokenLimiter';
+import { BUILT_DIR, MISSING_BUILD_LOG, MISSING_BUILD_MESSAGE, missingDevFiles, missingMemberFiles, mountFrontendBuild } from './frontendBuild';
+import { mountDevRateLimits, mountRateLimits, TRUST_PROXY } from './middleware/tokenLimiter';
 import session from 'express-session';
 import passport from 'passport';
 import * as path from 'path';
@@ -32,8 +32,15 @@ import { pathGuard, pathMiss } from './middleware/pathGuard';
 import { accessControl, accessTableFor, isPanelSubmitPath, PANEL_SUBMIT_TOO_LARGE, panelSubmitJson } from './middleware/accessTable';
 import { configureOAuth, isGuildWebUIEnabled } from './auth/oauthConfig';
 import { requireGuildWebUIEnabled } from './auth/oauthMiddleware';
-import { getSessionMiddleware } from './auth/sessionManager';
+import { getDevSessionOptions, getSessionMiddleware } from './auth/sessionManager';
 import oauthRoutes from './auth/oauthRoutes';
+import type { IncomingMessage, ServerResponse } from 'http';
+import type { DevSite } from './auth/devSite';
+import { createDevSignInRoutes } from './auth/devSignIn';
+import { devAccess, passedDevAccess, refuseBare, requireGate, signInCheck } from './middleware/devGate';
+import { createSiteRoutes } from './routes/site';
+import type { AuthorizeUpgrade } from './websocketManager';
+import { STORE_MAX_BYTES } from '../bot/internalSetup/utils/storableData';
 import { getPaymentRegistry } from '../bot/internalSetup/utils/payment/paymentRegistry';
 import { setAccessLogDispatcher } from './utils/accessLog';
 import { webhookAnswer } from './routes/hopFailure';
@@ -72,8 +79,20 @@ function logRequests(app: Express): void {
   });
 }
 
+function pageHeaders(app: Express): void {
+  app.use(securityHeaders());
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+    next();
+  });
+}
+
+const panelTooLarge = (urlPath: string): string | null => (isPanelSubmitPath(urlPath) ? PANEL_SUBMIT_TOO_LARGE : null);
+
 // Sanitized so a client learns nothing of the failure; the log has the context.
-function answerErrors(app: Express): void {
+function answerErrors(app: Express, tooLarge: (urlPath: string, limitBytes: number) => string | null = panelTooLarge): void {
   app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
     console.error('[WebUI] Error:', {
       message: err.message,
@@ -82,8 +101,10 @@ function answerErrors(app: Express): void {
       method: req.method,
       ip: req.ip
     });
-    if ((err as { type?: string }).type === 'entity.too.large' && isPanelSubmitPath(req.originalUrl.split('?')[0])) {
-      res.status(413).json({ success: false, error: PANEL_SUBMIT_TOO_LARGE });
+    const { type, limit } = err as { type?: string; limit?: number };
+    const text = type === 'entity.too.large' ? tooLarge(req.originalUrl.split('?')[0], Number(limit)) : null;
+    if (text) {
+      res.status(413).json({ success: false, error: text });
       return;
     }
     const isProduction = process.env.NODE_ENV === 'production';
@@ -126,14 +147,7 @@ export async function createNetworkApp(botManager: BotManager, migration: Migrat
     console.log('[Server] Guild Web-UI disabled at boot; routes are mounted but gated and will 503 until enabled');
   }
 
-  app.use(securityHeaders());
-
-  app.use((req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
-    next();
-  });
+  pageHeaders(app);
 
   // Before every route: refuses the raw path forms middleware/pathGuard.ts lists, which a gateway could read as
   // another segment, prefix or extension.
@@ -259,11 +273,45 @@ export async function createNetworkApp(botManager: BotManager, migration: Migrat
 }
 
 /**
+ * The owner API, the panel routes aside. The socket and the dev port mount the one instance startWebUI makes: a route
+ * keeps what it has under way (a component switch, for one) in its own closure. Each app's access table decides what
+ * of it answers there.
+ */
+export function createOwnerApi(botManager: BotManager, migration: MigrationService): Router {
+  const api = Router();
+
+  api.get('/api/health', (_req: Request, res: Response) => {
+    res.json({
+      status: 'ok',
+      timestamp: new Date().toISOString(),
+      bot: botManager.getStatus()
+    });
+  });
+
+  api.use('/api/bot', createControlRoutes(botManager));
+  api.use('/api/setup', createSetupRoutes(botManager));
+  api.use('/api/config', createConfigRoutes(botManager));
+  api.use('/api/appstore', createAppStoreRoutes(botManager));
+  api.use('/api/commands', createCommandRoutes(botManager));
+  api.use('/api/update', createUpdateRouter(botManager));
+  api.use('/api/devmodules', createDevModulesRoutes(botManager));
+  api.use('/api/plugins', createPluginRoutes(botManager));
+  api.use('/api/usage', createUsageRoutes(botManager));
+  api.use('/api/fleet', createFleetRoutes(botManager));
+  api.use('/api/data/graveyard', createGraveyardRoutes(botManager));
+  api.use('/api/data/migrate', createMigrateRoutes(botManager, migration));
+  api.use('/api/backups', createBackupRoutes(botManager));
+  api.use('/api/keyfiles', createKeyFileRoutes(botManager));
+
+  return api;
+}
+
+/**
  * The bot's Unix socket (a named pipe on Windows): the owner API that smdb and the manager's Bot settings use, from
  * inside the bot's container. No browser and no gateway reach it, so it has no session, CORS, path guard or rate
  * limit; every client has no address, so a limit keyed on one would hold them all in one bucket.
  */
-export function createSocketApp(botManager: BotManager, migration: MigrationService): Express {
+export function createSocketApp(botManager: BotManager, migration: MigrationService, ownerApi: Router = createOwnerApi(botManager, migration)): Express {
   const app = express();
 
   // A file that holds keys and a module's keys take the 64 KiB a body sent through smdb on stdin may have.
@@ -276,31 +324,82 @@ export function createSocketApp(botManager: BotManager, migration: MigrationServ
 
   app.use(accessControl(accessTableFor('socket', PUBLIC_DIR, BUILT_DIR)));
 
-  app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({
-      status: 'ok',
-      timestamp: new Date().toISOString(),
-      bot: botManager.getStatus()
-    });
-  });
-
-  app.use('/api/bot', createControlRoutes(botManager));
-  app.use('/api/setup', createSetupRoutes(botManager));
-  app.use('/api/config', createConfigRoutes(botManager));
-  app.use('/api/appstore', createAppStoreRoutes(botManager));
+  app.use(ownerApi);
   app.use('/api/panels', createPanelRoutes(botManager));
-  app.use('/api/commands', createCommandRoutes(botManager));
-  app.use('/api/update', createUpdateRouter(botManager));
-  app.use('/api/devmodules', createDevModulesRoutes(botManager));
-  app.use('/api/plugins', createPluginRoutes(botManager));
-  app.use('/api/usage', createUsageRoutes(botManager));
-  app.use('/api/fleet', createFleetRoutes(botManager));
-  app.use('/api/data/graveyard', createGraveyardRoutes(botManager));
-  app.use('/api/data/migrate', createMigrateRoutes(botManager, migration));
-  app.use('/api/backups', createBackupRoutes(botManager));
-  app.use('/api/keyfiles', createKeyFileRoutes(botManager));
 
   answerErrors(app);
 
   return app;
+}
+
+const CONFIG_SAVE_PATHS = ['/api/config/update', '/api/config/data/update'];
+
+/** A config or data file as large as one write may be, and 64 KiB for the other fields of the request. */
+const CONFIG_SAVE_BYTES = STORE_MAX_BYTES + 64 * 1024;
+
+/** `limitBytes` is the limit of the parser that refused the body: a plugin has a larger one than other requests. */
+function devTooLarge(urlPath: string, limitBytes: number): string {
+  if (CONFIG_SAVE_PATHS.includes(urlPath.toLowerCase().replace(/\/+$/, ''))) {
+    return `This file is larger than the ${STORE_MAX_BYTES / (1024 * 1024)} MB the site can save, so nothing was changed.`;
+  }
+  return panelTooLarge(urlPath) ?? `This request is larger than the ${limitBytes / 1024} KB the site takes, so nothing was changed.`;
+}
+
+/** What every request to the dev port passes before its access table: the manager's gate first, then as on the network port. */
+function guardDevApp(site: DevSite, sessions: RequestHandler): Express {
+  const app = express();
+  app.set('trust proxy', TRUST_PROXY);
+  app.use(requireGate(site.proof));
+  pageHeaders(app);
+  app.use(pathGuard);
+  mountDevRateLimits(app);
+  app.use(sessions);
+  return app;
+}
+
+/**
+ * The devs' site, on a port of its own behind the manager's gate (webui-rework S5.md section 2). `upgrade` is its /ws:
+ * a request to open a websocket passes the same steps.
+ */
+export function createDevApp(site: DevSite, ownerApi: Router): { app: Express; upgrade: AuthorizeUpgrade } {
+  const table = accessTableFor('dev', PUBLIC_DIR, BUILT_DIR);
+  const sessions = session(getDevSessionOptions());
+
+  const app = guardDevApp(site, sessions);
+  noStoreForApi(app);
+  app.use(devAccess(table, site));
+
+  app.use(CONFIG_SAVE_PATHS, express.json({ limit: CONFIG_SAVE_BYTES }));
+  app.use('/api/panels/modal', panelSubmitJson());
+  app.use(express.json({ limit: '10kb' }));
+
+  app.use('/auth', createDevSignInRoutes(site));
+  app.use('/api/site', createSiteRoutes());
+  app.use(ownerApi);
+  // PANEL ROUTES: mounted here once a panel runs as the signed-in dev (devOf). Until then the page gets 404 for them.
+  app.use('/api', pathMiss);
+
+  for (const dir of [PUBLIC_DIR, BUILT_DIR]) app.use(express.static(dir, { index: false, redirect: false }));
+  app.use('/assets', pathMiss);
+
+  // The page's tabs are paths, so each of them serves the page.
+  app.get('*', (_req: Request, res: Response) => {
+    if (missingDevFiles(BUILT_DIR).length > 0) {
+      res.status(503).type('text/plain').send(MISSING_BUILD_MESSAGE);
+      return;
+    }
+    res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  });
+  answerErrors(app, devTooLarge);
+
+  const upgrades = guardDevApp(site, sessions);
+  upgrades.use(devAccess(table, site, 'upgrade'));
+  answerErrors(upgrades);
+  // An Express app calls its third argument for a request that no handler of its own answered. That is one that passed them
+  // all, or one whose target has no path (GET foo://x), which Express hands back before the first of them.
+  const handed = upgrades as unknown as (req: IncomingMessage, res: ServerResponse, next: (error?: unknown) => void) => void;
+  return { app, upgrade: (req, res, admit) => handed(req, res, error => {
+    if (error || !passedDevAccess(res)) return refuseBare(res);
+    admit(signInCheck(req as Request));
+  }) };
 }

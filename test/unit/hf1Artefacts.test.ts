@@ -105,7 +105,8 @@ describe('the admin page', () => {
 describe('the bot mounts the path guard before every route of its network app', () => {
   const source = read('src/webui/server.ts');
   const network = source.slice(source.indexOf('export async function createNetworkApp('), source.indexOf('export function createSocketApp('));
-  const socket = source.slice(source.indexOf('export function createSocketApp('));
+  const socket = source.slice(source.indexOf('export function createSocketApp('), source.indexOf('function guardDevApp('));
+  const dev = source.slice(source.indexOf('function guardDevApp('));
   const at = (needle: string) => {
     const i = network.indexOf(needle);
     expect(i, needle).toBeGreaterThanOrEqual(0);
@@ -114,9 +115,9 @@ describe('the bot mounts the path guard before every route of its network app', 
 
   it('imports it and mounts it once, after the security headers and before the webhook, the parsers and every route', () => {
     expect(network.length).toBeGreaterThan(0);
-    expect(source.match(/app\.use\(pathGuard\)/g)).toHaveLength(1);
+    expect(network.match(/app\.use\(pathGuard\)/g)).toHaveLength(1);
     const guard = at('app.use(pathGuard)');
-    expect(guard).toBeGreaterThan(at("res.setHeader('Permissions-Policy'"));
+    expect(guard).toBeGreaterThan(at('pageHeaders(app);'));
     for (const later of ["'/webhook/:providerId'", 'app.use(express.json(', 'mountRateLimits(app);', "app.use('/auth'",
       "app.use('/guild/api/panels'", "app.use('/api/managed'", "app.use('/assets', express.static(", "app.get('/', (",
       "app.get('/guild', guildHtmlHandler)", "app.use(['/auth', '/assets'], pathMiss)"]) {
@@ -135,8 +136,12 @@ describe('the bot mounts the path guard before every route of its network app', 
     expect(after).toMatch(/\n {2}answerErrors\(app\);/);
   });
 
+  // S5-1: the dev port is the one listener that serves the page, behind the manager's gate and with the same guard.
   it('serves no admin page: no index.html, no catch-all, no adminPageFallback; the socket app has no path guard', () => {
-    expect(source).not.toMatch(/index\.html/);
+    expect(network + socket).not.toMatch(/index\.html/);
+    expect(dev).toMatch(/index\.html/);
+    expect(dev.indexOf('app.use(requireGate(site.proof));')).toBeGreaterThan(0);
+    expect(dev.indexOf('app.use(pathGuard);')).toBeGreaterThan(dev.indexOf('app.use(requireGate(site.proof));'));
     expect(source).not.toMatch(/adminPageFallback/);
     expect(network).not.toMatch(/app\.get\('\*'/);
     expect(read('src/webui/middleware/pathGuard.ts')).not.toMatch(/adminPageFallback/);

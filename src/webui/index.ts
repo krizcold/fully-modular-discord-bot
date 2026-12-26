@@ -6,7 +6,8 @@ import * as net from 'net';
 import * as path from 'path';
 import { BotManager } from './botManager';
 import { endGuildRequests } from './utils/guildRequests';
-import { createNetworkApp, createSocketApp } from './server';
+import { DEV_SITE_PORT, readDevSite } from './auth/devSite';
+import { createDevApp, createNetworkApp, createOwnerApi, createSocketApp } from './server';
 import { socketPath, SOCKET_PATH_MAX_BYTES } from './socketPath';
 import { WebSocketManager } from './websocketManager';
 import { postToManager, startManagerReport } from './managerReport';
@@ -138,11 +139,19 @@ async function openNetwork(server: Server, port: number, host: string): Promise<
   return false;
 }
 
+async function openDevSite(server: Server, host: string): Promise<void> {
+  const failure = await listenOn(server, { port: DEV_SITE_PORT, host });
+  if (!failure) console.log(`[DevSite] The devs' site answers on ${host}:${DEV_SITE_PORT}, through the manager's gate only`);
+  else console.error(`[DevSite] The port ${host}:${DEV_SITE_PORT} was not opened (${failure.message}): the devs' site does not answer. Free the port, then run /webui start in Discord or restart the bot.`);
+}
+
 export interface WebUiListeners {
   /** The member page, payment webhooks and the manager's hooks, on WEBUI_PORT. */
   network: Server;
   /** The owner API and /ws, at socketPath(). */
   socket: Server;
+  /** The devs' site, on DEV_SITE_PORT; null while a value it needs is missing. */
+  dev: Server | null;
 }
 
 export async function startWebUI(botManager: BotManager): Promise<WebUiListeners> {
@@ -162,21 +171,36 @@ export async function startWebUI(botManager: BotManager): Promise<WebUiListeners
   // One migration service serves the manager's hook and the migrate route, so a POST of either sees the running job.
   const migration = new MigrationService(botManager);
   const networkServer = createHTTPServer(await createNetworkApp(botManager, migration));
-  const socketServer = createHTTPServer(createSocketApp(botManager, migration));
+  const ownerApi = createOwnerApi(botManager, migration);
+  const socketServer = createHTTPServer(createSocketApp(botManager, migration, ownerApi));
   const PORT = parseInt(process.env.WEBUI_PORT || '8080', 10);
   const HOST = '0.0.0.0';
 
   const wsManager = new WebSocketManager(socketServer);
   botManager.setWebSocketManager(wsManager);
 
-  // Driven from Discord via the access-log buttons or the /webui command. Both act on the network listener only:
-  // smdb keeps working through the socket, and the bot child stays connected, so Discord is the recovery path.
+  const devSite = readDevSite();
+  let devServer: Server | null = null;
+  if ('site' in devSite) {
+    const { app, upgrade } = createDevApp(devSite.site, ownerApi);
+    devServer = createHTTPServer(app);
+    wsManager.serveDevs(devServer, upgrade);
+  }
+
+  // Driven from Discord via the access-log buttons or the /webui command. Both act on the network listener and the devs'
+  // site: smdb keeps working through the socket, and the bot child stays connected, so Discord is the recovery path.
   botManager.setWebUiControl({
     stop: () => {
+      if (devServer?.listening) {
+        devServer.close(() => console.warn("[DevSite] The devs' site was closed by control action"));
+        devServer.closeAllConnections();
+        wsManager.endDevs();
+      }
       if (!networkServer.listening) return;
       networkServer.close(() => console.warn(`[WebUI] Network listener stopped by control action: ${NETWORK_SERVES} stop answering; smdb keeps working`));
     },
     start: () => {
+      if (devServer && !devServer.listening) void openDevSite(devServer, HOST);
       if (networkServer.listening) return;
       void openNetwork(networkServer, PORT, HOST).then(open => {
         if (open) console.warn('[WebUI] Network listener restarted by control action');
@@ -230,7 +254,7 @@ export async function startWebUI(botManager: BotManager): Promise<WebUiListeners
     // Drain accepted config writes before exit (bounded), so none are lost.
     await flushBeforeExit();
 
-    void Promise.all([closeServer(networkServer), closeServer(socketServer)]).then(() => {
+    void Promise.all([closeServer(networkServer), closeServer(socketServer), ...(devServer ? [closeServer(devServer)] : [])]).then(() => {
       console.log('[WebUI] Server closed');
       exitProcess(0);
     });
@@ -255,5 +279,7 @@ export async function startWebUI(botManager: BotManager): Promise<WebUiListeners
     console.log(`[WebUI] Network listener on ${HOST}:${PORT}: ${NETWORK_SERVES}`);
     reportWebUiReady();
   }
-  return { network: networkServer, socket: socketServer };
+  if (devServer) await openDevSite(devServer, HOST);
+  else if ('off' in devSite) console.log(`[DevSite] The devs' site is off: ${devSite.off}`);
+  return { network: networkServer, socket: socketServer, dev: devServer };
 }

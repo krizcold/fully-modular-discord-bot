@@ -4,7 +4,7 @@ import { START_LISTENER_TEXT, STOP_LISTENER_TEXT } from '@internal/utils/accessL
 
 /**
  * Dev-only control for the bot's network listener (the member page, payment webhooks and the manager's hooks).
- * `stop` closes it, `start` opens it again; the bot stays connected to Discord and smdb keeps its socket.
+ * `stop` closes it and the devs' site, `start` opens both again; the bot stays connected to Discord and smdb keeps its socket.
  * This is the Discord-side way back after the access-log channel's "Stop network listener" button.
  */
 const webuiCommand: CommandOptions = {
