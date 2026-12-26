@@ -470,7 +470,11 @@ describe('the process stops between the refusal and the restart', () => {
       fs.rmSync(to, { recursive: true, force: true });
       fs.cpSync(from, to, { recursive: true });
     }
-    for (const row of rig.apply.state.rows.moduleStatus.get('m')?.values() ?? []) Object.assign(row, status[0]);
+    const { running, ...before } = status[0];
+    for (const [node, row] of rig.apply.state.rows.moduleStatus.get('m') ?? []) {
+      Object.assign(row, before);
+      rig.apply.state.rows.setRunning(node, 'm', running);
+    }
   }
 
   it.each([[1, 'the new files are in place'], [2, 'the previous version is back and the row is not sent']])('at compile %i of the update (%s): the restart loads the new version', async (n, _what) => {

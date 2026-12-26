@@ -66,8 +66,9 @@ function machine(name: string, row?: { state: 'applied' | 'failed'; sha: string;
   rig.state.rows.machines.set(name, { name, live });
   if (!row) return;
   const rows = rig.state.rows.moduleStatus.get('m') ?? new Map();
-  rows.set(name, { node_name: name, sha: row.sha, state: row.state, error: row.error ?? null, at: '2026-11-07T10:00:00.000Z', process_id: `p-${name}`, seq: ++seq, running: row.running === undefined ? (row.state === 'applied' ? row.sha : null) : row.running });
+  rows.set(name, { node_name: name, sha: row.sha, state: row.state, error: row.error ?? null, at: '2026-11-07T10:00:00.000Z', process_id: `p-${name}`, seq: ++seq });
   rig.state.rows.moduleStatus.set('m', rows);
+  rig.state.rows.setRunning(name, 'm', row.running === undefined ? (row.state === 'applied' ? row.sha : null) : row.running);
 }
 const kept = () => rig.state.lines.filter(l => l.startsWith('[Reloader] Kept the commands'));
 

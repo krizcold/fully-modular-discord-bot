@@ -31,8 +31,9 @@ import {
 import { takenBuildMark } from './buildMark';
 import { distDropped } from './compileRecord';
 import { forgetIntentLeftOut, namesOf, noteIntentLeftOut } from './privilegedIntents';
-import { runningHere, runsOn, tellRunning } from './moduleMachines';
+import { runningHere, runningStatement, runsOn, tellRunning } from './moduleMachines';
 import { findModuleManifests, getBuildModulesDir, getModulesDir, getSourceModulesDir } from './pathHelpers';
+import { runningIn, runningJoin } from './runningRows';
 import { stoppedServing } from './servingGate';
 import { setSharedModulePassStep } from './sharedMirror';
 import { fetchModule, INSTALLED_KEY, moduleShaOf, readModuleFolder } from './sharedModules';
@@ -430,13 +431,13 @@ function nextStatus(record: StoreRecord, state: PendingStatus['state'], sha: str
 // THE STATUS ROWS (decisions 58, 70 and 83)
 // ============================================================================
 
-export const MODULE_STATUS_SQL = `INSERT INTO smdb_data.shared_module_status (module, node_id, node_name, sha, state, error, at, process_id, seq, running)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+export const MODULE_STATUS_SQL = `INSERT INTO smdb_data.shared_module_status (module, node_id, node_name, sha, state, error, at, process_id, seq)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
   ON CONFLICT (module, node_id) DO UPDATE SET node_name = EXCLUDED.node_name, sha = EXCLUDED.sha, state = EXCLUDED.state,
-    error = EXCLUDED.error, at = EXCLUDED.at, process_id = EXCLUDED.process_id, seq = EXCLUDED.seq, running = EXCLUDED.running
+    error = EXCLUDED.error, at = EXCLUDED.at, process_id = EXCLUDED.process_id, seq = EXCLUDED.seq
   WHERE smdb_data.shared_module_status.process_id <> EXCLUDED.process_id OR smdb_data.shared_module_status.seq < EXCLUDED.seq`;
 
-/** One upsert of this machine's row, with the version it runs at this moment; an answer clears the entry's status when it still holds the one sent. */
+/** One upsert of this machine's row and, in the same transaction, of the version it runs at this moment; an answer clears the entry's status when it still holds the one sent. */
 async function sendStatus(module: string, status: PendingStatus): Promise<boolean> {
   const backend = rowBackend();
   if (!backend) return false;
@@ -444,10 +445,15 @@ async function sendStatus(module: string, status: PendingStatus): Promise<boolea
   try {
     const out = await backend.sharedTx({
       check: null,
-      statements: () => [{
-        text: MODULE_STATUS_SQL,
-        values: [module, getNodeId(), getNodeName(), status.sha, status.state, status.error, status.at, processId(), status.seq, runningHere(module)],
-      }],
+      statements: () => {
+        const running = runningStatement(module);
+        return [{
+          text: MODULE_STATUS_SQL,
+          values: [module, getNodeId(), getNodeName(), status.sha, status.state, status.error, status.at, processId(), status.seq],
+          // An older status that a newer one of this process kept out says nothing of the version either.
+          next: res => (res.rowCount ? [running] : undefined),
+        }];
+      },
     });
     answered = out.kind === 'committed';
   } catch {
@@ -478,8 +484,9 @@ async function statusAfterWrite(module: string): Promise<void> {
 }
 
 /** Each module the database lists, with this machine's row for it. */
-export const OWN_ROWS_SQL = `SELECT m.module, m.sha AS listed, s.sha, s.state, s.error, s.running
-  FROM smdb_data.shared_modules m LEFT JOIN smdb_data.shared_module_status s ON s.module = m.module AND s.node_id = $1`;
+export const OWN_ROWS_SQL = `SELECT m.module, m.sha AS listed, s.sha, s.state, s.error, ${runningIn('r', 'm.module')} AS running
+  FROM smdb_data.shared_modules m LEFT JOIN smdb_data.shared_module_status s ON s.module = m.module AND s.node_id = $1
+  ${runningJoin('r', 's')}`;
 
 /** The version of each module whose last fetch failed in this process, and why. */
 const unfetched = new Map<string, { sha: string; error: string }>();

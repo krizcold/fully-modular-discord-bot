@@ -1,9 +1,11 @@
-// Which other machines of a Postgres bot run a version of a module that this one does not, by the rows of shared_module_status.
+// Which other machines of a Postgres bot run a version of a module that this one does not, by the rows of
+// shared_module_status and the versions each machine says it runs (runningRows.ts).
 
 import { resolveDataBackend } from '../../../utils/envLoader';
 import { getNodeId } from '../fleet/nodeIdentity';
 import { getModuleRegistry } from './moduleRegistry';
 import { namesOf } from './privilegedIntents';
+import { RUNNING_SQL, runningIn, runningJoin } from './runningRows';
 import { rowBackend } from './sharedStore';
 
 const READ_BOUND_MS = 10_000;
@@ -12,14 +14,14 @@ const NO_CONNECTION = "this process has no connection to the bot's database";
 /** The version of the module whose code is loaded in this process; null when none is. */
 export const runningHere = (module: string): string | null => getModuleRegistry().getModule(module)?.sha ?? null;
 
-export const RUNNING_SQL = 'UPDATE smdb_data.shared_module_status SET running = $3 WHERE module = $1 AND node_id = $2';
+export const runningStatement = (module: string): { text: string; values: unknown[] } => ({ text: RUNNING_SQL, values: [module, getNodeId(), runningHere(module)] });
 
-/** Corrects the version that this machine's row, when it has one, says it runs. Answers why it could not; null when it did or the bot has no such rows. */
+/** Corrects the version that this machine, when it has a status row for the module, says it runs. Answers why it could not; null when it did or the bot has no such rows. */
 export async function tellRunning(module: string): Promise<string | null> {
   const backend = rowBackend();
   if (!backend) return resolveDataBackend() === 'postgres' ? NO_CONNECTION : null;
   try {
-    const out = await backend.sharedTx({ check: null, statements: () => [{ text: RUNNING_SQL, values: [module, getNodeId(), runningHere(module)] }] });
+    const out = await backend.sharedTx({ check: null, statements: () => [runningStatement(module)] });
     return out.kind === 'committed' ? null : ('detail' in out && out.detail) || 'the database did not confirm it';
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -27,9 +29,10 @@ export async function tellRunning(module: string): Promise<string | null> {
 }
 
 /** The machines beside $2 that count as alive, each with its row for module $1 (null: for every module the database lists). */
-export const MACHINES_SQL = `SELECT m.module, n.node_name, s.running, s.sha = m.sha AS current
+export const MACHINES_SQL = `SELECT m.module, n.node_name, ${runningIn('r', 'm.module')} AS running, s.sha = m.sha AS current
   FROM smdb_data.shared_modules m CROSS JOIN smdb_data.shard_nodes n
   LEFT JOIN smdb_data.shared_module_status s ON s.module = m.module AND s.node_id = n.node_id
+  ${runningJoin('r', 's')}
   WHERE ($1::text IS NULL OR m.module = $1) AND n.node_id <> $2 AND n.seen_at > now() - make_interval(secs => n.takeover_seconds)
   ORDER BY n.node_name`;
 

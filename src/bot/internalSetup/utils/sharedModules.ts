@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { QueryResult } from 'pg';
 import { processId } from '../fleet/processId';
 import type { SharedStatement, SharedTimeout, SharedTxOutcome } from './dataBackends/postgresBackend';
+import { RUNNING_DELETE_SQL } from './runningRows';
 import {
   APPEND_SQL, CHECKED_SQL, DELETE_SQL, LOCK_SQL, nodeOf, NOTIFY_SQL, OP_SQL, OPS_SQL, rowBackend, rowsDeposed, shaOf, updatedBy, UPSERT_SQL,
   type RowBackend,
@@ -306,8 +307,9 @@ export async function publishModule(
 
 /**
  * Decisions 15 and 44: an uninstall, in one transaction under the locks of the module, installed.json and the module's
- * credentials doc: installed.json's base checked, the file rows, the manifest row, the module's status rows and the
- * credentials doc deleted, installed.json written, the op id, a notification for each row that changed.
+ * credentials doc: installed.json's base checked, the file rows, the manifest row, the module's status rows, its
+ * entries in the machines' running rows and the credentials doc deleted, installed.json written, the op id, a
+ * notification for each of those rows that changed, but for the status and running rows.
  */
 export async function unpublishModule(name: string, installedBody: string | Buffer, installedBase: string): Promise<ModuleSaveAnswer> {
   const credentials = credentialsKeyOf(name);
@@ -322,6 +324,7 @@ export async function unpublishModule(name: string, installedBody: string | Buff
       { text: FILES_DELETE_SQL, values: [name] },
       { text: MODULE_DELETE_SQL, values: [name], next: res => { revs.module = deletedRev(res); } },
       { text: STATUS_DELETE_SQL, values: [name] },
+      { text: RUNNING_DELETE_SQL, values: [name] },
       { text: DELETE_SQL, values: [credentials], next: res => { revs.credentials = deletedRev(res); } },
       ...docWrite(INSTALLED_KEY, installed, installedSha, by, rev => { revs.installed = rev; }),
       {

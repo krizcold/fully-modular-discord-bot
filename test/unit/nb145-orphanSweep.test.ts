@@ -58,8 +58,9 @@ function machine(row?: { state: 'applied' | 'failed'; sha: string; error?: strin
   rig.state.rows.machines.set('BRAVO', { name: 'BRAVO', live });
   if (!row) return;
   const rows = rig.state.rows.moduleStatus.get('m') ?? new Map();
-  rows.set('BRAVO', { node_name: 'BRAVO', sha: row.sha, state: row.state, error: row.error ?? null, at: '2026-11-07T10:00:00.000Z', process_id: 'p-BRAVO', seq: 1, running: row.running === undefined ? (row.state === 'applied' ? row.sha : null) : row.running });
+  rows.set('BRAVO', { node_name: 'BRAVO', sha: row.sha, state: row.state, error: row.error ?? null, at: '2026-11-07T10:00:00.000Z', process_id: 'p-BRAVO', seq: 1 });
   rig.state.rows.moduleStatus.set('m', rows);
+  rig.state.rows.setRunning('BRAVO', 'm', row.running === undefined ? (row.state === 'applied' ? row.sha : null) : row.running);
 }
 
 /** Version 2.0.0 failed here, so this machine went back to 1.0.0, and its next start loaded that one. */

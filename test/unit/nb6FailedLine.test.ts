@@ -123,7 +123,7 @@ async function committed(...statements: Array<[string, unknown[]]>): Promise<voi
 
 /** The status upsert a machine's applyModuleChange sends (moduleApply.ts sendStatus's values). */
 const status = (module: string, node: string, sha: string, state: 'applied' | 'failed', error: string | null, seq: number, processId = `p-${node}`): [string, unknown[]] =>
-  [MODULE_STATUS_SQL, [module, `id-${node}`, node, sha, state, error, `2026-11-08T04:0${seq}:00.000Z`, processId, seq, null]];
+  [MODULE_STATUS_SQL, [module, `id-${node}`, node, sha, state, error, `2026-11-08T04:0${seq}:00.000Z`, processId, seq]];
 
 /** The module row publishModule's manifest upsert stores (helpers/sharedRows.ts's model of it). */
 const moduleRow = (module: string, sha: string, version: string | null): [string, unknown[]] =>

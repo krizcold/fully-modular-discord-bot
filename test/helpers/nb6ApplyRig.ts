@@ -166,7 +166,7 @@ export function applyRig() {
       return fs.readdirSync(state.backups).filter(n => n.startsWith(`${module}-`)).sort();
     },
     status(module: string) {
-      return [...(state.rows.moduleStatus.get(module)?.values() ?? [])];
+      return [...(state.rows.moduleStatus.get(module) ?? [])].map(([node, row]) => ({ ...row, running: state.rows.runningOf(node, module) }));
     },
     pass: () => modulePassStep({ tag0: '1:ALPHA' }),
   };

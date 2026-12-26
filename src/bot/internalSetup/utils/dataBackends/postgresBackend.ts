@@ -34,7 +34,7 @@ import type {
   RetireOutcome,
 } from './backend';
 
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 10;
 const PROVISION_VERDICT_POLL_MS = 250;
 const PARTITION_COUNT = 32;
 const MAX_ROWS_PER_STATEMENT = 200;
@@ -263,7 +263,6 @@ export function provisionDdl(s: string): string[] {
     sha         text        NOT NULL,
     state       text        NOT NULL CHECK (state IN ('applied', 'failed')),
     error       text,
-    running     text,
     at          timestamptz NOT NULL DEFAULT now(),
     process_id  text        NOT NULL,
     seq         bigint      NOT NULL,

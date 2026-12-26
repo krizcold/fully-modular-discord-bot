@@ -68,7 +68,7 @@ export interface ModuleEntry {
   applying?: ApplyingIntent | null;
 }
 
-/** What the 'failed' row of a machine that runs no version of the module says to a reader; the bot itself reads the row's `running`. */
+/** What the 'failed' row of a machine that runs no version of the module says to a reader; the bot itself reads the machine's running row. */
 export const noneRuns = (error: string): string => (error.endsWith('.') ? `${error} No version of it runs there.` : `${error}; no version of it runs there`);
 
 export const bothFailed = (error: string, previous: string): string => `${error}; the previous version did not load either (${previous})`;

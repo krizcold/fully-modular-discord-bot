@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
@@ -584,7 +585,7 @@ describe('a throw at any statement of the check', () => {
   });
 });
 
-// The schema of SCHEMA_VERSION 11, frozen. A change here means the DDL changed.
+// The schema of SCHEMA_VERSION 10, frozen. A change here means the DDL changed.
 const FROZEN_V9_DDL = [
   `CREATE SCHEMA IF NOT EXISTS smdb_data`,
   `CREATE TABLE IF NOT EXISTS smdb_data.meta (
@@ -770,7 +771,6 @@ const FROZEN_V9_DDL = [
     sha         text        NOT NULL,
     state       text        NOT NULL CHECK (state IN ('applied', 'failed')),
     error       text,
-    running     text,
     at          timestamptz NOT NULL DEFAULT now(),
     process_id  text        NOT NULL,
     seq         bigint      NOT NULL,
@@ -793,12 +793,17 @@ function frozenPartitions(ifNotExists: boolean): string[] {
   return out;
 }
 
-const BUMP = 'the DDL changed: bump SCHEMA_VERSION (the boot refuses a stored schema that differs) and update this copy';
+const BUMP = "The database layout changed. Every installed bot refuses its own database after an update to a changed layout, whether SCHEMA_VERSION is raised or not, so the update can't be used by any bot that has data. Undo the change, or first build a way to carry the data of an installed bot into the new layout; only then change what this test expects.";
 
-describe('the schema of SCHEMA_VERSION 11 (guard)', () => {
+describe('the schema of SCHEMA_VERSION 10 (guard)', () => {
   it("provision()'s 94 statements are today's, text for text", () => {
-    expect(pg.SCHEMA_VERSION, BUMP).toBe(11);
+    expect(pg.SCHEMA_VERSION, BUMP).toBe(10);
     expect([...pg.provisionDdl('smdb_data'), ...pg.partitionDdl('smdb_data', true)], BUMP).toEqual([...FROZEN_V9_DDL, ...frozenPartitions(true)]);
+  });
+
+  it('NB156: the version and the digest of the layout stand together', () => {
+    const digest = createHash('sha256').update(JSON.stringify([...pg.provisionDdl('smdb_data'), ...pg.partitionDdl('smdb_data', true)])).digest('hex');
+    expect({ version: pg.SCHEMA_VERSION, digest }, BUMP).toEqual({ version: 10, digest: '952a20b932e9b669fa6da548c251450ab18fa1a525270c21999f3ad61939dea3' });
   });
 
   it("provisionStoreInTransaction's statements are today's, text for text", async () => {

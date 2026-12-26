@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { RUNNING_DELETE_SQL, RUNNING_KEY_PREFIX, RUNNING_SQL, RUNNING_VALUE, runningIn, runningJoin } from '../../src/bot/internalSetup/utils/runningRows';
 import type { Answer } from './scriptedPg';
 
 // The shared tables (NB6 C1) as scriptedPg's answer: smdb_data.shared_docs, shared_lines, shared_ops and the module
@@ -43,8 +44,6 @@ export interface StatusRow {
   at: string;
   process_id: string;
   seq: number;
-  /** The version whose code the machine runs. */
-  running?: string | null;
 }
 
 export interface ModuleFileRow {
@@ -78,6 +77,18 @@ export function sharedRows() {
   const modules = new Map<string, ModuleRow>();
   const moduleFiles = new Map<string, Map<string, ModuleFileRow>>();
   const moduleStatus = new Map<string, Map<string, StatusRow>>();
+  /** The running rows of smdb_data.meta: key to value. */
+  const meta = new Map<string, string>();
+  const versionsIn = (value: string | undefined): Record<string, string> => (value !== undefined && new RegExp(RUNNING_VALUE).test(value) ? JSON.parse(value) : {});
+  /** The version a machine's running row gives for a module, as the statements read it: only beside a status row. */
+  const runningOf = (node: string, module: string): string | null => {
+    const versions = versionsIn(meta.get(RUNNING_KEY_PREFIX + node));
+    return moduleStatus.get(module)?.has(node) && Object.hasOwn(versions, module) ? versions[module] : null;
+  };
+  const setRunning = (node: string, module: string, running: string | null): void => {
+    const { [module]: _old, ...rest } = versionsIn(meta.get(RUNNING_KEY_PREFIX + node));
+    meta.set(RUNNING_KEY_PREFIX + node, JSON.stringify(running === null ? rest : { ...rest, [module]: running }));
+  };
   type Tx = {
     docs: Map<string, DocRow | null>;
     ops: string[];
@@ -88,8 +99,9 @@ export function sharedRows() {
     status: Set<string>;
     upserts: Array<{ module: string; node: string; row: StatusRow }>;
     running: Array<{ module: string; node: string; running: string | null }>;
+    notRunning: string[];
   };
-  const newTx = (): Tx => ({ docs: new Map(), ops: [], notices: [], lines: [], modules: new Map(), files: new Map(), status: new Set(), upserts: [], running: [] });
+  const newTx = (): Tx => ({ docs: new Map(), ops: [], notices: [], lines: [], modules: new Map(), files: new Map(), status: new Set(), upserts: [], running: [], notRunning: [] });
   const txs = new Map<number, Tx>();
   const state = { fault: undefined as ((sql: string, params: unknown[] | undefined, client: number) => Fault | Promise<Fault | void>) | undefined };
 
@@ -125,8 +137,10 @@ export function sharedRows() {
       moduleStatus.set(u.module, rows);
     }
     for (const u of tx.running) {
-      const row = moduleStatus.get(u.module)?.get(u.node);
-      if (row) moduleStatus.get(u.module)!.set(u.node, { ...row, running: u.running });
+      if (moduleStatus.get(u.module)?.has(u.node)) setRunning(u.node, u.module, u.running);
+    }
+    for (const module of tx.notRunning) {
+      for (const [key, value] of meta) if (Object.hasOwn(versionsIn(value), module)) setRunning(key.slice(RUNNING_KEY_PREFIX.length), module, null);
     }
     for (const w of tx.lines) {
       if (w.kind === 'insert') {
@@ -212,12 +226,10 @@ export function sharedRows() {
       return { rows, rowCount: rows.length };
     }
     if (sql.startsWith('INSERT INTO smdb_data.shared_module_status ')) {
-      txOf(client).upserts.push({
-        module: String(p[0]),
-        node: String(p[1]),
-        row: { node_name: String(p[2]), sha: String(p[3]), state: String(p[4]), error: p[5] === null ? null : String(p[5]), at: String(p[6]), process_id: String(p[7]), seq: Number(p[8]), running: p[9] == null ? null : String(p[9]) },
-      });
-      return { rows: [], rowCount: 1 };
+      const row = { node_name: String(p[2]), sha: String(p[3]), state: String(p[4]), error: p[5] === null ? null : String(p[5]), at: String(p[6]), process_id: String(p[7]), seq: Number(p[8]) };
+      txOf(client).upserts.push({ module: String(p[0]), node: String(p[1]), row });
+      const old = moduleStatus.get(String(p[0]))?.get(String(p[1]));
+      return { rows: [], rowCount: !old || old.process_id !== row.process_id || old.seq < row.seq ? 1 : 0 };
     }
     if (sql === "SELECT s.module, s.node_name, s.sha, s.error, m.version FROM smdb_data.shared_module_status s LEFT JOIN smdb_data.shared_modules m ON m.module = s.module AND m.sha = s.sha WHERE s.state = 'failed' ORDER BY s.module, s.node_name") {
       const rows = [...moduleStatus].flatMap(([module, byNode]) => [...byNode.values()]
@@ -226,24 +238,25 @@ export function sharedRows() {
         .sort((a, b) => (a.module < b.module ? -1 : a.module > b.module ? 1 : a.node_name < b.node_name ? -1 : a.node_name > b.node_name ? 1 : 0));
       return { rows, rowCount: rows.length };
     }
-    if (sql.startsWith('SELECT m.module, n.node_name, s.running, s.sha = m.sha AS current')) {
+    if (sql.startsWith(`SELECT m.module, n.node_name, ${runningIn('r', 'm.module')} AS running, s.sha = m.sha AS current`) && sql.includes(runningJoin('r', 's'))) {
       const rows = [...modules].filter(([module]) => p[0] === null || module === p[0]).flatMap(([module, row]) =>
         [...machines].filter(([id, m]) => id !== p[1] && m.live).map(([id, m]) => {
           const s = moduleStatus.get(module)?.get(id);
-          return { module, node_name: m.name, running: s?.running ?? null, current: s ? s.sha === row.sha : null };
+          return { module, node_name: m.name, running: runningOf(id, module), current: s ? s.sha === row.sha : null };
         }));
       return { rows, rowCount: rows.length };
     }
-    if (sql.startsWith('SELECT m.module, m.sha AS listed, s.sha, s.state, s.error, s.running')) {
+    if (sql.startsWith(`SELECT m.module, m.sha AS listed, s.sha, s.state, s.error, ${runningIn('r', 'm.module')} AS running`) && sql.includes(runningJoin('r', 's'))) {
       const rows = [...modules].map(([module, row]) => {
         const s = moduleStatus.get(module)?.get(String(p[0]));
-        return { module, listed: row.sha, sha: s?.sha ?? null, state: s?.state ?? null, error: s?.error ?? null, running: s?.running ?? null };
+        return { module, listed: row.sha, sha: s?.sha ?? null, state: s?.state ?? null, error: s?.error ?? null, running: runningOf(String(p[0]), module) };
       });
       return { rows, rowCount: rows.length };
     }
-    if (sql === 'UPDATE smdb_data.shared_module_status SET running = $3 WHERE module = $1 AND node_id = $2') {
-      txOf(client).running.push({ module: String(p[0]), node: String(p[1]), running: p[2] == null ? null : String(p[2]) });
-      return { rows: [], rowCount: moduleStatus.get(String(p[0]))?.has(String(p[1])) ? 1 : 0 };
+    if (sql === RUNNING_SQL) {
+      const [module, node] = [String(p[0]), String(p[1])];
+      txOf(client).running.push({ module, node, running: p[2] == null ? null : String(p[2]) });
+      return { rows: [], rowCount: moduleStatus.get(module)?.has(node) || txOf(client).upserts.some(u => u.module === module && u.node === node) ? 1 : 0 };
     }
     if (sql === 'DELETE FROM smdb_data.shared_module_status WHERE module = $1') {
       txOf(client).status.add(String(p[0]));
@@ -274,6 +287,10 @@ export function sharedRows() {
       return undefined;
     }
     if (/smdb_data\.shared_module/.test(sql)) return modelModules(sql, p, client);
+    if (sql === RUNNING_DELETE_SQL) {
+      txOf(client).notRunning.push(String(p[0]));
+      return { rows: [], rowCount: [...meta.values()].filter(value => Object.hasOwn(versionsIn(value), String(p[0]))).length };
+    }
     if (/^SET LOCAL/.test(sql)) return undefined;
     if (sql === 'COMMIT') return commit(client);
     if (sql === 'ROLLBACK') {
@@ -381,6 +398,9 @@ export function sharedRows() {
     modules,
     moduleFiles,
     moduleStatus,
+    meta,
+    runningOf,
+    setRunning,
     answer,
     /** A line another machine stored. */
     putLine(key: string, id: string, line: string) {
