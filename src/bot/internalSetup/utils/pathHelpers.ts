@@ -194,7 +194,7 @@ export function findModuleManifests(): string[] {
   const modulesDir = getModulesDir();
   if (pathPresent(modulesDir)) {
     const modules = fs.readdirSync(modulesDir, { withFileTypes: true })
-      .filter(dirent => dirent.isDirectory() && !dirent.name.endsWith('.disabled'))
+      .filter(dirent => dirent.isDirectory() && !dirent.name.startsWith('.') && !dirent.name.endsWith('.disabled'))
       .map(dirent => dirent.name);
 
     for (const moduleName of modules) {

@@ -30,6 +30,7 @@ const BUILD_FILE = () => path.join(rig.apply.state.root, 'dist', '.build-complet
 const shared = () => rig.apply.state.lines.filter(l => l.startsWith('[Shared]'));
 const ERROR = "build/bot/modules/m/index.ts:3 Type 'string' is not assignable to type 'number'.; 1 errors in its files";
 const T19 = `[Shared] m 1.0.0 does not compile with this bot's version (${ERROR}); this machine does not load it until it is updated or the bot's version changes`;
+const T19_AGAIN = T19.replace(" until it is updated or the bot's version changes", ', and compiles it again at the next start');
 
 beforeEach(async () => {
   await rig.setup();
@@ -86,13 +87,25 @@ describe('T19 is recorded with the build it failed on', () => {
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, built: { sha: s, buildId: 'image-3' }, noCompile: null });
   });
 
+  it('NB131: one recorded while the build was not known does not keep it out of the next start, whose build is not known either', async () => {
+    await rig.inPlace('m', '1.0.0');
+    rig.compiles.results = [ownError('m')];
+    await rig.boot();
+    expect(rig.apply.entry('m')).toMatchObject({ built: null, noCompile: { buildId: null } });
+    expect(rig.loaded()).toEqual([]);
+    rig.compiles.calls.length = 0;
+    await rig.boot();
+    expect(rig.compiles.calls).toEqual([BOOT_COMPILE_MS]);
+    expect(rig.loaded()).toEqual(['m@1.0.0']);
+  });
+
   it('a safe-mode build compiles it again', async () => {
     await failsOnNewBuild();
     fs.writeFileSync(SAFE_MODE(), '{}');
     rig.compiles.results = [ownError('m')];
     await rig.boot();
     expect(rig.compiles.calls).toEqual([BOOT_COMPILE_MS]);
-    expect(shared()).toContain(T19);
+    expect(shared()).toContain(T19_AGAIN);
   });
 
   it('a T19 during safe mode is not remembered: the next boot compiles and loads it', async () => {
@@ -101,7 +114,7 @@ describe('T19 is recorded with the build it failed on', () => {
     fs.writeFileSync(SAFE_MODE(), '{}');
     rig.compiles.results = [ownError('m')];
     await rig.boot();
-    expect(shared()).toContain(T19);
+    expect(shared()).toContain(T19_AGAIN);
     expect(rig.apply.entry('m')).toMatchObject({ built: null, noCompile: null });
     fs.rmSync(SAFE_MODE(), { force: true });
     rig.compiles.calls.length = 0;

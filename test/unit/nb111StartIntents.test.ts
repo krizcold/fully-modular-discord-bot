@@ -99,6 +99,7 @@ async function inPlaceNeeding(version: string): Promise<string> {
 
 beforeEach(async () => {
   await rig.setup();
+  fs.writeFileSync(path.join(rig.apply.state.root, 'dist', '.build-complete'), 'image-1');
   h.manifests = rig.manifests;
   setModuleApplyClient(rig.client);
   session(Guilds);

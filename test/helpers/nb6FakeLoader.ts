@@ -99,6 +99,12 @@ export const notCopied = (module: string): CompileResult => ({
 });
 export const notCopiedError = (module: string): string => `bot/modules/${module}/style.css could not be copied to dist: ENOSPC`;
 
+/** A compile that ended with another module's type error and could not write one of this module's outputs, and that file's text. */
+export const notWritten = (module: string): CompileResult => ({
+  ...otherError(), notWritten: [{ file: `bot/modules/${module}/index.js`, error: 'ENOSPC: no space left on device' }],
+});
+export const notWrittenError = (module: string): string => `bot/modules/${module}/index.js could not be written to dist: ENOSPC: no space left on device`;
+
 /** What the vi.mock factory spreads: each call goes to `reloaderFakes` as it is then, so a row may swap one fake. */
 export const reloaderMock = {
   recompileTypeScript: (opts?: { timeoutMs?: number }) => reloaderFakes.recompileTypeScript(opts),

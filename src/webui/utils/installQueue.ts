@@ -201,7 +201,7 @@ export class InstallQueue extends EventEmitter {
 
   private async runInstall(job: InstallJob, manager: ReturnType<typeof getAppStoreManager>): Promise<void> {
     await this.storeDocsFirst();
-    if (manager.isModuleInstalled(job.moduleName)) {
+    if (manager.isModuleInstalled(job.moduleName) && !manager.filesMissing(job.moduleName)) {
       job.status = 'completed';
       job.loaded = true;
       job.skipped = true;

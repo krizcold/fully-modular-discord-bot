@@ -371,7 +371,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     const loadedNames = await botManager.listLoadedModules();
     const loadedSet = loadedNames ? new Set(loadedNames) : null;
     const waits = waitsHere();
-    return installed.map(m => ({ ...m, loaded: loadedSet ? loadedSet.has(m.name) && !waits(m.name) : null }));
+    return installed.map(m => ({ ...m, loaded: loadedSet ? loadedSet.has(m.name) && !waits(m.name) : null, ...(getAppStoreManager().filesMissing(m.name) ? { filesMissing: true as const } : {}) }));
   };
 
   // ============================================================================

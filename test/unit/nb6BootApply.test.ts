@@ -77,6 +77,7 @@ describe('rows 66 and 140: a row published while the bot was down', () => {
 
 describe('row 115: the compile runs for every module the boot swapped or an interrupted apply left', () => {
   it('one compile with the 600 s bound for a swap; none when every entry is built for this build', async () => {
+    fs.writeFileSync(BUILD_FILE(), 'image-1');
     await rig.inPlace('m', '1.0.0');
     await rig.boot();
     expect(rig.compiles.calls).toEqual([]);

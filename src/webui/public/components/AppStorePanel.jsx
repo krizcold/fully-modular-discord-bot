@@ -814,8 +814,9 @@ function ModuleCard({ module, installed, installedEntry, jobs = [], ownJobIds, o
   const jobKind = installJob?.kind || null;
   const jobStatus = installJob?.status || null;
   const failedElsewhere = jobStatus === 'failed' && jobKind === 'uninstall' && !ownJobIds?.has(installJob.id);
-  const needsRestart = installed && installedEntry && installedEntry.loaded === false;
-  const borderColor = hasUpdate ? '#e67e22' : needsRestart ? '#f5af19' : installed ? '#3ba55d' : jobStatus === 'running' ? '#5865F2' : jobStatus === 'queued' ? '#888' : jobStatus === 'failed' ? '#ed4245' : '#444';
+  const filesMissing = installed && installedEntry?.filesMissing === true;
+  const needsRestart = installed && installedEntry && installedEntry.loaded === false && !filesMissing;
+  const borderColor = hasUpdate ? '#e67e22' : needsRestart || filesMissing ? '#f5af19' : installed ? '#3ba55d' : jobStatus === 'running' ? '#5865F2' : jobStatus === 'queued' ? '#888' : jobStatus === 'failed' ? '#ed4245' : '#444';
 
   // Tier badge: shown when the module declares a tierRequirement. Resolves
   // the lowest-priority tier whose priority >= minPriority for a friendly
@@ -971,7 +972,19 @@ function ModuleCard({ module, installed, installedEntry, jobs = [], ownJobIds, o
             >{jobKind === 'uninstall' ? 'Retry uninstall' : 'Retry install'}</button>
           ) : installed ? (
             <>
-              {hasUpdate ? (
+              {filesMissing ? (
+                <span
+                  title="The module's files are not where it was installed. Install it again; its data stays."
+                  style={{
+                    background: '#f5af19',
+                    color: '#000',
+                    padding: '3px 8px',
+                    borderRadius: '4px',
+                    fontSize: '0.7rem',
+                    fontWeight: 'bold'
+                  }}
+                >FILES MISSING</span>
+              ) : hasUpdate ? (
                 <span style={{
                   background: '#e67e22',
                   color: '#fff',
@@ -1000,7 +1013,21 @@ function ModuleCard({ module, installed, installedEntry, jobs = [], ownJobIds, o
                   fontSize: '0.7rem'
                 }}>INSTALLED</span>
               )}
-              {hasUpdate && (
+              {filesMissing && (
+                <button
+                  onClick={handleInstall}
+                  style={{
+                    background: 'rgba(45, 212, 168, 0.15)',
+                    color: '#2dd4a8',
+                    border: '1px solid rgba(45, 212, 168, 0.3)',
+                    padding: '3px 8px',
+                    borderRadius: '4px',
+                    fontSize: '0.7rem',
+                    cursor: 'pointer'
+                  }}
+                >Install</button>
+              )}
+              {hasUpdate && !filesMissing && (
                 <button
                   onClick={(e) => { e.stopPropagation(); onUpdate && onUpdate(); }}
                   disabled={updating}
@@ -1290,6 +1317,19 @@ function ModuleDetailView({ module, installed, jobs = [], ownJobIds, onJobQueued
             </button>
           ) : installed ? (
             <>
+              {installed.filesMissing && (
+                <button
+                  className="button primary"
+                  onClick={handleInstall}
+                  style={{
+                    background: 'linear-gradient(135deg, #3ba55d, #2d7d46)',
+                    border: 'none',
+                    padding: '12px 25px'
+                  }}
+                >
+                  Install Module
+                </button>
+              )}
               <button
                 className="button"
                 onClick={handleUninstall}

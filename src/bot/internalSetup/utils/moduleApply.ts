@@ -25,8 +25,8 @@ import { dropModuleFiles } from './moduleFileCache';
 import { ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
-  commandsOf, filesText, heldBackText, isReloading, keepForLater, loadModuleUnmarked, markReloading, notCopiedText, recompileTypeScript, removeDeadCommands, unloadModuleUnmarked,
-  unmarkReloading, type CapturedCommand, type CompileResult,
+  commandsOf, filesText, heldBackText, isReloading, keepForLater, loadModuleUnmarked, markReloading, notInDistText, notWrittenText, recompileTypeScript, removeDeadCommands,
+  unloadModuleUnmarked, unmarkReloading, type CapturedCommand, type CompileResult,
 } from './moduleReloader';
 import { takenBuildMark } from './buildMark';
 import { distDropped } from './compileRecord';
@@ -356,13 +356,14 @@ function placeOf(displaced: ApplyingIntent['displaced'], module: string, at: num
   return freePath(path.join(d.backups, `${module}-${at}`));
 }
 
-/** The build this process runs, also while a compile has the mark off the disk or left it off. */
+/** The build this process runs, also while a compile has the mark off the disk or left it off; null when it is not known. */
 function buildIdNow(): string | null {
-  const { buildFile } = dirs();
+  const { buildFile, source, dist } = dirs();
   try {
     return takenBuildMark(buildFile) ?? fs.readFileSync(buildFile, 'utf8');
   } catch {
-    return null;
+    // start.sh writes the mark, and a development bot, whose one modules folder is source and dist, runs without it.
+    return sameDir(source, dist) ? 'development' : null;
   }
 }
 
@@ -946,7 +947,7 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
   if (own.length > 0) {
     return failurePath(module, swapped, 'failed', `${own[0].file}:${own[0].line} ${own[0].text}`);
   }
-  const missing = notCopiedText(compile, module);
+  const missing = notInDistText(compile, module);
   if (missing !== null) return failurePath(module, swapped, 'retry', missing);
   if (!applyClient) return failurePath(module, swapped, 'failed', 'this process has no Discord client to load the module with');
   if (stoppedServing()) return deferred('stopped-serving');
@@ -1083,7 +1084,7 @@ async function waitForStart(module: string, swapped: Swapped, error: string): Pr
   noteIntentLeftOut(module, error, null);
   if (version !== 'absent' && !bootSwaps) {
     const compile = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
-    const missing = notCopiedText(compile, module);
+    const missing = notInDistText(compile, module);
     if (missing === null && (compile.success || (compile.diagnostics.length > 0 && !compile.diagnostics.some(diag => ownFile(diag.file, module))))) setBuilt(module, version);
     else console.error(`[Shared] ${module}: the previous version could not be compiled again on this machine (${missing ?? compile.error ?? 'the compile failed'})`);
   }
@@ -1124,7 +1125,7 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
   }
   const compile: CompileResult = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
   const own = compile.diagnostics.filter(diag => ownFile(diag.file, module));
-  const missing = notCopiedText(compile, module);
+  const missing = notInDistText(compile, module);
   const compiled = missing === null && (compile.success || (compile.diagnostics.length > 0 && own.length === 0));
   const heldNow = (() => {
     const read = readStoreRecord();
@@ -1563,18 +1564,24 @@ export function beginBootApplies(): void {
 
 const safeModeMarker = (): string => dataPath('build-safe-mode.json');
 
+/** An unknown build is never this one: two unknown ones may be of different images. */
+const isThisBuild = (buildId: string | null): boolean => buildId !== null && buildId === buildIdNow();
+
 /** Decision 59: `built` names this sha in this image's build, and no safe-mode build is in place. */
 export function builtCurrent(entry: ModuleEntry): boolean {
-  return !!entry.built && entry.built.sha === entry.sha && entry.built.buildId === buildIdNow() && !exists(safeModeMarker());
+  return !!entry.built && entry.built.sha === entry.sha && isThisBuild(entry.built.buildId) && !exists(safeModeMarker());
 }
+
+/** The build a T19 is recorded with; null in development, where the bot's own sources can change between two starts. */
+const noCompileBuild = (): string | null => (sameDir(dirs().source, dirs().dist) ? null : buildIdNow());
 
 /** T19 recorded for this sha in this image's build, with no safe-mode build in place: a compile would fail the same way. */
 function noCompileCurrent(entry: ModuleEntry): boolean {
-  return !!entry.noCompile && entry.noCompile.sha === entry.sha && entry.noCompile.buildId === buildIdNow() && !exists(safeModeMarker());
+  return !!entry.noCompile && entry.noCompile.sha === entry.sha && isThisBuild(entry.noCompile.buildId) && !exists(safeModeMarker());
 }
 
 function logDoesNotCompile(module: string, version: string | null, error: string): void {
-  console.error(`[Shared] ${module} ${version ?? entryOf(module)?.sha ?? ''} does not compile with this bot's version (${error}); this machine does not load it until it is updated or the bot's version changes`);
+  console.error(`[Shared] ${module} ${version ?? entryOf(module)?.sha ?? ''} does not compile with this bot's version (${error}); this machine does not load it${noCompileBuild() === null || exists(safeModeMarker()) ? ', and compiles it again at the next start' : " until it is updated or the bot's version changes"}`);
 }
 
 /** A compile the boot runs: 600 s for tsc (81), and a compile still running at 600 s answers 69's error. */
@@ -1621,7 +1628,7 @@ function doesNotCompile(module: string, own: CompileResult['diagnostics']): void
     if (!entry) return;
     clearCompiled(module);
     record.modules[module] = {
-      ...entry, built: null, noCompile: exists(safeModeMarker()) ? null : { sha: entry.sha, buildId: buildIdNow(), error }, status: nextStatus(record, 'failed', entry.sha, error),
+      ...entry, built: null, noCompile: exists(safeModeMarker()) ? null : { sha: entry.sha, buildId: noCompileBuild(), error }, status: nextStatus(record, 'failed', entry.sha, error),
     };
     writeStoreRecord(record);
   });
@@ -1662,8 +1669,9 @@ function takeBootApplied(): Array<[string, Swapped]> {
 /**
  * 45 step (4) with 59 and 69: when any module of the store with a source folder in place fails `builtCurrent`, or the
  * boot swapped one, the source folders are copied whole into the build folders and one compile runs. A module this boot
- * applied whose own files fail takes the failure path at once (one more compile for all of them); a compile that names
- * no file takes the T2 path for each of them. A module not applied: `built` written, or T19, or 69's boot form of T2.
+ * applied whose own files fail takes the failure path at once (one more compile for all of them, and another while one
+ * cannot write a file of a further module this boot applied); a compile that names no file takes the T2 path for each of
+ * them. A module not applied: `built` written, or T19, or 69's boot form of T2.
  */
 export async function bootCompileModules(): Promise<void> {
   bootSwaps = false;
@@ -1705,10 +1713,12 @@ export async function bootCompileModules(): Promise<void> {
   const error = compile.error ?? 'the compile failed';
   if (noFile) console.error(`[Shared] The boot compile of App Store modules failed (${error})`);
   const restores: BootRestore[] = [];
+  const putBack = new Set<string>();
   for (const [module, swapped] of applied) {
     const own = compile.diagnostics.filter(diag => ownFile(diag.file, module));
-    const copyError = copyFailed.get(module) ?? (own.length === 0 ? notCopiedText(compile, module) ?? undefined : undefined);
+    const copyError = copyFailed.get(module) ?? (own.length === 0 ? notInDistText(compile, module) ?? undefined : undefined);
     if (copyError === undefined && !noFile && own.length === 0) continue;
+    putBack.add(module);
     const r = copyError !== undefined || noFile
       ? restoreAtBoot(module, 'retry', copyError ?? error, swapped)
       : restoreAtBoot(module, 'failed', diagnosticText(own[0]), swapped);
@@ -1716,13 +1726,28 @@ export async function bootCompileModules(): Promise<void> {
     else bootApplied.delete(module);
   }
   // The restored versions' compile compiles the others again too, so they are judged by the last compile.
-  const second = restores.some(r => r.restored.version !== 'absent') ? await bootCompile() : null;
+  let second = restores.some(r => r.restored.version !== 'absent') ? await bootCompile() : null;
+  let compiled = second;
+  while (compiled !== null) {
+    const again: BootRestore[] = [];
+    for (const [module, swapped] of applied) {
+      const missing = putBack.has(module) ? null : notInDistText(compiled, module);
+      if (missing === null) continue;
+      putBack.add(module);
+      const r = restoreAtBoot(module, 'retry', missing, swapped);
+      if (r) again.push(r);
+      else bootApplied.delete(module);
+    }
+    restores.push(...again);
+    compiled = again.some(r => r.restored.version !== 'absent') ? await bootCompile() : null;
+    second = compiled ?? second;
+  }
   const last = second ?? compile;
   const lastNoFile = !last.success && last.diagnostics.length === 0;
   for (const module of judged) {
     const own = last.diagnostics.filter(diag => ownFile(diag.file, module));
     const copyError = copyFailed.get(module);
-    const missing = notCopiedText(last, module);
+    const missing = notInDistText(last, module);
     try {
       if (copyError !== undefined) {
         leaveOutAtBoot(module);
@@ -1735,8 +1760,17 @@ export async function bootCompileModules(): Promise<void> {
       bootStepFailed(module, thrown);
     }
   }
+  // A compile can write a file of a module that needed none; one the compiler could not write is no longer the built one.
+  const lost = inPlace.filter(module => !applied.has(module) && !judged.includes(module) && !read.record.modules[module].applying && notWrittenText(last, module) !== null);
+  for (const module of lost) {
+    try {
+      notCompiledAtBoot(module, notWrittenText(last, module)!);
+    } catch (thrown) {
+      bootStepFailed(module, thrown);
+    }
+  }
   await restoredAtBoot(restores, null, second);
-  for (const module of new Set([...judged, ...restores.map(r => r.module)])) await statusAfterWrite(module);
+  for (const module of new Set([...judged, ...lost, ...restores.map(r => r.module)])) await statusAfterWrite(module);
 }
 
 /** 102's rule for a throw in a boot step of one module: T33, its dist folder deleted, the module left out of this boot. */
@@ -1793,7 +1827,7 @@ async function restoredOne(
     return;
   }
   const own = compile.diagnostics.filter(diag => ownFile(diag.file, module));
-  const missing = notCopiedText(compile, module);
+  const missing = notInDistText(compile, module);
   const compiled = missing === null && (compile.success || (compile.diagnostics.length > 0 && own.length === 0));
   if (entryOf(module)?.heldSha === r.restored.version) {
     if (compiled) setBuilt(module, r.restored.version);

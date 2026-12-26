@@ -65,7 +65,7 @@ vi.mock('../../src/bot/internalSetup/utils/folderChain', async orig => {
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { notCopiedText, parseDiagnostics, recompileTypeScript, reloadRefusedText } from '../../src/bot/internalSetup/utils/moduleReloader';
+import { notInDistText, parseDiagnostics, recompileTypeScript, reloadRefusedText } from '../../src/bot/internalSetup/utils/moduleReloader';
 
 let root = '';
 
@@ -227,6 +227,49 @@ describe('one compile', () => {
     expect(warn.mock.calls).toEqual([[unconfirmed('I/O error').replace('succeeded', 'ended with type errors')]]);
   });
 
+  describe('an output the compiler could not write (NB131)', () => {
+    const record = () => path.join(root, 'dist', '.tsbuildinfo');
+    const unwritten = (file: string) => `error TS5033: Could not write file '${file}': ENOSPC: no space left on device, write.`;
+    let error: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      fs.mkdirSync(path.join(root, 'dist'));
+      fs.writeFileSync(record(), '{}');
+    });
+
+    it("beside another module's type errors: the result names it for its module alone, the log names each file, and tsc's record goes", async () => {
+      h.answer = failure({ stdout: [TYPE_ERROR, unwritten(path.join(root, 'dist', 'bot', 'modules', 'poll', 'index.js').replace(/\\/g, '/')), unwritten('dist/bot/core.js')].join('\n'), stderr: '' });
+      const result = await recompileTypeScript();
+      expect(result).toMatchObject({ success: false, diagnostics: [{ file: 'bot/m/index.ts' }] });
+      expect(result.notWritten).toEqual([
+        { file: 'bot/modules/poll/index.js', error: 'ENOSPC: no space left on device, write.' },
+        { file: 'bot/core.js', error: 'ENOSPC: no space left on device, write.' },
+      ]);
+      expect(notInDistText(result, 'poll')).toBe('bot/modules/poll/index.js could not be written to dist: ENOSPC: no space left on device, write.');
+      expect(notInDistText(result, 'pol')).toBeNull();
+      expect(error.mock.calls).toEqual([['[Reloader] The compiler could not write these files to dist: bot/modules/poll/index.js, bot/core.js (ENOSPC: no space left on device, write.); until a compile writes them, each is missing, incomplete or the one from before']]);
+      expect(fs.existsSync(record())).toBe(false);
+    });
+
+    it("type errors alone leave tsc's record and name no such file", async () => {
+      h.answer = failure({ stdout: TYPE_ERROR, stderr: '' });
+      expect(await recompileTypeScript()).not.toHaveProperty('notWritten');
+      expect(fs.existsSync(record())).toBe(true);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it("a record that cannot be deleted is said", async () => {
+      h.answer = failure({ stdout: unwritten('dist/bot/core.js'), stderr: '' });
+      const real = fs.rmSync;
+      vi.spyOn(fs, 'rmSync').mockImplementation(((p: string, o: any) => {
+        if (p === record()) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+        real(p, o);
+      }) as typeof fs.rmSync);
+      await recompileTypeScript();
+      expect(error.mock.calls[1]).toEqual([`[Reloader] Could not delete the compiler's record ${record()} (EROFS); the next compile does not try those files again`]);
+    });
+  });
+
   describe('the mark that vouches for dist (NB127)', () => {
     const file = () => path.join(root, 'dist', '.build-complete');
     const mark = () => (fs.existsSync(file()) ? fs.readFileSync(file(), 'utf8') : null);
@@ -285,6 +328,75 @@ describe('one compile', () => {
       expect(events).toEqual(ORDER.slice(0, 2));
       expect(mark()).toBeNull();
       expect(warn.mock.calls).toEqual([[leftOff(why, fields.stdout ? BUILD_FAILS : '')]]);
+    });
+
+    describe('the notes of App Store changes (NB131)', () => {
+      const note = (name: string) => path.join(root, 'dist', name);
+      const notes = () => fs.readdirSync(path.join(root, 'dist')).filter(name => name.startsWith('.module-change-')).sort();
+      beforeEach(() => {
+        fs.writeFileSync(note('.module-change-ended-1'), '');
+        fs.writeFileSync(note('.module-change-open-2'), '');
+      });
+
+      it.each([
+        ['a success', () => {}],
+        ['type errors with the files written', () => { h.answer = failure({ stdout: TYPE_ERROR, stderr: '' }); }],
+      ])('%s removes the note of a change that had ended, before the mark is back, and keeps one that was open or ended since', async (_what, given) => {
+        given();
+        let atMark: string[] | null = null;
+        const seen = h.note!;
+        h.note = what => {
+          seen(what);
+          if (what === 'tsc') fs.renameSync(note('.module-change-open-2'), note('.module-change-ended-2'));
+          if (what === 'file') atMark = notes();
+        };
+        await recompileTypeScript();
+        expect(atMark).toEqual(['.module-change-ended-2']);
+        expect(notes()).toEqual(['.module-change-ended-2']);
+        expect(mark()).toBe('image-1');
+      });
+
+      it('a compile that keeps an open note leaves it under its name', async () => {
+        await recompileTypeScript();
+        expect(notes()).toEqual(['.module-change-open-2']);
+      });
+
+      it.each([
+        ['the compiler did not finish', () => { h.answer = failure({ message: 'killed' }); }],
+        ['the sync of the files failed', () => { h.sync = callback => callback(new Error('I/O error')); }],
+        ['a file was not copied', () => { fs.mkdirSync(path.join(root, 'dist', 'mod', 'module.json'), { recursive: true }); }],
+      ])('every note stays when %s', async (_what, given) => {
+        given();
+        await recompileTypeScript();
+        expect(notes()).toEqual(['.module-change-ended-1', '.module-change-open-2']);
+        expect(mark()).toBeNull();
+      });
+
+      it('a sync that ends well after its 60 s removes the note as it brings the mark back', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        let end!: () => void;
+        const syncing = new Promise<void>(resolve => { h.sync = callback => { end = () => callback(null, '', ''); resolve(); }; });
+        const result = recompileTypeScript();
+        await syncing;
+        await vi.advanceTimersByTimeAsync(60_000);
+        await result;
+        expect(notes()).toEqual(['.module-change-ended-1', '.module-change-open-2']);
+        end();
+        await vi.waitUntil(() => log.mock.calls.length > 0, { timeout: 2000 }).catch(() => {});
+        expect(notes()).toEqual(['.module-change-open-2']);
+        expect(mark()).toBe('image-1');
+      });
+
+      it('a note that cannot be removed is said', async () => {
+        const real = fs.rmSync;
+        vi.spyOn(fs, 'rmSync').mockImplementation(((p: string, o: any) => {
+          if (p === note('.module-change-ended-1')) throw new Error('EACCES: permission denied');
+          real(p, o);
+        }) as typeof fs.rmSync);
+        await recompileTypeScript();
+        expect(warn.mock.calls).toEqual([[`[Reloader] ${note('.module-change-ended-1')} could not be removed (EACCES: permission denied); the container's next start builds again`]]);
+      });
     });
 
     it('a sync that fails leaves no mark, and the log says so', async () => {
@@ -497,8 +609,8 @@ describe('one compile', () => {
       expect(error.mock.calls).toEqual([[`[Reloader] ${text}`]]);
       expect(mark()).toBeNull();
       expect(warn.mock.calls).toEqual([[leftOff(text)]]);
-      expect(notCopiedText(result, 'm')).toBe(text);
-      expect(notCopiedText(result, 'mod')).toBeNull();
+      expect(notInDistText(result, 'm')).toBe(text);
+      expect(notInDistText(result, 'mod')).toBeNull();
     });
 
     it('a folder of assets that cannot be read is named, beside type errors too', async () => {
@@ -524,6 +636,6 @@ describe("the text of a module's own files that were not copied", () => {
     ['the build root', ['.'], '. could not be copied to dist: ENOSPC'],
     ['nothing, for a module whose name only begins alike', ['bot/modules/m2/a.css', 'bot/modules/m2'], null],
   ])('names %s', (_what, files, text) => {
-    expect(notCopiedText(compile(...files), 'm')).toBe(text);
+    expect(notInDistText(compile(...files), 'm')).toBe(text);
   });
 });

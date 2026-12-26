@@ -9,6 +9,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
 import fs from 'fs';
 import path from 'path';
 import { applyRig, fakeLoader, noFile, notCopied, notCopiedError, otherError, ownError, reloaderFakes } from '../helpers/nb6ApplyRig';
+import { notWritten, notWrittenError } from '../helpers/nb6FakeLoader';
 import { readStoreRecord, writeStoreRecord } from '../../src/bot/internalSetup/utils/sharedRecords';
 import {
   applyModuleChange, beginBootApplies, finishApply, publisherAnswer, setModuleApplyClient, type ApplyResult,
@@ -237,6 +238,24 @@ describe('the previous version after a failed apply', () => {
     expect(rig.entry('m')).toMatchObject({ failedSha: null, retryAt: expect.any(Number) });
     expect(publisherAnswer('update', 'm', '2.0.0', result).text).toContain(`m 2.0.0 was updated, but it failed to load on this machine (${notCopiedError('m')}), so this machine keeps the previous version.`);
     expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, error: notCopiedError('m') })]);
+  });
+
+  it("nb131: a new version whose own file the compiler could not write, beside another module's type errors, is not loaded, and the answer names the file", async () => {
+    await rig.inPlace('m', S_FILES);
+    const loads = fakeLoader.loads.length;
+    await rig.publish('m', U_FILES, '2.0.0').then(async u => {
+      fakeLoader.compiles = [notWritten('m')];
+      expect(await rig.apply('m', u)).toMatchObject({ outcome: 'failed', error: notWrittenError('m'), kept: 'previous' });
+    });
+    expect(fakeLoader.loads).toHaveLength(loads + 1);
+    expect(rig.live('m')).toEqual(S_FILES);
+    expect(rig.entry('m')).toMatchObject({ failedSha: null, retryAt: expect.any(Number) });
+  });
+
+  it("nb131: another module's file that the compiler could not write leaves the apply applied", async () => {
+    const u = await rig.publish('m', U_FILES, '2.0.0');
+    fakeLoader.compiles = [notWritten('poll')];
+    expect(await rig.apply('m', u)).toMatchObject({ outcome: 'applied', loaded: true });
   });
 
   it("nb127: another module's file that was not copied leaves the apply applied", async () => {

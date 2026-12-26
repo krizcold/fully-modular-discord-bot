@@ -27,6 +27,29 @@ echo "Applied buildId: ${APPLIED_BUILD_ID:-<none>}"
 
 BUILD_COMPLETE_ID=$(cat /app/dist/.build-complete 2>/dev/null || echo "")
 
+# An App Store change that a stop cut off left a module's new or previous folder beside the modules
+for left in /data/appstore-modules/.*.module-new /data/appstore-modules/.*.module-old; do
+    if [ -d "$left" ]; then
+        # The note comes before the move: an earlier start that could not finish the change built without the module
+        node -e "
+            const utils = '/app/dist-base/bot/internalSetup/utils';
+            const { openChangeNote } = require(utils + '/moduleChangeNote.js');
+            require(utils + '/moduleSwap.js').finishModuleSwaps('/data/appstore-modules', '/data/global/appstore/installed.json', module => openChangeNote('/app/dist', module));
+        " ||
+            echo "[Build] The App Store change that was cut off could not be finished; the next start tries again"
+        break
+    fi
+done
+
+# The note of an App Store change whose module the bot has not compiled into /app/dist
+MODULE_CHANGE=0
+for note in /app/dist/.module-change-*; do
+    if [ -e "$note" ]; then
+        MODULE_CHANGE=1
+        break
+    fi
+done
+
 SAFE_MODE_MARKER=/data/build-safe-mode.json
 SAFE_MODE_BUILD=0
 MERGED=0
@@ -111,11 +134,19 @@ build_merged() {
     compile_merged
 }
 
-if [ "$IMAGE_BUILD_ID" != "$APPLIED_BUILD_ID" ] || [ "$BUILD_COMPLETE_ID" != "$IMAGE_BUILD_ID" ] || [ ! -s /app/dist/index.js ]; then
-    if [ "$IMAGE_BUILD_ID" = "$APPLIED_BUILD_ID" ]; then
-        echo "[Build] the previous build is not on disk whole; rebuilding"
+if [ "$MODULE_CHANGE" -eq 1 ] || [ "$IMAGE_BUILD_ID" != "$APPLIED_BUILD_ID" ] || [ "$BUILD_COMPLETE_ID" != "$IMAGE_BUILD_ID" ] || [ ! -s /app/dist/index.js ]; then
+    if [ "$MODULE_CHANGE" -eq 1 ]; then
+        echo "[Build] an App Store module changed and no compile of it is on disk whole; rebuilding /app/build and /app/dist"
+        # The mark goes first: a power cut while /app/dist is removed could take the note and leave the mark
+        rm -f /app/dist/.build-complete
+        echo "[Build] Waiting for the disk to write /app/dist"
+        sync -f /app/dist || echo "[Build] can't confirm that the removal of /app/dist/.build-complete is on disk; a power cut during this build can bring it back, and the next start then uses what is in /app/dist"
+    else
+        if [ "$IMAGE_BUILD_ID" = "$APPLIED_BUILD_ID" ]; then
+            echo "[Build] the previous build is not on disk whole; rebuilding"
+        fi
+        echo "[Build] buildId mismatch or /app/dist incomplete - rebuilding /app/build and /app/dist"
     fi
-    echo "[Build] buildId mismatch or /app/dist incomplete - rebuilding /app/build and /app/dist"
     rm -f /data/applied-version.json
 
     stage_image

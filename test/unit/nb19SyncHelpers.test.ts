@@ -288,6 +288,8 @@ describe('rows 19, 20, 34, 35 and 37: the App Store lists', () => {
     expect(answer.listUnconfirmed).toMatch(/^Module alpha is updated, but the list of installed modules can't be confirmed as saved: .* Its backup is kept at .*alpha-\d+\.$/);
     const backup = /Its backup is kept at (.*)\.$/.exec(answer.listUnconfirmed!)![1];
     expect(fs.existsSync(backup)).toBe(true);
+    // NB131: a power cut can still bring back the list that names 1.0.0, and the next start then puts this folder back.
+    expect(JSON.parse(fs.readFileSync(path.join(SOURCE, '.alpha.module-old', 'module.json'), 'utf8')).version).toBe('1.0.0');
     expect(installed().alpha.version).toBe('1.1.0');
     expect(JSON.parse(fs.readFileSync(path.join(SOURCE, 'alpha', 'module.json'), 'utf8')).version).toBe('1.1.0');
   });
@@ -324,6 +326,8 @@ describe('rows 19, 20, 34, 35 and 37: the App Store lists', () => {
     expect(fs.existsSync(path.join(backup, 'module.json'))).toBe(true);
     expect(JSON.parse(fs.readFileSync(path.join(SOURCE, 'alpha', 'module.json'), 'utf8')).version).toBe('1.0.0');
     expect(installed().alpha.version).toBe('1.0.0');
+    // NB131: a power cut can still bring back the list that names 1.1.0, and the next start then puts this folder in place.
+    expect(JSON.parse(fs.readFileSync(path.join(SOURCE, '.alpha.module-new', 'module.json'), 'utf8')).version).toBe('1.1.0');
     expect(answer.error).not.toContain('could not be restored');
     expect(h.script.get(path.resolve(STORE))).toEqual([]);
   });

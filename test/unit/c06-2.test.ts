@@ -29,8 +29,9 @@ describe('start.sh rebuild completion', () => {
     expect(startSh.indexOf('sync -f /app/dist/.build-complete /data', marker)).toBeGreaterThan(marker);
   });
 
-  it('reuses dist only with the marker for this buildId and a non-empty index.js', () => {
-    const cond = startSh.split('\n').find(l => l.startsWith('if [ "$IMAGE_BUILD_ID" != "$APPLIED_BUILD_ID" ]')) ?? '';
+  it('reuses dist only with the marker for this buildId, a non-empty index.js and no note of a module that changed', () => {
+    const cond = startSh.split('\n').find(l => l.startsWith('if ') && l.includes('[ "$IMAGE_BUILD_ID" != "$APPLIED_BUILD_ID" ]')) ?? '';
+    expect(cond).toContain('[ "$MODULE_CHANGE" -eq 1 ] || ');
     expect(cond).toContain('[ ! -s /app/dist/index.js ]');
     expect(cond).toContain('$BUILD_COMPLETE_ID');
     expect(startSh).toContain('the previous build is not on disk whole; rebuilding');
@@ -65,7 +66,7 @@ describe('sync as a program', () => {
         return (/\.sh$|Dockerfile$/.test(f) ? inShell(text) : inScript(text)).map(args => ({ f, args }));
       });
     expect(uses.filter(u => !namesPath(u.args))).toEqual([]);
-    expect(uses.map(u => u.f)).toEqual(['start.sh', 'start.sh', 'start.sh', 'src/bot/internalSetup/utils/moduleReloader.ts']);
+    expect(uses.map(u => u.f)).toEqual(['start.sh', 'start.sh', 'start.sh', 'start.sh', 'src/bot/internalSetup/utils/moduleReloader.ts']);
   });
 });
 

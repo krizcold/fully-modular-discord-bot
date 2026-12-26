@@ -2,6 +2,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, type TestContext } from 'vitest';
 import { HEAVY_TEST_MS } from '../helpers/time.mjs';
 
@@ -310,6 +311,103 @@ describe('the waits for the disk', () => {
     expect(waits(run.out).filter(l => l.includes("can't confirm"))).toEqual([line]);
     expect(fs.existsSync(data('applied-version.json'))).toBe(true);
     expect(text(app('dist', '.build-complete'))).toBe('3f2b8c1aaaaaaaa');
+  }, HEAVY_TEST_MS);
+});
+
+describe('an App Store change that a stop cut off (NB131)', () => {
+  const NOTE = '.module-change-ended-1-1-poll';
+  const CHANGED = '[Build] an App Store module changed and no compile of it is on disk whole; rebuilding';
+  const poll = (version: string) => ({ 'module.json': JSON.stringify({ name: 'poll', version }), 'index.ts': `exports.poll = "${version}";\n` });
+  const putModule = (folder: string, version: string): void => {
+    for (const [file, code] of Object.entries(poll(version))) put(data('appstore-modules', folder, file), code);
+  };
+  const list = (version: string | null): void => put(data('global', 'appstore', 'installed.json'), JSON.stringify({ modules: version === null ? {} : { poll: { name: 'poll', version } } }));
+  const running = (): string | null => (fs.existsSync(app('dist', 'bot', 'modules', 'poll', 'index.js')) ? text(app('dist', 'bot', 'modules', 'poll', 'index.js')) : null);
+
+  /** The image with poll 1.0.0 merged, listed and running. */
+  function pollRuns(): void {
+    image();
+    for (const file of ['bot/internalSetup/utils/moduleSwap', 'bot/internalSetup/utils/moduleChangeNote', 'bot/internalSetup/utils/folderChain', 'utils/dataRoot']) {
+      put(app('dist-base', `${file}.js`), ts.transpileModule(read(`src/${file}.ts`), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true } }).outputText);
+    }
+    putModule('poll', '1.0.0');
+    list('1.0.0');
+    expect(start().out).toContain('BOT RAN\n');
+    expect(running()).toBe(poll('1.0.0')['index.ts']);
+  }
+
+  it.each(['.module-change-open-1-1-poll', NOTE])('the note %s makes the next start build again, and the one after it reuses that build', name => {
+    pollRuns();
+    putModule('poll', '2.0.0');
+    list('2.0.0');
+    put(app('dist', name), '');
+    const run = start();
+    expect(run.out).toContain(CHANGED);
+    expect(run.out).not.toContain('buildId mismatch');
+    expect(run.out).toContain('BOT RAN\n');
+    expect(running()).toBe(poll('2.0.0')['index.ts']);
+    expect(fs.existsSync(app('dist', name))).toBe(false);
+    expect(text(app('dist', '.build-complete'))).toBe('3f2b8c1aaaaaaaa');
+    const compiled = compiles();
+    expect(start().out).toContain('reusing existing');
+    expect(compiles()).toBe(compiled);
+  }, HEAVY_TEST_MS);
+
+  it('the mark is off the disk before /app/dist is removed, and a sync that fails is said', () => {
+    pollRuns();
+    put(app('dist', NOTE), '');
+    process.env.NB105_FAIL = `${root}/app/dist`;
+    const out = start().out.replaceAll(root, '');
+    expect(out).toContain('[Build] Waiting for the disk to write /app/dist\nSYNC /app/dist: applied\n');
+    expect(out.indexOf('SYNC /app/dist: applied')).toBeLessThan(out.indexOf('[Build] Copying /app/src'));
+    expect(out).toContain("[Build] can't confirm that the removal of /app/dist/.build-complete is on disk");
+    expect(out).toContain('BOT RAN\n');
+  }, HEAVY_TEST_MS);
+
+  it.each([
+    ['an update cut between its two moves goes back to the version the list names', '1.0.0', { '.poll.module-old': '1.0.0', '.poll.module-new': '2.0.0' }, '1.0.0'],
+    ['an update cut before its list was saved goes back as well', '1.0.0', { '.poll.module-old': '1.0.0', poll: '2.0.0' }, '1.0.0'],
+    ['an update cut after its list was saved keeps the new version', '2.0.0', { '.poll.module-old': '1.0.0', poll: '2.0.0' }, '2.0.0'],
+    ['an install cut after its list was saved is finished', '1.0.0', { '.poll.module-new': '1.0.0' }, '1.0.0'],
+    ['an uninstall cut after its list was saved is finished', null, { '.poll.module-old': '1.0.0' }, null],
+  ])('%s, and that is what is built', (_what, version, folders, runs) => {
+    pollRuns();
+    fs.rmSync(data('appstore-modules', 'poll'), { recursive: true });
+    for (const [folder, at] of Object.entries(folders)) putModule(folder, at as string);
+    list(version);
+    put(app('dist', '.module-change-open-1-1-poll'), '');
+    const run = start();
+    expect(run.out).toContain('BOT RAN\n');
+    expect(run.out).not.toContain('BUILD FAILED');
+    expect(running()).toBe(runs === null ? null : poll(runs)['index.ts']);
+    expect(fs.readdirSync(data('appstore-modules'))).toEqual(runs === null ? [] : ['poll']);
+  }, HEAVY_TEST_MS);
+
+  it('a change that one start could not finish is finished and built by the next, and the one after it reuses that build', () => {
+    pollRuns();
+    fs.renameSync(data('appstore-modules', 'poll'), data('appstore-modules', '.poll.module-old'));
+    put(app('dist', '.module-change-open-1-1-poll'), '');
+    const swap = app('dist-base', 'bot', 'internalSetup', 'utils', 'moduleSwap.js');
+    const whole = text(swap);
+    put(swap, `require('fs').renameSync = () => { throw new Error('EIO'); };\n${whole}`);
+    const cut = start();
+    expect(cut.out).toContain('[AppStoreManager] A change of poll was cut off and could not be finished (EIO); the next start tries again');
+    expect(cut.out).toContain('BOT RAN\n');
+    expect(running()).toBeNull();
+    put(swap, whole);
+    expect(start().out).toContain(CHANGED);
+    expect(running()).toBe(poll('1.0.0')['index.ts']);
+    expect(start().out).toContain('reusing existing');
+  }, HEAVY_TEST_MS);
+
+  it('a step that cannot run is said, and the bot starts', () => {
+    pollRuns();
+    fs.rmSync(app('dist-base', 'bot', 'internalSetup'), { recursive: true });
+    putModule('.poll.module-new', '2.0.0');
+    const run = start();
+    expect(run.out).toContain('[Build] The App Store change that was cut off could not be finished; the next start tries again');
+    expect(run.out).toContain('BOT RAN\n');
+    expect(running()).toBe(poll('1.0.0')['index.ts']);
   }, HEAVY_TEST_MS);
 });
 

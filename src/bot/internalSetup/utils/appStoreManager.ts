@@ -31,8 +31,10 @@ import { readStoreRecord } from './sharedRecords';
 import { credentialsKeyOf, INSTALLED_KEY, moduleRelRefusal, publishModule, unpublishModule, type ModuleSaveAnswer } from './sharedModules';
 import type { ApplyLater, PublisherAnswer } from './moduleApply';
 import { distDropped } from './compileRecord';
+import { dropChangeNote, endChangeNote, openChangeNote, type ChangeNote } from './moduleChangeNote';
+import { changeLeft, changeToFinish, dropFolder, finishModuleSwaps, newFolderOf, oldFolderOf, partFolderOf } from './moduleSwap';
 import { repoGit, RepoGitError } from './repoGit';
-import { FolderSyncError, logFolderSyncError, logSyncLine, syncFolderChainSync, syncFolderSync, syncStepError, writeErrorText } from './folderChain';
+import { FolderSyncError, logFolderSyncError, logSyncLine, syncFolderChainSync, syncFolderSync, syncStepError, syncWords, writeErrorText, type ChainAnswer } from './folderChain';
 
 /**
  * Find a Dev module whose manifest name matches. Installing a store module
@@ -578,20 +580,40 @@ function filePathRefusal(module: string, dir: string, operation: ModuleOperation
   return walk(dir, '');
 }
 
-/** Decision 35 step 2: the staged files on disk before their sha is taken. */
-function fsyncTree(dir: string): void {
+/** Decision 35 step 2: the staged files on disk before their sha is taken. A folder's sync that fails goes to `onFolder`. */
+function fsyncTree(dir: string, onFolder: (failed: Extract<ChainAnswer, { failed: true }>) => void = failed => { throw syncStepError(failed); }): void {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const abs = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      fsyncTree(abs);
+      fsyncTree(abs, onFolder);
       continue;
     }
     const fd = fs.openSync(abs, 'r+');
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   }
   const synced = syncFolderSync(dir);
-  if (synced.failed) throw syncStepError(synced);
+  if (synced.failed) onFolder(synced);
 }
+
+/** Null when each folder that is there is on disk with the names in it, else why that is not confirmed. */
+function foldersUnsynced(dirs: string[]): string | null {
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    const synced = syncFolderSync(dir);
+    if (synced.failed) return syncWords(synced.kind, synced.dir, synced.errno).why;
+  }
+  return null;
+}
+
+const distRoot = (): string => path.dirname(buildInfoPathOf(getModulesDir()));
+
+/** The note that the module's compiled files change; null in development, where the source folder is the one that runs. */
+function openChange(moduleName: string): ChangeNote | null {
+  return path.resolve(getModulesDir()) === path.resolve(getSourceModulesDir()) ? null : openChangeNote(distRoot(), moduleName);
+}
+
+const cutChangeText = (moduleName: string, done: 'installed' | 'updated'): string =>
+  `Module ${moduleName} was not ${done}: an earlier change of it was cut off and could not be finished. The next App Store change or start tries again.`;
 
 function dropStaged(dir: string): void {
   stagedFolders.delete(path.resolve(dir));
@@ -959,7 +981,10 @@ export class AppStoreManager {
             logFolderSyncError('[AppStoreManager] The repos config', error);
           }
         }
-        if (!isSharedStoreDoc(INSTALLED_CONFIG_PATH)) this.reconcileInstalledModules();
+        if (!isSharedStoreDoc(INSTALLED_CONFIG_PATH)) {
+          this.finishCutChanges();
+          this.reconcileInstalledModules();
+        }
       }));
     } catch (error) {
       console.error('[AppStoreManager] Failed to load config:', error);
@@ -1109,6 +1134,55 @@ export class AppStoreManager {
     }
   }
 
+  /** Under the store lock: each change of a module that ended with its process is finished, and its build folder follows its source. */
+  private finishCutChanges(): void {
+    const sourceDir = getSourceModulesDir();
+    const buildDir = getBuildModulesDir();
+    // A build made while the change could not be finished took the change's own note with it.
+    const notes = new Map<string, ChangeNote | null>();
+    for (const name of finishModuleSwaps(sourceDir, INSTALLED_CONFIG_PATH, module => { notes.set(module, openChange(module)); })) {
+      try {
+        if (sourceDir !== buildDir) this.fillBuild(path.join(sourceDir, name), path.join(buildDir, name));
+        endChangeNote(notes.get(name) ?? null);
+      } catch (error) {
+        console.error(`[AppStoreManager] The files of ${name} could not be copied to ${buildDir}:`, error);
+      }
+    }
+  }
+
+  /** The module's build folder emptied, then filled from `from` when that folder is there; never left part filled. */
+  private fillBuild(from: string, buildDir: string): void {
+    fs.rmSync(buildDir, { recursive: true, force: true });
+    if (!fs.existsSync(from)) return;
+    try {
+      this.copyDirectory(from, buildDir);
+    } catch (error) {
+      fs.rmSync(buildDir, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  /** The clone's module folder copied whole and its files on disk, before it gets the name of the new folder beside the modules. */
+  private copyNew(moduleName: string, repoPath: string): string {
+    const root = getSourceModulesDir();
+    const dir = newFolderOf(root, moduleName);
+    const part = partFolderOf(root, moduleName);
+    dropFolder(root, moduleName, dir);
+    fs.rmSync(part, { recursive: true, force: true });
+    let unsynced: string | null = null;
+    try {
+      this.copyDirectory(repoPath, part);
+      fsyncTree(part, failed => { unsynced ??= syncWords(failed.kind, failed.dir, failed.errno).why; });
+      fs.renameSync(part, dir);
+    } catch (error) {
+      try { fs.rmSync(part, { recursive: true, force: true }); } catch { /* the next App Store change or start deletes it */ }
+      throw error;
+    }
+    unsynced ??= foldersUnsynced([root]);
+    if (unsynced !== null) console.warn(`[AppStoreManager] can't confirm that the new files of ${moduleName} are on disk (${unsynced}); a power cut now can leave them incomplete`);
+    return dir;
+  }
+
   private reconcileInstalledModules(): void {
     // Deleting folders needs a list this process read from an existing file
     // under the lock; a missing or unreadable list would delete every module.
@@ -1154,7 +1228,7 @@ export class AppStoreManager {
 
     for (const moduleName of Object.keys(this.installedConfig.modules)) {
       const modDir = path.join(sourceDir, moduleName);
-      if (!fs.existsSync(modDir)) {
+      if (!fs.existsSync(modDir) && !changeLeft(sourceDir, moduleName)) {
         delete this.installedConfig.modules[moduleName];
         changed = true;
         console.log(`[AppStoreManager] Reconciled stale config entry: ${moduleName}`);
@@ -1747,23 +1821,24 @@ export class AppStoreManager {
   async installModule(moduleName: string, repoId: string): Promise<boolean | PublishedChange> {
     if (isSharedStoreDoc(INSTALLED_CONFIG_PATH)) return this.installModuleShared(moduleName, repoId);
     return this.lockedAsync(() => {
+      this.finishCutChanges();
       const moduleInfo = this.installChecks(moduleName, repoId);
       const sourceTargetDir = path.join(getSourceModulesDir(), moduleName);
       const buildTargetDir = path.join(getBuildModulesDir(), moduleName);
 
       takeAutoSnapshot(`install ${moduleName}`);
+      if (this.installedConfig.modules[moduleName]) this.unlistMissing(moduleName);
 
       const commitHash = this.getRepoCacheCommit(repoId) || undefined;
       let unconfirmed: FolderSyncError | null = null;
+      let note: ChangeNote | null = null;
+      let listed = false;
       try {
-        this.copyDirectory(moduleInfo.repoPath, sourceTargetDir);
+        const newDir = this.copyNew(moduleName, moduleInfo.repoPath);
+        const copiedVersion = readManifestVersion(newDir);
+        note = openChange(moduleName);
+        if (sourceTargetDir !== buildTargetDir) this.fillBuild(newDir, buildTargetDir);
 
-        if (sourceTargetDir !== buildTargetDir) {
-          ensureDir(path.dirname(buildTargetDir));
-          this.copyDirectory(moduleInfo.repoPath, buildTargetDir);
-        }
-
-        const copiedVersion = readManifestVersion(sourceTargetDir);
         this.installedConfig.modules[moduleName] = {
           name: moduleName,
           version: copiedVersion,
@@ -1783,6 +1858,10 @@ export class AppStoreManager {
         if (!saved) {
           throw new Error(`Module ${moduleName} was not installed: the installed modules list could not be saved.`);
         }
+        listed = true;
+        // Last: a folder in place that the list does not name would be built and run by the container's next start.
+        fs.renameSync(newDir, sourceTargetDir);
+        endChangeNote(note);
 
         moduleInfo.installed = true;
         moduleInfo.installedVersion = copiedVersion;
@@ -1790,11 +1869,21 @@ export class AppStoreManager {
         console.log(`[AppStoreManager] Installed module: ${moduleName} v${copiedVersion}`);
       } catch (error) {
         delete this.installedConfig.modules[moduleName];
+        const again = listed ? this.savedAgain() : 'saved';
+        if (again === 'failed') {
+          throw new Error(`Module ${moduleName} is in the list of installed modules, but its files could not be put in place (${error instanceof Error ? error.message : String(error)}). The container's next start tries again.`);
+        }
+        // A power cut can still bring back a list that names the module, so its whole folder stays while the save is not confirmed.
+        if (again !== 'unconfirmed') dropFolder(getSourceModulesDir(), moduleName, newFolderOf(getSourceModulesDir(), moduleName));
         if (fs.existsSync(sourceTargetDir)) {
           fs.rmSync(sourceTargetDir, { recursive: true, force: true });
         }
         if (sourceTargetDir !== buildTargetDir && fs.existsSync(buildTargetDir)) {
           fs.rmSync(buildTargetDir, { recursive: true, force: true });
+        }
+        dropChangeNote(note);
+        if (again === 'unconfirmed') {
+          throw new Error(`Module ${moduleName} was not installed: ${error instanceof Error ? error.message : String(error)}. The list of installed modules can't be confirmed as saved without it, so after a power cut the next start may still put it in place.`);
         }
         throw error;
       }
@@ -1804,6 +1893,32 @@ export class AppStoreManager {
       }
       return true;
     });
+  }
+
+  /** The list saved without a module; a folder sync error leaves it written but not confirmed, and is logged. */
+  private savedAgain(): 'saved' | 'unconfirmed' | 'failed' {
+    try {
+      return this.saveInstalled() ? 'saved' : 'failed';
+    } catch (error) {
+      if (!(error instanceof FolderSyncError)) throw error;
+      logFolderSyncError('[AppStoreManager] The installed config', error);
+      return 'unconfirmed';
+    }
+  }
+
+  /** Before a listed module with no files is installed again: while it is listed, a cut could put a copy in place that the install did not finish. */
+  private unlistMissing(moduleName: string): void {
+    const runtimeDir = path.join(getModulesDir(), moduleName);
+    if (fs.existsSync(runtimeDir)) {
+      const note = openChange(moduleName);
+      dropRuntimeDir(path.join(getSourceModulesDir(), moduleName), runtimeDir);
+      endChangeNote(note);
+    }
+    delete this.installedConfig.modules[moduleName];
+    const saved = this.savedAgain();
+    if (saved === 'failed') throw new Error(`Module ${moduleName} was not installed: the installed modules list could not be saved.`);
+    // Not the FolderSyncError itself, which the install queue takes as an install that is in place.
+    if (saved === 'unconfirmed') throw new Error(`Module ${moduleName} was not installed: the list of installed modules could not be confirmed as saved, so nothing was copied. Try again.`);
   }
 
   /** Today's checks of an install, under the store lock; answers the clone's module. */
@@ -1846,7 +1961,10 @@ export class AppStoreManager {
     const sourceTargetDir = path.join(getSourceModulesDir(), moduleName);
     const runtimeTargetDir = path.join(getModulesDir(), moduleName);
 
-    if (this.installedConfig.modules[moduleName] || fs.existsSync(sourceTargetDir) || fs.existsSync(runtimeTargetDir)) {
+    const entry = this.installedConfig.modules[moduleName];
+    if (this.filesMissing(moduleName)) {
+      if (changeToFinish(getSourceModulesDir(), moduleName, entry.version)) throw new Error(cutChangeText(moduleName, 'installed'));
+    } else if (entry || fs.existsSync(sourceTargetDir) || fs.existsSync(runtimeTargetDir)) {
       throw new Error(`Module ${moduleName} is already installed`);
     }
 
@@ -1983,12 +2101,13 @@ export class AppStoreManager {
   }
 
   /**
-   * Uninstall a module. The record goes first, so a failed save changes
-   * nothing and a failed delete leaves folders the next reconcile removes.
+   * Uninstall a module. Its source folder goes aside first and the list decides: a failed save puts the folder back,
+   * and after a save what is left of it is deleted here or by the next start.
    */
   async uninstallModule(moduleName: string): Promise<boolean | PublishedChange> {
     if (isSharedStoreDoc(INSTALLED_CONFIG_PATH)) return this.uninstallModuleShared(moduleName);
     return this.lockedAsync(() => {
+      this.finishCutChanges();
       this.readInstalled();
       this.requireInstalledReadable();
 
@@ -2004,6 +2123,23 @@ export class AppStoreManager {
 
       if (hasFiles) takeAutoSnapshot(`uninstall ${moduleName}`);
 
+      const oldDir = oldFolderOf(getSourceModulesDir(), moduleName);
+      let note: ChangeNote | null = null;
+      let aside = false;
+      try {
+        if (hasFiles) note = openChange(moduleName);
+        if (fs.existsSync(sourceDir)) {
+          dropFolder(getSourceModulesDir(), moduleName, oldDir);
+          fs.renameSync(sourceDir, oldDir);
+          aside = true;
+          // Before the list: a folder in place that the list does not name would be built and run by the next start.
+          foldersUnsynced([path.dirname(sourceDir)]);
+        }
+      } catch (error) {
+        dropChangeNote(note);
+        throw new Error(`Module ${moduleName} was not uninstalled: ${error instanceof Error ? error.message : String(error)}`);
+      }
+
       delete this.installedConfig.modules[moduleName];
       let unconfirmed: FolderSyncError | null = null;
       let saved: boolean;
@@ -2016,6 +2152,12 @@ export class AppStoreManager {
         saved = true;
       }
       if (!saved) {
+        try {
+          if (aside) fs.renameSync(oldDir, sourceDir);
+        } catch (error) {
+          throw new Error(`Module ${moduleName} was not uninstalled: the installed modules list could not be saved. Its files could not be put back either (${error instanceof Error ? error.message : String(error)}); the container's next start tries again.`);
+        }
+        dropChangeNote(note);
         throw new Error(`Module ${moduleName} was not uninstalled: the installed modules list could not be saved.`);
       }
 
@@ -2033,13 +2175,14 @@ export class AppStoreManager {
         return true;
       }
 
-      if (fs.existsSync(sourceDir)) {
-        fs.rmSync(sourceDir, { recursive: true, force: true });
-      }
+      dropFolder(getSourceModulesDir(), moduleName, oldDir);
       if (sourceDir !== buildDir && fs.existsSync(buildDir)) {
         fs.rmSync(buildDir, { recursive: true, force: true });
       }
       dropRuntimeDir(sourceDir, runtimeDir);
+      // No compile follows an uninstall: what is left in dist is right once the removals are on disk.
+      if (note && foldersUnsynced([path.dirname(buildDir), path.dirname(runtimeDir), distRoot()]) === null) dropChangeNote(note);
+      else endChangeNote(note);
 
       // Remove credentials if any
       this.deleteCredentials(moduleName);
@@ -2115,6 +2258,11 @@ export class AppStoreManager {
   isModuleInstalled(moduleName: string): boolean {
     this.refreshFromDisk();
     return !!this.installedConfig.modules[moduleName];
+  }
+
+  /** A listed module with no folder in place; never on a Postgres bot, whose database holds the files. */
+  filesMissing(moduleName: string): boolean {
+    return !isSharedStoreDoc(INSTALLED_CONFIG_PATH) && this.isModuleInstalled(moduleName) && !fs.existsSync(path.join(getSourceModulesDir(), moduleName));
   }
 
   /**
@@ -2532,6 +2680,7 @@ export class AppStoreManager {
       const deadline = Date.now() + LOCK_WAIT_MS;
       while (!tryAcquireStoreLock()) await waitBeforeLockRetry(deadline);
       lockHeld = true;
+      this.finishCutChanges();
       this.readRepos();
       this.readInstalled();
       this.requireInstalledReadable();
@@ -2547,6 +2696,7 @@ export class AppStoreManager {
       }
 
       if (!fs.existsSync(sourceDir)) {
+        if (changeToFinish(getSourceModulesDir(), moduleName, installed.version)) return { success: false, error: cutChangeText(moduleName, 'updated') };
         return { success: false, error: `Module ${moduleName} has no files where it was installed, so it was not updated. Reinstall it from the App Store.` };
       }
 
@@ -2569,23 +2719,20 @@ export class AppStoreManager {
 
       const previousInstalled = { ...installed };
       const commitHash = this.getRepoCacheCommit(repo.id) || undefined;
+      const oldDir = oldFolderOf(getSourceModulesDir(), moduleName);
+      let note: ChangeNote | null = null;
+      let aside = false;
+      let distTouched = false;
       try {
-        if (fs.existsSync(sourceDir)) fs.rmSync(sourceDir, { recursive: true, force: true });
-        if (sourceDir !== buildDir && fs.existsSync(buildDir)) fs.rmSync(buildDir, { recursive: true, force: true });
-        dropRuntimeDir(sourceDir, runtimeDir);
-      } catch (error) {
-        console.error(`[AppStoreManager] Failed to remove old module:`, error);
-        return { success: false, error: `Failed to remove the current version of ${moduleName}; its backup is at ${backupDir}` };
-      }
+        const newDir = this.copyNew(moduleName, moduleInfo.repoPath);
+        const copiedVersion = readManifestVersion(newDir);
+        note = openChange(moduleName);
+        if (sourceDir !== buildDir) this.fillBuild(newDir, buildDir);
+        dropFolder(getSourceModulesDir(), moduleName, oldDir);
+        fs.renameSync(sourceDir, oldDir);
+        aside = true;
+        fs.renameSync(newDir, sourceDir);
 
-      try {
-        this.copyDirectory(moduleInfo.repoPath, sourceDir);
-        if (sourceDir !== buildDir) {
-          ensureDir(path.dirname(buildDir));
-          this.copyDirectory(moduleInfo.repoPath, buildDir);
-        }
-
-        const copiedVersion = readManifestVersion(sourceDir);
         this.installedConfig.modules[moduleName] = {
           name: moduleName,
           version: copiedVersion,
@@ -2605,14 +2752,25 @@ export class AppStoreManager {
         if (!saved) {
           throw new Error('the installed modules list could not be saved');
         }
+        if (runtimeDir !== sourceDir) {
+          distTouched = true;
+          dropRuntimeDir(sourceDir, runtimeDir);
+        }
+        endChangeNote(note);
 
         moduleInfo.installed = true;
         moduleInfo.installedVersion = copiedVersion;
 
+        // The previous folder stays beside the new one then: a power cut can still bring back a list that names it.
         if (unconfirmed) {
           return { success: true, newVersion: copiedVersion, listUnconfirmed: listUnconfirmedText(moduleName, 'updated', unconfirmed, backupDir) };
         }
 
+        try {
+          dropFolder(getSourceModulesDir(), moduleName, oldDir);
+        } catch (cleanupError) {
+          console.error(`[AppStoreManager] Updated ${moduleName} but could not delete its previous version at ${oldDir}; the next App Store change or start tries again:`, cleanupError);
+        }
         try {
           fs.rmSync(backupDir, { recursive: true, force: true });
         } catch (cleanupError) {
@@ -2624,15 +2782,14 @@ export class AppStoreManager {
       } catch (installError) {
         console.error(`[AppStoreManager] Install failed, rolling back:`, installError);
 
+        const newDir = newFolderOf(getSourceModulesDir(), moduleName);
         let restored = false;
         let rollbackUnconfirmed: FolderSyncError | null = null;
         try {
-          if (fs.existsSync(sourceDir)) fs.rmSync(sourceDir, { recursive: true, force: true });
-          this.copyDirectory(backupDir, sourceDir);
-          if (sourceDir !== buildDir) {
-            if (fs.existsSync(buildDir)) fs.rmSync(buildDir, { recursive: true, force: true });
-            ensureDir(path.dirname(buildDir));
-            this.copyDirectory(backupDir, buildDir);
+          if (aside) {
+            // The list can name the new version until it is saved again, so its folder stays whole until then.
+            if (fs.existsSync(sourceDir)) fs.renameSync(sourceDir, newDir);
+            fs.renameSync(oldDir, sourceDir);
           }
           this.readInstalled();
           if (this.installedConfig.modules[moduleName]?.version !== previousInstalled.version) {
@@ -2648,6 +2805,23 @@ export class AppStoreManager {
             if (!saved) throw new Error('the installed modules list could not be saved');
           }
           restored = true;
+          let buildFilled = true;
+          try {
+            if (sourceDir !== buildDir) this.fillBuild(sourceDir, buildDir);
+          } catch (error) {
+            buildFilled = false;
+            console.error(`[AppStoreManager] The previous version of ${moduleName} is in place, but could not be copied to ${buildDir}; the container's next start builds again:`, error);
+          }
+          // A power cut can still bring back a list that is not confirmed and names the new version.
+          if (!rollbackUnconfirmed) {
+            try {
+              dropFolder(getSourceModulesDir(), moduleName, newDir);
+            } catch (error) {
+              console.error(`[AppStoreManager] The previous version of ${moduleName} is in place, but the files of the new one in ${getSourceModulesDir()} could not be deleted; the next App Store change or start tries again:`, error);
+            }
+          }
+          if (buildFilled && distTouched) endChangeNote(note);
+          else if (buildFilled) dropChangeNote(note);
         } catch (rollbackError) {
           console.error(`[AppStoreManager] Rollback failed:`, rollbackError);
         }

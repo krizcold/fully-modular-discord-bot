@@ -82,6 +82,33 @@ describe("the Update button of a module's card", () => {
   });
 });
 
+describe('NB131: a listed module whose files are missing', () => {
+  const show = (component: string, props: Record<string, unknown>) => {
+    const g = globals();
+    return { g, view: mount(FILE, component, { module: MODULE, jobs: [], ownJobIds: new Set(), onJobQueued: () => undefined, tiers: {}, ...props }, g.names) };
+  };
+  const entry = (filesMissing: boolean) => ({ name: 'm', version: '1.0.0', loaded: false, ...(filesMissing ? { filesMissing: true } : {}) });
+
+  it('its card says so and installs it again, beside the uninstall; with its files in place it offers no install', async () => {
+    const { g, view } = show('ModuleCard', { installed: true, installedEntry: entry(true), updateInfo: { hasUpdate: true } });
+    expect(view.text(view.tree!)).toContain('FILES MISSING');
+    expect(view.text(view.tree!)).not.toContain('NEEDS RESTART');
+    expect(view.button(/^Update$/)).toBeUndefined();
+    expect(view.button(/^Uninstall$/)).toBeDefined();
+    view.button(/^Install$/).props.onClick({ stopPropagation: () => undefined });
+    await settle();
+    expect(asked(g, '/appstore/modules/m/install')).toBe(1);
+    const whole = show('ModuleCard', { installed: true, installedEntry: entry(false) }).view;
+    expect(whole.text(whole.tree!)).toContain('NEEDS RESTART');
+    expect(whole.button(/^Install$/)).toBeUndefined();
+  });
+
+  it('its page offers the install too', () => {
+    expect(show('ModuleDetailView', { installed: entry(true) }).view.button(/^Install Module$/)).toBeDefined();
+    expect(show('ModuleDetailView', { installed: entry(false) }).view.button(/^Install Module$/)).toBeUndefined();
+  });
+});
+
 describe('an open tab while a version waits for the restart', () => {
   const waiting = [{ module: 'm', version: '2.0.0', machine: 'ALPHA', error: NEEDS, waiting: true }];
   const bundle = (moduleFailures: unknown[]) => ({ success: true, modules: [MODULE], installed: [{ name: 'm', version: '2.0.0', loaded: false }], moduleFailures, repositories: [{ id: 'r1' }] });

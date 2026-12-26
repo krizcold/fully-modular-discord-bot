@@ -58,7 +58,7 @@ async function human(body: unknown): Promise<string> {
 
 beforeEach(() => {
   setBackendKind('file');
-  h.store = { getInstalledModules: () => [{ name: 'a', version: '1.0.0' }, { name: 'b', version: '2.0.0' }] };
+  h.store = { getInstalledModules: () => [{ name: 'a', version: '1.0.0' }, { name: 'b', version: '2.0.0' }], filesMissing: () => false };
   for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -72,6 +72,14 @@ describe('GET /api/appstore/installed says whether this machine loaded each modu
     expect(body.modules).toEqual([
       { name: 'a', version: '1.0.0', loaded: true },
       { name: 'b', version: '2.0.0', loaded: false },
+    ]);
+  });
+
+  it('NB131: a module whose files are missing is marked, the others are not', async () => {
+    h.store.filesMissing = (name: string) => name === 'b';
+    expect((await installedRoute(['a'])).modules).toEqual([
+      { name: 'a', version: '1.0.0', loaded: true },
+      { name: 'b', version: '2.0.0', loaded: false, filesMissing: true },
     ]);
   });
 

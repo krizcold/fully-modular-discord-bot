@@ -268,6 +268,20 @@ describe('the loader records its own failures (C09-3h)', () => {
     expect(found).toEqual([path.join(repoModules, 'poll', 'module.json')]);
   });
 
+  it('NB131: leaves out what a cut App Store change left beside the modules', () => {
+    h.manifests = null;
+    const modulesDir = getModulesDir();
+    const dirent = (name: string) => ({ name, isDirectory: () => true });
+    vi.spyOn(fs, 'readdirSync').mockImplementation((() => ['.poll.module-new', '.poll.module-old', 'poll'].map(dirent)) as any);
+    vi.spyOn(fs, 'statSync').mockImplementation(((p: any) => {
+      if (String(p).startsWith(modulesDir) && !String(p).startsWith(getModulesDevDir())) return {};
+      throw Object.assign(new Error('absent'), { code: 'ENOENT' });
+    }) as any);
+    const found = findModuleManifests();
+    vi.restoreAllMocks();
+    expect(found).toEqual([path.join(modulesDir, 'poll', 'module.json')]);
+  });
+
   it('skips one module.json it cannot check, records it, and loads the others', async () => {
     h.manifests = null;
     const modulesDir = getModulesDir();
