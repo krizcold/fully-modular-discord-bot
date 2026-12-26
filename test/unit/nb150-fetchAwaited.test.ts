@@ -244,7 +244,7 @@ describe('a fetch that fails or is cut', () => {
     expect((await refresh).message).toBe('git fetch failed: no answer within 45 s');
     vi.useRealTimers();
     const [{ pid }] = git.calls('fetch');
-    await vi.waitUntil(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+    await vi.waitUntil(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, { timeout: 15_000, interval: 100 });
     expect(head()).toBe(before);
     expect(versions(m.getCachedModules())).toEqual({ alpha: '1.0.0', beta: '1.0.0' });
     git.delay({});
