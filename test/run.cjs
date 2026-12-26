@@ -10,6 +10,8 @@ if (!node) {
   console.error(`The test suite needs Node 22.12 or newer (this is ${process.version}); set SMDB_TEST_NODE to a newer node binary.`);
   process.exit(1);
 }
+// A test that forgets its fake git must not reach GitHub: git then asks this computer's user to sign in.
+Object.assign(process.env, { GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' });
 const sites = spawnSync(process.execPath, [path.join(__dirname, 'checkSyncSites.cjs')], { cwd: __dirname, stdio: 'inherit' });
 if (sites.status !== 0) process.exit(1);
 const vitest = path.join(__dirname, 'node_modules', 'vitest', 'vitest.mjs');
