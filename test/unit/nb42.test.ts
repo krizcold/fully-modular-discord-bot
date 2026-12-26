@@ -247,7 +247,7 @@ describe("the premium tab's credentials modal", () => {
   async function saveWith(answer: object) {
     const { calls, api } = heldApi();
     const toasts: unknown[][] = [];
-    const file = path.join(__dirname, '../../src/webui/public/components/AppStorePanel.jsx');
+    const file = path.join(__dirname, '../../src/webui/public/components/premium/PremiumTiersView.jsx');
     const m = mount(file, 'ProviderCredentialsModal', { providerId: 'custom', providerName: 'Custom', onClose: () => {}, onSaved: () => {} }, {
       api, showToast: (...args: unknown[]) => { toasts.push(args); }, disabledButtonStyle: () => ({}),
     });

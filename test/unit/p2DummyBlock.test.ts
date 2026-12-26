@@ -4,7 +4,7 @@ import { mount, settle } from '../helpers/jsxRig';
 
 // P2 claim 14: the "Test purchase" block of the Dummy Provider Settings.
 
-const FILE = path.join(__dirname, '../../src/webui/public/components/AppStorePanel.jsx');
+const FILE = path.join(__dirname, '../../src/webui/public/components/premium/PremiumTiersView.jsx');
 const USER = '323456789012345678';
 const SERVER = '423456789012345678';
 const BUYER = '523456789012345678';

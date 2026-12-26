@@ -45,7 +45,7 @@ function LogsPanel({ api, wsClient }) {
         }
       }
     } catch (error) {
-      console.error(`Error fetching ${source} logs:`, error);
+      showToast(`The logs could not be read: ${error.message}`, 'error');
     } finally {
       setLoading(false);
     }
@@ -72,7 +72,7 @@ function LogsPanel({ api, wsClient }) {
         setLogs({ bot: [], webui: [] });
       }
     } catch (error) {
-      console.error('Error clearing logs:', error);
+      showToast(typeof error.status === 'number' ? error.message : `Can't confirm whether the logs were cleared: ${error.message}`, 'error');
     }
   };
 

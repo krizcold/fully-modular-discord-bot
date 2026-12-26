@@ -159,9 +159,8 @@ describe('the build', () => {
       'utils/discordFormatters.js', 'utils/toast.js']);
     expect(at('utils/api.js')).toBeLessThan(at('utils/graveyardRestore.js'));
     expect(at('assets/utils/uiHelpers.jsx')).toBe(5);
-    expect(at('components/premium/PremiumComponents.jsx')).toBeLessThan(at('components/AppStorePanel.jsx'));
     expect(at('app.jsx')).toBe(frontend.ADMIN_FILES.length - 1);
-    expect(frontend.ADMIN_FILES).toHaveLength(30);
+    expect(frontend.ADMIN_FILES).toHaveLength(25);
   });
 
   it('names no CDN in any output', () => {

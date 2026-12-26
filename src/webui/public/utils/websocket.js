@@ -11,14 +11,13 @@ class WebSocketClient {
     this.maxListenersPerEvent = 100; // Prevent memory leak
     this.isManualClose = false;
     this.connected = false;
+    this.reconnectTimer = null;
   }
 
   /**
    * Connect to WebSocket server
    */
   connect() {
-    // Auth is handled at the deployment boundary (a gateway when managed, or the
-    // localhost bind when standalone), not by a URL param.
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
 
@@ -58,7 +57,7 @@ class WebSocketClient {
             this.maxReconnectDelay
           );
           console.log(`[WebSocket] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
-          setTimeout(() => this.connect(), delay);
+          this.reconnectTimer = setTimeout(() => this.connect(), delay);
         } else if (this.reconnectAttempts >= this.maxReconnectAttempts) {
           console.error('[WebSocket] Max reconnection attempts reached');
           this.emit('_connection', {
@@ -75,6 +74,16 @@ class WebSocketClient {
     } catch (err) {
       console.error('[WebSocket] Connection failed:', err);
     }
+  }
+
+  /**
+   * Connects now, after a new sign-in: the tries before it were refused and may have run out
+   */
+  resume() {
+    this.reconnectAttempts = 0;
+    if (this.isManualClose || (this.ws && this.ws.readyState !== WebSocket.CLOSED)) return;
+    clearTimeout(this.reconnectTimer);
+    this.connect();
   }
 
   /**

@@ -105,7 +105,7 @@ describe('the web Config editor posts its loaded version and effective values fo
       await settle();
     };
     const FILES = [{ id: 'config.json', name: 'Main Bot Config', category: 'config', exists: true }];
-    await answer(/^\/setup\/status$/, { success: true, guildIds: { GUILD_ID: G1 } });
+    await answer(/^\/site$/, { guildIds: { GUILD_ID: G1 } });
     await answer(/^\/config\/list$/, { success: true, files: FILES });
     await answer(/^\/config\/get\?file=config\.json$/, { success: true, config: { a: 1 } });
     await answer(/^\/config\/backups/, { success: true, backups: [] });

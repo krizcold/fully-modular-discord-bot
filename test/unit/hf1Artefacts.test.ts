@@ -81,11 +81,11 @@ describe('the admin page', () => {
     for (const h of hrefs) expect(exists(`${PUBLIC}${h.slice(1)}`), h).toBe(true);
   });
 
-  it('shares its stylesheet and five script files with the member page, all from /assets/', () => {
+  it('shares its stylesheet and four script files with the member page, all from /assets/', () => {
     expect(loads).toContain('/assets/styles.css');
     const shared = MEMBER_FILES.filter(f => frontend.ADMIN_FILES.includes(`assets/${f}`));
     expect(shared.sort()).toEqual(['utils/uiHelpers.jsx', 'components/panels/PanelComponents.jsx',
-      'components/panels/PanelRenderer.jsx', 'components/panels/PanelViewer.jsx', 'components/panels/PanelList.jsx'].sort());
+      'components/panels/PanelRenderer.jsx', 'components/panels/PanelViewer.jsx'].sort());
     for (const f of shared) expect(frontend.GUILD_FILES, f).toContain(`assets/${f}`);
   });
 

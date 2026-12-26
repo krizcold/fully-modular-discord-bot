@@ -456,18 +456,12 @@ function PsIcon({ name, size = 16 }) {
   );
 }
 
-async function psSend(endpoint, body) {
-  const res = await fetch(`/api/plugins${endpoint}`, {
+async function psSend(endpoint, body, kind) {
+  const { json } = await sendChange(`/api/plugins${endpoint}`, {
     method: 'POST',
     headers: { 'Content-Type': PS_CONTENT_TYPE },
     body: JSON.stringify(body),
-  });
-  let json;
-  try {
-    json = await res.json();
-  } catch (e) {
-    throw new Error(`Server returned non-JSON response (${res.status})`);
-  }
+  }, kind);
   return json;
 }
 
@@ -5346,7 +5340,7 @@ function PsEditor({ initial, isNew, catalog, guild, warnings, onSaved, onDeleted
   async function save() {
     setBusy(true);
     try {
-      const res = await psSend('/save', { plugin, isNew });
+      const res = await psSend('/save', { plugin, isNew }, 'save');
       const told = psSaveAnswer(res);
       if (res.success) {
         setPlugin(psToFlows(res.plugin));
@@ -5358,7 +5352,9 @@ function PsEditor({ initial, isNew, catalog, guild, warnings, onSaved, onDeleted
       }
       showToast(told.toast, told.type);
     } catch (err) {
-      showToast('Save failed: ' + err.message, 'error');
+      if (err.signIn) showToast(err.message, 'error', { sticky: true });
+      else if (typeof err.status === 'number') showToast('Save failed: ' + err.message, 'error');
+      else showToast(`Can't confirm whether the plugin was saved: ${err.message}`, 'warning', { sticky: true });
     } finally {
       setBusy(false);
     }
@@ -5372,8 +5368,12 @@ function PsEditor({ initial, isNew, catalog, guild, warnings, onSaved, onDeleted
       showToast(told.toast, told.type);
       if (res.success) onDeleted(plugin.id, res.unpublished || []);
     } catch (err) {
-      const told = psDeleteAnswer(err.body || { success: false, error: err.message });
-      showToast(told.toast, told.type);
+      if (err.signIn) showToast(err.message, 'error', { sticky: true });
+      else if (typeof err.status !== 'number') showToast(`Can't confirm whether the plugin was deleted: ${err.message}`, 'warning', { sticky: true });
+      else {
+        const told = psDeleteAnswer(err.body);
+        showToast(told.toast, told.type);
+      }
     }
   }
 
@@ -5746,10 +5746,9 @@ function PluginStudioPanel() {
   }
 
   if (loading) return <div className="loading">Loading Plugin Studio...</div>;
-  if (error) return <div className="ps-root ps-section"><h3>Plugin Studio</h3><p>{error}</p><button className="btn btn-secondary" onClick={load}>Try again</button></div>;
-  if (!catalog) return null;
 
-  if (editing) {
+  // Before the error: a list that can't be read again must not take an open plugin off the page.
+  if (editing && catalog) {
     return (
       <PsEditor
         key={editing.plugin.id || 'new'}
@@ -5764,6 +5763,9 @@ function PluginStudioPanel() {
       />
     );
   }
+
+  if (error) return <div className="ps-root ps-section"><h3>Plugin Studio</h3><p>{error}</p><button className="btn btn-secondary" onClick={load}>Try again</button></div>;
+  if (!catalog) return null;
 
   const needy = new Set();
   for (const n of (intentNeeds && intentNeeds.needs) || []) {
@@ -5783,7 +5785,7 @@ function PluginStudioPanel() {
       {!testGuild && (
         <div className="ps-warn">
           <PsIcon name="warning" size={20} />
-          <div><strong>No test server is set.</strong> Set GUILD_ID in Credentials to try commands in your test server, where they update in seconds.</div>
+          <div><strong>No test server is set.</strong> The bot's owner sets GUILD_ID in the bot manager. With it you can try commands in your test server, where they update in seconds.</div>
         </div>
       )}
 
@@ -5853,7 +5855,7 @@ function PluginStudioPanel() {
 /** The Dev Modules tab: code modules from modulesDev and no-code plugins side by side. */
 function PsDevWorkspace() {
   const [tab, setTab] = useState(() => {
-    try { return localStorage.getItem('devWorkspaceTab') || 'code'; } catch (e) { return 'code'; }
+    try { return localStorage.getItem('devWorkspaceTab') || 'studio'; } catch (e) { return 'studio'; }
   });
   function pick(next) {
     setTab(next);

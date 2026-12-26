@@ -21,7 +21,7 @@ function UpdatePanel({ api, wsClient }) {
         setBackups(backupsRes.backups || []);
       }
     } catch (error) {
-      console.error('Error loading update data:', error);
+      showToast(`The update status could not be read: ${error.message}`, 'error');
     }
   }, [api]);
 

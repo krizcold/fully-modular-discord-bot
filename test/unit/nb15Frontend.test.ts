@@ -36,7 +36,7 @@ function panelsRig(answers: Partial<Record<string, (body?: any) => any>> = {}) {
     const route = url.split('?')[0];
     const scripted = answers[route];
     if (scripted) return Promise.resolve(scripted(body));
-    if (route === '/setup/status') return Promise.resolve({ success: true, guildIds: { GUILD_ID: TEST_GUILD, MAIN_GUILD_ID: MAIN_GUILD } });
+    if (route === '/site') return Promise.resolve({ guildIds: { GUILD_ID: TEST_GUILD, MAIN_GUILD_ID: MAIN_GUILD } });
     if (route === '/panels/list') return Promise.resolve({ success: true, panels: [{ id: 'p', name: 'Panel P', scope: 'guild' }] });
     if (route === '/panels/execute') return Promise.resolve({ success: true, panel: { embeds: [{ title: 'first' }] }, servedBy: 'BRAVO' });
     if (route === '/panels/watch') return Promise.resolve({ success: true, live: true, reason: null });

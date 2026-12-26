@@ -140,7 +140,7 @@ async function openDataView(confirms: boolean[]) {
     await settle();
     return c;
   };
-  await reply(/^\/setup\/status$/, { success: true, guildIds: { GUILD_ID: G1, MAIN_GUILD_ID: G2 } });
+  await reply(/^\/site$/, { guildIds: { GUILD_ID: G1, MAIN_GUILD_ID: G2 } });
   await reply(/^\/config\/list$/, { success: true, files: [] });
   const select = panel.selects()[0];
   const option = select.children.find((o: any) => panel.text(o).includes(G1)) as any;

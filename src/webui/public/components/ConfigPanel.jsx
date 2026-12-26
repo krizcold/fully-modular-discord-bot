@@ -106,8 +106,8 @@ function ConfigPanel() {
 
   async function loadGuildContextOptions() {
     try {
-      const res = await api.get('/setup/status');
-      if (res.success && res.guildIds) {
+      const res = await api.get('/site');
+      if (res.guildIds) {
         const testGuildId = res.guildIds.GUILD_ID;
         const mainGuildId = res.guildIds.MAIN_GUILD_ID;
 
@@ -317,7 +317,7 @@ function ConfigPanel() {
         ? { file: stamp.fileKey, data: dataToSave, guildId, loadedSha: stamp.sha }
         : { file: stamp.fileKey, config: dataToSave, guildId, version: stamp.version, effective: !!guildId };
 
-      const res = await api.post(endpoint, payload);
+      const res = await api.post(endpoint, payload, 'save');
 
       if (res.success) {
         let message;
@@ -342,7 +342,9 @@ function ConfigPanel() {
         setError(res.error || 'Failed to save file');
       }
     } catch (err) {
-      setError(err.message);
+      if (err.signIn) showToast(err.message, 'error', { sticky: true });
+      else if (typeof err.status === 'number') setError(err.message);
+      else showToast(`Can't confirm whether the file was saved: ${err.message}`, 'warning', { sticky: true });
     } finally {
       setSaving(false);
     }

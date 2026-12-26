@@ -1,25 +1,22 @@
-var { useState, useEffect } = React;
+var { useState, useEffect, useRef } = React;
 
-// Top-level tabs that map 1:1 to a URL path. Order drives the tab strip.
-const APP_TABS = ['dashboard', 'panels', 'credentials', 'config', 'logs', 'usage', 'update', 'appstore', 'devmodules'];
+// Top-level tabs that map 1:1 to a URL path. Order drives the tab strip; the first one opens by itself.
+const APP_TABS = ['appstore', 'dashboard', 'panels', 'config', 'logs', 'usage', 'update', 'devmodules'];
 const APP_TAB_LABELS = {
+  appstore: 'App Store',
   dashboard: 'Dashboard',
   panels: 'Panels',
-  credentials: 'Credentials',
   config: 'Config',
   logs: 'Logs',
   usage: 'Usage',
   update: 'Update',
-  appstore: 'App Store',
   devmodules: 'Dev Modules',
 };
 
-function tabFromPath(pathname, tabs) {
-  // Pathname like "/credentials" -> "credentials". Empty / unknown / hidden
-  // paths fall back to the default dashboard tab.
-  const validTabs = tabs || APP_TABS;
+function tabFromPath(pathname) {
+  // Pathname like "/config" -> "config". Empty and unknown paths open the first tab.
   const first = (pathname || '/').split('/').filter(Boolean)[0];
-  return validTabs.includes(first) ? first : 'dashboard';
+  return APP_TABS.includes(first) ? first : APP_TABS[0];
 }
 
 function pushTabUrl(tab) {
@@ -31,13 +28,52 @@ function pushTabUrl(tab) {
   }
 }
 
+// What stands in place of the page until /api/site has answered once: the sign-in, or why the page could not load.
+function AppFirstScreen({ error, onRetry }) {
+  const signInText = error.signIn ? (error.body && error.body.error) || 'Sign in with Discord to use this page.' : null;
+  return (
+    <div className="card" style={{ maxWidth: '480px', margin: '60px auto', textAlign: 'center' }}>
+      <h2>Discord Bot System Settings</h2>
+      <p style={{ margin: '15px 0' }}>{signInText || `The page could not be loaded: ${error.message}`}</p>
+      {signInText
+        ? <a className="btn btn-primary" style={{ display: 'inline-block', textDecoration: 'none' }} href="/auth/discord">Sign in with Discord</a>
+        : <button className="btn btn-primary" onClick={onRetry}>Try again</button>}
+    </div>
+  );
+}
+
+// The header's line on the sign-in: who, until when, and Sign out.
+function AppSignIn({ signIn, onSignOut }) {
+  const { site, opener, ended } = signIn;
+  const small = { padding: '2px 8px', fontSize: '0.75rem' };
+  if (ended) {
+    return (
+      <div style={{ color: '#e0a040', fontSize: '0.75rem', marginTop: '6px' }}>
+        {'Not signed in. '}
+        <a href="/auth/discord" target="_blank" rel="noopener noreferrer" style={{ color: '#5865F2' }}>Sign in again in a new tab</a>
+      </div>
+    );
+  }
+  const until = new Date(site.endsAt);
+  return (
+    <div style={{ color: '#999', fontSize: '0.75rem', marginTop: '6px' }}>
+      <span title={until.toLocaleString()}>{`Signed in as ${site.user.name} until ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} `}</span>
+      {site.user.id !== opener.id && <span style={{ color: '#e0a040' }}>{`(this page was opened by ${opener.name}) `}</span>}
+      <button className="btn btn-secondary" style={small} onClick={onSignOut}>Sign out</button>
+    </div>
+  );
+}
+
 // Main App Component
 function App() {
   const [activeTab, setActiveTabState] = useState(() => tabFromPath(window.location.pathname));
   const [status, setStatus] = useState(null);
-  const [setupStatus, setSetupStatus] = useState(null);
+  // { site, opener, ended } of utils/api.js. Once set it stays: an ended sign-in never takes the page away.
+  const [signIn, setSignIn] = useState(null);
+  const [firstError, setFirstError] = useState(null);
+  const signInRef = useRef(null);
   const [logs, setLogs] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [containerRestarting, setContainerRestarting] = useState(false);
   const [newerBuild, setNewerBuild] = useState(null);
   // The header badge's alert: the newer of the bot status's and the Data backups section's last read.
@@ -60,6 +96,13 @@ function App() {
 
   // Load initial data and set up WebSocket subscriptions
   useEffect(() => {
+    const unsubscribeSignIn = api.onSignIn(news => {
+      if (!news.site) return;
+      signInRef.current = news;
+      setSignIn(news);
+      if (!news.ended) wsClient.resume();
+    });
+
     // Load initial data
     loadData();
 
@@ -108,6 +151,7 @@ function App() {
 
     // Cleanup subscriptions on unmount
     return () => {
+      unsubscribeSignIn();
       unsubscribeStatus();
       unsubscribeLog();
       unsubscribeStartup();
@@ -123,20 +167,36 @@ function App() {
 
   async function loadData() {
     try {
-      const [statusRes, setupRes, logsRes] = await Promise.all([
+      await api.site();
+    } catch (err) {
+      setFirstError(err);
+      if (signInRef.current) showToast(err.message, 'error');
+      return;
+    }
+    try {
+      const [statusRes, logsRes] = await Promise.all([
         api.get('/bot/status'),
-        api.get('/setup/status'),
         api.get('/bot/logs?limit=50')
       ]);
 
       setStatus(statusRes.status);
-      setSetupStatus(setupRes);
       setLogs(logsRes.logs.current);
-      setLoading(false);
     } catch (err) {
       showToast(err.message, 'error');
-      setLoading(false);
     }
+  }
+
+  async function signOut() {
+    if (!confirm('Sign out? What is not saved on this page is lost.')) return;
+    try {
+      await api.signOut();
+    } catch (err) {
+      if (!(err.signIn && err.body && err.body.code === 'signin')) {
+        showToast(typeof err.status === 'number' ? err.message : `Can't confirm whether you were signed out: ${err.message}`, 'error');
+        return;
+      }
+    }
+    window.location.assign('/');
   }
 
   async function startBot() {
@@ -177,14 +237,20 @@ function App() {
     }
   }
 
-  async function startOrRestartBot() {
-    // If bot is already running, restart it (with confirmation)
-    if (status?.running) {
-      await restartBot();
-    } else {
-      // If bot is not running, start it (no confirmation needed)
-      await startBot();
-    }
+  function waitForContainer() {
+    showToast('Container restarting... page will reload when ready.', 'info', 15000);
+    const poll = setInterval(async () => {
+      try {
+        await api.get('/bot/status');
+        clearInterval(poll);
+        window.location.reload();
+      } catch (err) {
+        if (!err.signIn) return; // still down, keep polling
+        clearInterval(poll);
+        setContainerRestarting(false);
+        showToast("The restart was asked for, but this page can't read how it went: your sign-in ended. Sign in again in a new tab.", 'warning', { sticky: true });
+      }
+    }, 3000);
   }
 
   async function shutdownBot(emergency = false) {
@@ -197,30 +263,17 @@ function App() {
       if (emergency) setContainerRestarting(true);
       const res = await api.post('/bot/shutdown', { emergency });
       if (emergency) {
-        showToast('Container restarting... page will reload when ready.', 'info', 15000);
-        const poll = setInterval(async () => {
-          try {
-            await api.get('/bot/status');
-            clearInterval(poll);
-            window.location.reload();
-          } catch (_) { /* still down, keep polling */ }
-        }, 3000);
+        waitForContainer();
       } else {
         showToast(res.message, 'success');
         await loadData();
       }
     } catch (err) {
-      if (emergency) {
-        setContainerRestarting(true);
-        showToast('Container restarting... page will reload when ready.', 'info', 15000);
-        const poll = setInterval(async () => {
-          try {
-            await api.get('/bot/status');
-            clearInterval(poll);
-            window.location.reload();
-          } catch (_) { /* still down */ }
-        }, 3000);
+      // An answer is a refusal: only a request whose answer was lost may have restarted the container.
+      if (emergency && typeof err.status !== 'number') {
+        waitForContainer();
       } else {
+        setContainerRestarting(false);
         showToast(err.message, 'error');
       }
     } finally {
@@ -228,11 +281,13 @@ function App() {
     }
   }
 
-  if (loading && !status) {
-    return <div className="loading">Loading...</div>;
+  if (!signIn) {
+    return firstError
+      ? <AppFirstScreen error={firstError} onRetry={() => { setFirstError(null); loadData(); }} />
+      : <div className="loading">Loading...</div>;
   }
 
-  const currentTab = APP_TABS.includes(activeTab) ? activeTab : 'dashboard';
+  const configured = signIn.site.configured;
 
   return (
     <div>
@@ -261,6 +316,7 @@ function App() {
               {backupAlert.case === 'test-failed' ? 'Backup test failed' : 'Backup failed'}
             </span>
           )}
+          <AppSignIn signIn={signIn} onSignOut={signOut} />
         </span>
       </div>
 
@@ -268,7 +324,7 @@ function App() {
         {APP_TABS.map(tab => (
           <button
             key={tab}
-            className={`tab ${currentTab === tab ? 'active' : ''}`}
+            className={`tab ${activeTab === tab ? 'active' : ''}`}
             onClick={() => setActiveTab(tab)}
           >
             {APP_TAB_LABELS[tab]}
@@ -277,54 +333,37 @@ function App() {
       </div>
 
       <div className="tab-content">
-        {currentTab === 'dashboard' && (
+        {activeTab === 'dashboard' && (
           <>
-            <BotControlPanel
-              status={status}
-              onStart={startBot}
-              onRestart={restartBot}
-              onShutdown={shutdownBot}
-              loading={loading}
-              configured={setupStatus?.configured}
-              containerRestarting={containerRestarting}
-            />
+            {status && (
+              <BotControlPanel
+                status={status}
+                onStart={startBot}
+                onRestart={restartBot}
+                onShutdown={shutdownBot}
+                loading={loading}
+                configured={configured}
+                containerRestarting={containerRestarting}
+              />
+            )}
             <DataBackupsPanel api={api} onBackupAlert={setBackupAlert} />
+            <OwnerMessagesSection />
           </>
         )}
 
-        {currentTab === 'panels' && <PanelsPanel />}
+        {activeTab === 'panels' && <PanelsPanel />}
 
-        {currentTab === 'credentials' && (
-          <CredentialsPanel
-            setupStatus={setupStatus}
-            isBotRunning={!!status?.running}
-            onUpdate={loadData}
-            onUpdateAndRestart={async () => {
-              await loadData();
-              // Full server restart to pick up OAuth/session changes
-              try {
-                await api.post('/bot/restart-server');
-                // Server will restart, page will reconnect
-              } catch (err) {
-                // Fallback to bot restart if server restart fails
-                console.warn('Server restart failed, falling back to bot restart:', err);
-                await startOrRestartBot();
-              }
-            }}
-          />
-        )}
+        {activeTab === 'config' && <ConfigPanel />}
 
-        {currentTab === 'config' && <ConfigPanel />}
+        {activeTab === 'logs' && <LogsPanel api={api} wsClient={wsClient} />}
 
-        {currentTab === 'logs' && <LogsPanel api={api} wsClient={wsClient} />}
+        {activeTab === 'usage' && <UsagePanel api={api} wsClient={wsClient} />}
 
-        {currentTab === 'usage' && <UsagePanel api={api} wsClient={wsClient} />}
+        {activeTab === 'update' && <UpdatePanel api={api} wsClient={wsClient} />}
 
-        {currentTab === 'update' && <UpdatePanel api={api} wsClient={wsClient} />}
+        {activeTab === 'appstore' && <AppStorePanel status={status} configured={configured} onStartBot={startBot} onRestartBot={() => restartBot()} />}
 
-        {currentTab === 'appstore' && <AppStorePanel />}
-
-        {currentTab === 'devmodules' && <PsDevWorkspace />}
+        {activeTab === 'devmodules' && <PsDevWorkspace />}
       </div>
     </div>
   );

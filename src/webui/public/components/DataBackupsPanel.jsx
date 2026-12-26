@@ -1,5 +1,4 @@
-// The Dashboard's "Data backups" section (NB8 decisions 14 and 15): the bot's own JSON backups from GET /api/backups,
-// a restore per complete backup, and the schedule's switch and hour.
+// The Dashboard's "Data backups" section (NB8 decisions 14 and 15): the bot's own JSON backups from GET /api/backups.
 
 function backupTimeText(ms) {
   return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
@@ -72,10 +71,6 @@ function backupStatusLines(b, now) {
   return lines;
 }
 
-function backupConfirmText(s) {
-  return `Restore ${s.name}, taken ${backupTimeText(s.takenAt)}? Every server's data, the deleted servers' data, the data of no server (the premium data included), config.json and the owner messages channel setting go back to that time; the App Store's state and this machine's identity stay as they are. The data there now is kept as a backup named pre-restore-<time>, which you can restore to undo this. A bot in maintenance is stopped for the restore and started again in maintenance; a stopped bot stays stopped.`;
-}
-
 // The alert the header badge shows, picked as getStatus().backups picks it.
 function backupStandingAlert(alerts) {
   for (const key of ['snapshot-failed', 'test-failed']) {
@@ -88,7 +83,6 @@ function backupStandingAlert(alerts) {
 function DataBackupsPanel({ api, onBackupAlert }) {
   const [backups, setBackups] = React.useState(null);
   const [readError, setReadError] = React.useState(null);
-  const [busy, setBusy] = React.useState(false);
   const reads = React.useRef(0);
 
   async function read() {
@@ -112,32 +106,6 @@ function DataBackupsPanel({ api, onBackupAlert }) {
     return () => clearInterval(timer);
   }, []);
 
-  async function restore(s) {
-    if (!confirm(backupConfirmText(s))) return;
-    setBusy(true);
-    try {
-      const res = await api.post('/backups/restore', { name: s.name });
-      if (res.state === 'running' && typeof res.note === 'string') showToast(res.note, 'info');
-    } catch (err) {
-      showToast(typeof err.status === 'number' ? err.message : `can't confirm whether the restore of ${s.name} started: ${err.message}`, 'error');
-    } finally {
-      setBusy(false);
-    }
-    await read();
-  }
-
-  async function saveSetting(key, value) {
-    setBusy(true);
-    try {
-      await api.put('/backups/settings', { [key]: value, expected: { [key]: backups[key] } });
-    } catch (err) {
-      showToast(typeof err.status === 'number' ? err.message : `can't confirm whether the backup settings were saved: ${err.message}`, 'error');
-    } finally {
-      setBusy(false);
-    }
-    await read();
-  }
-
   if (!backups) {
     return (
       <div className="card">
@@ -148,7 +116,6 @@ function DataBackupsPanel({ api, onBackupAlert }) {
   }
 
   const r = backups.restore;
-  const restoreStands = !!r && (r.running || !!r.latch || r.state !== 'clear' || (r.stage === 'placed' && !r.result));
   const lines = backupStatusLines(backups, Date.now());
 
   return (
@@ -157,55 +124,29 @@ function DataBackupsPanel({ api, onBackupAlert }) {
       {lines.map((line, i) => <p key={`line-${i}`}>{line}</p>)}
       {r && r.line && <p>{r.line}</p>}
       {(backups.notes || []).map((note, i) => <p key={`note-${i}`}>{note}</p>)}
-      {backups.json && (
-        <>
-          <div style={{ marginTop: '15px' }}>
-            <label style={{ marginRight: '20px' }}>
-              <input
-                type="checkbox"
-                checked={backups.enabled}
-                disabled={busy}
-                onChange={e => saveSetting('enabled', e.target.checked)}
-              />
-              {' Take backups'}
-            </label>
-            <label>
-              {'Daily backup hour (UTC) '}
-              <select value={backups.hour} disabled={busy} onChange={e => saveSetting('hour', Number(e.target.value))}>
-                {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
-              </select>
-            </label>
-          </div>
-          {backups.snapshots.length > 0 && (
-            <table style={{ marginTop: '15px', width: '100%' }}>
-              <thead>
-                <tr><th>Backup</th><th>Taken</th><th>Files</th><th>Size</th><th>Test</th><th></th></tr>
-              </thead>
-              <tbody>
-                {backups.snapshots.map(s => (
-                  <tr key={s.name}>
-                    <td>{s.name}</td>
-                    {s.state === 'complete' ? (
-                      <>
-                        <td>{backupTimeText(s.takenAt)}</td>
-                        <td>{s.files}</td>
-                        <td>{backupSizeText(s.bytes)}</td>
-                        <td>{s.test || ''}</td>
-                        <td>
-                          {!restoreStands && (
-                            <button className="btn btn-warning" disabled={busy} onClick={() => restore(s)}>Restore</button>
-                          )}
-                        </td>
-                      </>
-                    ) : (
-                      <td colSpan={5}>{`cannot be read (${s.cause})`}</td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </>
+      {backups.json && backups.snapshots.length > 0 && (
+        <table style={{ marginTop: '15px', width: '100%' }}>
+          <thead>
+            <tr><th>Backup</th><th>Taken</th><th>Files</th><th>Size</th><th>Test</th></tr>
+          </thead>
+          <tbody>
+            {backups.snapshots.map(s => (
+              <tr key={s.name}>
+                <td>{s.name}</td>
+                {s.state === 'complete' ? (
+                  <>
+                    <td>{backupTimeText(s.takenAt)}</td>
+                    <td>{s.files}</td>
+                    <td>{backupSizeText(s.bytes)}</td>
+                    <td>{s.test || ''}</td>
+                  </>
+                ) : (
+                  <td colSpan={4}>{`cannot be read (${s.cause})`}</td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );

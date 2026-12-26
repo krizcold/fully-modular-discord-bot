@@ -53,11 +53,8 @@ function BotControlPanel({ status, onStart, onRestart, onShutdown, loading, conf
           textAlign: 'center'
         }}>
           <div style={{ fontSize: '2em', marginBottom: '10px' }}>Setup Required</div>
-          <p style={{ color: '#999', marginBottom: '15px' }}>
-            Before you can start the bot, you need to configure your Discord credentials.
-          </p>
-          <p style={{ color: '#5865F2' }}>
-            Go to the <strong>Credentials</strong> tab to complete the initial setup.
+          <p style={{ color: '#999' }}>
+            The bot's Discord token and ids are not all set, so it can't start. The bot's owner sets them in the bot manager.
           </p>
         </div>
       )}
@@ -95,7 +92,7 @@ function BotControlPanel({ status, onStart, onRestart, onShutdown, loading, conf
             onClick={onStart}
             className="btn btn-success"
             disabled={isBusy || !canStart}
-            title={!canStart ? 'Configure credentials first' : ''}
+            title={!canStart ? "The bot's owner sets the Discord token and ids first" : ''}
             style={!canStart ? { opacity: 0.5, cursor: 'not-allowed' } : {}}
           >
             Start Bot

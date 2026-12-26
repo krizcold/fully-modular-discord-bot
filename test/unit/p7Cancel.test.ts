@@ -223,7 +223,7 @@ describe("P7 part 2 on the mirror rig: Patreon's settings cannot be read", () =>
 });
 
 // Part 4 (claim 10's C5 to C7; 4.2, 4.7): the server panel (GuildSubscriptionPanel.jsx) rendered on the server route's
-// answer, the subscribe modal on that answer's tiers, and the dev card (AppStorePanel.jsx) on the dev lookup's answer;
+// answer, the subscribe modal on that answer's tiers, and the dev card (PremiumTiersView.jsx) on the dev lookup's answer;
 // their calls go to the real routes.
 
 const PT9 = 'Patreon manages this pledge. The member ends it on patreon.com or unlinks their Patreon account here; the tier ends when Patreon no longer shows it as paid. Refunds are made on Patreon.';
@@ -236,7 +236,7 @@ const PD19 = "This subscription carries another Discord application id than the 
 const PD19B = "Discord is not configured on this bot, so it does not follow this subscription. Removing it does not stop Discord's billing.";
 const DISCORD_UNREAD = "payment-providers/credentials.json cannot be read now, so the bot can't confirm whether Discord bills this subscription, and it does not end or remove it. Try again once it can be read.";
 const PANEL = path.join(__dirname, '../../src/webui/public/assets/components/guild/GuildSubscriptionPanel.jsx');
-const CARD = path.join(__dirname, '../../src/webui/public/components/AppStorePanel.jsx');
+const CARD = path.join(__dirname, '../../src/webui/public/components/premium/PremiumTiersView.jsx');
 const ORIGIN = 'https://bot.example';
 /** The dev page opened on a LAN address: the card's URL still names WEBUI_BASE_URL (4.2). */
 const DEV_PAGE_ORIGIN = 'http://192.168.1.20:3000';

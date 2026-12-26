@@ -45,10 +45,16 @@ function watchUpdate(api, { updateId, since, pressedAt }, note) {
   };
   const read = async () => {
     const progress = await Promise.race([
-      api.get(url()).catch(() => null),
+      api.get(url()).catch(error => (error.signIn ? { signInEnded: true } : null)),
       new Promise(resolve => setTimeout(() => resolve(null), 20000)),
     ]);
     if (stopped) return;
+    if (progress && progress.signInEnded) {
+      answeredAt = Date.now();
+      show('info', "This page can't read how the update goes: your sign-in ended. Sign in again in a new tab, and this page shows it.");
+      timer = setTimeout(read, 5000);
+      return;
+    }
     if (progress && progress.answered) unusable = progress.cause;
     if (progress && progress.success && progress.state !== 'no-answer') {
       answeredAt = Date.now();
@@ -173,8 +179,8 @@ function UpdateStatus({ api, status, onRefresh }) {
         setActionMessage({ type: 'error', text: result.message || result.error || 'Failed to update modules' });
       }
       if (result.download) {
-        const recheck = await api.post('/update/check-all');
-        if (recheck.success) setCheckResult(recheck);
+        const recheck = await api.post('/update/check-all').catch(() => null);
+        if (recheck?.success) setCheckResult(recheck);
       }
     } catch (error) {
       setActionMessage({ type: 'error', text: 'Failed to update modules: ' + error.message });
@@ -191,7 +197,12 @@ function UpdateStatus({ api, status, onRefresh }) {
       // Update modules first (download only; no hot-reload since we're restarting anyway)
       const modules = await api.post('/update/modules');
       // Then trigger system update (restart; modules will load fresh on boot)
-      await requestSystemUpdate(modules.message || modules.error);
+      const modulesText = modules.message || modules.error;
+      try {
+        await requestSystemUpdate(modulesText);
+      } catch (error) {
+        setActionMessage({ type: 'error', text: 'The system update did not start: ' + error.message, note: modulesText });
+      }
     } catch (error) {
       setActionMessage({ type: 'error', text: 'Failed: ' + error.message });
     } finally {

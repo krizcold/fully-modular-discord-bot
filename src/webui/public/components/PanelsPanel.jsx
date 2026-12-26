@@ -61,7 +61,7 @@ function PanelsPanel() {
     let stopped = false;
     const watch = async () => {
       try {
-        const res = await api.post('/panels/watch', { guildId, panelId: selectedPanel, userId: 'web-ui-owner', servedBy });
+        const res = await api.post('/panels/watch', { guildId, panelId: selectedPanel, servedBy });
         if (!stopped && res.success) setLiveStatus({ live: res.live, reason: res.reason, checking: res.checking === true });
       } catch (err) {
         if (!stopped) setLiveStatus({ live: false, reason: 'the latest change could not be fetched' });
@@ -103,8 +103,8 @@ function PanelsPanel() {
 
   async function loadGuildContextOptions() {
     try {
-      const res = await api.get('/setup/status');
-      if (res.success && res.guildIds) {
+      const res = await api.get('/site');
+      if (res.guildIds) {
         const testGuildId = res.guildIds.GUILD_ID;
         const mainGuildId = res.guildIds.MAIN_GUILD_ID;
 
@@ -225,7 +225,6 @@ function PanelsPanel() {
 
       const res = await api.post('/panels/execute', {
         panelId,
-        userId: 'web-ui-owner', // Web-UI authenticated user
         guildId: guildId, // Pass guild context
         channelId: channelId // Pass channel context
       });
@@ -272,7 +271,6 @@ function PanelsPanel() {
       const res = await api.post('/panels/button', {
         panelId: selectedPanel,
         buttonId,
-        userId: 'web-ui-owner', // Web-UI authenticated user
         guildId: guildId, // Pass guild context
         channelId: selectedChannel // Pass channel context
       });
@@ -329,7 +327,6 @@ function PanelsPanel() {
         panelId: selectedPanel,
         values,
         dropdownId, // Include dropdown customId for proper routing
-        userId: 'web-ui-owner', // Web-UI authenticated user
         guildId: guildId, // Pass guild context
         channelId: selectedChannel // Pass channel context
       });
@@ -371,7 +368,6 @@ function PanelsPanel() {
         panelId: selectedPanel,
         modalId,
         fields,
-        userId: 'web-ui-owner', // Web-UI authenticated user
         guildId: guildId, // Pass guild context
         channelId: selectedChannel // Pass channel context
       });
@@ -707,7 +703,7 @@ function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, ex
               fontWeight: '500',
               color: '#fff'
             }}>
-              Owner Only
+              Devs Only
             </span>
           </div>
 

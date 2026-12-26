@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // server panel show the texts in place of the buttons Discord's records cannot use. Other providers keep their stored
 // entries, notices and refusal lines (the Dummy rows here passed on 8a3db4b's src too). The real DiscordProvider and
 // PremiumManager over the JSON files (C1, C3 and C7 also over the mirror rig), the Client and the fake of
-// helpers/p6World.ts; the dev card (AppStorePanel.jsx) and the server panel (GuildSubscriptionPanel.jsx) rendered
+// helpers/p6World.ts; the dev card (PremiumTiersView.jsx) and the server panel (GuildSubscriptionPanel.jsx) rendered
 // from the real lookup route's answer and the stored record.
 
 vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig => (await import('../helpers/p1Mocks')).bareRegistry(await orig<any>()));
@@ -39,7 +39,7 @@ const MIN = 60_000;
 const DAY = 86_400_000;
 const OTHER_APP = '86900000000000777';
 const BACKENDS = [['the JSON files', 'json' as const], ['the mirror rig', 'rig' as const]] as const;
-const CARD = path.join(__dirname, '../../src/webui/public/components/AppStorePanel.jsx');
+const CARD = path.join(__dirname, '../../src/webui/public/components/premium/PremiumTiersView.jsx');
 
 const PD9 = 'Discord manages this subscription. The member cancels it in Discord; the tier ends when Discord reports that it ended or was refunded. The bot learns of a cancel only when Discord shows an end date, so a cancelled subscription can show as renewing until its end.';
 const PD11 = "Discord manages this subscription, so the bot cannot end or remove it. It ends when the member's subscription ends in Discord or Discord refunds it.";

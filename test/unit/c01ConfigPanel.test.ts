@@ -33,7 +33,7 @@ async function open() {
     call.answer(value);
     await settle();
   };
-  await answer(/^\/setup\/status$/, { success: true, guildIds: { GUILD_ID: G1, MAIN_GUILD_ID: G2 } });
+  await answer(/^\/site$/, { guildIds: { GUILD_ID: G1, MAIN_GUILD_ID: G2 } });
   await answer(/^\/config\/list$/, { success: true, files: FILES });
   await answer(/^\/config\/get\?file=config\.json$/, { success: true, config: { who: 'system' } });
   await answer(/^\/config\/backups\?file=config\.json/, { success: true, backups: [] });
@@ -281,7 +281,7 @@ describe('review round 3', () => {
       disabledButtonStyle: () => ({}),
     });
     await settle();
-    calls.find(c => c.url === '/setup/status')!.answer({ success: true, guildIds: {} });
+    calls.find(c => c.url === '/site')!.answer({ success: true, guildIds: {} });
     await settle();
     calls.find(c => !c.done && c.url === '/config/list')!.fail('connection reset');
     await settle();
