@@ -38,6 +38,7 @@ import type { RunningMigration } from '../bot/internalSetup/utils/dataMigration'
 import { standbyAskVerdict, untilSeconds } from '../bot/internalSetup/fleet/reshardRules';
 import { IDENTIFY_SPACING_MS } from '../bot/internalSetup/fleet/constants';
 import { isGuildWebUIEnabled } from './auth/oauthConfig';
+import { takeBackupsLock } from '../utils/backupsLock';
 import { backupOperationRunning, rollbackRefusal, setRollbackRunning, storeOperationRunning } from './utils/rollbackGate';
 import { ChildStates, customFilesText, discordStateOf, lastErrorLine, leftOutText, type ManagerReport } from './managerReport';
 
@@ -161,8 +162,11 @@ const GATE_CAUSE = 'a backup restore is running or did not finish';
 export type ChildrenAnswer = 'gone' | 'running' | 'channel';
 /** What shutdown() found: the process ended, none ran, a start was under way so nothing was stopped, or the process outlived its kill. */
 export type StopOutcome = 'stopped' | 'not-running' | 'blocked' | 'still-running';
-/** What runRollback() did: ran fn, refused for the operation named or for the process's exit, or found a child still running at its deadline. */
-export type RollbackAnswer<T> = { ran: true; value: T } | { ran: false; busy: string } | { ran: false; childLeft: true } | { ran: false; exiting: true };
+/**
+ * What runRollback() did: ran fn, refused for the operation named, for a lock file it could not take or for the process's
+ * exit, or found a child still running at its deadline.
+ */
+export type RollbackAnswer<T> = { ran: true; value: T } | { ran: false; busy: string } | { ran: false; lockFailed: string } | { ran: false; childLeft: true } | { ran: false; exiting: true };
 export type RestoreOpAnswer<T> =
   | { taken: true; value: T }
   | { taken: false; take: { kind: 'held'; holder: { pid: number; start: string | null; role?: string; at?: number } | null } | { kind: 'previous'; pid: number } | { kind: 'contended' } | { kind: 'unreadable' | 'unwritable'; errno: string } }
@@ -1870,6 +1874,8 @@ export class BotManager {
     if (this.exiting) return { ran: false, exiting: true };
     const busy = this.rollbackBlockedBy();
     if (busy) return { ran: false, busy };
+    const lock = takeBackupsLock('rollback');
+    if (!lock.taken) return 'held' in lock ? { ran: false, busy: lock.held } : { ran: false, lockFailed: lock.failed };
     setRollbackRunning(true);
     try {
       const deadline = Date.now() + ROLLBACK_STOP_MS;
@@ -1884,6 +1890,7 @@ export class BotManager {
     } finally {
       this.rollbackFiles = null;
       setRollbackRunning(false);
+      lock.release();
     }
   }
 

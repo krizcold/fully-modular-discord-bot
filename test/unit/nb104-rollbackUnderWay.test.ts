@@ -1,4 +1,5 @@
-import { createRequire } from 'module';
+import { spawnSync } from 'child_process';
+import { createRequire, syncBuiltinESMExports } from 'module';
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +39,8 @@ import { FakeDb } from '../helpers/fakePg';
 import { ENV, JOURNAL, MARKER, readJson, serviceFor, writeJson } from '../helpers/migrationRig';
 import { exitChild, freshWriterLock, quiet, resetForks } from '../helpers/nb10Rig';
 
-const { useAppRoot } = createRequire(import.meta.url)('../helpers/appRoot.cjs') as { useAppRoot: (root: string) => () => void };
+const require = createRequire(import.meta.url);
+const { useAppRoot } = require('../helpers/appRoot.cjs') as { useAppRoot: (root: string) => () => void };
 const appRoot = dataPath('app');
 const DONE = { status: 200, body: { success: true, message: "Rollback successful. The bot's container must be restarted, which builds the bot from the restored files." } };
 const refused = (what: string) => ({
@@ -70,7 +72,7 @@ function write(file: string): void {
 const files = () => ({
   custom: fs.readdirSync(path.join(appRoot, 'custom')),
   modules: fs.readdirSync(dataPath('appstore-modules')),
-  built: fs.existsSync(path.join(appRoot, 'build')) && fs.existsSync(path.join(appRoot, 'dist')),
+  built: fs.existsSync(path.join(appRoot, 'build')) && fs.existsSync(path.join(appRoot, 'dist', 'index.js')),
   marker: fs.existsSync(dataPath('applied-version.json')),
 });
 
@@ -444,7 +446,7 @@ describe('an App Store operation and a rollback refuse each other', () => {
 
 describe('the creation or the deletion of a backup and a rollback refuse each other', () => {
   const BACKUP = "A backup of the bot's files is being created or deleted";
-  const names = () => fs.readdirSync(dataPath('backups')).sort();
+  const names = () => fs.readdirSync(dataPath('backups')).filter(name => name.startsWith('backup-')).sort();
 
   async function call(method: string, routePath: string): Promise<{ status: number; body: any }> {
     const answer = { status: 200, body: null as any };
@@ -489,6 +491,125 @@ describe('the creation or the deletion of a backup and a rollback refuse each ot
     go();
     expect((await deleting).status).toBe(200);
     expect(names()).toEqual([]);
+  });
+});
+
+describe('NB136: the lock file that rollback.js run by hand takes too', () => {
+  const lockFile = dataPath('backups', '.rollback.lock');
+  const names = () => fs.readdirSync(dataPath('backups')).filter(name => name.startsWith('backup-')).sort();
+  const heldBy = (pid: number, role: string) => fs.writeFileSync(lockFile, JSON.stringify({ pid, start: null, role, at: 1 }));
+  const failing = (code: string) => {
+    const real = fs.openSync.bind(fs);
+    vi.spyOn(fs, 'openSync').mockImplementation(((...args: Parameters<typeof real>) => {
+      if (args[0] === lockFile) throw Object.assign(new Error(code), { code });
+      return real(...args);
+    }) as typeof fs.openSync);
+    syncBuiltinESMExports();
+  };
+
+  async function change(method: 'delete' | 'post'): Promise<{ status: number; body: any }> {
+    const answer = { status: 200, body: null as any };
+    const res = { status: (code: number) => { answer.status = code; return res; }, json: (body: unknown) => { answer.body = body; } };
+    const routePath = method === 'post' ? '/backup' : '/backup/:timestamp';
+    const layer = (createUpdateRouter(bot).stack as any[]).find(l => l.route?.path === routePath && l.route.methods[method]);
+    await layer.route.stack[0].handle({ params: { timestamp: '1' }, body: {} }, res);
+    return answer;
+  }
+
+  it.each([
+    ['rollback', 'Another rollback is running'],
+    ['backup', "A backup of the bot's files is being created or deleted"],
+  ])('held by a process that lives (%s): the rollback is refused before the bot stops, a creation and a deletion too; once it is free the rollback runs and frees it', async (role, words) => {
+    await start();
+    heldBy(process.ppid, role);
+    const held = fs.readFileSync(lockFile, 'utf8');
+    expect(await rollback()).toEqual(refused(words));
+    for (const method of ['post', 'delete'] as const) {
+      expect(await change(method)).toEqual({ status: 409, body: { success: false, error: `${words}; try again once it has ended` } });
+    }
+    expect(files()).toEqual(LIVE);
+    expect(names()).toEqual(['backup-1']);
+    expect(child().signals).toEqual([]);
+    expect(fs.readFileSync(lockFile, 'utf8')).toBe(held);
+    fs.rmSync(lockFile);
+    expect(await rollback()).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+    expect(fs.existsSync(lockFile)).toBe(false);
+  });
+
+  it('held by a process that ended: the rollback runs', async () => {
+    heldBy(spawnSync(process.execPath, ['-e', '0']).pid, 'rollback');
+    expect(await rollback()).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+    expect(fs.existsSync(lockFile)).toBe(false);
+  });
+
+  it('while the files are replaced, rollback.js run by hand restores, creates and removes nothing', async () => {
+    write(dataPath('backups', 'backup-2', 'metadata.json'));
+    write(dataPath('backups', 'backup-2', 'custom', 'newer.txt'));
+    const copy = heldCopy();
+    const asked = ask();
+    await copy.reached;
+    const before = files();
+    for (const [args, undone] of [
+      [['rollback', 'backup-2'], 'no file was changed'],
+      [['cleanup', '1', '--yes'], 'no backup was removed'],
+      [['create'], 'no snapshot was created'],
+    ] as const) {
+      const ran = spawnSync(process.execPath, ['-r', require.resolve('../helpers/appRoot.cjs'), require.resolve('../../rollback.js'), ...args], {
+        env: { ...process.env, SMDB_TEST_APP_ROOT: appRoot }, encoding: 'utf8',
+      });
+      expect(ran.stderr).toBe(`[Rollback] Refused: Another rollback is running (process ${process.pid}), so ${undone}. Try again once it has ended.\n`);
+      expect(ran.status).toBe(1);
+    }
+    expect(files()).toEqual(before);
+    expect(names()).toEqual(['backup-1', 'backup-2']);
+    copy.let();
+    await asked.done;
+    expect(asked.answer).toEqual(DONE);
+    expect(files()).toEqual(RESTORED);
+  });
+
+  it('a rollback that fails frees it', async () => {
+    vi.spyOn(fs.promises, 'cp').mockRejectedValueOnce(new Error('the disk is full'));
+    expect((await rollback())?.status).toBe(500);
+    expect(fs.existsSync(lockFile)).toBe(false);
+  });
+
+  it.each(['EACCES', 'ENOSPC'])('that cannot be written (%s): the rollback and a creation say so and change nothing; only a full disk lets a deletion through', async code => {
+    await start();
+    failing(code);
+    const cause = `/data/backups/.rollback.lock could not be written (${code})`;
+    expect(await rollback()).toEqual({ status: 500, body: { success: false, error: `${cause}, so the rollback did not begin and nothing was changed. Correct that, then run the rollback again.` } });
+    const notChanged = { status: 500, body: { success: false, error: `${cause}, so nothing was changed` } };
+    expect(await change('post')).toEqual(notChanged);
+    expect(files()).toEqual(LIVE);
+    expect(child().signals).toEqual([]);
+    expect(names()).toEqual(['backup-1']);
+    const deleted = await change('delete');
+    if (code === 'ENOSPC') expect(deleted.status).toBe(200);
+    else expect(deleted).toEqual(notChanged);
+    expect(names()).toEqual(code === 'ENOSPC' ? [] : ['backup-1']);
+  });
+
+  it('that cannot be read: the answer says that another rollback can\'t be ruled out, and nothing changed', async () => {
+    fs.mkdirSync(lockFile);
+    expect(await rollback()).toEqual({
+      status: 500,
+      body: { success: false, error: "can't confirm that no other rollback runs: /data/backups/.rollback.lock could not be read (EISDIR), so the rollback did not begin and nothing was changed. Correct that, then run the rollback again." },
+    });
+    expect(files()).toEqual(LIVE);
+  });
+
+  it('that cannot be removed after the rollback: the answer stands and the log says what is refused', async () => {
+    const real = fs.unlinkSync.bind(fs);
+    vi.spyOn(fs, 'unlinkSync').mockImplementation(p => {
+      if (p === lockFile) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      real(p);
+    });
+    syncBuiltinESMExports();
+    expect(await rollback()).toEqual(DONE);
+    expect(console.error).toHaveBeenCalledWith('[Backup] Could not remove /data/backups/.rollback.lock (EBUSY). It still names this process, so rollback.js run by hand is refused until the container restarts.');
   });
 });
 

@@ -2,7 +2,7 @@ import express, { Router, Request, Response } from 'express';
 import * as path from 'path';
 import * as fs from 'fs';
 import { ROLLBACK_RESTART_TEXT, type BotManager, type ModuleApplyAnswer } from '../botManager';
-import { backupOperationStart, storeOperationStart } from '../utils/rollbackGate';
+import { backupCreationStart, backupDeletionStart, storeOperationStart, type OperationAnswer } from '../utils/rollbackGate';
 import type { PublishedChange } from '../../bot/internalSetup/utils/appStoreManager';
 import { getSafetyManager } from '../../utils/updateSafety';
 import { dataPath } from '../../utils/dataRoot';
@@ -31,6 +31,9 @@ const MODULES_KEPT_TEXT = `Rollback restored /app/custom. The App Store modules 
 const ROLLED_BACK_TEXT = `Rollback successful. ${ROLLBACK_RESTART_TEXT}`;
 const ROLLBACK_CHILD_LEFT_TEXT = "The bot was told to stop, but its process did not end within 50 seconds, so no file was changed. Try again; if the process still does not end, restart the bot's container first.";
 const ROLLBACK_EXITING_TEXT = 'The web panel is shutting down, so no file was changed. Run the rollback again once it is back.';
+// Left in the build's place, so that smdb says why it cannot work until the container builds the bot again.
+const CONSOLE_PATH = '/app/dist/cli/smdb.js';
+const CONSOLE_TEXT = "smdb: a rollback removed the bot's build, so no smdb command works until the bot's container restarts, which builds the bot from the restored files. Restart it in the Bot Manager, or with docker restart <container> on the server.";
 
 // Names beside an entry's place while it is exchanged, with a dot in front, so start.sh does not build what a cut
 // rollback leaves of them; that goes when it is run again.
@@ -46,6 +49,65 @@ const isLeftover = (name: string, held: { has(entry: string): boolean }): boolea
 };
 
 const causeOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** The entry of a live folder that the folder itself opens under this name: on one that ignores case, File.ts for file.ts. */
+async function entryNamed(dir: string, name: string, live: Map<string, fs.Dirent>): Promise<fs.Dirent | undefined> {
+  const exact = live.get(name);
+  if (exact) return exact;
+  const statOf = (entry: string) => fs.promises.lstat(path.join(dir, entry), { bigint: true }).catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  const own = await statOf(name);
+  if (!own) return undefined;
+  const same: fs.Dirent[] = [];
+  for (const entry of live.values()) {
+    const stat = await statOf(entry.name);
+    if (stat && stat.dev === own.dev && stat.ino === own.ino) same.push(entry);
+  }
+  if (same.length === 1) return same[0];
+  const found = (same.length > 0 ? same : [...live.values()]).find(entry => entry.name.toLowerCase() === name.toLowerCase());
+  if (!found) throw new Error(`${dir} opens a file under the name ${name} but lists none like it`);
+  return found;
+}
+
+/** Two entries of one backup folder whose names differ only in case, as paths below it; null when there are none. */
+function caseTwins(dir: string, below: string): [string, string] | null {
+  const seen = new Map<string, string>();
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const own = `${below}/${entry.name}`;
+    const twin = seen.get(entry.name.toLowerCase());
+    if (twin !== undefined) return [twin, own];
+    seen.set(entry.name.toLowerCase(), own);
+    const inside = entry.isDirectory() ? caseTwins(path.join(dir, entry.name), own) : null;
+    if (inside) return inside;
+  }
+  return null;
+}
+
+/** Whether the folder opens a file under its name in the other case, tried with a file of its own. */
+function ignoresCase(dir: string): boolean {
+  fs.mkdirSync(dir, { recursive: true });
+  const probe = path.join(dir, `.case${INCOMING_SUFFIX}`);
+  fs.rmSync(probe, { recursive: true, force: true });
+  fs.writeFileSync(probe, '');
+  try {
+    fs.lstatSync(path.join(dir, path.basename(probe).toUpperCase()));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  } finally {
+    fs.rmSync(probe, { force: true });
+  }
+}
+
+/** Why the live folder cannot hold every file of the backup's; null when it can. */
+function caseRefusal(from: string, to: string, name: string): string | null {
+  const twins = caseTwins(from, path.basename(from));
+  if (!twins || !ignoresCase(to)) return null;
+  return `The backup holds both ${twins[0]} and ${twins[1]}, and ${name} ignores upper and lower case, so it can hold only one of them. No file was changed. Rename or remove one of the two in the backup, then run the rollback again.`;
+}
 
 type BackupLookup = { status: 400 | 404; error: string } | { dir: string };
 
@@ -63,18 +125,28 @@ function lookUpBackup(timestamp: string): BackupLookup {
 
 /**
  * Copies every entry of a backup folder over the live one: each is made whole beside its place, then renamed into it. A
- * folder that gave way to a file, or a file to a folder, stays beside it until removeOthers.
+ * folder that gave way to a file, or a file to a folder, stays beside it until removeOthers. A live entry whose name
+ * differs only in case, on a folder that ignores case, first gets the backup's name.
  */
 async function copyOver(from: string, to: string): Promise<void> {
   await fs.promises.mkdir(to, { recursive: true });
   const live = new Map((await fs.promises.readdir(to, { withFileTypes: true })).map(entry => [entry.name, entry]));
   const entries = await fs.promises.readdir(from, { withFileTypes: true });
   const held = new Set(entries.map(entry => entry.name));
+  const placed = new Map<fs.Dirent, string>();
   for (const entry of entries) {
     if (isLeftover(entry.name, held)) continue;
     const source = path.join(from, entry.name);
     const target = path.join(to, entry.name);
-    const present = live.get(entry.name);
+    const present = await entryNamed(to, entry.name, live);
+    if (present && present.name !== entry.name) {
+      const twin = held.has(present.name) ? present.name : placed.get(present);
+      if (twin !== undefined) throw new Error(`${to} ignores upper and lower case, and the backup holds both ${twin} and ${entry.name}`);
+      await fs.promises.rename(path.join(to, present.name), target);
+      live.delete(present.name);
+    }
+    live.set(entry.name, present ?? entry);
+    placed.set(present ?? entry, entry.name);
     if (entry.isDirectory() && present?.isDirectory()) {
       await copyOver(source, target);
       continue;
@@ -105,11 +177,17 @@ async function copyOver(from: string, to: string): Promise<void> {
 /** Removes from the live folder what the backup folder does not hold. */
 async function removeOthers(from: string, to: string): Promise<void> {
   const held = new Map((await fs.promises.readdir(from, { withFileTypes: true })).map(entry => [entry.name, entry]));
-  for (const entry of await fs.promises.readdir(to, { withFileTypes: true })) {
+  const live = new Map((await fs.promises.readdir(to, { withFileTypes: true })).map(entry => [entry.name, entry]));
+  const kept = new Map<string, fs.Dirent>();
+  for (const entry of held.values()) {
+    const own = isLeftover(entry.name, held) ? undefined : await entryNamed(to, entry.name, live);
+    if (own) kept.set(own.name, entry);
+  }
+  for (const entry of live.values()) {
     const target = path.join(to, entry.name);
-    const kept = isLeftover(entry.name, held) ? undefined : held.get(entry.name);
-    if (!kept) await fs.promises.rm(target, { recursive: true, force: true });
-    else if (kept.isDirectory() && entry.isDirectory()) await removeOthers(path.join(from, entry.name), target);
+    const source = kept.get(entry.name);
+    if (!source) await fs.promises.rm(target, { recursive: true, force: true });
+    else if (source.isDirectory() && entry.isDirectory()) await removeOthers(path.join(from, source.name), target);
   }
 }
 
@@ -124,6 +202,20 @@ async function restoreDir(from: string, to: string, name: string): Promise<void>
     await removeOthers(from, to);
   } catch (error) {
     throw new Error(`The rollback did not finish: ${name} has every file of the backup, but not every file the backup does not hold could be removed from it (${causeOf(error)}). The backup is unchanged; run the rollback again to complete it.`);
+  }
+}
+
+/** Removes the compiled bot. Its console's place gets a script that says so. */
+async function removeDist(): Promise<void> {
+  try {
+    await fs.promises.rm('/app/dist', { recursive: true, force: true });
+  } finally {
+    try {
+      await fs.promises.mkdir(path.posix.dirname(CONSOLE_PATH), { recursive: true });
+      await fs.promises.writeFile(CONSOLE_PATH, `console.error(${JSON.stringify(CONSOLE_TEXT)});\nprocess.exitCode = 1;\n`);
+    } catch (error) {
+      console.warn(`[Rollback] smdb cannot say that the container has to restart: ${CONSOLE_PATH} could not be written (${causeOf(error)})`);
+    }
   }
 }
 
@@ -175,10 +267,10 @@ async function dirSize(dir: string): Promise<number> {
 }
 
 /** A route that is refused while a rollback runs, and that refuses a rollback until it has answered. */
-const besideNoRollback = (begin: typeof storeOperationStart) => (handler: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response): Promise<void> => {
+const besideNoRollback = (begin: () => OperationAnswer) => (handler: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response): Promise<void> => {
   const operation = begin();
   if (!operation.ok) {
-    res.status(409).json({ success: false, error: operation.error });
+    res.status(operation.failed ? 500 : 409).json({ success: false, error: operation.error });
     return;
   }
   try {
@@ -188,7 +280,8 @@ const besideNoRollback = (begin: typeof storeOperationStart) => (handler: (req: 
   }
 };
 const storeUpdate = besideNoRollback(storeOperationStart);
-const backupChange = besideNoRollback(backupOperationStart);
+const backupCreation = besideNoRollback(backupCreationStart);
+const backupDeletion = besideNoRollback(backupDeletionStart);
 
 export function createUpdateRouter(botManager: BotManager): Router {
   const router = Router();
@@ -611,7 +704,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
    * POST /api/update/backup
    * Create a manual backup
    */
-  router.post('/backup', backupChange(async (req, res) => {
+  router.post('/backup', backupCreation(async (req, res) => {
     try {
       const { description } = req.body;
       const timestamp = Date.now();
@@ -713,6 +806,13 @@ export function createUpdateRouter(botManager: BotManager): Router {
         return;
       }
 
+      const refusal = (kinds[0] === 'dir' ? caseRefusal(backupCustom, '/app/custom', '/app/custom') : null)
+        ?? (kinds[1] === 'dir' && !modulesInDatabase ? caseRefusal(backupAppstore, dataPath('appstore-modules'), '/data/appstore-modules') : null);
+      if (refusal) {
+        res.status(409).json({ success: false, error: refusal });
+        return;
+      }
+
       const rollback = await botManager.runRollback(async buildGoing => {
         if (kinds[0] === 'dir') {
           await restoreDir(backupCustom, '/app/custom', '/app/custom');
@@ -733,7 +833,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
         buildGoing();
         try {
           await fs.promises.rm('/app/build', { recursive: true, force: true });
-          await fs.promises.rm('/app/dist', { recursive: true, force: true });
+          await removeDist();
         } catch (error) {
           throw new Error(`The backup's files are restored, but the build from before could not be removed (${causeOf(error)}). ${ROLLBACK_RESTART_TEXT}`);
         }
@@ -741,6 +841,8 @@ export function createUpdateRouter(botManager: BotManager): Router {
       if (!rollback.ran) {
         if ('busy' in rollback) {
           res.status(409).json({ success: false, error: `${rollback.busy}, so the rollback did not begin and nothing was changed. Try again once that has ended.` });
+        } else if ('lockFailed' in rollback) {
+          res.status(500).json({ success: false, error: `${rollback.lockFailed}, so the rollback did not begin and nothing was changed. Correct that, then run the rollback again.` });
         } else if ('exiting' in rollback) {
           res.status(409).json({ success: false, error: ROLLBACK_EXITING_TEXT });
         } else {
@@ -766,7 +868,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
    * DELETE /api/update/backup/:timestamp
    * Delete a backup
    */
-  router.delete('/backup/:timestamp', backupChange(async (req, res) => {
+  router.delete('/backup/:timestamp', backupDeletion(async (req, res) => {
     try {
       const found = lookUpBackup(req.params.timestamp);
       if (!('dir' in found)) {

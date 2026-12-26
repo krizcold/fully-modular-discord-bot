@@ -63,7 +63,7 @@ function machine(root: string) {
     },
     customFiles: () => fs.readdirSync(path.join(app, 'custom')).sort(),
     liveModule: () => fs.readFileSync(path.join(root, 'appstore-modules', 'm', 'index.js'), 'utf8'),
-    built: () => ['build', 'dist'].filter(b => fs.existsSync(path.join(app, b))),
+    built: () => ['build', 'dist'].filter(b => fs.existsSync(path.join(app, b, 'index.js'))),
     marker: () => fs.existsSync(path.join(root, 'applied-version.json')),
   };
 }
@@ -203,6 +203,7 @@ describe('test 36: rollback.js rollback (decision 32, T12c, row 110)', () => {
     expect(out).toContain(NOTHING);
     expect(out).not.toContain(T12C);
     expect(out).not.toContain('Rollback completed successfully');
+    expect(out).not.toContain("Restart the bot's container");
     expect(m.customFiles()).toEqual(['live.txt']);
     expect(m.liveModule()).toBe('live module');
     expect(m.built()).toEqual(['build', 'dist']);

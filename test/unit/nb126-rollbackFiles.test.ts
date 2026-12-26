@@ -1,11 +1,13 @@
-import { createRequire } from 'module';
+import { spawnSync } from 'child_process';
+import { createRequire, syncBuiltinESMExports } from 'module';
 import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // NB126: the order in which a rollback replaces files, for the web panel's route and for rollback.js alike. The
 // backup's files are copied over the present ones first, then what the backup does not hold is removed, so a rollback
-// that fails part way leaves every file as the old one or the new one and a second run completes it.
+// that fails part way leaves every file as the old one or the new one and a second run completes it. NB136: the same on a
+// folder that ignores case, and what the console says until the container restarts.
 
 import { createUpdateRouter } from '../../src/webui/routes/update';
 import { dataPath } from '../../src/utils/dataRoot';
@@ -14,7 +16,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { quiet } from '../helpers/nb10Rig';
 
 const require = createRequire(import.meta.url);
-const { useAppRoot } = require('../helpers/appRoot.cjs') as { useAppRoot: (root: string) => () => void };
+const { useAppRoot } = require('../helpers/appRoot.cjs') as { useAppRoot: (root: string, options?: { ignoreCase?: boolean }) => () => void };
 const rollbackJs = require('../../rollback.js') as { performRollback: (s: { path: string }) => boolean; main: (args: string[]) => number };
 
 const appRoot = dataPath('app');
@@ -43,7 +45,7 @@ function read(dir: string): Tree {
 }
 
 const buildLeft = () => ({
-  build: fs.existsSync(path.join(appRoot, 'build')), dist: fs.existsSync(path.join(appRoot, 'dist')), marker: fs.existsSync(dataPath('applied-version.json')),
+  build: fs.existsSync(path.join(appRoot, 'build')), dist: fs.existsSync(path.join(appRoot, 'dist', 'index.js')), marker: fs.existsSync(dataPath('applied-version.json')),
 });
 const KEPT = { build: true, dist: true, marker: true };
 const GONE = { build: false, dist: false, marker: false };
@@ -81,6 +83,28 @@ function rmFails(owner: any, ...targets: string[]): void {
 }
 
 const BUILD_LEFT = "The backup's files are restored, but the build from before could not be removed (it is busy). The bot's container must be restarted, which builds the bot from the restored files.";
+
+const RESTART = "[Rollback] Restart the bot's container now, which builds the bot from the restored files: use Restart in the Bot Manager, or docker restart <container> on the server. Until then no smdb command works.";
+const CONSOLE = "smdb: a rollback removed the bot's build, so no smdb command works until the bot's container restarts, which builds the bot from the restored files. Restart it in the Bot Manager, or with docker restart <container> on the server.\n";
+const consoleFile = path.join(appRoot, 'dist', 'cli', 'smdb.js');
+const smdb = () => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [consoleFile, 'status'], { encoding: 'utf8' });
+  return { status, stdout, stderr };
+};
+
+/** The folder also lists this name, as only a folder that honours case can beside its twin. */
+function alsoLists(dir: string, twin: string, name: string): void {
+  const same = (p: unknown) => path.resolve(String(p)) === path.resolve(dir);
+  const withTwin = (list: any[]) => {
+    const entry = list.find(e => e.name === twin);
+    return [...list, Object.assign(Object.create(Object.getPrototypeOf(entry)), entry, { name })];
+  };
+  const sync = fs.readdirSync.bind(fs) as any;
+  const real = fs.promises.readdir.bind(fs.promises) as any;
+  vi.spyOn(fs, 'readdirSync').mockImplementation(((p: any, o: any) => (same(p) ? withTwin(sync(p, o)) : sync(p, o))) as any);
+  vi.spyOn(fs.promises, 'readdir').mockImplementation((async (p: any, o: any) => (same(p) ? withTwin(await real(p, o)) : real(p, o))) as any);
+  syncBuiltinESMExports();
+}
 
 async function route():Promise<{ ok: boolean; text: string }> {
   const bot = { runRollback: async (fn: (buildGoing: () => void) => Promise<void>) => ({ ran: true, value: await fn(() => undefined) }), getStatus: () => ({}) };
@@ -247,6 +271,94 @@ describe.each([
     expect(buildLeft()).toEqual({ build: false, dist: true, marker: false });
   });
 
+  it('until the container restarts, every smdb command says so and exits 1', async () => {
+    expect((await run()).ok).toBe(true);
+    expect(smdb()).toEqual({ status: 1, stdout: '', stderr: CONSOLE });
+  });
+
+  it('the console says so too when the compiled bot was removed only in part, and is left alone when it was not touched', async () => {
+    rmFails(owner(), '/app/dist');
+    expect((await run()).ok).toBe(false);
+    expect(smdb()).toEqual({ status: 1, stdout: '', stderr: CONSOLE });
+    fs.rmSync(consoleFile);
+    vi.restoreAllMocks();
+    quiet();
+    rmFails(owner(), '/app/build');
+    expect((await run()).ok).toBe(false);
+    expect(fs.existsSync(consoleFile)).toBe(false);
+  });
+
+  describe('on a folder that ignores case and keeps the name of a file another is renamed over', () => {
+    const twins = (a: string, b: string) => `The backup holds both ${a} and ${b}, and /app/custom ignores upper and lower case, so it can hold only one of them. No file was changed. Rename or remove one of the two in the backup, then run the rollback again.`;
+
+    beforeEach(() => {
+      restoreFs();
+      restoreFs = useAppRoot(appRoot, { ignoreCase: true });
+      fs.rmSync(custom, { recursive: true });
+      fs.rmSync(path.join(backup, 'custom'), { recursive: true });
+      plant(custom, { 'File.ts': 'old', Sub: { 'C.txt': 'old c', 'only-old.txt': 'old' }, X: { 'in-x.txt': 'old' }, 'only-old.txt': 'old' });
+    });
+
+    it('files and folders whose names differ only in case are all there afterwards, under the names of the backup', async () => {
+      const held: Tree = { 'file.ts': 'new', sub: { 'c.txt': 'new c' }, x: 'new x' };
+      plant(path.join(backup, 'custom'), held);
+      expect((await run()).ok).toBe(true);
+      expect(read(custom)).toEqual(held);
+    });
+
+    it('where a name cannot be changed in its case alone, the entry keeps its name and is not removed', async () => {
+      plant(path.join(backup, 'custom'), { 'file.ts': 'new', sub: { 'c.txt': 'new c' } });
+      const o = owner();
+      const name = o === fs ? 'renameSync' : 'rename';
+      const real = o[name].bind(o);
+      vi.spyOn(o, name).mockImplementation(((from: string, to: string) => {
+        if (from !== to && from.toLowerCase() === to.toLowerCase()) return o === fs ? undefined : Promise.resolve();
+        return real(from, to);
+      }) as any);
+      expect((await run()).ok).toBe(true);
+      expect(read(custom)).toEqual({ 'File.ts': 'new', Sub: { 'C.txt': 'new c' } });
+    });
+
+    it.each([
+      ['at its top', [] as string[], 'custom/File.ts', 'custom/file.ts'],
+      ['in a folder', ['sub'], 'custom/sub/File.ts', 'custom/sub/file.ts'],
+    ])('a backup that holds two names differing only in case, %s: refused, nothing changed', async (_where, below, a, b) => {
+      const dir = path.join(backup, 'custom', ...below);
+      plant(dir, { 'File.ts': 'new' });
+      alsoLists(dir, 'File.ts', 'file.ts');
+      const before = read(custom);
+      expect(await run()).toEqual({ ok: false, text: twins(a, b) });
+      expect(read(custom)).toEqual(before);
+      expect(buildLeft()).toEqual(KEPT);
+    });
+
+    it.each(['File.ts', 'FILE.ts'])('a folder found to ignore case only while its files are replaced (live %s): stops at the second name and removes nothing', async spelling => {
+      fs.rmSync(path.join(custom, 'File.ts'));
+      plant(custom, { [spelling]: 'old' });
+      plant(path.join(backup, 'custom'), { 'File.ts': 'new' });
+      alsoLists(path.join(backup, 'custom'), 'File.ts', 'file.ts');
+      const real = fs.lstatSync.bind(fs) as any;
+      vi.spyOn(fs, 'lstatSync').mockImplementation(((p: any, o: any) => {
+        if (path.basename(String(p)) === '.CASE.ROLLBACK-NEW') throw Object.assign(new Error('none'), { code: 'ENOENT' });
+        return real(p, o);
+      }) as any);
+      syncBuiltinESMExports();
+      const answer = await run();
+      expect(answer.ok).toBe(false);
+      expect(answer.text).toContain('ignores upper and lower case, and the backup holds both File.ts and file.ts');
+      expect(read(custom)).toMatchObject({ 'File.ts': 'new', 'only-old.txt': 'old' });
+      expect(buildLeft()).toEqual(KEPT);
+    });
+  });
+
+  // A folder that honours case is needed for both files to exist.
+  it.skipIf(process.platform === 'win32' || process.platform === 'darwin')('on a folder that honours case, two names differing only in case are both restored and a third goes', async () => {
+    plant(custom, { 'FILE.ts': 'old' });
+    plant(path.join(backup, 'custom'), { 'File.ts': 'new F', 'file.ts': 'new f' });
+    expect((await run()).ok).toBe(true);
+    expect(read(custom)).toEqual({ ...NEW, 'File.ts': 'new F', 'file.ts': 'new f' });
+  });
+
   it('a marker that cannot be removed: the build is not touched and the text says that it still starts', async () => {
     rmFails(owner(), dataPath('applied-version.json'));
     expect(await run()).toEqual({
@@ -264,9 +376,17 @@ it('rollback.js on the command line: a build that cannot be removed exits 1 and 
   expect(vi.mocked(console.error).mock.calls.map(c => String(c[0]))).toEqual([`[Rollback] ${BUILD_LEFT}`]);
 });
 
+it('rollback.js on the command line: the last line after a good rollback says that the container has to restart, and how', () => {
+  expect(rollbackJs.main(['rollback', 'backup-1'])).toBe(0);
+  expect(vi.mocked(console.log).mock.calls.at(-1)).toEqual([RESTART]);
+  expect(console.warn).not.toHaveBeenCalled();
+  expect(console.error).not.toHaveBeenCalled();
+});
+
 it('rollback.js on the command line: an unfinished rollback exits 1 and is not called refused', () => {
   copyFails(fs, 'copyFileSync', 2);
   expect(rollbackJs.main(['rollback', 'backup-1'])).toBe(1);
   const errors = vi.mocked(console.error).mock.calls.map(c => String(c[0]));
   expect(errors).toEqual([`[Rollback] ${unfinished('/app/custom')}`]);
+  expect(console.log).not.toHaveBeenCalledWith(RESTART);
 });

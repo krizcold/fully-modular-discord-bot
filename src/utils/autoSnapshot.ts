@@ -13,6 +13,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { takeBackupsLock } from './backupsLock';
 import { dataPath } from './dataRoot';
 
 const CUSTOM_PATH = '/app/custom';
@@ -68,11 +69,11 @@ function listBackups(): BackupEntry[] {
 }
 
 function rotateAutoSnapshots(): void {
-  const autos = listBackups().filter(b => b.type === 'auto');
-  for (const stale of autos.slice(AUTO_RETENTION)) {
+  const stale = listBackups().filter(b => b.type === 'auto').slice(AUTO_RETENTION);
+  for (const old of stale) {
     try {
-      fs.rmSync(stale.path, { recursive: true, force: true });
-      console.log(`[AutoSnapshot] Rotated out ${stale.name}`);
+      fs.rmSync(old.path, { recursive: true, force: true });
+      console.log(`[AutoSnapshot] Rotated out ${old.name}`);
     } catch {
       // best-effort
     }
@@ -91,9 +92,12 @@ function readPackageVersion(): string {
 /**
  * Take an auto-snapshot before a mutation. Debounced (skips if a recent auto
  * snapshot exists). Returns silently on failure - the caller's operation
- * must not fail because the safety net couldn't be set up.
+ * must not fail because the safety net couldn't be set up. Left out
+ * beside a rollback, where it would hold files of both versions.
  */
 export function takeAutoSnapshot(operation: string): void {
+  let release = (): void => undefined;
+  let unfinished: string | null = null;
   try {
     const now = Date.now();
     const recent = listBackups().find(b => b.type === 'auto' && now - b.timestamp < AUTO_DEBOUNCE_MS);
@@ -102,11 +106,19 @@ export function takeAutoSnapshot(operation: string): void {
       return;
     }
 
+    const lock = takeBackupsLock('backup');
+    if (!lock.taken) {
+      console.warn(`[AutoSnapshot] ${'held' in lock ? lock.held : lock.failed}, so no snapshot was created before ${operation} (continuing anyway)`);
+      return;
+    }
+    release = lock.release;
+
     const timestamp = now;
     const backupName = `backup-${timestamp}`;
     const backupPath = path.join(BACKUPS_PATH, backupName);
     fs.mkdirSync(BACKUPS_PATH, { recursive: true });
     fs.mkdirSync(backupPath, { recursive: true });
+    unfinished = backupPath;
 
     if (fs.existsSync(CUSTOM_PATH)) {
       copyDirectory(CUSTOM_PATH, path.join(backupPath, 'custom'));
@@ -124,11 +136,19 @@ export function takeAutoSnapshot(operation: string): void {
         type: 'auto'
       }, null, 2)
     );
+    unfinished = null;
 
     console.log(`[AutoSnapshot] Created ${backupName} (before ${operation})`);
 
     rotateAutoSnapshots();
   } catch (err) {
     console.error('[AutoSnapshot] Failed to create snapshot (continuing anyway):', err);
+    try {
+      if (unfinished !== null) fs.rmSync(unfinished, { recursive: true, force: true });
+    } catch (left) {
+      console.error(`[AutoSnapshot] The unfinished ${path.basename(unfinished!)} could not be removed; "node /app/rollback.js cleanup --yes" removes it:`, left);
+    }
+  } finally {
+    release();
   }
 }
