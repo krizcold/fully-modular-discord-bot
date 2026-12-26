@@ -54,7 +54,7 @@ describe('a fresh database', () => {
 });
 
 describe('a database at {"v":2}', () => {
-  it('is refused as a schema mismatch with no row changed', async () => {
+  it('is refused, since no step starts there, with no row changed', async () => {
     await rig.direct.query('CREATE DATABASE smdb_v2');
     const url = rig.url.replace(/\/[^/]+$/, '/smdb_v2');
     const { Pool } = await import('pg');
@@ -67,7 +67,10 @@ describe('a database at {"v":2}', () => {
       const backend = new PostgresBackend(fixedDatabase(url));
       backend.start();
       try {
-        expect(await backend.provisionVerdict()).toEqual({ state: 'mismatch', found: '{"v":2}' });
+        expect(await backend.provisionVerdict()).toMatchObject({
+          reason: 'the database holds schema version 2, and this version of the bot, which uses 10, has no step from it; nothing was changed',
+          fix: expect.stringContaining('restore a backup made with this version, or run the version of the bot that made the database'),
+        });
       } finally {
         await backend.stop();
       }

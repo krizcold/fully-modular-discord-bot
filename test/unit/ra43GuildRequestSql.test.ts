@@ -36,6 +36,10 @@ describe('ra43 statements of smdb_data.guild_requests', () => {
     expect(sql).toMatch(/ORDER BY s\.shard$/);
   });
 
+  it.each([['one shard', HOLDER_CHECK_SQL], ['every shard', HOLDER_MAP_SQL]])("the check of %s also reads the store's version row", (_what, text) => {
+    expect(flat(text)).toContain("(SELECT value FROM smdb_data.meta WHERE key = 'schema_version') AS schema_version FROM s");
+  });
+
   it('finds the guild shard by the Discord formula over the stored count', () => {
     const sql = flat(HOLDER_CHECK_SQL);
     expect(sql).toContain('(($1::bigint >> 22) % n)::int AS shard');

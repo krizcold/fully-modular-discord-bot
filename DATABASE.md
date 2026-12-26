@@ -375,11 +375,13 @@ what made them or that they are complete; point the bot at another database or r
 refuses a smdb_data whose version table, smdb_data.meta, it can't read (a changed column type, row level security,
 a dropped primary key); correct meta to the shape the log gives, and do not rename the schema aside while its tables
 hold this bot's data: every row would stay in the renamed schema, and the next boot would make a new, empty store
-beside it, or refuse the database on a machine whose /data/.backend.json records a store id. A database
-provisioned by another schema version of the bot is refused the same way. A store of this version and shape whose
-smdb_data.meta has no store_id row gets a new one, unless the machine's /data/.backend.json records a store id: then
-it is refused, since the bot can't confirm that this database holds that store, and the log prints the statement that
-adds the recorded id (`INSERT INTO smdb_data.meta (key, value) VALUES ('store_id', '"<id>"')`) for the case that this
+beside it, or refuse the database on a machine whose /data/.backend.json records a store id. A database of an older
+schema version is refused, naming both versions. A database of a newer one is used when its schema_version row says
+that this version of the bot can read it and the comparison finds only additions that the bot's saves work beside;
+otherwise it is refused. A store that passes these checks and whose smdb_data.meta has no store_id row gets a new
+one, unless the machine's /data/.backend.json records a store id: then it is refused, since the
+bot can't confirm that this database holds that store, and the log prints the statement that adds the recorded id
+(`INSERT INTO smdb_data.meta (key, value) VALUES ('store_id', '"<id>"')`) for the case that this
 is the database the deployment was set up with; otherwise point the bot at the deployment's database. When
 /data/.backend.json exists but can't be read or parsed, the bot writes no store id and refuses nothing: the boot
 logs that the marker could not be read and tries again. While the bot runs it reads the same file to tell its own

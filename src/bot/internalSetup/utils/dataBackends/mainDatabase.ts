@@ -36,6 +36,8 @@ export interface AnsweredProbe {
   storeId: string | null;
   /** NB62: the store ids this store continues (meta 'store_lineage', written by a migration); empty with no row. */
   lineage?: string[];
+  /** The text of the schema_version row, null with no row; decideMain does not read it. */
+  schemaVersion?: string | null;
   /** NX5 decision 8: the save order on this database; 'unknown' when its read failed or the pass bound came first. */
   saveOrder?: SaveOrderRow | null | 'unknown';
   /** Why the save order read 'unknown', in connectCause's words. */
@@ -409,7 +411,7 @@ export interface ProbeDeps {
 const IDENTITY_SQL = "SELECT pg_is_in_recovery() AS rec, current_setting('transaction_read_only') AS ro, pg_postmaster_start_time()::text AS started, (SELECT system_identifier FROM pg_control_system())::text AS sysid";
 const IDENTITY_NO_SYSID_SQL = "SELECT pg_is_in_recovery() AS rec, current_setting('transaction_read_only') AS ro, pg_postmaster_start_time()::text AS started, NULL::text AS sysid";
 const GENERATION_SQL = 'SELECT machine, generation, since FROM smdb_manager.generation';
-const META_SQL = "SELECT key, value FROM smdb_data.meta WHERE key IN ('store_id', 'owner_channel', 'store_lineage')";
+const META_SQL = "SELECT key, value FROM smdb_data.meta WHERE key IN ('store_id', 'owner_channel', 'store_lineage', 'schema_version')";
 const CERTIFICATE_CODES = /^(CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_|ERR_TLS_CERT_ALTNAME_INVALID|HOSTNAME_MISMATCH)/;
 
 const codeOf = (error: unknown): string | undefined => {
@@ -518,6 +520,7 @@ async function askOne(session: ProbeSession, entry: string, address: string, log
   let storeId: string | null = null;
   let ownerChannel: OwnerChannelValue = { kind: 'none' };
   let lineage: string[] = [];
+  let schemaVersion: string | null = null;
   try {
     for (const row of (await session.query(META_SQL)).rows) {
       if (row.key === 'store_id') {
@@ -529,6 +532,8 @@ async function askOne(session: ProbeSession, entry: string, address: string, log
         ownerChannel = ownerChannelOf(row.value);
       } else if (row.key === 'store_lineage') {
         lineage = lineageOf(row.value);
+      } else if (row.key === 'schema_version') {
+        schemaVersion = String(row.value);
       }
     }
   } catch (error) {
@@ -537,7 +542,7 @@ async function askOne(session: ProbeSession, entry: string, address: string, log
   const answer: AnsweredProbe & { ownerChannel: OwnerChannelValue } = {
     kind: 'answered', address, entry, inRecovery: identity.rec === true, readOnly: String(identity.ro ?? 'off') === 'on',
     generation, machine, since, sysid: identity.sysid == null ? null : String(identity.sysid), started: String(identity.started),
-    storeId, lineage, ownerChannel,
+    storeId, lineage, schemaVersion, ownerChannel,
   };
   // NX5 decision 8: a failed order read never makes the entry 'failed'; a pass bound from here on settles it with 'unknown'.
   login.answer = answer;

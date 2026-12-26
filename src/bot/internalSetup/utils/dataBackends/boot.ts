@@ -7,11 +7,13 @@ import { Guild, MessageFlags } from 'discord.js';
 import { DataBackendKind, loadCredentials, resolveDataBackend } from '../../../../utils/envLoader';
 import { randomUUID } from 'crypto';
 import { Client as PgClient } from 'pg';
-import { PostgresBackend, SCHEMA_VERSION, checkMoveTarget } from './postgresBackend';
+import { PostgresBackend, checkMoveTarget } from './postgresBackend';
+import { schemaSpec } from './schemaSteps';
 import { MainChooser, mainTagOf, probePass, setMainChooser, settleRetires, stepLayers, type ChooserDeps, type StoreReport } from './mainDatabase';
 import { tieKeeper } from './tieRecord';
 import { addressListInUse, parseAddressList, pgConfig, showEntry } from '../../../../utils/databaseAddress';
 import { readNewestNotice, sendOwnerDm, waitNonce } from '../../../../utils/ownerMessages';
+import { getNodeId } from '../../fleet/nodeIdentity';
 import { getNodeName } from '../../fleet/nodeName';
 import { initWorkingSet, type WorkingSetManager } from './workingSet';
 import { recoverGraveyardRestores } from './fileBackend';
@@ -183,7 +185,7 @@ export function mainChooserDeps(): ChooserDeps {
 }
 
 function startPostgresRuntime(chooser: MainChooser = new MainChooser(mainChooserDeps())): PostgresBackend {
-  const backend = new PostgresBackend({ chooser, markerStoreId: readMarkerStoreId });
+  const backend = new PostgresBackend({ chooser, markerStoreId: readMarkerStoreId, nodeId: getNodeId });
   setMainChooser(chooser);
   tagChooser = chooser;
   lastReport = null;
@@ -244,7 +246,7 @@ async function verifyIdentityLoop(chooser: MainChooser, backend: PostgresBackend
     if (verdict.state === 'mismatch') {
       if (run.done) return;
       run.done = true;
-      refuse(`the database holds schema version ${verdict.found}, and this bot reads only version ${SCHEMA_VERSION}`, 'postgres',
+      refuse(`the database holds schema version ${verdict.found}, and this bot reads only version ${schemaSpec().version}`, 'postgres',
         'Gates stay closed; point DATA_BACKEND_URL at a database of this bot\'s schema version in the env editor of the bot manager (or /data/.env on a bot without a manager)');
       return;
     }

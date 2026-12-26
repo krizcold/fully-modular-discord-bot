@@ -1,4 +1,5 @@
-import { commitMayHaveLanded, describeFailure, inspectStore, provisionStoreInTransaction, SCHEMA_VERSION, type StoreVerdict } from './dataBackends/postgresBackend';
+import { commitMayHaveLanded, describeFailure, inspectStore, provisionStoreInTransaction, type StoreVerdict } from './dataBackends/postgresBackend';
+import { schemaSpec } from './dataBackends/schemaSteps';
 import { addressListText, closeSession, COMMIT_BOUND_MS, destroySession, isAddressList, openJobSession, within, type PgSession } from './dataMigration';
 import { pgConfig, pgConfigCause, showEntry } from '../../../utils/databaseAddress';
 
@@ -13,6 +14,7 @@ function checkRefusal(verdict: StoreVerdict): string | null {
   if (verdict.kind === 'matches') return null;
   if (verdict.kind === 'refused') return verdict.refusal.reason;
   if (verdict.kind === 'version') return `its schema_version reads ${verdict.found}`;
+  if (verdict.kind === 'older') return `it holds schema version ${verdict.v}`;
   return 'the schema it made holds no relation';
 }
 
@@ -70,7 +72,7 @@ export async function provisionEmptyStore(url: string, opts: { commitBoundMs?: n
     if (answered.value.command === 'ROLLBACK') {
       return { state: 'failed', line: `data provision failed at ${shown}: the database rolled the transaction back at its COMMIT; ${NOTHING}` };
     }
-    return { state: 'created', storeId, version: SCHEMA_VERSION };
+    return { state: 'created', storeId, version: schemaSpec().version };
   } catch (error) {
     const detail = describeFailure(error).detail;
     if (committing && commitMayHaveLanded(error)) return unconfirmed(`the COMMIT got no clear answer (${detail})`);

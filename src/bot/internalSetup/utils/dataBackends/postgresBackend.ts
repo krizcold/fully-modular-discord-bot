@@ -9,14 +9,17 @@ import { Client, Pool } from 'pg';
 import { guardPoolClients, shortLivedClient } from '../pgClient';
 import { FLUSH_STATEMENT_BYTES, FLUSH_WIRE_MAX, flushBoundMs, utf8Pieces } from '../storableData';
 import { normalizeAddress, pgConfig, pgConfigCause, showAddress, showEntry } from '../../../../utils/databaseAddress';
+import { processId } from '../../fleet/processId';
 import type { ClientConfig, PoolClient, PoolConfig, QueryConfig, QueryResult } from 'pg';
 import {
   checkShape, encodingRefusal, freshPrivilegeRefusal, freshRefusal, gateRefusal, metaGateCause, readFoundList,
   refusalLogLines, relationPrivileges, shapeRefusal, sortDifferences, unversionedRefusal, privilegeDifference,
   freshVersionRefusal, serverRelease, serverVersionRefusal, storeIdRefusal, ScratchBuildFailed, scratchRefusal,
-  ddlErrorRetries, schemaDdlRefusal, noStoreRefusal,
+  ddlErrorRetries, schemaDdlRefusal, noStoreRefusal, matchWords, noReaderRefusal, noStepRefusal, notBuiltRefusal,
+  tooNewRefusal,
 } from './storeShape';
 import type { FoundList, Refusal, ShapeCheck, ShapeMode } from './storeShape';
+import { missingSteps, ownRow, parseVersionRow, schemaSpec, versionRowText, type SchemaStep } from './schemaSteps';
 import { lineageOf } from './storeLineage';
 import type {
   DataBackend,
@@ -34,7 +37,11 @@ import type {
   RetireOutcome,
 } from './backend';
 
+/** 11 was pushed and taken back: the next layout is 12. */
 export const SCHEMA_VERSION = 10;
+/** The first version of the bot that can read this layout, which the version row names. */
+export const SCHEMA_READS_FROM = 10;
+export const SCHEMA_STEPS: readonly SchemaStep[] = [];
 const PROVISION_VERDICT_POLL_MS = 250;
 const PARTITION_COUNT = 32;
 const MAX_ROWS_PER_STATEMENT = 200;
@@ -66,13 +73,14 @@ export function provisionSeedRows(s: string): string[] {
   ];
 }
 
-/** provisionDdl without its seed rows: the 28 statements that make the schema. */
+/** The layout's statements without its seed rows: those that make the schema. */
 export function provisionSchemaDdl(s: string): string[] {
-  const seeds = new Set(provisionSeedRows(s));
-  return provisionDdl(s).filter(stmt => !seeds.has(stmt));
+  const spec = schemaSpec();
+  const seeds = new Set(spec.seeds(s));
+  return spec.ddl(s).filter(stmt => !seeds.has(stmt));
 }
 
-// Any change here bumps SCHEMA_VERSION; the boot refuses a stored schema that differs.
+// A change here needs a new SCHEMA_VERSION and a step to it in SCHEMA_STEPS; the boot refuses a stored schema that differs.
 /** The schema's 30 statements, rendered for a schema name (smdb_data, or the scratch copy the boot compares with). */
 export function provisionDdl(s: string): string[] {
   const [clockSeed, reshardSeed] = provisionSeedRows(s);
@@ -294,9 +302,10 @@ export function partitionDdl(s: string, ifNotExists: boolean): string[] {
  */
 export async function provisionStoreInTransaction(client: { query(text: string, params?: unknown[]): Promise<unknown> }): Promise<string> {
   await client.query('CREATE SCHEMA smdb_data');
-  for (const stmt of provisionDdl('smdb_data').slice(1)) await client.query(stmt);
-  for (const stmt of partitionDdl('smdb_data', false)) await client.query(stmt);
-  await client.query(`INSERT INTO smdb_data.meta (key, value) VALUES ('schema_version', $1)`, [JSON.stringify({ v: SCHEMA_VERSION })]);
+  const spec = schemaSpec();
+  for (const stmt of spec.ddl('smdb_data').slice(1)) await client.query(stmt);
+  for (const stmt of spec.partitions('smdb_data', false)) await client.query(stmt);
+  await client.query(`INSERT INTO smdb_data.meta (key, value) VALUES ('schema_version', $1)`, [versionRowText(ownRow())]);
   const storeId = randomUUID();
   await client.query(`INSERT INTO smdb_data.meta (key, value) VALUES ('store_id', $1)`, [JSON.stringify(storeId)]);
   return storeId;
@@ -359,18 +368,10 @@ function usableClaim(claim: unknown): claim is number {
   return typeof claim === 'number' && Number.isSafeInteger(claim) && claim > 0;
 }
 
-function matchesSchemaVersion(raw: string): boolean {
-  try {
-    return (JSON.parse(raw) as { v?: number } | null)?.v === SCHEMA_VERSION;
-  } catch {
-    return false;
-  }
-}
-
 /**
- * How provisioning ended: the schema is this bot's, the database holds another version (found), the store was refused
- * for its shape, the role's privileges or the database's encoding (the reason and fix line the boot shows), or the
- * backend stopped.
+ * How provisioning ended: the schema is one this bot can use, the version row is no version (found), the store was
+ * refused for its version, its shape, the role's privileges or the database's encoding (the reason and fix line the
+ * boot shows), or the backend stopped.
  */
 export type ProvisionVerdict = { state: 'provisioned' } | { state: 'mismatch'; found: string } | { state: 'shape'; reason: string; fix: string } | { state: 'stopped' };
 
@@ -710,6 +711,17 @@ class BoundedClient {
 
 const LIVE_CHECK = `SELECT EXISTS (SELECT 1 FROM smdb_data.guild_data WHERE guild_id = $1) OR EXISTS (SELECT 1 FROM smdb_data.guild_append WHERE guild_id = $1) AS present`;
 
+/**
+ * Tells a later version, before it changes the database, that this machine's bot can read a changed one. A build that
+ * knows no such row leaves it, so the row names its process, and the proof is that this process served here last.
+ */
+const READER_KEY_PREFIX = 'schema_reader:';
+/** The row, and the process whose heartbeat stands for this machine: every build writes that at its renewals. */
+const READER_READ = `SELECT (SELECT value FROM ONLY smdb_data.meta WHERE key = $1) AS reader,
+  (SELECT process_id FROM ONLY smdb_data.shard_nodes WHERE node_id = $2) AS served`;
+const READER_UPSERT = `INSERT INTO smdb_data.meta AS m (key, value) VALUES ($1, $2)
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE m.value <> EXCLUDED.value`;
+
 const STORE_ID_INSERT = `INSERT INTO smdb_data.meta (key, value) VALUES ('store_id', $1) ON CONFLICT (key) DO NOTHING`;
 
 /**
@@ -766,12 +778,16 @@ const SWEEP_STEP_MS = 5000;
 // Decision 12 (e) and J2: whether a retire's batch is on the target, as one row.
 const BATCH_PRESENT = `SELECT EXISTS (SELECT 1 FROM smdb_data.guild_data_graveyard WHERE guild_id = $1 AND retired_at = $2) AS present`;
 
-/** What NB16's check of a store found, before anything is written: a refusal, another version, no relations, or a match. */
+/**
+ * What NB16's check of a store found, before anything is written: a refusal, a version row this bot can't read, an older
+ * version, no relations, or a match (newer: the version of a later layout that this bot can read).
+ */
 export type StoreVerdict =
   | { kind: 'refused'; cause: 'server' | 'encoding' | 'privileges' | 'shape' | 'scratch'; refusal: Refusal; found?: string }
   | { kind: 'version'; found: string }
+  | { kind: 'older'; v: number }
   | { kind: 'empty'; found: FoundList }
-  | { kind: 'matches' };
+  | { kind: 'matches'; newer?: number };
 
 /** The schema_version row of a meta that passed the gate: its value, none, or why it can't be read. */
 async function readVersion(client: Sender): Promise<{ value: string | undefined } | { cause: string }> {
@@ -821,21 +837,27 @@ export async function inspectStore(client: Sender): Promise<StoreVerdict> {
       else version = read.value;
     }
   }
-  if (version !== undefined && !matchesSchemaVersion(version)) return { kind: 'version', found: version };
+  const own = schemaSpec().version;
+  const row = version === undefined ? null : parseVersionRow(version);
+  if (version !== undefined) {
+    if (!row || (row.v > own && row.reads > own)) return { kind: 'version', found: version };
+    if (row.v < own) return { kind: 'older', v: row.v };
+  }
   if (found.relations.length === 0) return { kind: 'empty', found };
   if (version === undefined) {
     const result = await compareWithScratch(client, 'unversioned', found);
     if ('kind' in result) return result;
     return { kind: 'refused', cause: 'shape', refusal: unversionedRefusal(found, result, unreadable) };
   }
-  const result = await compareWithScratch(client, 'provisioned', found);
+  const newer = row !== null && row.v > own ? row.v : undefined;
+  const result = await compareWithScratch(client, newer === undefined ? 'provisioned' : 'newer', found);
   if ('kind' in result) return result;
   const privileges = relationPrivileges(found, result.reference);
   if (result.differences.length || privileges.length) {
-    const refusal = shapeRefusal(sortDifferences([...result.differences, ...privileges]));
+    const refusal = shapeRefusal(sortDifferences([...result.differences, ...privileges]), newer !== undefined);
     return { kind: 'refused', cause: result.differences.length ? 'shape' : 'privileges', refusal };
   }
-  return { kind: 'matches' };
+  return newer === undefined ? { kind: 'matches' } : { kind: 'matches', newer };
 }
 
 const NO_MOVE_STEPS: MoveSteps = {
@@ -898,14 +920,18 @@ export class PostgresBackend implements DataBackend {
   private readonly sharedWaiters: Array<() => void> = [];
 
   private readonly markerStoreId: () => string | null;
+  private readonly nodeId: () => string | undefined;
 
   /**
    * markerStoreId answers the store id this machine's marker records (null for none), read when a store lacks one; it
-   * throws when the marker can't be read, and the attempt then fails for bootstrapLoop to retry.
+   * throws when the marker can't be read, and the attempt then fails for bootstrapLoop to retry. nodeId names this
+   * machine's schema_reader row, and its function may throw the same way; without it no such row is written.
    */
-  constructor(opts: { chooser: DatabaseChooser; markerStoreId?: () => string | null }) {
+  constructor(opts: { chooser: DatabaseChooser; markerStoreId?: () => string | null; nodeId?: string | (() => string) }) {
     this.chooser = opts.chooser;
     this.markerStoreId = opts.markerStoreId ?? (() => null);
+    const { nodeId } = opts;
+    this.nodeId = typeof nodeId === 'function' ? nodeId : () => nodeId;
     const entry = this.chooser.chosen();
     if (entry !== null) this.chooseEntry(entry);
   }
@@ -1527,8 +1553,8 @@ export class PostgresBackend implements DataBackend {
   /**
    * NB16 decision 7: one transaction under the bootstrap advisory lock. The encoding, the privilege gate and the version
    * are read first; a store that holds relations is compared with a scratch copy of the schema and gets nothing but the
-   * claim_clock row and the store id; an empty one is provisioned and compared before its COMMIT. A refusal rolls back
-   * and latches; an error rolls back and is rethrown for bootstrapLoop to retry.
+   * seed rows, the store id and this machine's schema_reader row; an empty one is provisioned and compared before its
+   * COMMIT. A refusal rolls back and latches; an error rolls back and is rethrown for bootstrapLoop to retry.
    */
   private async provision(): Promise<void> {
     if (this.provisioned) return;
@@ -1596,7 +1622,14 @@ export class PostgresBackend implements DataBackend {
     }
     if (verdict.kind === 'version') {
       const other = verdict.found;
+      const row = parseVersionRow(other);
+      if (row) return () => this.latchRefusal('version', tooNewRefusal(row.v, row.reads), String(row.v));
       return () => this.latchSchemaMismatch(other);
+    }
+    if (verdict.kind === 'older') {
+      const { v } = verdict;
+      const refusal = missingSteps(v) === null ? noStepRefusal(v) : await this.readerRefusal(client, v) ?? notBuiltRefusal(v);
+      return () => this.latchRefusal('version', refusal, String(v));
     }
     if (verdict.kind === 'empty') {
       // NB35: a new store here would get another id than the one this machine records, so nothing is made.
@@ -1608,21 +1641,52 @@ export class PostgresBackend implements DataBackend {
     if (storeId.rows.length === 0) {
       // A new id would be refused by every machine whose marker records the old one, so with one recorded nothing is written.
       const recorded = this.markerStoreId();
-      if (recorded) return () => this.latchRefusal('identity', storeIdRefusal(recorded));
+      if (recorded) return () => this.latchRefusal('identity', storeIdRefusal(recorded, verdict.newer !== undefined));
       await client.query(STORE_ID_INSERT, [JSON.stringify(randomUUID())]);
     }
-    for (const stmt of provisionSeedRows('smdb_data')) await client.query(stmt);
+    for (const stmt of schemaSpec().seeds('smdb_data')) await client.query(stmt);
+    await this.writeReaderRow(client);
+    if (verdict.newer !== undefined) {
+      console.log(`[PostgresBackend] The database holds schema version ${verdict.newer}, newer than this version's ${schemaSpec().version}, and this version can read it`);
+    }
     return 'commit';
+  }
+
+  /** This machine's reader row, the process that served here last, and whether the row is that process's. */
+  private async readReader(client: Sender, nodeId: string): Promise<{ row: boolean; served: string | null; proven: boolean }> {
+    const answer = (await client.query(READER_READ, [READER_KEY_PREFIX + nodeId, nodeId])).rows[0];
+    const served = answer?.served == null ? null : String(answer.served);
+    if (answer?.reader == null) return { row: false, served, proven: false };
+    let reader: { process?: unknown; before?: unknown } | null = null;
+    try { reader = JSON.parse(String(answer.reader)); } catch { /* names no process */ }
+    return { row: true, served, proven: served === null || reader?.process === served || reader?.before === served };
+  }
+
+  /** Why the version before may not be able to read a changed database; null when this machine's row says that it can. */
+  private async readerRefusal(client: Sender, v: number): Promise<Refusal | null> {
+    const nodeId = this.nodeId();
+    if (nodeId === undefined) return noReaderRefusal(v);
+    const { row, proven } = await this.readReader(client, nodeId);
+    return proven ? null : noReaderRefusal(v, row);
+  }
+
+  private async writeReaderRow(client: Sender): Promise<void> {
+    const nodeId = this.nodeId();
+    if (nodeId === undefined) return;
+    const { served, proven } = await this.readReader(client, nodeId);
+    // This process can end before its first heartbeat, or be a standby that never serves: the one that served stays named.
+    const before = proven && served !== null && served !== processId() ? { before: served } : {};
+    await client.query(READER_UPSERT, [READER_KEY_PREFIX + nodeId, JSON.stringify({ v: schemaSpec().version, process: processId(), ...before })]);
   }
 
   /**
    * Step 8: a smdb_data with no relation gets the schema, compared and its privileges read before any row is written;
-   * then the seed rows, the version row and its reread, and the store id, all before the COMMIT.
+   * then the seed rows, the version row and its reread, the store id and the reader row, all before the COMMIT.
    */
   private async provisionFresh(client: Sender, found: FoundList): Promise<'commit' | Latch> {
     try {
       for (const stmt of provisionSchemaDdl('smdb_data')) await client.query(stmt);
-      for (const stmt of partitionDdl('smdb_data', true)) await client.query(stmt);
+      for (const stmt of schemaSpec().partitions('smdb_data', true)) await client.query(stmt);
     } catch (error) {
       if (ddlErrorRetries(error)) throw error;
       const e = error as { code: string; message?: unknown };
@@ -1637,18 +1701,19 @@ export class PostgresBackend implements DataBackend {
       lacking.push(privilegeDifference(again.role, again.db, { scope: 'schema', target: 'smdb_data', privilege: 'USAGE' }));
     }
     if (lacking.length) return () => this.latchRefusal('privileges', freshPrivilegeRefusal(again.role, sortDifferences(lacking)));
-    for (const stmt of provisionSeedRows('smdb_data')) await client.query(stmt);
+    for (const stmt of schemaSpec().seeds('smdb_data')) await client.query(stmt);
     await client.query(
       `INSERT INTO smdb_data.meta (key, value) VALUES ('schema_version', $1) ON CONFLICT (key) DO NOTHING`,
-      [JSON.stringify({ v: SCHEMA_VERSION })]);
+      [versionRowText(ownRow())]);
     const reread = await readVersion(client);
-    if (!('value' in reread) || reread.value === undefined || !matchesSchemaVersion(reread.value)) {
+    if (!('value' in reread) || reread.value === undefined || parseVersionRow(reread.value)?.v !== schemaSpec().version) {
       const cause = 'cause' in reread
         ? reread.cause
         : reread.value === undefined ? 'smdb_data.meta holds no schema_version row' : `smdb_data.meta's schema_version reads ${reread.value}`;
       return () => this.latchRefusal('shape', freshVersionRefusal(cause));
     }
     await client.query(STORE_ID_INSERT, [JSON.stringify(randomUUID())]);
+    await this.writeReaderRow(client);
     return 'commit';
   }
 
@@ -1672,14 +1737,14 @@ export class PostgresBackend implements DataBackend {
     this.state = 'outage';
     if (this.outageSince === undefined) this.outageSince = Date.now();
     this.clearOutageAlertTimer();
-    const detail = `schema-mismatch: smdb_data.meta schema_version is ${found ?? 'unreadable'}, expected {"v":${SCHEMA_VERSION}}; refusing to serve`;
+    const detail = `schema-mismatch: smdb_data.meta schema_version is ${found ?? 'unreadable'}, expected ${versionRowText(ownRow())}; refusing to serve`;
     console.error(`[PostgresBackend] ${detail}`);
     this.outageAlertFired = true;
     this.fireAlert('outage', detail);
   }
 
-  /** The same latch for a refusal of the store's shape, the role's privileges or the encoding, with its composed texts. */
-  private latchRefusal(cause: Exclude<MismatchCause, 'version'>, refusal: Refusal, found?: string): void {
+  /** The same latch for a refusal with composed texts: the store's version or shape, the role's privileges, the encoding. */
+  private latchRefusal(cause: MismatchCause, refusal: Refusal, found?: string): void {
     this.schemaMismatch = true;
     this.mismatchCause = cause;
     this.refusal = refusal;
@@ -2864,9 +2929,10 @@ export const MOVE_CHECK_BOUND_MS = 60_000;
 /** NB5F: the reasons a move's check of its target gives, and the line a refusal logs. */
 export const moveCheckTexts = {
   markerUnknown: (why: string) => `${why}, so the bot can't confirm which store this machine records`,
-  version: (found: string) => `the database holds schema version ${found}, and this bot reads only version ${SCHEMA_VERSION}`,
+  version: (found: string) => `the database holds schema version ${found}, and this bot reads only version ${schemaSpec().version}`,
+  older: (v: number) => `the database holds schema version ${v}; the bot of the machine that runs it changes it to ${schemaSpec().version} when it starts, so restart the bot there`,
   empty: "the database holds no tables in smdb_data, so it holds no copy of this bot's store; a move does not provision a database",
-  noStoreId: `the database's smdb_data matches this bot's schema (version ${SCHEMA_VERSION}) but smdb_data.meta holds no store_id row, and this machine records no store id, so this bot can't confirm whose store it is; a move writes no store id`,
+  noStoreId: (newer: boolean) => `the database's smdb_data ${matchWords(newer)} but smdb_data.meta holds no store_id row, and this machine records no store id, so this bot can't confirm whose store it is; a move writes no store id`,
   unreadableStoreId: "its store id can't be read (the stored value is not a JSON string)",
   otherStore: (found: string, recorded: string) =>
     `the configured database is not the one this deployment's data lives in (store ${found} vs recorded ${recorded})`,
@@ -2919,9 +2985,9 @@ function moveCheckFailure(error: unknown, lastBoundMs: number): string {
 }
 
 /** The store id step: the target must hold the store id this machine records, and a store id at all. */
-async function storeIdAnswer(send: Sender['query'], recorded: string | null): Promise<MoveRefusal | null> {
+async function storeIdAnswer(send: Sender['query'], recorded: string | null, newer: boolean): Promise<MoveRefusal | null> {
   const rows = (await send(`SELECT value FROM ONLY smdb_data.meta WHERE key = 'store_id'`)).rows;
-  if (rows.length === 0) return recorded ? storeIdRefusal(recorded).reason : moveCheckTexts.noStoreId;
+  if (rows.length === 0) return recorded ? storeIdRefusal(recorded, newer).reason : moveCheckTexts.noStoreId(newer);
   let stored: unknown;
   try { stored = JSON.parse(String(rows[0]?.value)); } catch { stored = undefined; }
   if (typeof stored !== 'string') return moveCheckTexts.unreadableStoreId;
@@ -2999,9 +3065,12 @@ export async function checkMoveTarget(
     const verdict = await inspectStore({ query: send });
     let answer: MoveRefusal | null;
     if (verdict.kind === 'refused') answer = { reason: verdict.refusal.reason, details: verdict.refusal.lines };
-    else if (verdict.kind === 'version') answer = moveCheckTexts.version(verdict.found);
+    else if (verdict.kind === 'version') {
+      const row = parseVersionRow(verdict.found);
+      answer = row ? tooNewRefusal(row.v, row.reads).reason : moveCheckTexts.version(verdict.found);
+    } else if (verdict.kind === 'older') answer = missingSteps(verdict.v) ? moveCheckTexts.older(verdict.v) : noStepRefusal(verdict.v).reason;
     else if (verdict.kind === 'empty') answer = moveCheckTexts.empty;
-    else answer = await storeIdAnswer(send, recorded);
+    else answer = await storeIdAnswer(send, recorded, verdict.newer !== undefined);
     await rollback();
     return answer;
   } catch (error) {

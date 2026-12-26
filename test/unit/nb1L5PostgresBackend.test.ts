@@ -182,7 +182,7 @@ describe('restoring a guild', () => {
     error.mockClear();
     expect(await backend.restoreGuild('1', 5, token, ...RESTORE_ARGS())).toEqual({ ok: false, reason: 'schema-mismatch' });
     expect(error.mock.calls.map(c => String(c[0]))).toEqual([
-      '[PostgresBackend] Refused restore for guild 1: the database holds schema version {"v":1}',
+      '[PostgresBackend] Refused restore for guild 1: the database holds schema version 1',
     ]);
   });
 });

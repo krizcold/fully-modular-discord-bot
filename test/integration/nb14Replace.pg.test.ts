@@ -461,7 +461,7 @@ describe('version 10', () => {
     try {
       const until = Date.now() + 30_000;
       while (!lines.some(l => l.includes('schema-mismatch')) && Date.now() < until) await sleep(100);
-      expect(lines).toContain('[PostgresBackend] schema-mismatch: smdb_data.meta schema_version is {"v":8}, expected {"v":10}; refusing to serve');
+      expect(lines).toContain('[PostgresBackend] schema-mismatch: the database holds schema version 8, and this version of the bot, which uses 10, has no step from it; nothing was changed; refusing to serve');
       expect(second.servesData()).toBe(false);
     } finally {
       await second.stop();

@@ -224,7 +224,9 @@ describe('a COMMIT whose answer is missing', () => {
     const third = new PostgresBackend(fixedDatabase(urlFor(container.getPort(), container.getHost())));
     third.start();
     try {
-      expect(await third.provisionVerdict()).toEqual({ state: 'mismatch', found: '{"v":3}' });
+      expect(await third.provisionVerdict()).toMatchObject({
+        reason: 'the database holds schema version 3, and this version of the bot, which uses 10, has no step from it; nothing was changed',
+      });
       expect((await direct.query(`SELECT value FROM smdb_data.meta WHERE key = 'schema_version'`)).rows[0].value).toBe('{"v":3}');
       expect((await direct.query('SELECT count(*)::int AS n FROM smdb_data.guild_ownership')).rows[0].n).toBe(before);
     } finally {

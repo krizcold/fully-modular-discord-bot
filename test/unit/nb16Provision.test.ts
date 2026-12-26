@@ -1,10 +1,14 @@
 import { createHash } from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FenceToken } from '../../src/bot/internalSetup/utils/dataBackends/backend';
 import * as pg from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
+import type { SchemaStep } from '../../src/bot/internalSetup/utils/dataBackends/schemaSteps';
 import * as shape from '../../src/bot/internalSetup/utils/dataBackends/storeShape';
 import { fixedChooser } from '../helpers/fixedDatabase';
+import { LAYOUT_12, LAYOUT_13, layoutFile, type LayoutFile } from '../helpers/nb157Layout';
 
 const { PostgresBackend } = pg;
 
@@ -137,7 +141,7 @@ function colRow(rel: string, name: string, type: string, notNull: boolean, extra
 const CURRENT = [{ value: JSON.stringify({ v: pg.SCHEMA_VERSION }) }];
 
 /** The frozen schema statements without its seed rows, as the fresh path and the scratch send them. */
-const frozenSchema = () => [...FROZEN_V9_DDL, ...frozenPartitions(true)].filter(s => !s.startsWith('INSERT')).map(s => s.trim());
+const frozenSchema = () => [...FROZEN.ddl, ...FROZEN.partitions].filter(s => !s.startsWith('INSERT')).map(s => s.trim());
 
 const SEQ_PARAMS = { seq_increment: '1', seq_min: '1', seq_max: '9223372036854775807', seq_cache: '1', seq_cycle: false };
 const PLAIN_TABLES = ['meta', 'guild_ownership', 'shard_claims', 'claim_clock', 'shard_nodes', 'reshard', 'identify_slots', 'guild_data_graveyard', 'guild_requests', 'shared_docs', 'shared_lines', 'shared_modules', 'shared_module_files', 'shared_module_status', 'shared_ops'];
@@ -416,11 +420,11 @@ describe("meta's gate", () => {
     expect(verdict.reason).toContain(`its schema_version can't be read (${cause})`);
   });
 
-  it('a version present and different is the version mismatch, with no scratch', async () => {
+  it('a schema_version row that is no version is the version mismatch, with no scratch', async () => {
     quiet();
-    const { backend, sent } = scripted({ version: [{ value: '{"v":2}' }] });
+    const { backend, sent } = scripted({ version: [{ value: '999' }] });
     await internals(backend).provision();
-    expect(await backend.provisionVerdict()).toEqual({ state: 'mismatch', found: '{"v":2}' });
+    expect(await backend.provisionVerdict()).toEqual({ state: 'mismatch', found: '999' });
     expect(sent.some(s => /SAVEPOINT|smdb_shape_/.test(s))).toBe(false);
     expect(sent[sent.length - 1]).toBe('ROLLBACK');
   });
@@ -444,7 +448,7 @@ describe('a fresh database', () => {
     const tail = sent.slice(sent.indexOf('RELEASE SAVEPOINT shape'));
     expect(tail.length).toBe(8);
     expect(FOUND.test(tail[1])).toBe(true);
-    expect(tail.slice(2, 4)).toEqual(FROZEN_V9_DDL.filter(s => s.startsWith('INSERT')).map(s => s.trim()));
+    expect(tail.slice(2, 4)).toEqual(FROZEN.ddl.filter(s => s.startsWith('INSERT')).map(s => s.trim()));
     expect(tail[4]).toMatch(/^INSERT INTO smdb_data\.meta \(key, value\) VALUES \('schema_version', \$1\) ON CONFLICT \(key\) DO NOTHING$/);
     expect(VERSION.test(tail[5])).toBe(true);
     expect(tail[6]).toMatch(/^INSERT INTO smdb_data\.meta \(key, value\) VALUES \('store_id'/);
@@ -585,231 +589,274 @@ describe('a throw at any statement of the check', () => {
   });
 });
 
-// The schema of SCHEMA_VERSION 10, frozen. A change here means the DDL changed.
-const FROZEN_V9_DDL = [
-  `CREATE SCHEMA IF NOT EXISTS smdb_data`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.meta (
-    key        text PRIMARY KEY,
-    value      text NOT NULL,
-    updated_at timestamptz NOT NULL DEFAULT now()
-  )`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.guild_ownership (
-    guild_id     text PRIMARY KEY,
-    node_id      text NOT NULL,
-    shard_id     integer NOT NULL,
-    claim        bigint NOT NULL,
-    shard_count  integer NOT NULL,
-    retired_at   timestamptz,
-    updated_at   timestamptz NOT NULL DEFAULT now(),
-    last_flush   uuid
-  )`,
-  `CREATE INDEX IF NOT EXISTS guild_ownership_node_idx ON smdb_data.guild_ownership (node_id)`,
-  `CREATE INDEX IF NOT EXISTS guild_ownership_claim_idx ON smdb_data.guild_ownership (claim)`,
-  `CREATE INDEX IF NOT EXISTS guild_ownership_shard_idx ON smdb_data.guild_ownership (shard_count, shard_id)`,
-  `CREATE SEQUENCE IF NOT EXISTS smdb_data.claim_seq`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.shard_claims (
-    shard_count     integer     NOT NULL,
-    shard_id        integer     NOT NULL,
-    claim           bigint      NOT NULL,
-    holder_process  text        NOT NULL,
-    holder_node     text        NOT NULL,
-    holder_name     text        NOT NULL,
-    home_node       text        NOT NULL,
-    released        boolean     NOT NULL DEFAULT false,
-    reserved        boolean     NOT NULL DEFAULT false,
-    taken_at        timestamptz NOT NULL DEFAULT now(),
-    renewed_at      timestamptz NOT NULL DEFAULT now(),
-    ttl_ms          bigint      NOT NULL,
-    expires_up_ms   bigint      NOT NULL,
-    extended        boolean     NOT NULL DEFAULT false,
-    ready           boolean     NOT NULL DEFAULT false,
-    PRIMARY KEY (shard_count, shard_id)
-  )`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.claim_clock (
-    id          integer     PRIMARY KEY CHECK (id = 1),
-    up_ms       bigint      NOT NULL,
-    ticked_at   timestamptz NOT NULL,
-    last_gap_ms bigint      NOT NULL DEFAULT 0
-  )`,
-  `INSERT INTO smdb_data.claim_clock (id, up_ms, ticked_at) VALUES (1, 0, now()) ON CONFLICT (id) DO NOTHING`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.shard_nodes (
-    node_id          text PRIMARY KEY,
-    node_name        text        NOT NULL,
-    process_id       text        NOT NULL,
-    capacity         integer     NOT NULL,
-    takeover_seconds integer     NOT NULL,
-    fit              boolean     NOT NULL,
-    restartable      boolean     NOT NULL,
-    returns          boolean     NOT NULL,
-    started_at       timestamptz NOT NULL,
-    healthy_since    timestamptz,
-    seen_at          timestamptz NOT NULL,
-    count_setting    integer,
-    reshard_overlap  boolean     NOT NULL DEFAULT true,
-    memory_room      boolean,
-    memory_free_mb   integer,
-    memory_use_mb    integer,
-    memory_error     text,
-    memory_at        timestamptz
-  )`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.reshard (
-    id          integer     PRIMARY KEY CHECK (id = 1),
-    target      integer,
-    target_by   text,
-    target_at   timestamptz,
-    attempt     uuid,
-    from_count  integer,
-    to_count    integer,
-    method      text        CHECK (method IN ('overlap', 'stop-start')),
-    state       text        CHECK (state IN ('standby', 'flipped', 'stopping', 'done', 'cancelled')),
-    started_by  text,
-    started_at  timestamptz,
-    until_at    timestamptz,
-    flipped_at  timestamptz,
-    ended_at    timestamptz,
-    reason      text,
-    retry_after timestamptz,
-    failures    integer     NOT NULL DEFAULT 0
-  )`,
-  `INSERT INTO smdb_data.reshard (id) VALUES (1) ON CONFLICT (id) DO NOTHING`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.identify_slots (
-    bucket     integer     PRIMARY KEY,
-    last_at    timestamptz NOT NULL,
-    process_id text        NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.guild_data (
-    guild_id   text NOT NULL,
-    module     text NOT NULL,
-    filename   text NOT NULL,
-    doc        text NOT NULL,
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (guild_id, module, filename)
-  ) PARTITION BY HASH (guild_id)`,
-  `CREATE SEQUENCE IF NOT EXISTS smdb_data.guild_append_seq`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.guild_append (
-    guild_id   text NOT NULL,
-    module     text NOT NULL,
-    filename   text NOT NULL,
-    seq        bigint NOT NULL DEFAULT nextval('smdb_data.guild_append_seq'),
-    chunk      text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (guild_id, module, filename, seq)
-  ) PARTITION BY HASH (guild_id)`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.guild_data_graveyard (
-    guild_id   text NOT NULL,
-    module     text NOT NULL,
-    filename   text NOT NULL,
-    kind       text NOT NULL CHECK (kind IN ('doc','append')),
-    doc        text NOT NULL,
-    retired_at bigint NOT NULL,
-    reason     text NOT NULL,
-    used_at    bigint,
-    PRIMARY KEY (guild_id, retired_at, module, filename)
-  )`,
-  `CREATE INDEX IF NOT EXISTS guild_graveyard_ttl_idx ON smdb_data.guild_data_graveyard (retired_at)`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.guild_requests (
-    id            uuid        PRIMARY KEY,
-    guild_id      text        NOT NULL,
-    shard_count   integer     NOT NULL,
-    shard_id      integer     NOT NULL,
-    for_process   text        NOT NULL,
-    op            text        NOT NULL CHECK (op IN ('write','delete','delete-namespace','restore-graveyard',
-                                'panel:execute','panel:button','panel:dropdown','panel:modal','command:invoke',
-                                'guild:channels','guild:roles','panel:list','panel:live','guild:membership')),
-    body          text        NOT NULL,
-    requested_by  text        NOT NULL,
-    state         text        NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','applying','done','expired')),
-    created_at    timestamptz NOT NULL DEFAULT now(),
-    claim_by      timestamptz NOT NULL,
-    answer_by     timestamptz NOT NULL,
-    claim_batch   uuid,
-    applier_claim bigint,
-    taken_at      timestamptz,
-    reply         text,
-    done_at       timestamptz
-  )`,
-  `CREATE INDEX IF NOT EXISTS guild_requests_pending_idx ON smdb_data.guild_requests (for_process, created_at) WHERE state = 'pending'`,
-  `CREATE INDEX IF NOT EXISTS guild_requests_applying_idx ON smdb_data.guild_requests (claim_batch) WHERE state = 'applying'`,
-  `CREATE SEQUENCE IF NOT EXISTS smdb_data.shared_rev_seq`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.shared_docs (
-    key         text        PRIMARY KEY,
-    body        bytea       NOT NULL,
-    sha         text        NOT NULL,
-    rev         bigint      NOT NULL,
-    updated_at  timestamptz NOT NULL DEFAULT now(),
-    updated_by  text        NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.shared_lines (
-    key         text        NOT NULL,
-    id          uuid        PRIMARY KEY,
-    seq         bigint      NOT NULL DEFAULT nextval('smdb_data.shared_rev_seq'),
-    line        bytea       NOT NULL,
-    created_at  timestamptz NOT NULL DEFAULT now()
-  )`,
-  `CREATE INDEX IF NOT EXISTS shared_lines_key_seq ON smdb_data.shared_lines (key, seq)`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.shared_modules (
-    module      text        PRIMARY KEY,
-    sha         text        NOT NULL,
-    rev         bigint      NOT NULL,
-    version     text,
-    file_count  integer     NOT NULL,
-    bytes       bigint      NOT NULL,
-    updated_at  timestamptz NOT NULL DEFAULT now(),
-    updated_by  text        NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.shared_module_files (
-    module      text        NOT NULL,
-    rel         text        NOT NULL,
-    bytes       bytea       NOT NULL,
-    mode        integer     NOT NULL,
-    PRIMARY KEY (module, rel)
-  )`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.shared_module_status (
-    module      text        NOT NULL,
-    node_id     text        NOT NULL,
-    node_name   text        NOT NULL,
-    sha         text        NOT NULL,
-    state       text        NOT NULL CHECK (state IN ('applied', 'failed')),
-    error       text,
-    at          timestamptz NOT NULL DEFAULT now(),
-    process_id  text        NOT NULL,
-    seq         bigint      NOT NULL,
-    PRIMARY KEY (module, node_id)
-  )`,
-  `CREATE TABLE IF NOT EXISTS smdb_data.shared_ops (
-    id  uuid        PRIMARY KEY,
-    at  timestamptz NOT NULL DEFAULT now()
-  )`,
-];
+const FIXTURES = path.join(__dirname, '..', 'fixtures', 'schema');
+const fixtureFiles = (): Record<number, LayoutFile> => Object.fromEntries(fs.readdirSync(FIXTURES).map(name => {
+  const n = /^(\d+)\.json$/.exec(name);
+  if (!n) throw new Error(`test/fixtures/schema/${name} is no layout file`);
+  return [Number(n[1]), layoutFile(Number(n[1]))];
+}));
 
-function frozenPartitions(ifNotExists: boolean): string[] {
+/** The current layout's file. A raised version without a file is told by the pin below, so the file of 10 stands in here. */
+const FROZEN = fixtureFiles()[pg.SCHEMA_VERSION] ?? layoutFile(10);
+
+// NB157 sheet section 5 (i): what pins the layout.
+const FIRST_LAYOUT = 10;
+/** Numbers that were pushed and taken back (11, with NB145): no step and no file uses one. */
+const TAKEN_BACK = [11];
+/** The sha256 of each layout that has a file, the current one too, as digestOf gives it. A new layout adds its line; no line changes. */
+const PUSHED: Record<number, string> = {
+  10: '952a20b932e9b669fa6da548c251450ab18fa1a525270c21999f3ad61939dea3',
+};
+const LAYOUT_CHANGED = 'the layout changed: raise SCHEMA_VERSION to a number that was never pushed, add the step and the file of the new version; never change the file of a version that was pushed';
+/** Tables whose time grows with the bot, and their partitions: a step may only add columns to them. */
+const LARGE = /^(guild_data|guild_append)(_p\d+)?$|^guild_data_graveyard$/;
+
+interface Pin {
+  version: number;
+  steps: readonly SchemaStep[];
+  ddl: string[];
+  partitions: string[];
+  files: Record<number, LayoutFile>;
+  pushed: Record<number, string>;
+}
+
+const digestOf = (layout: Pick<LayoutFile, 'ddl' | 'partitions'>) =>
+  createHash('sha256').update(JSON.stringify([...layout.ddl, ...layout.partitions])).digest('hex');
+
+/** The parts of a list between the commas that stand outside every parenthesis. */
+function parts(list: string): string[] {
+  const out = [''];
+  let depth = 0;
+  for (const c of list) {
+    if (c === '(') depth += 1;
+    if (c === ')') depth -= 1;
+    if (c === ',' && depth === 0) out.push('');
+    else out[out.length - 1] += c;
+  }
+  return out.map(p => p.trim());
+}
+
+const CONSTANT = /\bDEFAULT\s+(''(::[\w ]+?)?|-?\d+(\.\d+)?|true|false)(?=\s+NOT NULL\b|$)/i;
+/** A type that is a sequence, a default from it and NOT NULL in one word. */
+const SERIAL = /^((?:BIG|SMALL)?SERIAL|SERIAL[248])\b/i;
+
+/** Why a step may not hold this statement, or null. */
+function statementFault(statement: string): string | null {
+  // The text of a literal is no SQL: a word such as 'references' in a CHECK list counts for nothing.
+  const sql = statement.replace(/'(?:[^']|'')*'/g, "''").replace(/\s+/g, ' ').trim();
+  if (/;|--|\/\*/.test(sql)) return 'holds a comment or a second statement';
+  if (/^CREATE SEQUENCE (IF NOT EXISTS )?smdb_data\.\w+\b/i.test(sql)) return null;
+  if (/^CREATE TABLE (IF NOT EXISTS )?smdb_data\.\w+ ?\(.*\)$/i.test(sql)) {
+    const word = /\b(REFERENCES|PARTITION|INHERITS)\b/i.exec(sql);
+    return word ? `makes a table with ${word[1].toUpperCase()}` : null;
+  }
+  const index = /^CREATE INDEX (?:IF NOT EXISTS )?\w+ ON (?:ONLY )?smdb_data\.(\w+)/i.exec(sql);
+  if (index) return LARGE.test(index[1]) ? `makes an index on ${index[1]}` : null;
+  const alter = /^ALTER TABLE smdb_data\.(\w+) (.+)$/i.exec(sql);
+  if (!alter) return 'is none of the statements that a step may hold';
+  const [, table, list] = alter;
+  const actions = parts(list);
+  const dropped = /^DROP CONSTRAINT (\w+)$/i.exec(actions[0]);
+  if (dropped) {
+    const added = /^ADD CONSTRAINT (\w+) CHECK ?\(.*\)$/i.exec(actions[1] ?? '');
+    if (actions.length !== 2 || !added || added[1] !== dropped[1]) return `drops constraint ${dropped[1]} without adding a CHECK of the same name`;
+    return LARGE.test(table) ? `changes a CHECK of ${table}` : null;
+  }
+  for (const action of actions) {
+    const column = /^ADD COLUMN (?:IF NOT EXISTS )?(\w+) (.+)$/i.exec(action);
+    if (!column) return 'is none of the statements that a step may hold';
+    const word = SERIAL.exec(column[2]) ?? /\b(CHECK|UNIQUE|REFERENCES|PRIMARY KEY|GENERATED)\b/i.exec(column[2]);
+    if (word) return `adds column ${column[1]} with ${word[1].toUpperCase()}`;
+    if (CONSTANT.test(column[2])) continue;
+    if (/\bNOT NULL\b/i.test(column[2])) return `adds column ${column[1]} with NOT NULL and no constant DEFAULT`;
+    if (/\bDEFAULT\b/i.test(column[2])) return `adds column ${column[1]} with a DEFAULT that is no constant`;
+  }
+  return null;
+}
+
+function pinFaults(pin: Pin): string[] {
   const out: string[] = [];
-  const create = ifNotExists ? 'CREATE TABLE IF NOT EXISTS' : 'CREATE TABLE';
-  for (let i = 0; i < 32; i++) {
-    const suffix = `p${String(i).padStart(2, '0')}`;
-    out.push(`${create} smdb_data.guild_data_${suffix} PARTITION OF smdb_data.guild_data FOR VALUES WITH (MODULUS 32, REMAINDER ${i})`);
-    out.push(`${create} smdb_data.guild_append_${suffix} PARTITION OF smdb_data.guild_append FOR VALUES WITH (MODULUS 32, REMAINDER ${i})`);
+  const expected: number[] = [];
+  for (let n = FIRST_LAYOUT; n <= pin.version; n++) if (!TAKEN_BACK.includes(n)) expected.push(n);
+  if (TAKEN_BACK.includes(pin.version)) out.push(`SCHEMA_VERSION ${pin.version} was pushed and taken back`);
+  for (const n of expected) if (!pin.files[n]) out.push(`test/fixtures/schema/${n}.json is missing`);
+  for (const [key, file] of Object.entries(pin.files)) {
+    const n = Number(key);
+    if (TAKEN_BACK.includes(n)) out.push(`test/fixtures/schema/${n}.json uses a number that was pushed and taken back`);
+    else if (!expected.includes(n)) out.push(`test/fixtures/schema/${n}.json is of no version from ${FIRST_LAYOUT} to ${pin.version}`);
+    if (file.version !== n) out.push(`test/fixtures/schema/${n}.json says version ${file.version}`);
+    if (!pin.pushed[n]) out.push(`the hash of test/fixtures/schema/${n}.json does not stand in this test`);
+    if (pin.pushed[n] && digestOf(file) !== pin.pushed[n]) out.push(`test/fixtures/schema/${n}.json was changed after its version was pushed`);
+  }
+  const current = pin.files[pin.version];
+  if (current && JSON.stringify([current.ddl, current.partitions]) !== JSON.stringify([pin.ddl, pin.partitions])) out.push(LAYOUT_CHANGED);
+  const chain = pin.steps.flatMap((step, i) => (i === 0 ? [step.from, step.to] : [step.to]));
+  for (const step of pin.steps) {
+    for (const n of new Set([step.from, step.to])) if (TAKEN_BACK.includes(n)) out.push(`the step from ${step.from} to ${step.to} uses ${n}, which was pushed and taken back`);
+  }
+  const joined = pin.steps.every((step, i) => i === 0 || step.from === pin.steps[i - 1].to);
+  if (!joined || JSON.stringify(pin.steps.length ? chain : [FIRST_LAYOUT]) !== JSON.stringify(expected)) {
+    out.push(`the steps form no chain from ${FIRST_LAYOUT} to ${pin.version}`);
+  }
+  for (const step of pin.steps) {
+    for (const statement of step.statements('smdb_data')) {
+      const fault = statementFault(statement);
+      if (fault) out.push(`the step from ${step.from} to ${step.to} ${fault}`);
+    }
   }
   return out;
 }
 
-const BUMP = "The database layout changed. Every installed bot refuses its own database after an update to a changed layout, whether SCHEMA_VERSION is raised or not, so the update can't be used by any bot that has data. Undo the change, or first build a way to carry the data of an installed bot into the new layout; only then change what this test expects.";
+/** The pin with nothing wrong, of a stand-in layout. */
+function standInPin(layout: typeof LAYOUT_12): Pin {
+  const fileOf = (l: typeof LAYOUT_12): LayoutFile => ({ version: l.version, ddl: l.ddl('smdb_data'), partitions: l.partitions('smdb_data', true) });
+  const files: Record<number, LayoutFile> = { 10: layoutFile(10), 12: fileOf(LAYOUT_12) };
+  if (layout.version === 13) files[13] = fileOf(LAYOUT_13);
+  const { ddl, partitions } = files[layout.version];
+  const pushed = Object.fromEntries(Object.entries(files).map(([n, file]) => [n, digestOf(file)]));
+  return { version: layout.version, steps: layout.steps, ddl, partitions, files, pushed: { ...pushed, 10: PUSHED[10] } };
+}
 
-describe('the schema of SCHEMA_VERSION 10 (guard)', () => {
-  it("provision()'s 94 statements are today's, text for text", () => {
-    expect(pg.SCHEMA_VERSION, BUMP).toBe(10);
-    expect([...pg.provisionDdl('smdb_data'), ...pg.partitionDdl('smdb_data', true)], BUMP).toEqual([...FROZEN_V9_DDL, ...frozenPartitions(true)]);
+describe('the pin of the layout (U10)', () => {
+  it('the version, the steps and the files of the product stand together', async () => {
+    const { schemaSpec } = await import('../../src/bot/internalSetup/utils/dataBackends/schemaSteps');
+    const spec = schemaSpec();
+    expect(spec.version).toBe(pg.SCHEMA_VERSION);
+    expect(pinFaults({
+      version: spec.version, steps: spec.steps, ddl: spec.ddl('smdb_data'), partitions: spec.partitions('smdb_data', true), files: fixtureFiles(), pushed: PUSHED,
+    })).toEqual([]);
   });
 
-  it('NB156: the version and the digest of the layout stand together', () => {
-    const digest = createHash('sha256').update(JSON.stringify([...pg.provisionDdl('smdb_data'), ...pg.partitionDdl('smdb_data', true)])).digest('hex');
-    expect({ version: pg.SCHEMA_VERSION, digest }, BUMP).toEqual({ version: 10, digest: '952a20b932e9b669fa6da548c251450ab18fa1a525270c21999f3ad61939dea3' });
+  it('the statements that a boot sends are those of the file', () => {
+    expect([...pg.provisionDdl('smdb_data'), ...pg.partitionDdl('smdb_data', true)], LAYOUT_CHANGED).toEqual([...FROZEN.ddl, ...FROZEN.partitions]);
+  });
+
+  it('the file of layout 10 is the layout that NB156 pinned', () => {
+    const file = layoutFile(10);
+    expect([file.version, file.ddl.length, file.partitions.length, digestOf(file)]).toEqual([10, 30, 64, PUSHED[10]]);
+  });
+
+  it.each([[12, LAYOUT_12], [13, LAYOUT_13]] as const)('the stand-in layout %i, with every kind of change that a step may make, passes', (_version, layout) => {
+    expect(pinFaults(standInPin(layout))).toEqual([]);
+  });
+
+  const change = (edit: (pin: Pin) => void, layout = LAYOUT_12): string[] => {
+    const pin = standInPin(layout);
+    edit(pin);
+    return pinFaults(pin);
+  };
+
+  it('a changed DDL or partition statement fails, with what to do', () => {
+    expect(change(p => { p.ddl = p.ddl.map(s => s.replace('key        text PRIMARY KEY', 'key        varchar(64) PRIMARY KEY')); })).toEqual([LAYOUT_CHANGED]);
+    expect(change(p => { p.ddl = [...p.ddl, 'CREATE SEQUENCE IF NOT EXISTS smdb_data.more']; })).toEqual([LAYOUT_CHANGED]);
+    expect(change(p => { p.partitions = p.partitions.slice(1); })).toEqual([LAYOUT_CHANGED]);
+  });
+
+  it('a changed DDL whose file was changed with it fails', () => {
+    expect(change(p => {
+      p.ddl = [...p.ddl, 'CREATE SEQUENCE IF NOT EXISTS smdb_data.more'];
+      p.files[12] = { ...p.files[12], ddl: p.ddl };
+    })).toEqual(['test/fixtures/schema/12.json was changed after its version was pushed']);
+  });
+
+  it('a changed file of an older version fails, and so does one whose hash is not here', () => {
+    expect(change(p => { p.files[10] = { ...p.files[10], ddl: p.files[10].ddl.slice(1) }; })).toEqual(['test/fixtures/schema/10.json was changed after its version was pushed']);
+    expect(change(p => { delete p.pushed[10]; })).toEqual(['the hash of test/fixtures/schema/10.json does not stand in this test']);
+  });
+
+  it("a current version whose hash is not here fails, so that its DDL and its file can't change together later", () => {
+    expect(change(p => { delete p.pushed[12]; })).toEqual(['the hash of test/fixtures/schema/12.json does not stand in this test']);
+  });
+
+  it('a missing file fails, of the current version or an older one, and so does a file that says another version', () => {
+    expect(change(p => { delete p.files[12]; })).toEqual(['test/fixtures/schema/12.json is missing']);
+    expect(change(p => { delete p.files[12]; }, LAYOUT_13)).toEqual(['test/fixtures/schema/12.json is missing']);
+    expect(change(p => { p.files[12] = { ...p.files[12], version: 13 }; })).toEqual(['test/fixtures/schema/12.json says version 13']);
+    expect(change(p => { p.files[14] = { ...p.files[12], version: 14 }; p.pushed[14] = p.pushed[12]; })).toEqual(['test/fixtures/schema/14.json is of no version from 10 to 12']);
+  });
+
+  it('11 was pushed and taken back: no version, file or step uses it', () => {
+    expect(change(p => { p.files[11] = { ...p.files[12], version: 11 }; p.pushed[11] = digestOf(p.files[11]); })).toEqual(['test/fixtures/schema/11.json uses a number that was pushed and taken back']);
+    const [first] = LAYOUT_12.steps;
+    expect(change(p => { p.steps = [{ ...first, to: 11 }, { from: 11, to: 12, statements: () => [] }]; })).toEqual([
+      'the step from 10 to 11 uses 11, which was pushed and taken back',
+      'the step from 11 to 12 uses 11, which was pushed and taken back',
+      'the steps form no chain from 10 to 12',
+    ]);
+    expect(change(p => { p.version = 11; p.steps = [{ ...first, to: 11 }]; p.files = { 10: p.files[10] }; })).toContain('SCHEMA_VERSION 11 was pushed and taken back');
+  });
+
+  it('the steps form one chain from 10 to the version', () => {
+    const [to12, to13] = LAYOUT_13.steps;
+    const NO_CHAIN = ['the steps form no chain from 10 to 13'];
+    for (const steps of [[], [to12], [to13], [to13, to12], [to12, to13, to13], [{ ...to12, to: 13 }], [to12, { ...to13, from: 10 }]]) {
+      expect(change(p => { p.steps = steps; }, LAYOUT_13)).toEqual(NO_CHAIN);
+    }
+  });
+
+  const refused: Array<[string, string]> = [
+    ["UPDATE smdb_data.meta SET value = ''", 'is none of the statements that a step may hold'],
+    ['DELETE FROM smdb_data.shared_ops', 'is none of the statements that a step may hold'],
+    ["INSERT INTO smdb_data.meta (key, value) VALUES ('a', 'b')", 'is none of the statements that a step may hold'],
+    ['DROP TABLE smdb_data.shared_ops', 'is none of the statements that a step may hold'],
+    ['DROP INDEX smdb_data.shared_lines_key_seq', 'is none of the statements that a step may hold'],
+    ['CREATE VIEW smdb_data.v AS SELECT 1', 'is none of the statements that a step may hold'],
+    ['CREATE UNLOGGED TABLE smdb_data.t (id integer)', 'is none of the statements that a step may hold'],
+    ['CREATE TABLE smdb_data.t AS SELECT 1', 'is none of the statements that a step may hold'],
+    ['CREATE TABLE public.t (id integer)', 'is none of the statements that a step may hold'],
+    ['CREATE TABLE smdb_data.t (id integer); DELETE FROM smdb_data.shared_ops', 'holds a comment or a second statement'],
+    ['CREATE TABLE smdb_data.t (id integer) -- (x)', 'holds a comment or a second statement'],
+    ['CREATE TABLE smdb_data.t (module text REFERENCES smdb_data.shared_modules (module))', 'makes a table with REFERENCES'],
+    ['CREATE TABLE smdb_data.guild_data_p32 PARTITION OF smdb_data.guild_data FOR VALUES WITH (MODULUS 64, REMAINDER 32)', 'is none of the statements that a step may hold'],
+    ['CREATE TABLE smdb_data.t (id integer) PARTITION BY HASH (id)', 'makes a table with PARTITION'],
+    ['CREATE TABLE smdb_data.t (id integer) INHERITS (smdb_data.shared_ops)', 'makes a table with INHERITS'],
+    ['CREATE UNIQUE INDEX i ON smdb_data.shared_modules (rev)', 'is none of the statements that a step may hold'],
+    ['CREATE INDEX CONCURRENTLY i ON smdb_data.shared_modules (rev)', 'is none of the statements that a step may hold'],
+    ['CREATE INDEX i ON smdb_data.guild_data (updated_at)', 'makes an index on guild_data'],
+    ['CREATE INDEX i ON smdb_data.guild_append (seq)', 'makes an index on guild_append'],
+    ['CREATE INDEX i ON smdb_data.guild_append_p07 (seq)', 'makes an index on guild_append_p07'],
+    ['CREATE INDEX i ON smdb_data.guild_data_graveyard (used_at)', 'makes an index on guild_data_graveyard'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer CHECK (a > 0)', 'adds column a with CHECK'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer UNIQUE', 'adds column a with UNIQUE'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a text REFERENCES smdb_data.shared_modules (module)', 'adds column a with REFERENCES'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer PRIMARY KEY', 'adds column a with PRIMARY KEY'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer GENERATED ALWAYS AS IDENTITY', 'adds column a with GENERATED'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer NOT NULL', 'adds column a with NOT NULL and no constant DEFAULT'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a timestamptz NOT NULL DEFAULT now()', 'adds column a with NOT NULL and no constant DEFAULT'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer NOT NULL DEFAULT 1 + random()::integer', 'adds column a with NOT NULL and no constant DEFAULT'],
+    ["ALTER TABLE smdb_data.shared_ops ADD COLUMN a bigint DEFAULT nextval('smdb_data.module_notes_seq')", 'adds column a with a DEFAULT that is no constant'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a timestamptz DEFAULT now()', 'adds column a with a DEFAULT that is no constant'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a bigint DEFAULT 0::bigint', 'adds column a with a DEFAULT that is no constant'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a bigserial', 'adds column a with BIGSERIAL'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a SERIAL2', 'adds column a with SERIAL2'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer, ADD COLUMN b integer NOT NULL', 'adds column b with NOT NULL and no constant DEFAULT'],
+    ['ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer, DROP COLUMN at', 'is none of the statements that a step may hold'],
+    ['ALTER TABLE smdb_data.shared_ops DROP COLUMN at', 'is none of the statements that a step may hold'],
+    ['ALTER TABLE smdb_data.shared_ops ALTER COLUMN at DROP NOT NULL', 'is none of the statements that a step may hold'],
+    ['ALTER TABLE smdb_data.shared_ops ADD CONSTRAINT c CHECK (id IS NOT NULL)', 'is none of the statements that a step may hold'],
+    ['ALTER TABLE smdb_data.guild_requests DROP CONSTRAINT guild_requests_op_check', 'drops constraint guild_requests_op_check without adding a CHECK of the same name'],
+    ["ALTER TABLE smdb_data.guild_requests DROP CONSTRAINT guild_requests_op_check, ADD CONSTRAINT other CHECK (op IN ('write'))", 'drops constraint guild_requests_op_check without adding a CHECK of the same name'],
+    ['ALTER TABLE smdb_data.guild_requests DROP CONSTRAINT guild_requests_op_check, ADD CONSTRAINT guild_requests_op_check UNIQUE (op)', 'drops constraint guild_requests_op_check without adding a CHECK of the same name'],
+    ["ALTER TABLE smdb_data.guild_data_graveyard DROP CONSTRAINT guild_data_graveyard_kind_check, ADD CONSTRAINT guild_data_graveyard_kind_check CHECK (kind IN ('doc', 'append', 'more'))", 'changes a CHECK of guild_data_graveyard'],
+  ];
+  it.each(refused)('a step may not hold %s', (statement, fault) => {
+    expect(change(p => { p.steps = [{ ...p.steps[0], statements: s => [...LAYOUT_12.steps[0].statements(s), statement] }]; })).toEqual([`the step from 10 to 12 ${fault}`]);
+  });
+
+  it.each([
+    'ALTER TABLE smdb_data.guild_data ADD COLUMN size bigint',
+    'ALTER TABLE smdb_data.guild_append ADD COLUMN size bigint NOT NULL DEFAULT 0',
+    'ALTER TABLE smdb_data.shared_ops ADD COLUMN a integer DEFAULT 5, ADD COLUMN b boolean DEFAULT false NOT NULL',
+    "ALTER TABLE smdb_data.guild_data_graveyard ADD COLUMN by_whom text NOT NULL DEFAULT 'references, unique; check'",
+    "ALTER TABLE smdb_data.shared_ops ADD COLUMN a bigint NOT NULL DEFAULT '0'::bigint, ADD COLUMN serial text",
+  ])('a step may hold %s', statement => {
+    expect(change(p => { p.steps = [{ ...p.steps[0], statements: () => [statement] }]; })).toEqual([]);
   });
 
   it("provisionStoreInTransaction's statements are today's, text for text", async () => {
     const sent: string[] = [];
     await pg.provisionStoreInTransaction({ query: async (text: string) => { sent.push(text); return { rows: [] }; } });
-    expect(sent.slice(0, -2), BUMP).toEqual(['CREATE SCHEMA smdb_data', ...FROZEN_V9_DDL.slice(1), ...frozenPartitions(false)]);
+    expect(sent.slice(0, -2), LAYOUT_CHANGED).toEqual(['CREATE SCHEMA smdb_data', ...FROZEN.ddl.slice(1), ...FROZEN.partitions.map(s => s.replace('CREATE TABLE IF NOT EXISTS ', 'CREATE TABLE '))]);
   });
 
   it('the DDL rendered for another schema names no smdb_data', () => {
@@ -822,7 +869,7 @@ const RESTORE_ARGS = () => [() => null, process.hrtime.bigint() + 40_000_000_000
 
 describe('restoreGuild names the cause of the latch', () => {
   const latches: Array<[string, Script, string]> = [
-    ['version', { version: [{ value: '{"v":1}' }] }, 'the database holds schema version {"v":1}'],
+    ['version', { version: [{ value: '999' }] }, 'the database holds schema version 999'],
     ['shape', { version: [] }, "the database's smdb_data differs from this bot's schema"],
     ['privileges', { found: foundRow({ schema_usage: false }) }, "this bot's database role lacks privileges on smdb_data"],
     ['encoding', { encoding: 'LATIN1' }, "the database's server_encoding is LATIN1, not UTF8"],

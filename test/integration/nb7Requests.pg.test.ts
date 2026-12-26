@@ -138,9 +138,9 @@ describe('provisioning', () => {
     const backend = new PostgresBackend(fixedDatabase(url));
     backend.start();
     try {
-      const found = JSON.stringify({ v: SCHEMA_VERSION - 1 });
-      expect(await backend.provisionVerdict()).toEqual({ state: 'mismatch', found });
-      expect(error).toHaveBeenCalledWith(`[PostgresBackend] schema-mismatch: smdb_data.meta schema_version is ${found}, expected {"v":${SCHEMA_VERSION}}; refusing to serve`);
+      const reason = `the database holds schema version ${SCHEMA_VERSION - 1}, and this version of the bot, which uses ${SCHEMA_VERSION}, has no step from it; nothing was changed`;
+      expect(await backend.provisionVerdict()).toMatchObject({ reason });
+      expect(error).toHaveBeenCalledWith(`[PostgresBackend] schema-mismatch: ${reason}; refusing to serve`);
     } finally {
       await backend.stop();
       error.mockRestore();

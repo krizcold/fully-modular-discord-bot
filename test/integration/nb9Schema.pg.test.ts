@@ -87,10 +87,12 @@ describe('a store at version 8', () => {
     const second = new PostgresBackend(fixedDatabase(url));
     second.start();
     try {
-      expect(await second.provisionVerdict()).toEqual({ state: 'mismatch', found: '{"v":8}' });
+      expect(await second.provisionVerdict()).toMatchObject({
+        reason: 'the database holds schema version 8, and this version of the bot, which uses 10, has no step from it; nothing was changed',
+      });
       const until = Date.now() + 30_000;
       while (!lines.some(l => l.includes('schema-mismatch')) && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-      expect(lines).toContain('[PostgresBackend] schema-mismatch: smdb_data.meta schema_version is {"v":8}, expected {"v":10}; refusing to serve');
+      expect(lines).toContain('[PostgresBackend] schema-mismatch: the database holds schema version 8, and this version of the bot, which uses 10, has no step from it; nothing was changed; refusing to serve');
       expect(second.servesData()).toBe(false);
     } finally {
       await second.stop();

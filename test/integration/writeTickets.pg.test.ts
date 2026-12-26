@@ -239,7 +239,9 @@ describe('the claim fence on a real Postgres', () => {
         const until = Date.now() + 60_000;
         while (refused.connectionState().state !== 'outage' && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
         expect(refused.connectionState().state).toBe('outage');
-        expect(await refused.provisionVerdict()).toEqual({ state: 'mismatch', found: '{"v":1}' });
+        expect(await refused.provisionVerdict()).toMatchObject({
+          reason: 'the database holds schema version 1, and this version of the bot, which uses 10, has no step from it; nothing was changed',
+        });
         expect(await refused.restoreGuild('8', 5, { nodeId: '', claim: null, processId: null, shardId: 0, shardCount: 1 }, () => null, process.hrtime.bigint() + 40_000_000_000n)).toEqual({ ok: false, reason: 'schema-mismatch' });
         expect((await old.query(`SELECT doc, updated_at FROM smdb_data.guild_data WHERE guild_id = '7'`)).rows).toEqual(before);
         expect((await old.query(`SELECT 1 FROM smdb_data.guild_data WHERE guild_id = '8'`)).rowCount).toBe(0);

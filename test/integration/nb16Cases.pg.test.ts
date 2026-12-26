@@ -737,6 +737,10 @@ describe("item 7: the BUILD.md row's own case through the full boot path", () =>
       const asideBefore = await aside();
       initDataBackendLayer();
       expect((await until('serving')).state).toBe('serving');
+      const { getNodeId } = await import('../../src/bot/internalSetup/fleet/nodeIdentity');
+      const { processId } = await import('../../src/bot/internalSetup/fleet/processId');
+      expect((await pool.query('SELECT value FROM smdb_data.meta WHERE key = $1', [`schema_reader:${getNodeId()}`])).rows)
+        .toEqual([{ value: JSON.stringify({ v: 10, process: processId() }) }]);
       expect(await aside()).toEqual(asideBefore);
       expect(await hasSmdbData(pool)).toBe(true);
     } finally {

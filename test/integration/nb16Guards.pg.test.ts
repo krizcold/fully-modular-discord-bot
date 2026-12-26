@@ -63,7 +63,9 @@ describe('item 8: the version is read first (row 6)', () => {
       : (connect() as Promise<Recorded>).then(record));
     backend.start();
     try {
-      expect(await backend.provisionVerdict()).toEqual({ state: 'mismatch', found: '{"v":2}' });
+      expect(await backend.provisionVerdict()).toMatchObject({
+        reason: 'the database holds schema version 2, and this version of the bot, which uses 10, has no step from it; nothing was changed',
+      });
     } finally {
       await backend.stop();
     }

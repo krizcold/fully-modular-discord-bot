@@ -313,7 +313,7 @@ describe('MB2 R1-1: the watch of a backend refused by its store check', () => {
     const run = await refusedWatch({
       reply: sql => VERSION.test(sql) ? { rows: [{ value: JSON.stringify({ v: SCHEMA_VERSION + 1 }) }], rowCount: 1 } : undefined,
     }, null);
-    expect(run.verdict.state).toBe('mismatch');
+    expect(run.verdict).toMatchObject({ reason: `the database holds schema version ${SCHEMA_VERSION + 1}, which a bot can read from schema version ${SCHEMA_VERSION + 1} on, and this version of the bot uses ${SCHEMA_VERSION}; nothing was changed` });
     await expectWatchCadence(run);
   });
 

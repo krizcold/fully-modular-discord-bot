@@ -8,7 +8,7 @@ import { resolveDataBackend } from '../../utils/envLoader';
 import { listGraveyardEntries, restoreNoAnswerEnding } from '../../bot/internalSetup/utils/dataManager';
 import { readFileMarker, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { refusedByRecord } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
-import { getWebuiDataReader, isDataBackendUnreachable, noRetryText, NoStoreRead, unreachableText } from '../utils/webuiDataReader';
+import { getWebuiDataReader, isDataBackendUnreachable, noRetryText, NoStoreRead, refusedByVersion, unreachableText } from '../utils/webuiDataReader';
 import { hopFailure } from './hopFailure';
 import { planGuildChange, remoteRestoreNoAnswerCause, sendGuildChange } from '../utils/guildRequests';
 
@@ -80,13 +80,14 @@ async function newestEntry(guildId: string): Promise<{ n: number | undefined } |
   }
 }
 
-/** With a `code` the answer names its own way out, so `smdb graveyard restore` adds no retry to it. */
-function listUnread(error: unknown): { success: false; error: string; code?: 'no-token' | 'no-store' | 'tie' } {
+/** With a `code` no retry gets past the refusal, so `smdb graveyard restore` adds none to it. */
+function listUnread(error: unknown): { success: false; error: string; code?: 'no-token' | 'no-store' | 'tie' | 'version' } {
   const what = 'the graveyard list';
   const cause = error instanceof Error ? error.message : String(error);
   const text = noRetryText(cause, what, 'nothing was changed');
   if (text === null) return { success: false, error: unreachableText(error, what) };
-  return { success: false, error: text, code: error instanceof NoStoreRead ? 'no-store' : refusedByRecord(cause) ? 'tie' : 'no-token' };
+  const code = error instanceof NoStoreRead ? 'no-store' : refusedByRecord(cause) ? 'tie' : refusedByVersion(cause) ? 'version' : 'no-token';
+  return { success: false, error: text, code };
 }
 
 export function createGraveyardRoutes(botManager: BotManager): Router {

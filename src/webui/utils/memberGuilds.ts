@@ -7,6 +7,7 @@ import { holderStateOf } from '../../bot/internalSetup/fleet/claimStore';
 import { MAX_MEMBERSHIP_IDS, shardOfGuild } from '../../bot/internalSetup/utils/panelRequestShape';
 import { changeDeadlineMs } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { guildRequestDeps, sendMembership, type Outcome, type RemoteHolder } from './guildRequests';
+import { versionRefusal } from './webuiDataReader';
 
 const KEEP_MS = 30_000;
 const KEEP_NOTICE_MS = 5000;
@@ -17,6 +18,7 @@ const MAX_FANOUTS = 2;
 export const MEMBER_NOTICES = {
   noDatabase: 'Some servers could not be listed because the database could not be reached; reload to try again.',
   maintenance: 'Some servers could not be listed because the database is in maintenance; reload later.',
+  otherVersion: "Some servers could not be listed because this web panel cannot use the version of the bot's database.",
   tooSlow: 'Some servers could not be listed because the database answered too slowly; reload to try again.',
   noTable: 'Some servers could not be listed because the database has no table for requests between machines.',
   insertRefused: 'Some servers could not be listed because the database refused the request.',
@@ -41,6 +43,7 @@ export function memberNoticeOf(outcome: Outcome): string {
   switch (outcome.k) {
     case 'unreachable': return MEMBER_NOTICES.noDatabase;
     case 'maintenance': return MEMBER_NOTICES.maintenance;
+    case 'other-version': return MEMBER_NOTICES.otherVersion;
     case 'too-slow': return MEMBER_NOTICES.tooSlow;
     case 'no-table': return MEMBER_NOTICES.noTable;
     case 'insert-refused': return MEMBER_NOTICES.insertRefused;
@@ -187,6 +190,11 @@ async function askHolders(memberId: string, rest: string[], localUp: boolean, id
   }
   if (count <= 0 || byShard.size === 0) {
     notices.add(MEMBER_NOTICES.noHolder);
+    return;
+  }
+  const refusal = versionRefusal(map.rows[0].schema_version);
+  if (refusal !== null) {
+    notices.add(MEMBER_NOTICES.otherVersion);
     return;
   }
   const perProcess = new Map<string, { holder: Omit<RemoteHolder, 'shardId'>; ids: string[] }>();

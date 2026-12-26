@@ -39,7 +39,8 @@ SELECT s.n, s.shard, c.holder_process, c.holder_node, c.holder_name, c.claim::te
        (extract(epoch FROM (now() - c.renewed_at)) * 1000)::float8 AS renewed_ago_ms,
        k.up_ms::text AS up_ms,
        d.process_id AS node_process_id, d.takeover_seconds AS node_takeover_seconds,
-       (extract(epoch FROM (now() - d.seen_at)) * 1000)::float8 AS node_seen_ago_ms
+       (extract(epoch FROM (now() - d.seen_at)) * 1000)::float8 AS node_seen_ago_ms,
+       (SELECT value FROM smdb_data.meta WHERE key = 'schema_version') AS schema_version
   FROM s LEFT JOIN smdb_data.shard_claims c ON c.shard_count = s.n AND c.shard_id = s.shard
   LEFT JOIN smdb_data.claim_clock k ON k.id = 1
   LEFT JOIN smdb_data.shard_nodes d ON d.node_id = c.holder_node
@@ -47,7 +48,8 @@ SELECT s.n, s.shard, c.holder_process, c.holder_node, c.holder_name, c.claim::te
 
 /**
  * The shard of a guild and the claim row that serves it: Discord's formula over the stored count, the row's state
- * columns as NB4's state reads them (claimStore.ts holderStateOf), the claim clock and the holder's machine row.
+ * columns as NB4's state reads them (claimStore.ts holderStateOf), the claim clock, the holder's machine row and the
+ * store's version row, which the sender judges before it inserts a request.
  */
 export const HOLDER_CHECK_SQL = `
 WITH m AS (SELECT (value::jsonb ->> 'count')::int AS n FROM smdb_data.meta WHERE key = 'shard_count'),
@@ -57,7 +59,8 @@ SELECT s.n, s.shard, c.holder_process, c.holder_node, c.holder_name, c.claim::te
        (extract(epoch FROM (now() - c.renewed_at)) * 1000)::float8 AS renewed_ago_ms,
        k.up_ms::text AS up_ms,
        d.process_id AS node_process_id, d.takeover_seconds AS node_takeover_seconds,
-       (extract(epoch FROM (now() - d.seen_at)) * 1000)::float8 AS node_seen_ago_ms
+       (extract(epoch FROM (now() - d.seen_at)) * 1000)::float8 AS node_seen_ago_ms,
+       (SELECT value FROM smdb_data.meta WHERE key = 'schema_version') AS schema_version
   FROM s LEFT JOIN smdb_data.shard_claims c ON c.shard_count = s.n AND c.shard_id = s.shard
   LEFT JOIN smdb_data.claim_clock k ON k.id = 1
   LEFT JOIN smdb_data.shard_nodes d ON d.node_id = c.holder_node`;

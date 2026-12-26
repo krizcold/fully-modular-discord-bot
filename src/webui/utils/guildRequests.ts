@@ -29,7 +29,7 @@ import { holderStateOf, type HolderCheck } from '../../bot/internalSetup/fleet/c
 import { getNodeName } from '../../bot/internalSetup/fleet/nodeName';
 import type { GuildDataWriteRequest } from '../../bot/internalSetup/utils/ipcDataHandler';
 import { guardPoolClients } from '../../bot/internalSetup/utils/pgClient';
-import { connectWithin, getWebuiDataReader, noRetryText, resolveWebuiDatabase } from './webuiDataReader';
+import { connectWithin, getWebuiDataReader, noRetryText, resolveWebuiDatabase, versionRefusal } from './webuiDataReader';
 import { classifyPoolClients, pgConfig, transportClassOf, type TransportClass } from '../../utils/databaseAddress';
 import { readThisNodeId } from './nodeIdRead';
 import { ROUTE_TEXT, type BotManager } from '../botManager';
@@ -64,6 +64,7 @@ export const NB7_TEXTS = {
   lookupRefused: (code: string, message: string, saved: string) => `The database refused the lookup of the machine that runs this server (SQLSTATE ${code}: ${message}); nothing was ${saved}.`,
   lookupUnreachable: (cause: string, saved: string) => noRetryText(cause, 'which machine runs this server', `nothing was ${saved}`)
     ?? `Can't get an answer from the database to find the machine that runs this server (${cause}); nothing was ${saved}. Try again in a moment.`,
+  otherVersion: (reason: string, saved: string) => `This web panel can't use the bot's database, so nothing was ${saved}: ${reason}.`,
   tooSlow: (name: string, saved: string) => `The database answered too slowly to send this change to ${name} in time; nothing was ${saved}. Try again in a moment.`,
   noTable: (saved: string) => `This database has no table for changes sent between machines: it was created by an older version of the bot. Nothing was ${saved}.`,
   insertRefused: (code: string, message: string, saved: string) => `The database refused the change (SQLSTATE ${code}: ${message}); nothing was ${saved}.`,
@@ -230,6 +231,8 @@ export interface RemoteHolder {
   name: string;
   /** The database the check ran on: the request's insert, follow and settle go there. */
   url: string;
+  /** Why this code can't use that database's schema version; no request is sent then. */
+  refusal?: string;
 }
 
 /** A change's route, decided once before its read; a local plan becomes a request or a refusal on a not-held reply. */
@@ -257,9 +260,10 @@ export async function runHolderCheck(guildId: string, deadline = performance.now
     const check = holderStateOf(res.rows);
     if (check.kind === 'row' && check.state === 'held') {
       const here = deps.nodeId();
+      const refusal = versionRefusal(res.rows[0].schema_version);
       return {
         kind: 'held',
-        holder: { shardCount: check.shardCount, shardId: check.shardId, processId: check.holderProcess!, name: check.holderName!, url },
+        holder: { shardCount: check.shardCount, shardId: check.shardId, processId: check.holderProcess!, name: check.holderName!, url, ...(refusal === null ? {} : { refusal }) },
         thisNode: here !== null && check.holderNode === here,
       };
     }
@@ -373,6 +377,7 @@ export type Outcome =
   | { k: 'maintenance' }
   | { k: 'exiting' }
   | { k: 'unreachable'; cause: string }
+  | { k: 'other-version'; reason: string }
   | { k: 'too-slow' }
   | { k: 'no-table' }
   | { k: 'insert-refused'; code: string; message: string }
@@ -634,6 +639,7 @@ async function sendRequest(plan: Plan, payload: GuildDataWriteRequest): Promise<
     case 'maintenance': return { ok: false, code: 'maintenance', sender: true };
     case 'exiting': return { ok: false, code: 'stopping', error: ROUTE_TEXT.exiting, sender: true };
     case 'unreachable': return sender({ code: 'backend-unavailable', error: NB7_TEXTS.unreachable(name, outcome.cause, saved) });
+    case 'other-version': return sender({ code: 'backend-unavailable', error: NB7_TEXTS.otherVersion(outcome.reason, saved) });
     case 'too-slow': return sender({ code: 'backend-unavailable', error: NB7_TEXTS.tooSlow(name, saved) });
     case 'no-table': return sender({ code: 'backend-unavailable', error: NB7_TEXTS.noTable(saved) });
     case 'insert-refused': return sender({ code: 'backend-unavailable', error: NB7_TEXTS.insertRefused(outcome.code, outcome.message, saved) });
@@ -653,6 +659,7 @@ async function sendRequest(plan: Plan, payload: GuildDataWriteRequest): Promise<
 
 /** The request route's core for every op: the insert on a checked connection, the follow, the settle. */
 async function sendRow(holder: RemoteHolder, deadline: number, op: AnyRequestOp, guildId: string, body: string): Promise<Outcome> {
+  if (holder.refusal !== undefined) return { k: 'other-version', reason: holder.refusal };
   const db = acquirePool(holder.url);
   try {
     let conn: RequestConn;
@@ -1023,6 +1030,7 @@ export const PANEL_TEXTS = {
   unapplied: (op: PanelRequestOp, name: string | null) => (name
     ? `${name} took ${opPhrase(op)} but could not start it; ${nothingWords(op)}. Try again in a moment.`
     : `The bot could not start ${opPhrase(op)}; ${nothingWords(op)}. Try again in a moment.`),
+  otherVersion: (op: PanelRequestOp, reason: string) => `This web panel can't use the bot's database, so ${nothingWords(op)}: ${reason}.`,
   tooSlow: (op: PanelRequestOp, name: string) => `The database answered too slowly to send ${opPhrase(op)} to ${name} in time; ${nothingWords(op)}. Try again in a moment.`,
   noTable: (op: PanelRequestOp) => `This database has no table for requests sent between machines: it was created by an older version of the bot. ${capital(nothingWords(op))}.`,
   insertRefused: (op: PanelRequestOp, code: string, message: string) => `The database refused ${opPhrase(op)} (SQLSTATE ${code}: ${message}); ${nothingWords(op)}.`,
@@ -1127,6 +1135,7 @@ export function remotePanelAnswer(op: PanelRequestOp, outcome: Outcome, audience
     case 'maintenance': return refuse(503, 'maintenance', owner ? `The database is in maintenance; ${nothingWords(op)}. Try again later.` : `The bot is in maintenance; ${nothingWords(op)}. Try again later.`);
     case 'exiting': return refuse(503, 'stopping', PANEL_TEXTS.shuttingDown(op));
     case 'unreachable': return owner ? refuse(503, 'backend-unavailable', PANEL_TEXTS.unreachable(op, name, outcome.cause)) : refuse(503, 'backend-unavailable', PANEL_TEXTS.unreachableMember);
+    case 'other-version': return refuse(503, 'backend-unavailable', owner ? PANEL_TEXTS.otherVersion(op, outcome.reason) : PANEL_TEXTS.unreachableMember);
     case 'too-slow': return owner ? refuse(503, 'backend-unavailable', PANEL_TEXTS.tooSlow(op, name)) : refuse(503, 'backend-unavailable', PANEL_TEXTS.unreachableMember);
     case 'no-table': return owner ? refuse(503, 'backend-unavailable', PANEL_TEXTS.noTable(op)) : refuse(503, 'backend-unavailable', PANEL_TEXTS.unreachableMember);
     case 'insert-refused': return owner ? refuse(503, 'backend-unavailable', PANEL_TEXTS.insertRefused(op, outcome.code, outcome.message)) : refuse(503, 'backend-unavailable', PANEL_TEXTS.unreachableMember);

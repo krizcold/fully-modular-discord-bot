@@ -2,9 +2,11 @@
 // privileges, and the refusal texts. Runs inside provision()'s transaction; never writes a row of smdb_data.
 
 import { randomBytes } from 'crypto';
-import { SCHEMA_VERSION, partitionDdl, provisionDdl, provisionSchemaDdl } from './postgresBackend';
+import { provisionSchemaDdl } from './postgresBackend';
+import { schemaSpec } from './schemaSteps';
 
-export type ShapeMode = 'provisioned' | 'unversioned';
+/** 'newer': the store holds a later layout, which may have more than the reference where the reference's statements still work. */
+export type ShapeMode = 'provisioned' | 'unversioned' | 'newer';
 type Query = { query(text: string, params?: unknown[]): Promise<unknown> };
 
 export type RelKind = 'r' | 'p' | 'i' | 'I' | 'S' | 'v' | 'm' | 'f' | 'c';
@@ -261,7 +263,7 @@ export function relationPrivileges(found: FoundList, reference: Array<Pick<Catal
 /** The bot's own tables (not partitions) and sequences with their kinds, read from its DDL: no scratch needed. */
 function ddlRelations(): Array<Pick<CatalogRelation, 'name' | 'kind' | 'isPartition'>> {
   const out: Array<Pick<CatalogRelation, 'name' | 'kind' | 'isPartition'>> = [];
-  for (const stmt of provisionDdl('smdb_data')) {
+  for (const stmt of schemaSpec().ddl('smdb_data')) {
     const table = /^CREATE TABLE IF NOT EXISTS smdb_data\.(\w+) \(/.exec(stmt);
     if (table) out.push({ name: table[1], kind: /\) PARTITION BY /.test(stmt) ? 'p' : 'r', isPartition: false });
     const seq = /^CREATE SEQUENCE IF NOT EXISTS smdb_data\.(\w+)/.exec(stmt);
@@ -424,7 +426,7 @@ export async function checkShape(client: Query, mode: ShapeMode): Promise<ShapeC
   await client.query('SAVEPOINT shape');
   try {
     for (const stmt of provisionSchemaDdl(scratch)) await client.query(stmt);
-    for (const stmt of partitionDdl(scratch, true)) await client.query(stmt);
+    for (const stmt of schemaSpec().partitions(scratch, true)) await client.query(stmt);
   } catch (error) {
     if (ddlErrorRetries(error)) throw error;
     const e = error as { code: string; message?: unknown };
@@ -527,7 +529,60 @@ function compareRelation(f: CatalogRelation, r: CatalogRelation, out: Difference
   }
 }
 
-function compareColumns(table: string, found: CatalogColumn[], reference: CatalogColumn[], out: Difference[]): void {
+/** Column types whose values fit an index entry whatever they hold. */
+const FIXED_TYPES = new Set(['boolean', 'integer', 'bigint', 'timestamp with time zone', 'uuid']);
+
+/** Whether an index the reference lacks can neither refuse a row nor outgrow an index entry: plain columns of fixed types. */
+function plainIndex(index: CatalogRelation, columns: CatalogColumn[]): boolean {
+  const def = index.indexDef ?? '';
+  const start = `CREATE INDEX ${index.name} ON smdb_data.${index.indexTable} USING btree (`;
+  if (index.kind !== 'i' || !def.startsWith(start) || !def.endsWith(')')) return false;
+  const types = new Map(columns.map(c => [c.name, c.type]));
+  return def.slice(start.length, -1).split(', ').every(name => FIXED_TYPES.has(types.get(name) ?? ''));
+}
+
+const plainTable = (r: CatalogRelation, constraints: CatalogConstraint[]): boolean =>
+  r.kind === 'r' && !r.isPartition && r.inherits.length === 0 && !constraints.some(c => c.type === 'f');
+
+/** A default as Postgres prints a constant: a number, true, false, or a quoted literal with its cast to a built-in type. */
+const PRINTED_CONSTANT = /^(?:-?\d+(?:\.\d+)?|true|false|E?'(?:[^']|'')*'(?:::[a-z][\w ]*(?:\([\d, ]+\)[\w ]*)?(?:\[\])*)?)$/;
+
+/** With inspectStore's search_path, pg_catalog alone, format_type puts the schema's name before every type that is not built in. */
+const builtInType = (type: string): boolean => !type.includes('.');
+
+/**
+ * Whether the bot's INSERTs, which do not name this column, still work: a default that calls something could need a
+ * privilege, and a domain can refuse NULL.
+ */
+const fillsItself = (c: CatalogColumn): boolean =>
+  builtInType(c.type) && !c.identity && !c.generated && (c.defaultExpr === null ? !c.notNull : PRINTED_CONSTANT.test(c.defaultExpr));
+
+/** Whether a column that the reference lacks leaves the bot's INSERTs working. One through the parent never uses a partition's own default. */
+function harmlessColumn(f: CatalogColumn, relation: CatalogRelation, columns: Map<string, CatalogColumn[]>): boolean {
+  if (!relation.isPartition) return fillsItself(f);
+  const parent = columns.get(relation.parent?.replace(/^smdb_data\./, '') ?? '')?.find(c => c.name === f.name);
+  return parent !== undefined && fillsItself(parent) && fillsItself(f)
+    && parent.type === f.type && parent.notNull === f.notNull && parent.defaultExpr === f.defaultExpr;
+}
+
+const WORD = "'(?:[^']|'')*'::text";
+const WORD_LIST = new RegExp(`^CHECK \\(\\((\\w+) = ANY \\(ARRAY\\[(${WORD}(?:, ${WORD})*)\\]\\)\\)\\)$`);
+
+function wordList(def: string): { column: string; words: Set<string> } | null {
+  const match = WORD_LIST.exec(def);
+  return match && { column: match[1], words: new Set(match[2].match(new RegExp(WORD, 'g'))) };
+}
+
+/** Whether a CHECK allows every word that the reference's allows on the same column. */
+function widerList(f: CatalogConstraint, r: CatalogConstraint): boolean {
+  if (f.type !== 'c' || r.type !== 'c' || f.validated !== r.validated) return false;
+  const found = wordList(f.def);
+  const own = wordList(r.def);
+  return found !== null && own !== null && found.column === own.column && [...own.words].every(w => found.words.has(w));
+}
+
+/** `passes` says of a column that the reference lacks whether it is no difference. */
+function compareColumns(table: string, found: CatalogColumn[], reference: CatalogColumn[], passes: (extra: CatalogColumn) => boolean, out: Difference[]): void {
   const n = `smdb_data.${table}`;
   const refByName = new Map(reference.map(c => [c.name, c]));
   const foundByName = new Map(found.map(c => [c.name, c]));
@@ -538,6 +593,7 @@ function compareColumns(table: string, found: CatalogColumn[], reference: Catalo
     const r = refByName.get(f.name);
     const col = `${n} column ${f.name}`;
     if (!r) {
+      if (passes(f)) continue;
       out.push(shapeDiff(table, ASPECT.column, f.name, `${n} has column ${f.name} (${f.type}), which this bot's schema does not have`));
       continue;
     }
@@ -565,7 +621,7 @@ function compareColumns(table: string, found: CatalogColumn[], reference: Catalo
   }
 }
 
-function compareConstraints(table: string, found: CatalogConstraint[], reference: CatalogConstraint[], out: Difference[]): void {
+function compareConstraints(table: string, found: CatalogConstraint[], reference: CatalogConstraint[], mode: ShapeMode, out: Difference[]): void {
   const n = `smdb_data.${table}`;
   const refByName = new Map(reference.map(c => [c.name, c]));
   const foundByName = new Map(found.map(c => [c.name, c]));
@@ -577,6 +633,7 @@ function compareConstraints(table: string, found: CatalogConstraint[], reference
     const r = refByName.get(f.name);
     if (!r) out.push(shapeDiff(table, ASPECT.constraint, f.name, `${n} has constraint ${f.name} (${withValid(f)}), which this bot's schema does not have`));
     else if (f.def !== r.def || f.type !== r.type || f.validated !== r.validated) {
+      if (mode === 'newer' && widerList(f, r)) continue;
       out.push(shapeDiff(table, ASPECT.constraint, f.name, `${n} constraint ${f.name} is ${withValid(f)}, where this bot's schema has ${r.def}`));
     }
   }
@@ -608,7 +665,7 @@ function groupBy<T extends { rel: string }>(items: T[]): Map<string, T[]> {
   return out;
 }
 
-/** Compares the store's catalog with the reference's (already named smdb_data) in decision 4's or decision 5's mode. */
+/** Compares the store's catalog with the reference's (already named smdb_data) in decision 4's, decision 5's or NB157's newer mode. */
 export function compareShapes(found: Catalog, reference: Catalog, mode: ShapeMode): ShapeResult {
   const out: Difference[] = [];
   const foundRels = new Map(found.relations.map(r => [r.name, r]));
@@ -633,15 +690,27 @@ export function compareShapes(found: Catalog, reference: Catalog, mode: ShapeMod
   const rCons = groupBy(reference.constraints);
   const fRules = groupBy(found.rules);
   const rRules = groupBy(reference.rules);
+  /** A relation that the reference lacks and that no statement of this bot meets. */
+  const addsOnly = (f: CatalogRelation): boolean => {
+    if (f.kind === 'S') return true;
+    if (!isIndex(f)) return plainTable(f, fCons.get(f.name) ?? []);
+    const table = f.indexTable === null ? undefined : foundRels.get(f.indexTable);
+    if (!table) return false;
+    return refRels.has(table.name) ? plainIndex(f, fCols.get(table.name) ?? []) : addsOnly(table);
+  };
   for (const f of found.relations) {
     const r = refRels.get(f.name);
+    if (!r && mode === 'newer' && addsOnly(f)) {
+      compareRules(f.name, fRules.get(f.name) ?? [], [], out);
+      continue;
+    }
     if (!r) {
       out.push(shapeDiff(f.name, ASPECT.relation, '', `smdb_data.${f.name} (${kindName(f.kind)}) is not part of this bot's schema`));
       continue;
     }
     compareRelation(f, r, out);
-    compareColumns(f.name, fCols.get(f.name) ?? [], rCols.get(f.name) ?? [], out);
-    compareConstraints(f.name, fCons.get(f.name) ?? [], rCons.get(f.name) ?? [], out);
+    compareColumns(f.name, fCols.get(f.name) ?? [], rCols.get(f.name) ?? [], extra => mode === 'newer' && harmlessColumn(extra, f, fCols), out);
+    compareConstraints(f.name, fCons.get(f.name) ?? [], rCons.get(f.name) ?? [], mode, out);
     compareRules(f.name, fRules.get(f.name) ?? [], rRules.get(f.name) ?? [], out);
   }
   return { differences: sortDifferences(out), counted, total: reference.relations.length };
@@ -687,17 +756,23 @@ function grantGroups(privileges: Difference[], relationsOnly = false): string[] 
 
 const isPrivilege = (d: Difference) => !!d.privilege;
 
-/** Decision 4's mode: a shape difference (with any privilege lines first), or privileges alone on a store of the right shape. */
-export function shapeRefusal(differences: Difference[]): Refusal {
+/** How the texts name a store whose comparison found no difference. */
+export const matchWords = (newer: boolean): string => `${newer ? 'can be read by this bot' : "matches this bot's schema"} (version ${schemaSpec().version})`;
+
+/**
+ * A shape difference (with any privilege lines first), or privileges alone on a store of the right shape; newer for a
+ * store compared in that mode.
+ */
+export function shapeRefusal(differences: Difference[], newer = false): Refusal {
   const sorted = sortDifferences(differences);
   const lines = sorted.map(d => d.text);
   const privileges = sorted.filter(isPrivilege);
   if (privileges.length === sorted.length && privileges.length > 0) {
     const role = privileges[0].role ?? '';
     return {
-      header: `schema-mismatch: this bot's database role ${role} lacks ${privileges.length} privilege(s) on smdb_data; smdb_data matches this bot's schema (version ${SCHEMA_VERSION}); refusing to serve`,
+      header: `schema-mismatch: this bot's database role ${role} lacks ${privileges.length} privilege(s) on smdb_data; smdb_data ${matchWords(newer)}; refusing to serve`,
       lines,
-      reason: `this bot's database role ${role} lacks privileges on smdb_data, which matches this bot's schema (version ${SCHEMA_VERSION}): ${listed(lines)}`,
+      reason: `this bot's database role ${role} lacks privileges on smdb_data, which ${matchWords(newer)}: ${listed(lines)}`,
       fix: `${KEPT}${grantGroups(privileges).join('; ')}${LOGIN_TAIL}`,
     };
   }
@@ -707,9 +782,9 @@ export function shapeRefusal(differences: Difference[]): Refusal {
     fix += "; a table or partition reported missing may have held data that is not in this database: restore a backup (the manager's Database window) rather than creating it empty";
   }
   return {
-    header: `schema-mismatch: smdb_data differs from this bot's schema (version ${SCHEMA_VERSION}) in ${sorted.length} place(s); refusing to serve`,
+    header: `schema-mismatch: smdb_data differs from this bot's schema (version ${schemaSpec().version}) in ${sorted.length} place(s); refusing to serve`,
     lines,
-    reason: `the database's smdb_data differs from this bot's schema (version ${SCHEMA_VERSION}): ${listed(lines)}`,
+    reason: `the database's smdb_data differs from this bot's schema (version ${schemaSpec().version}): ${listed(lines)}`,
     fix,
   };
 }
@@ -830,8 +905,8 @@ export function freshVersionRefusal(cause: string): Refusal {
  * A store of the right shape and version whose meta has no store_id row, while this machine's marker records the store
  * id of the deployment's store: the identity check could not tell it apart from another database.
  */
-export function storeIdRefusal(markerStoreId: string): Refusal {
-  const reason = `the database's smdb_data matches this bot's schema (version ${SCHEMA_VERSION}) but smdb_data.meta holds no store_id row, and this machine's /data/.backend.json records store ${markerStoreId}, so this bot can't confirm that this database holds that store`;
+export function storeIdRefusal(markerStoreId: string, newer = false): Refusal {
+  const reason = `the database's smdb_data ${matchWords(newer)} but smdb_data.meta holds no store_id row, and this machine's /data/.backend.json records store ${markerStoreId}, so this bot can't confirm that this database holds that store`;
   const literal = JSON.stringify(markerStoreId).replace(/'/g, "''");
   return {
     header: `schema-mismatch: ${reason}; refusing to serve`,
@@ -839,6 +914,69 @@ export function storeIdRefusal(markerStoreId: string): Refusal {
     reason,
     fix: `${KEPT}if this is the database this deployment was set up with, add its store id (INSERT INTO smdb_data.meta (key, value) VALUES ('store_id', '${literal}')) and restart the bot; otherwise point DATA_BACKEND_URL, in the env editor of the bot manager (or /data/.env on a bot without a manager), at this deployment's database and restart the bot; do not rename smdb_data aside while its tables hold this bot's data, since the next boot would then find no store there and leave every row in the renamed schema`,
   };
+}
+
+const BY_HAND = 'make a backup of the database, set the bot to Off, update it, set it to Running, then run smdb data change-schema --backup-made in its console';
+const VERSIONS = (v: number) => `the database holds schema version ${v} and this version of the bot uses ${schemaSpec().version}`;
+
+const versionRefusal = (reason: string, fix: string, lines: string[] = []): Refusal =>
+  ({ header: `schema-mismatch: ${reason}; refusing to serve`, lines, reason, fix });
+
+/** An older store from which no chain of steps leads to this bot's version. */
+export function noStepRefusal(v: number): Refusal {
+  return versionRefusal(
+    `the database holds schema version ${v}, and this version of the bot, which uses ${schemaSpec().version}, has no step from it; nothing was changed`,
+    `${KEPT}restore a backup made with this version, or run the version of the bot that made the database`);
+}
+
+/** A newer store that says this bot can't read it. */
+export function tooNewRefusal(v: number, reads: number): Refusal {
+  return versionRefusal(
+    `the database holds schema version ${v}, which a bot can read from schema version ${reads} on, and this version of the bot uses ${schemaSpec().version}; nothing was changed`,
+    `${KEPT}update the bot, or restore a backup made with this version`);
+}
+
+/**
+ * An older store whose last bot process on this machine is not known to read a changed one: it has no schema_reader
+ * row, or (stale) the row was written by an earlier process than the last one that served here.
+ */
+export function noReaderRefusal(v: number, stale = false): Refusal {
+  const row = stale ? 'The schema_reader row of this machine in smdb_data.meta is not from the bot process that served here last' : 'smdb_data.meta has no schema_reader row of this machine';
+  const cause = `${VERSIONS(v)}. ${row}, so the bot can't confirm that the version before could be put back after the change, and nothing was changed`;
+  return {
+    ...versionRefusal(cause, `${KEPT}change it by hand as said above, or run the version of the bot that uses schema version ${v}`),
+    reason: `${cause}. To change it: ${BY_HAND}`,
+  };
+}
+
+/** Tables and sequences of smdb_data (named without the schema) that the role can't alter. */
+export function ownerRefusal(role: string, names: string[]): Refusal {
+  const shown = names.slice(0, REASON_MAX).map(name => `smdb_data.${name}`).join(', ');
+  const more = names.length > REASON_MAX ? ` and ${names.length - REASON_MAX} more (the bot's log lists them)` : '';
+  return versionRefusal(
+    `this bot's database role ${role} does not own ${shown}${more}, so it can't change them to schema version ${schemaSpec().version}; nothing was changed`,
+    `${KEPT}as a superuser, or as their owner when it is a member of ${role}, run ${names.map(name => `ALTER TABLE smdb_data.${name} OWNER TO ${role}`).join('; ')}, then restart the bot`,
+    names.map(name => `this bot's database role ${role} does not own smdb_data.${name}`));
+}
+
+/** An older store of a bot without a Bot Manager, which would make the backup that comes before the change. */
+export function noBackupRefusal(v: number): Refusal {
+  return versionRefusal(
+    `${VERSIONS(v)}. This bot has no Bot Manager to make the backup that comes first, so nothing was changed`,
+    "Make a backup of the database with your own tool, run smdb data change-schema --backup-made in the bot's console, then restart the bot");
+}
+
+/** The change to version `to` was rolled back, so the store holds version `from` as before. */
+export function stepRefusal(to: number, cause: string, from: number): Refusal {
+  return versionRefusal(
+    `the change of the database to schema version ${to} was rolled back (${cause}); it holds schema version ${from} as before`,
+    `${KEPT}correct what the message names, then restart the bot`);
+}
+
+/** An older store that has steps to this bot's version, while the bot can't run them yet. */
+export function notBuiltRefusal(v: number): Refusal {
+  return versionRefusal(`${VERSIONS(v)}. The change from ${v} to ${schemaSpec().version} is not built yet, so nothing was changed`,
+    `${KEPT}run the version of the bot that uses schema version ${v}`);
 }
 
 export const NO_STORE_MADE = 'so this bot made no store there';

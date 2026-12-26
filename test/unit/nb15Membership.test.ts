@@ -44,6 +44,15 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('the fan-out', () => {
+  it('asks no holder over a database whose version this code cannot use, and says so', async () => {
+    const at = (schema_version: string) => [{ ...mapRow(0, 1, B), schema_version }];
+    const id = onShard(0, 1, 1);
+    expect(await memberServerList('m1', [id], deps({}, at('{"v":13,"reads":12}')))).toEqual({ ids: new Set(), notice: MEMBER_NOTICES.otherVersion });
+    expect(sends).toEqual([]);
+    expect(await memberServerList('m2', [id], deps({}, at('{"v":12,"reads":10}')))).toEqual({ ids: new Set([id]), notice: null });
+    expect(sends).toHaveLength(1);
+  });
+
   it("groups the member's servers per holder process of another machine, splits by 100, names the first id and its shard", async () => {
     const n = 16;
     const map = Array.from({ length: n }, (_, s) => mapRow(s, n, s < 8 ? B : C));

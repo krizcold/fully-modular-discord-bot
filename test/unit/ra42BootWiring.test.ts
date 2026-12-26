@@ -16,7 +16,7 @@ vi.mock('../../src/bot/internalSetup/utils/dataBackends/postgresBackend', async 
     steps: any = null;
     entry: string | null = null;
     provision: Promise<any> = new Promise(() => {});
-    constructor() { h.backend = this; }
+    constructor(readonly opts: any) { h.backend = this; }
     onHoldChanged(cb: (words: string | null) => void) { this.holdCb = cb; }
     setMoveSteps(steps: any) { this.steps = steps; }
     start() { /* the fake runs no pass */ }
@@ -52,6 +52,7 @@ import {
   _startPostgresRuntime, admitGuildAction, getDataBootStatus, initDataBackendLayer, mainChooserDeps,
 } from '../../src/bot/internalSetup/utils/dataBackends/boot';
 import { moveTargetGeneration, stepLayers, stopMainWatch, type MainChooser } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
+import { getNodeId } from '../../src/bot/internalSetup/fleet/nodeIdentity';
 import { showEntry } from '../../src/utils/databaseAddress';
 import { dataPath } from '../../src/utils/dataRoot';
 import { setBackendKind } from '../helpers/backendKind';
@@ -131,6 +132,13 @@ describe('admitGuildAction on a set lease', () => {
     h.readiness = { causeOf: unset, leaseSet: () => false };
     expect(await admitGuildAction('111', performance.now() + 120)).toEqual({ cause: 'not-served', mark: null });
     expect(unset.mock.calls.length).toBeGreaterThan(1);
+  });
+});
+
+describe('what the backend is built with', () => {
+  it("gets this machine's node id, without which no schema_reader row is ever written", () => {
+    _startPostgresRuntime(fakeChooser().chooser);
+    expect(h.backend.opts.nodeId()).toBe(getNodeId());
   });
 });
 

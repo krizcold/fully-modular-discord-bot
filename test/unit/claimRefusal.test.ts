@@ -117,7 +117,9 @@ describe('a database of another schema version', () => {
       /FROM ONLY smdb_data\.meta WHERE key = 'schema_version'/.test(sql) ? { rows: [{ value: '{"v":1}' }], rowCount: 1 } : undefined)));
     await provision(backend);
     expect(sent.filter(s => /^(CREATE|INSERT|ALTER)/i.test(s))).toEqual([]);
-    expect(await backend.provisionVerdict()).toEqual({ state: 'mismatch', found: '{"v":1}' });
+    expect(await backend.provisionVerdict()).toMatchObject({
+      reason: 'the database holds schema version 1, and this version of the bot, which uses 10, has no step from it; nothing was changed',
+    });
     expect(backend.servesData()).toBe(false);
   });
 
