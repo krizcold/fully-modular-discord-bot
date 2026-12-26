@@ -504,11 +504,12 @@ describe('Panels', () => {
   describe('a panel that closes itself', () => {
     const CLOSED = { success: true, panel: { returnToPanelList: true, notification: { type: 'success', message: 'All done' } } };
     const ACTIONS: Record<string, (page: Page) => Promise<void>> = {
+      execute: async () => undefined,
       button: page => page.press(/^Go$/),
       dropdown: page => page.type(el => el.type === 'select', 'a'),
       modal: async page => { await page.press(/^Go$/); await submit(page); },
     };
-    it.each(Object.keys(ACTIONS))('after a %s shows its message and the list', async action => {
+    it.each(Object.keys(ACTIONS))('in its answer to %s: shows its message and the list', async action => {
       const port = panelsPort({ [`POST /api/panels/${action}`]: () => CLOSED });
       const page = await openPage(adminJs, port, '/panels');
       await page.press(/Panel P/);
@@ -518,6 +519,84 @@ describe('Panels', () => {
       expect(page.button(/Back to Panels/)).toBeUndefined();
       expect(page.button(/Panel P/)).toBeDefined();
     });
+
+    it.each([
+      ['info', '#33b5e5', 'white'], ['warning', '#ffbb33', '#000'], ['error', '#ff4444', 'white'], ['success', '#00C851', 'white'],
+    ])('shows a message of the type %s in its own colours, under its title', async (type, background, color) => {
+      const port = panelsPort({ 'POST /api/panels/button': () => ({ success: true, panel: { returnToPanelList: true, notification: { type, title: 'The title', message: 'The words' } } }) });
+      const page = await openPage(adminJs, port, '/panels');
+      await page.press(/Panel P/);
+      await page.press(/^Go$/);
+      expect(page.notices).toEqual(['The title\nThe words']);
+      expect(page.noticeStyles[0]).toContain(`background: ${background};`);
+      expect(page.noticeStyles[0]).toContain(`color: ${color};`);
+    });
+  });
+
+  it('a server whose list cannot be read shows no panel of the server before', async () => {
+    const MAIN = '222222222222222222';
+    let broken = true;
+    const port = panelsPort({ 'GET /api/panels/list': (_body, asked) => (!asked.path.includes(MAIN) ? { success: true, panels: PANELS }
+      : broken ? { status: 500, body: { success: false, error: 'EIO' } } : { success: true, panels: [PANELS[2]] }) });
+    port.site.guildIds = { GUILD_ID: '111111111111111111', MAIN_GUILD_ID: MAIN };
+    const page = await openPage(adminJs, port, '/panels');
+    const choose = (value: string) => page.type(el => el.type === 'select' && el.props.value !== 'All', value);
+    await choose('test');
+    expect(page.button(/Panel G/)).toBeDefined();
+    await choose('main');
+    expect(page.text()).toContain('EIO');
+    expect(page.button(/Panel [GH]/)).toBeUndefined();
+    expect(page.text()).not.toContain('No panels available');
+    broken = false;
+    await page.press(/^Try again$/);
+    expect(page.button(/Panel H/)).toBeDefined();
+    expect(page.button(/Panel G/)).toBeUndefined();
+  });
+
+  it.each([
+    ['answer', { success: true, panels: [PANELS[2]] }],
+    ['failure', { status: 500, body: { success: false, error: 'EIO' } }],
+  ])("a late %s to the list of another server, asked for while the tab opened, leaves the shown list", async (_what, late) => {
+    const MAIN = '222222222222222222';
+    const LIST = '/api/panels/list';
+    let release = () => {};
+    const port = panelsPort({ [`GET ${LIST}`]: (_body, asked) => (!asked.path.includes(MAIN) ? { success: true, panels: PANELS }
+      : new Promise(resolve => { release = () => resolve(late); })) });
+    port.site.guildIds = { GUILD_ID: '111111111111111111', MAIN_GUILD_ID: MAIN };
+    const page = await openPage(adminJs, port, '/panels', { unbatched: true });
+    expect(port.asked.map(a => a.path).filter(p => p.startsWith(LIST)).slice(-2)).toEqual([`${LIST}?guildId=${MAIN}`, LIST]);
+    expect(page.button(/Panel P/)).toBeDefined();
+    release();
+    await page.tick(0);
+    expect(page.button(/Panel P/)).toBeDefined();
+    expect(page.text()).not.toContain('EIO');
+  });
+
+  it('an older read of the list that is answered first does not end the loading of the shown one', async () => {
+    const MAIN = '222222222222222222';
+    const waiting: Array<{ path: string; release: () => void }> = [];
+    const port = panelsPort({ 'GET /api/panels/list': (_body, asked) => new Promise(resolve => { waiting.push({ path: asked.path, release: () => resolve({ success: true, panels: PANELS }) }); }) });
+    port.site.guildIds = { GUILD_ID: '111111111111111111', MAIN_GUILD_ID: MAIN };
+    const page = await openPage(adminJs, port, '/panels', { unbatched: true });
+    waiting.find(w => w.path.includes(MAIN))!.release();
+    await page.tick(0);
+    expect(page.text()).toContain('Loading panels...');
+    waiting[waiting.length - 1].release();
+    await page.tick(0);
+    expect(page.button(/Panel P/)).toBeDefined();
+  });
+
+  it("a gateway's 503 to a panel that is opened is not said to be a stopped bot", async () => {
+    const page = await openPage(adminJs, panelsPort({ 'POST /api/panels/execute': () => ({ status: 503, body: {} }) }), '/panels');
+    await page.press(/Panel P/);
+    expect(page.text()).toContain('HTTP 503');
+    expect(page.text()).not.toContain('Bot is not running');
+  });
+
+  it('a running bot without panels is not said to be stopped', async () => {
+    const page = await openPage(adminJs, panelsPort({ 'GET /api/panels/list': () => ({ success: true, panels: [] }) }), '/panels');
+    expect(page.text()).toContain('No panels available.');
+    expect(page.text()).not.toContain('running');
   });
 
   describe('a first read that failed', () => {

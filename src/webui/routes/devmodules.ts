@@ -125,7 +125,7 @@ export function createDevModulesRoutes(botManager: BotManager): Router {
 
       const loadedModules = await botManager.listLoadedModuleCopies();
       if (!loadedModules) {
-        res.json({ success: true, reloaded: [], message: 'Could not query loaded modules' });
+        res.status(503).json({ success: false, error: 'The bot did not say which modules it has loaded, so nothing was reloaded' });
         return;
       }
 

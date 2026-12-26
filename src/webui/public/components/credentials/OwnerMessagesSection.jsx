@@ -42,8 +42,8 @@ function OwnerMessagesSection() {
       known.current = true;
       showToast(answer.note, 'success');
     } catch (error) {
-      if (typeof error.status === 'number') showToast(error.message, 'error', { sticky: true });
-      else showToast(`Can't confirm whether the setting was saved: ${error.message}`, 'warning', { sticky: true });
+      const { text, type } = changeFailure(error, 'the setting was saved', 'Open the Dashboard in a new tab to see which channel is stored.');
+      showToast(text, type, { sticky: true });
     } finally {
       setSaving(false);
       load(saved);

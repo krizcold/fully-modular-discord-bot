@@ -49,7 +49,7 @@ function UpdatePanel({ api, wsClient }) {
           className={`tab ${activeSection === 'backups' ? 'active' : ''}`}
           onClick={() => setActiveSection('backups')}
         >
-          💾 Backups{backups ? ` (${backups.length})` : ''}
+          💾 Backups{backups && !backupsUnread ? ` (${backups.length})` : ''}
         </button>
       </div>
 

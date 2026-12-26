@@ -57,7 +57,9 @@ const ANSWERS: Record<string, Handler> = {
   'GET /api/config/get': () => ({ success: true, config: { colour: 'red' }, version: 'v1' }),
   'GET /api/config/data/get': () => ({ success: true, data: { v: 1 }, exists: true, sha: 's' }),
   'GET /api/config/backups': () => ({ success: true, backups: [{ filename: 'old.json', timestamp: 1, size: 10 }] }),
-  'GET /api/data/graveyard': () => ({ success: true, entries: [{ retiredAt: 5000, reason: 'deleted by hand', backend: 'file' }] }),
+  'GET /api/backups': () => ({ success: true, json: true, enabled: true, snapshots: [], newest: null, alerts: {} }),
+  'GET /api/setup/owner-channel': () => ({ readable: true, channelId: '5' }),
+  'GET /api/data/graveyard': () =>({ success: true, entries: [{ retiredAt: 5000, reason: 'deleted by hand', backend: 'file' }] }),
 };
 
 /** A dev port whose routes a test can break: `broken` holds what a route answers instead. */
@@ -72,7 +74,7 @@ function devPort() {
 }
 
 const CHANGE_ROUTES = [
-  'POST /api/bot/logs/clear', 'POST /api/bot/restart', 'POST /api/update/backup', 'POST /api/update/rollback/5', 'DELETE /api/update/backup/5', 'POST /api/update/clear-crash-history',
+  'POST /api/bot/logs/clear', 'POST /api/bot/start', 'POST /api/bot/restart', 'POST /api/bot/shutdown', 'PUT /api/setup/owner-channel','POST /api/update/backup', 'POST /api/update/rollback/5', 'DELETE /api/update/backup/5', 'POST /api/update/clear-crash-history',
   'POST /api/update/modules', 'POST /api/update/modules-and-reload', 'POST /api/update/module-and-reload/polls', 'POST /api/update/trigger', 'POST /api/devmodules/mine/reload',
   'POST /api/devmodules/reload-all', 'POST /api/plugins/publish', 'POST /api/plugins/save', 'DELETE /api/plugins/mine', 'PUT /api/appstore/components/_internal/command/ping',
   'PUT /api/appstore/config', 'GET /api/appstore/components/_internal/command/ping/switch', 'POST /api/appstore/modules/quiz/install', 'DELETE /api/appstore/modules/polls', 'POST /api/appstore/repos/r1/refresh',
@@ -115,6 +117,7 @@ const UNREAD: Record<string, Unread> = {
   'Update, the status': { go: tab('Update'), route: 'GET /api/update/status', says: 'The update status could not be read: ', never: 'Loading status', then: 'Bot Status:Running', signIn: true },
   'Update, a running update': { go: tab('Update'), route: 'GET /api/update/progress', says: "Can't confirm whether an update is running: ", then: 'Bot Status:Running' },
   'Update, the backups': { go: updateBackups, route: 'GET /api/update/backups', says: 'The backups could not be read: ', never: 'No backups available', then: 'Backups (1)', signIn: true },
+  'Dashboard, the data backups': { go: tab('Dashboard'), route: 'GET /api/backups', says: 'The backups could not be read: ', never: 'No backup yet.', then: 'No backup yet.', signIn: true },
   'Code modules': { go: codeModules, route: 'GET /api/devmodules/list', says: 'The dev modules could not be read: ', never: 'No dev module repositories found', then: 'My module', signIn: true },
   'Plugin Studio': { go: tab('Dev Modules'), route: 'GET /api/plugins', says: 'Plugin Studio', never: 'No plugins yet', then: 'Your plugins', signIn: true },
   "Plugin Studio, a plugin's runs": { before: openPlugin, go: tab('Runs'), route: 'GET /api/plugins/mine/runs', says: 'The runs could not be read: ', never: 'Nothing has run yet', then: 'Nothing has run yet', signIn: true },
@@ -196,6 +199,25 @@ describe('beside a failed read', () => {
     expect(page.text()).not.toContain('0 modules across');
   });
 
+  it.each([
+    ['the code backups', updateBackups, 'GET /api/update/backups', () => ({ success: true, backups: [] }), /Refresh$/, 'No backups available'],
+    ["a plugin's runs", inOrder(openPlugin, tab('Runs')), 'GET /api/plugins/mine/runs', () => ({ success: true, runs: [] }), /^Refresh$/, 'Nothing has run yet'],
+  ])('an earlier answer that there were none is not repeated: %s', async (_name, go, route, none, refresh, words) => {
+    const { port, broken: routes } = devPort();
+    routes.set(route, none);
+    const page = await openPage(adminJs, port, '/panels');
+    await go(page);
+    expect(page.text()).toContain(words);
+    routes.set(route, EIO);
+    await page.press(refresh);
+    expect(page.text()).toContain('could not be read: EIO');
+    expect(page.text()).not.toContain(words);
+    expect(page.text()).not.toContain('Backups (0)');
+    routes.set(route, none);
+    await page.press(/^Try again$/);
+    expect(page.text()).toContain(words);
+  });
+
   it("Config: a file's backups are not said to be none while they are read", async () => {
     const { port, broken: routes } = devPort();
     routes.set('GET /api/config/backups', () => new Promise(() => undefined));
@@ -245,6 +267,24 @@ describe('what a read that comes back must not take away', () => {
     expect(field()).toBe(true);
     r.heal();
     await r.page.press(/^Load the file list again$/);
+    expect(field()).toBe(false);
+  });
+
+  it.each([
+    ['the file is saved', 'POST /api/config/update'],
+    ['the list is read after a save', 'GET /api/config/list'],
+    ['the file is read after a save', 'GET /api/config/get'],
+  ])('Config: nothing can be typed while %s, since the answer replaces the field', async (_when, route) => {
+    const { port, broken: routes } = devPort();
+    const page = await openPage(adminJs, port, '/config');
+    const field = () => page.all(n => n.type === 'textarea')[0].props.readOnly;
+    expect(field()).toBe(false);
+    let release = () => {};
+    routes.set(route, () => new Promise(resolve => { release = () => resolve((ANSWERS[route] ?? (() => ({ success: true })))(undefined, undefined)); }));
+    await page.press(/Save Config$/);
+    expect(field()).toBe(true);
+    release();
+    await page.tick(0);
     expect(field()).toBe(false);
   });
 
@@ -311,7 +351,12 @@ describe('what a read that comes back must not take away', () => {
 interface Change { go: (page: Page) => Promise<unknown>; press: (page: Page) => Promise<unknown>; route: string; lost: string; failed: string }
 const flip = (page: Page) => { page.all(n => n.type === 'input' && n.props.type === 'checkbox')[0].props.onChange(); return page.tick(0); };
 const checked = inOrder(tab('Update'), tab('Check for Updates'));
+const stopped = (page: Page) => page.event('bot:status', { running: false, uptime: 0, crashed: false });
 const CHANGES: Record<string, Change> = {
+  'start the bot': { go: inOrder(tab('Dashboard'), stopped), press: tab('Start Bot'), route: 'POST /api/bot/start', failed: 'disk', lost: "Can't confirm whether the bot was started: CAUSE. Reload the page: its header says whether the bot is online." },
+  'restart the bot': { go: tab('Dashboard'), press: tab('Restart Bot'), route: 'POST /api/bot/restart', failed: 'disk', lost: "Can't confirm whether the bot was restarted: CAUSE. Look at the bot's uptime on the Dashboard: a restart begins it anew." },
+  'stop the bot': { go: tab('Dashboard'), press: tab('Stop Bot'), route: 'POST /api/bot/shutdown', failed: 'disk', lost: "Can't confirm whether the bot was stopped: CAUSE. Reload the page: its header says whether the bot is still online." },
+  'save the owner messages channel': { go: tab('Dashboard'), press: tab('Save'), route: 'PUT /api/setup/owner-channel', failed: 'disk', lost: "Can't confirm whether the setting was saved: CAUSE. Open the Dashboard in a new tab to see which channel is stored." },
   'restore a code backup': {
     go: updateBackups, press: page => page.press(/Restore$/), route: 'POST /api/update/rollback/5', failed: 'Failed to restore backup: disk',
     lost: "Can't confirm whether the backup was restored: CAUSE. A restore stops the bot and can take a few minutes. Press Refresh Status under Status: if Bot Status says Stopped, press Start Bot on the Dashboard, and its answer says whether the bot's container must be restarted for the restored files. If it still says Running after a few minutes, nothing was restored, unless the bot's container was restarted since.",
@@ -460,6 +505,106 @@ describe('Update: whether an update is running', () => {
   });
 });
 
+it.each([
+  ['fails', EIO],
+  ['says that one runs', () => ({ success: true, state: 'running', text: 'OLD PHASE' })],
+])('Update: a read that began before an update was started and %s after its end changes nothing', async (_how, answer) => {
+  const { port, broken: routes } = devPort();
+  let release = () => {};
+  routes.set('GET /api/update/progress', () => new Promise(resolve => { release = () => resolve(answer()); }));
+  routes.set('POST /api/update/trigger', () => ({ success: true, outcome: 'accepted', updateId: 'u1', message: 'The update started.' }));
+  const page = await openPage(adminJs, port, '/update');
+  await page.press(/^Check for Updates$/);
+  await page.press(/^Update System$/);
+  routes.set('GET /api/update/progress', () => ({ success: true, state: 'ended', result: 'updated', text: 'Updated to 2.0.' }));
+  await page.tick(5000);
+  release();
+  await page.tick(0);
+  expect(page.text()).toContain('Updated to 2.0.');
+  expect(page.text()).not.toContain("Can't confirm whether an update is running");
+  expect(page.text()).not.toContain('OLD PHASE');
+});
+
+describe('Usage: the shard state', () => {
+  const UNREAD_LINE = 'The shard state could not be read, and is read again every 5 seconds: EIO';
+  const OFFLINE = 'Shard state becomes available once the bot process is running.';
+  const open = async (first: Handler) => {
+    const { port, broken: routes } = devPort();
+    routes.set('GET /api/fleet/state', first);
+    return { routes, page: await openPage(adminJs, port, '/usage') };
+  };
+
+  it.each([['fails', EIO], ['is refused', REFUSAL]])('that %s is told with the reason until a read works, and claims nothing of the bot', async (_how, answer) => {
+    const { routes, page } = await open(answer);
+    expect(page.text()).toContain(UNREAD_LINE);
+    expect(page.text()).not.toContain('Loading shard state');
+    routes.clear();
+    await page.tick(5000);
+    expect(page.text()).toContain(OFFLINE);
+    expect(page.text()).not.toContain(UNREAD_LINE);
+    routes.set('GET /api/fleet/state', answer);
+    await page.tick(5000);
+    expect(page.text()).toContain(UNREAD_LINE);
+    expect(page.text()).not.toContain(OFFLINE);
+  });
+
+  it('that was shown stays beside a later failure, which is read again', async () => {
+    const state = () => ({ success: true, running: true, initialized: true, dataBackend: 'file', shardCount: 1, shardTable: [{ shardId: 0, status: 'Ready', guildCount: 1 }], guildMap: {} });
+    const { routes, page } = await open(state);
+    expect(page.text()).toContain('Shard table');
+    routes.set('GET /api/fleet/state', EIO);
+    await page.event('bot:status', { running: true });
+    expect(page.text()).toContain(UNREAD_LINE);
+    expect(page.text()).toContain('Shard table');
+    routes.set('GET /api/fleet/state', state);
+    await page.tick(5000);
+    expect(page.text()).not.toContain(UNREAD_LINE);
+  });
+});
+
+describe("a gateway's page in place of the bot's answer", () => {
+  const CAUSE = (status: number) => `The server in front of the site answered with ${status}, and no answer of the bot came`;
+  const open = async (at: string, route: string, status: number) => {
+    const { port } = devPort();
+    const gateway = { on: false };
+    const page = await openPage(adminJs, {
+      fetch: (async (url: string, init?: any) => (gateway.on && url.startsWith(route) ? new Response('<html>nginx</html>', { status, headers: { 'Content-Type': 'text/html' } }) : port.fetch(url, init))) as typeof port.fetch,
+    }, at);
+    gateway.on = true;
+    return page;
+  };
+
+  it.each([[200], [502], [504]])('is told in words with its status %s, without its text', async status => {
+    const page = await open('/panels', '/api/bot/logs', status);
+    await page.press(/^Logs$/);
+    expect(page.text()).toContain(`The logs could not be read: ${CAUSE(status)}`);
+    expect(page.text()).not.toContain('nginx');
+  });
+
+  it("is not what the bot's own answer is called when the connection broke in the middle of it", async () => {
+    const { port } = devPort();
+    const cut = () => new Response(new ReadableStream({ start: c => { c.enqueue(new TextEncoder().encode('{"success":')); c.error(new TypeError('network error')); } }), { status: 200 });
+    const page = await openPage(adminJs, { fetch: (async (url: string, init?: any) => (url.startsWith('/api/bot/logs') ? cut() : port.fetch(url, init))) as typeof port.fetch }, '/panels');
+    await page.press(/^Logs$/);
+    expect(page.text()).toContain('The logs could not be read: network error');
+    expect(page.text()).not.toContain('The server in front');
+  });
+
+  it('is a lost answer to a change', async () => {
+    const page = await open('/logs', '/api/bot/logs/clear', 502);
+    page.toasts.length = 0;
+    await page.press(/^Clear All$/);
+    expect(page.toasts.map(t => t.text)).toEqual([`Can't confirm whether the logs were cleared: ${CAUSE(502)}. Press Refresh to see which lines are left.`]);
+  });
+
+  it('does not say on the Panels tab that the bot is not running', async () => {
+    const page = await open('/logs', '/api/panels/list', 503);
+    await page.press(/^Panels$/);
+    expect(page.text()).toContain(CAUSE(503));
+    expect(page.text()).not.toContain('Bot is not running');
+  });
+});
+
 describe("the page of an installed module that no repository offers", () => {
   const open = async (answer?: Handler) => {
     const { port, broken: routes } = devPort();
@@ -508,7 +653,7 @@ describe('answerLost', () => {
   const { answerLost } = pageHelpers();
   it.each([
     ['a dropped request', new TypeError('Failed to fetch'), true],
-    ["a page that is no JSON", new Error('Server returned non-JSON response (502)'), true],
+    ["a page that is no JSON", new Error('The server in front of the site answered with 502, and no answer of the bot came'), true],
     ["a gateway's JSON", { status: 503, body: { message: 'x' } }, true],
     ["the bot's own 503", { status: 503, body: { success: false, error: 'x' } }, false],
     ['a 500', { status: 500, body: {} }, false],

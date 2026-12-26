@@ -236,7 +236,7 @@ describe('a delete of all data', () => {
 
 describe('a restore with no answer', () => {
   const dropped = () => new TypeError('Failed to fetch');
-  const gateway = () => new Error('Server returned non-JSON response (504): <html>Gateway Timeout</html>');
+  const gateway = () => new Error('The server in front of the site answered with 504, and no answer of the bot came');
 
   it.each([
     ['fetch rejected', dropped],

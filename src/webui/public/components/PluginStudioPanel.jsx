@@ -4839,7 +4839,7 @@ function PsRuns({ pluginId }) {
       <div className="ps-help" style={{ marginBottom: 8 }}>The last runs on this bot process, newest first. Restarting the bot clears them.</div>
       {unread && <ReadFailed text={`The runs could not be read: ${unread}`} onRetry={load} />}
       {runs === null && !unread && <div className="loading">Loading...</div>}
-      {runs && runs.length === 0 && <div className="ps-sub">Nothing has run yet. Try the plugin in your test server.</div>}
+      {runs && runs.length === 0 && !unread && <div className="ps-sub">Nothing has run yet. Try the plugin in your test server.</div>}
       <div className="ps-runs">
         {(runs || []).map((r, i) => (
           <div key={i} className="ps-run">

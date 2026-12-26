@@ -166,7 +166,7 @@ describe('a Save whose answer is lost', () => {
   it.each([
     ['a plugin', "Can't confirm whether the plugin was saved: Failed to fetch. Open Plugin Studio in a new tab to see what is stored."],
     ['a config file', "Can't confirm whether the file was saved: Failed to fetch. Open Config in a new tab to see what the file holds."],
-    ['the owner messages channel', "Can't confirm whether the setting was saved: Failed to fetch"],
+    ['the owner messages channel', "Can't confirm whether the setting was saved: Failed to fetch. Open the Dashboard in a new tab to see which channel is stored."],
   ] as Array<[Place, string]>)('%s: is told as not confirmed, and what was typed can be saved again', async (place, words) => {
     const r = await edited(place);
     r.port.down = 'Failed to fetch';
@@ -414,6 +414,54 @@ describe('the header', () => {
     port.signIn(MAYA);
     await page.press(/^Restart Bot$/);
     expect(page.text()).toContain('Signed in as maya until');
+    expect(page.sockets.length).toBe(tries + 1);
+  });
+
+  it('a full site is asked again after a growing wait, up to a minute, and its close is no ended sign-in', async () => {
+    const { port } = devPort();
+    const page = await openPage(adminJs, port, '/logs');
+    const reads = () => port.asked.filter(a => a.path === '/api/site').length;
+    /** The newest websocket is opened and closed at once; returns the wait until the next try. */
+    const refused = async (code = 1008, reason = 'Server full') => {
+      const [tries, asked, timers] = [page.sockets.length, reads(), new Set(page.timers.keys())];
+      const ws = page.sockets[tries - 1];
+      ws.readyState = 1;
+      ws.onopen!();
+      ws.readyState = 3;
+      ws.onclose!({ code, reason });
+      await page.tick(0);
+      expect(page.sockets.length).toBe(tries);
+      expect(reads() - asked).toBe(1);
+      expect(page.text()).toContain('Signed in as maya until');
+      expect(page.text()).toContain(DOWN);
+      return [...page.timers].filter(([id, t]) => !timers.has(id) && !t.every).map(([, t]) => t.ms);
+    };
+    const waits = [];
+    for (let i = 0; i < 8; i++) {
+      const wait = await refused();
+      waits.push(...wait);
+      await page.tick(wait[0]);
+      expect(page.sockets.length).toBe(i + 2);
+    }
+    expect(waits).toEqual([2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]);
+
+    await page.connect();
+    expect(page.text()).not.toContain(DOWN);
+    await page.disconnect();
+    const tries = page.sockets.length;
+    await page.tick(2000);
+    expect(page.sockets.length).toBe(tries + 1);
+  });
+
+  it('a newer sign-in of the same dev opens the lost live connection at once', async () => {
+    const { port } = devPort();
+    const page = await openPage(adminJs, port, '/dashboard');
+    await page.connect();
+    await page.disconnect();
+    for (let i = 0; i < 6; i++) await retry(page);
+    const tries = page.sockets.length;
+    port.signIn(MAYA);
+    await page.press(/^Restart Bot$/);
     expect(page.sockets.length).toBe(tries + 1);
   });
 

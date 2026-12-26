@@ -232,6 +232,12 @@ function panelIpcFailure(error: unknown): { success: false; error: string; noAns
   return { success: false, error: error instanceof Error ? error.message : 'Unknown error', ...(cause === 'failed' ? {} : { noAnswer: cause }) };
 }
 
+/** A load or unload without a reply: unconfirmed when it was sent, a failure when it never was. */
+function moduleOpFailure(error: unknown, moduleName: string): { success: false; moduleName: string; error: string; unconfirmed?: true } {
+  const { noAnswer, ...failure } = panelIpcFailure(error);
+  return { ...failure, moduleName, ...(noAnswer ? { unconfirmed: true as const } : {}) };
+}
+
 /** A shared-op or guild-write reply the child never answered. */
 export function noAnswerOf(error: unknown): 'timeout' | 'stopped' | 'failed' {
   const reason = error instanceof Error ? error.message : String(error);
@@ -3116,7 +3122,7 @@ export class BotManager {
       return await this.sendIPCMessage('module:load', { moduleName }, IPC_TIMEOUT_MODULE_OP_MS);
     } catch (error) {
       console.error('[BotManager] Error loading module:', error);
-      return { success: false, unconfirmed: true, moduleName, error: error instanceof Error ? error.message : 'Unknown error' };
+      return moduleOpFailure(error, moduleName);
     }
   }
 
@@ -3128,7 +3134,7 @@ export class BotManager {
       return await this.sendIPCMessage('module:unload', { moduleName }, IPC_TIMEOUT_MODULE_OP_MS);
     } catch (error) {
       console.error('[BotManager] Error unloading module:', error);
-      return { success: false, moduleName, error: error instanceof Error ? error.message : 'Unknown error' };
+      return moduleOpFailure(error, moduleName);
     }
   }
 

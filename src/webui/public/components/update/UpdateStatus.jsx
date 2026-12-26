@@ -14,7 +14,7 @@ async function readServedBuild() {
 }
 
 // The Update tab's message and running watch live here, so a tab switch (unmount) does not lose the outcome.
-const updateWatch = { message: null, stop: null, listeners: new Set() };
+const updateWatch = { message: null, stop: null, starts: 0, listeners: new Set() };
 
 function publishUpdateMessage(message) {
   updateWatch.message = message;
@@ -25,6 +25,7 @@ function publishUpdateMessage(message) {
 // A swap restarts the server this page talks to, so a failed call is not an end; 5 minutes without an answer are.
 function watchUpdate(api, { updateId, since, pressedAt }, note) {
   if (updateWatch.stop) updateWatch.stop();
+  updateWatch.starts++;
   const url = () => {
     const query = new URLSearchParams({
       ...(updateId ? { id: updateId } : {}),
@@ -92,14 +93,16 @@ function UpdateStatus({ api, status, unread, onRefresh }) {
 
   const readProgress = () => {
     if (updateWatch.stop) return setProgressUnread(null);
+    // An answer that comes after a watch started is older than what the watch tells.
+    const starts = updateWatch.starts;
     api.get('/update/progress').then(progress => {
       if (!progress.success) throw new Error(progress.error || 'no reason given');
       if (progress.state === 'no-answer') throw new Error(progress.cause);
       setProgressUnread(null);
-      if (progress.state !== 'running' || updateWatch.stop) return;
+      if (progress.state !== 'running' || updateWatch.starts !== starts) return;
       publishUpdateMessage({ type: 'info', text: progress.text });
       watchUpdate(api, {});
-    }).catch(error => setProgressUnread(error.message));
+    }).catch(error => { if (updateWatch.starts === starts) setProgressUnread(error.message); });
   };
 
   React.useEffect(() => {

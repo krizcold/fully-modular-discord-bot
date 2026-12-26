@@ -5,7 +5,8 @@ const BOT_STOPPED_TEXT = '⚠️ Bot is not running. Please start the bot from t
 function PanelsPanel() {
   const { useState, useEffect, useRef } = React;
 
-  const [panels, setPanels] = useState([]);
+  const [list, setList] = useState(null); // { guildId, panels }: the last list that was read, and whose it is
+  const latestList = useRef(null); // The newest list read: a late answer of an older one is dropped
   const [selectedPanel, setSelectedPanel] = useState(null);
   const [selectedPanelInfo, setSelectedPanelInfo] = useState(null); // Track panel metadata including requiresChannel
   const [panelData, setPanelData] = useState(null);
@@ -50,6 +51,7 @@ function PanelsPanel() {
   }, [listError, serversError, guildContext, guildContextOptions]);
 
   const currentGuildId = () => guildContextOptions.find(o => o.value === guildContext)?.guildId || null;
+  const panels = list && list.guildId === currentGuildId() ? list.panels : null;
 
   // A panel answer: the panel, or its note when the panel cannot be shown here, and the machine that ran it
   function showAnswer(res) {
@@ -71,7 +73,7 @@ function PanelsPanel() {
   // A panel that closed itself: its message, and the list
   function closedItself(panel) {
     if (!panel?.returnToPanelList) return false;
-    if (panel.notification) showNotification(panel.notification.type, panel.notification.message);
+    if (panel.notification) showNotification(panel.notification);
     goBack();
     return true;
   }
@@ -176,6 +178,8 @@ function PanelsPanel() {
   }
 
   async function loadPanels() {
+    const stamp = {};
+    latestList.current = stamp;
     try {
       setLoading(true);
       setError(null);
@@ -183,20 +187,16 @@ function PanelsPanel() {
       const listGuildId = currentGuildId();
       const res = await api.get(listGuildId ? `/panels/list?guildId=${listGuildId}` : '/panels/list');
 
+      if (latestList.current !== stamp) return;
       if (res.success) {
-        setPanels(res.panels || []);
+        setList({ guildId: listGuildId, panels: res.panels || [] });
       } else {
         setListError(res.error || 'Failed to load panels');
       }
     } catch (err) {
-      // Check if it's a 503 error (bot not running)
-      if (err.message.includes('503') || err.message.includes('not running')) {
-        setListError(BOT_STOPPED_TEXT);
-      } else {
-        setListError(err.message);
-      }
+      if (latestList.current === stamp) setListError(err.message.includes('not running') ? BOT_STOPPED_TEXT : err.message);
     } finally {
-      setLoading(false);
+      if (latestList.current === stamp) setLoading(false);
     }
   }
 
@@ -236,7 +236,7 @@ function PanelsPanel() {
       const guildId = currentContext?.guildId || null;
 
       // Find panel info to check if it requires a channel
-      const panelInfo = panels.find(p => p.id === panelId);
+      const panelInfo = (panels || []).find(p => p.id === panelId);
       setSelectedPanelInfo(panelInfo);
 
       // If panel requires channel, load channels for the selector
@@ -259,6 +259,7 @@ function PanelsPanel() {
       });
 
       if (res.success) {
+        if (closedItself(res.panel)) return;
         setSelectedPanel(panelId);
         showAnswer(res);
       } else {
@@ -266,7 +267,7 @@ function PanelsPanel() {
       }
     } catch (err) {
       // Detect common error types and provide helpful messages
-      if (err.message.includes('503') || err.message.includes('not running')) {
+      if (err.message.includes('not running')) {
         setError(BOT_STOPPED_TEXT);
       } else if (err.message.includes('Rate limit')) {
         setError('Please wait a moment before trying again.');
@@ -401,7 +402,7 @@ function PanelsPanel() {
 
           // Show success message as a temporary notification
           const message = res.panel.embeds[0].description || 'Configuration saved successfully';
-          showNotification('success', message);
+          showNotification({ type: 'success', message });
 
           // Return to the previous panel view after a short delay
           setTimeout(() => {
@@ -429,7 +430,8 @@ function PanelsPanel() {
   }
 
   // Show a temporary notification
-  function showNotification(type, message) {
+  function showNotification({ type, title, message }) {
+    const { background, borderColor, color = 'white' } = PANEL_MESSAGE_STYLES[type] || PANEL_MESSAGE_STYLES.error;
     // Create notification element
     const notification = document.createElement('div');
     notification.style.cssText = `
@@ -437,15 +439,23 @@ function PanelsPanel() {
       top: 20px;
       right: 20px;
       padding: 15px 20px;
-      background: ${type === 'success' ? '#3ba55d' : '#ed4245'};
-      color: white;
+      background: ${background};
+      border: 2px solid ${borderColor};
+      color: ${color};
       border-radius: 8px;
       box-shadow: 0 4px 6px rgba(0,0,0,0.3);
       z-index: 10000;
       animation: slideIn 0.3s ease;
       max-width: 400px;
     `;
-    notification.textContent = message;
+    const line = (text, css) => {
+      const el = document.createElement('div');
+      el.style.cssText = css;
+      el.textContent = text;
+      notification.appendChild(el);
+    };
+    if (title) line(title, 'font-weight: bold; margin-bottom: 4px;');
+    line(message, '');
 
     // Add animation styles
     const style = document.createElement('style');
@@ -609,7 +619,8 @@ function PanelsPanel() {
   // Otherwise show panel list
   return (
     <PanelList
-      panels={panels}
+      panels={panels || []}
+      isRead={!!panels}
       categoryFilter={categoryFilter}
       onCategoryChange={setCategoryFilter}
       onSelectPanel={executePanel}
@@ -626,7 +637,7 @@ function PanelsPanel() {
 }
 
 // Panel List Component - Shows available panels
-function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, executing, error, listError, serversError, onReadAgain, guildContext, guildContextOptions, onGuildContextChange }) {
+function PanelList({ panels, isRead, categoryFilter, onCategoryChange, onSelectPanel, executing, error, listError, serversError, onReadAgain, guildContext, guildContextOptions, onGuildContextChange }) {
   // Separate panels by scope
   const systemPanels = panels.filter(p => p.scope === 'system');
   const guildPanels = panels.filter(p => p.scope === 'guild' || !p.scope);
@@ -866,9 +877,9 @@ function PanelList({ panels, categoryFilter, onCategoryChange, onSelectPanel, ex
       )}
 
       {/* No panels message */}
-      {panels.length === 0 && !listError && (
+      {isRead && panels.length === 0 && !listError && (
         <div style={{ color: '#888', marginTop: '20px', textAlign: 'center' }}>
-          No panels available. Make sure the bot is running.
+          No panels available.
         </div>
       )}
     </div>

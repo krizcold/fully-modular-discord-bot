@@ -703,7 +703,7 @@ function ConfigPanel() {
           <textarea
             value={configText}
             onChange={e => handleConfigChange(e.target.value)}
-            readOnly={!!loadFailed || !!listFailed}
+            readOnly={busy || !!loadFailed || !!listFailed}
             style={{
               width: '100%',
               minHeight: '400px',

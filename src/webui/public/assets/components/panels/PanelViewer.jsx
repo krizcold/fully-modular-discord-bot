@@ -1,6 +1,13 @@
 // Panel Viewer Component - Renders panel content with embeds and components
 // Shared between Main Web-UI and Guild Web-UI
 
+const PANEL_MESSAGE_STYLES = {
+  error: { background: '#ff4444', borderColor: '#cc0000' },
+  warning: { background: '#ffbb33', borderColor: '#ff8800', color: '#000' },
+  success: { background: '#00C851', borderColor: '#007E33' },
+  info: { background: '#33b5e5', borderColor: '#0099CC' }
+};
+
 function PanelViewer({ panelData, onButton, onDropdown, onModal, onBack, onRefresh, onModalCancel, executing, error, disabled, guildId }) {
   const { useState, useEffect } = React;
   const [notification, setNotification] = useState(null);
@@ -16,13 +23,6 @@ function PanelViewer({ panelData, onButton, onDropdown, onModal, onBack, onRefre
     const timer = setTimeout(() => setNotification(null), 5000);
     return () => clearTimeout(timer);
   }, [notification]);
-
-  const notificationStyles = {
-    error: { background: '#ff4444', borderColor: '#cc0000' },
-    warning: { background: '#ffbb33', borderColor: '#ff8800', color: '#000' },
-    success: { background: '#00C851', borderColor: '#007E33' },
-    info: { background: '#33b5e5', borderColor: '#0099CC' }
-  };
 
   const notificationIcons = {
     error: '❌',
@@ -49,7 +49,7 @@ function PanelViewer({ panelData, onButton, onDropdown, onModal, onBack, onRefre
             maxWidth: '400px',
             boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
             animation: 'slideIn 0.3s ease-out',
-            ...notificationStyles[notification.type]
+            ...PANEL_MESSAGE_STYLES[notification.type]
           }}
           onClick={() => setNotification(null)}
         >

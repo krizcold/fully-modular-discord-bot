@@ -28,7 +28,6 @@ class WebSocketClient {
       this.ws.onopen = () => {
         console.log('[WebSocket] Connected');
         this.connected = true;
-        this.reconnectAttempts = 0;
         this.emit('_connection', { connected: true });
       };
 
@@ -36,6 +35,8 @@ class WebSocketClient {
         try {
           const message = JSON.parse(event.data);
           console.log('[WebSocket] Message:', message.type);
+          // Not on open: a full site opens the connection too, and closes it at once.
+          if (message.type === 'connection:established') this.reconnectAttempts = 0;
           this.emit(message.type, message.data);
         } catch (err) {
           console.error('[WebSocket] Failed to parse message:', err);

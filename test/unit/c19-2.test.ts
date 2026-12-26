@@ -52,7 +52,7 @@ vi.mock('@internal/utils/moduleRegistry', () => ({
 
 import { ModuleLoader } from '@internal/utils/moduleLoader';
 import { reloadModule, reloadModules } from '@internal/utils/moduleReloader';
-import { scanDevModules } from '@webui/routes/devmodules';
+import { createDevModulesRoutes, scanDevModules } from '@webui/routes/devmodules';
 import { readSourceText } from '../helpers/sourceText';
 
 vi.spyOn(ModuleLoader.prototype, 'loadModule').mockImplementation(async (manifest: any, modulePath: string) => {
@@ -265,6 +265,16 @@ describe('Dev tab names the copy that runs', () => {
     expect(mods.mine.loaded).toBe(true);
     expect(mods.mine.shadowedBy).toBeUndefined();
   });
+});
+
+it('S5-7: Reload All that cannot read what is loaded is answered as a failure, and reloads nothing', async () => {
+  const reloads = vi.fn();
+  const router = createDevModulesRoutes({ isRunning: () => true, listLoadedModuleCopies: async () => null, reloadModules: reloads } as any) as any;
+  const layer = router.stack.find((l: any) => l.route?.path === '/reload-all');
+  const res: any = { statusCode: 200, status(code: number) { res.statusCode = code; return res; }, json(body: any) { res.body = body; return res; } };
+  await layer.route.stack[0].handle({ params: {}, body: {} }, res);
+  expect([res.statusCode, res.body]).toEqual([503, { success: false, error: 'The bot did not say which modules it has loaded, so nothing was reloaded' }]);
+  expect(reloads).not.toHaveBeenCalled();
 });
 
 it('NB126: the Dev tab and the App Store leave out what a cut rollback left beside a dev module', async () => {

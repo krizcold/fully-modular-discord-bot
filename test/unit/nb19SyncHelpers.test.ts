@@ -545,6 +545,21 @@ describe('rows 68 and 72: the install queue and the bulk update text', () => {
     expect(errors.some(e => e.includes('could not be written') || e.includes('failed'))).toBe(false);
   });
 
+  it.each([
+    ['did not answer', { success: false, unconfirmed: true, error: 'IPC request timed out; x' }, "alpha was uninstalled, but can't confirm whether the running bot unloaded it: the bot did not answer. If it did not, the module runs until the bot restarts."],
+    ['was not running', { success: false, error: 'Bot is not running' }, undefined],
+  ])('S5-7: an uninstall whose unload the bot %s', async (_how, answer, message) => {
+    const manager = getAppStoreManager();
+    vi.spyOn(manager, 'isModuleInstalled').mockReturnValue(true);
+    vi.spyOn(manager, 'uninstallModule').mockResolvedValue(true);
+    const queue = new InstallQueue();
+    queue.setBotManager({ unloadModule: async () => answer } as any);
+    (queue as any).storeDocsFirst = async () => undefined;
+    const job = await runJob(queue, queue.enqueueUninstall('alpha'));
+    expect(job).toMatchObject({ status: 'completed', unloaded: false });
+    expect(job.message).toBe(message);
+  });
+
   it('68: an install whose list write fails before the rename keeps today\'s path: no load', async () => {
     const manager = getAppStoreManager();
     vi.spyOn(manager, 'isModuleInstalled').mockReturnValue(false);

@@ -357,18 +357,26 @@ function FleetClaimsCard({ fleet }) {
 
 function FleetView({ api, wsClient, guildNames }) {
   const [fleet, setFleet] = React.useState(null);
-  // No WS pushes arrive while the shard layer is mid-init, so poll until initialized.
+  const [unread, setUnread] = React.useState(null); // why the last read failed
+  // No WS pushes arrive while the shard layer is mid-init, so poll until initialized; a failed read is polled too.
   const fleetInitializedRef = React.useRef(false);
 
   const applyFleet = React.useCallback((obj) => {
     fleetInitializedRef.current = obj != null && obj.initialized === true;
     setFleet(obj);
+    setUnread(null);
   }, []);
 
   const loadFleet = React.useCallback(() => {
     api.get('/fleet/state')
-      .then((res) => { if (res.success) applyFleet(res); })
-      .catch((err) => console.error('[Fleet] Failed to load fleet state:', err));
+      .then((res) => {
+        if (!res.success) throw new Error(res.error || 'no reason given');
+        applyFleet(res);
+      })
+      .catch((err) => {
+        fleetInitializedRef.current = false;
+        setUnread(err.message);
+      });
   }, [api, applyFleet]);
 
   React.useEffect(() => {
@@ -387,11 +395,13 @@ function FleetView({ api, wsClient, guildNames }) {
     };
   }, [loadFleet, applyFleet]);
 
-  if (!fleet) {
+  const unreadLine = unread ? <div className="usage-empty">{`The shard state could not be read, and is read again every 5 seconds: ${unread}`}</div> : null;
+
+  if (!fleet || (unread && (!fleet.running || !fleet.initialized))) {
     return (
       <div className="usage-board">
         <h3>Shards</h3>
-        <div className="usage-empty">Loading shard state...</div>
+        {unreadLine || <div className="usage-empty">Loading shard state...</div>}
       </div>
     );
   }
@@ -429,6 +439,7 @@ function FleetView({ api, wsClient, guildNames }) {
   return (
     <div className="usage-board">
       <h3>Shards</h3>
+      {unreadLine}
       <div className="usage-stat-sub">
         {`node ${fleet.nodeName || '-'}`}
         {fleet.nodeId ? ` (${fleet.nodeId.slice(0, 8)})` : ''}

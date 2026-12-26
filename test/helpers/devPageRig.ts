@@ -79,8 +79,8 @@ export class FakeDevPort {
 export interface Node { type: string; props: Record<string, any>; children: Array<Node | string> }
 interface Instance { type: unknown; hooks: any[]; cleanups: Map<number, () => void>; seen: boolean; hookCount: number | null }
 
-/** Loads the page at an address. */
-export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>, at = '/') {
+/** Loads the page at an address. `unbatched`: each state set after an await is drawn at once, as ReactDOM.render does. */
+export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>, at = '/', { unbatched = false } = {}) {
   const instances = new Map<string, Instance>();
   let current: Instance | null = null;
   let index = 0;
@@ -88,8 +88,10 @@ export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>
   let rootElement: any = null;
   let tree: Array<Node | string> = [];
   let scheduled = false;
+  let drawing = false;
 
   const schedule = () => {
+    if (unbatched && !drawing) return draw();
     if (scheduled) return;
     scheduled = true;
     queueMicrotask(() => { scheduled = false; draw(); });
@@ -170,6 +172,7 @@ export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>
     }
   };
   function draw(): void {
+    drawing = true;
     effects = [];
     for (const instance of instances.values()) instance.seen = false;
     tree = render(rootElement, 'root');
@@ -177,10 +180,13 @@ export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>
     const run = effects;
     effects = [];
     for (const effect of run) effect();
+    drawing = false;
   }
 
   /** The messages a panel shows beside the page, as it adds them to the body. */
   const notices: string[] = [];
+  const noticeStyles: string[] = [];
+  const noticeText = (el: any): string => (el.children.length ? el.children.map(noticeText).join('\n') : el.textContent);
   const toasts: Array<{ text: string; type: string; sticky: boolean }> = [];
   const asked: string[] = [];
   const went: string[] = [];
@@ -201,11 +207,11 @@ export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>
     protocol: 'https:', host: 'bot.dev.example', pathname: at, search: '', hash: '',
     reload: () => { went.push('reload'); }, assign: (to: string) => { went.push(to); },
   };
-  const blank = (): any => ({ style: {}, classList: { add() {}, remove() {} }, appendChild() {}, addEventListener() {}, remove() {}, setAttribute() {} });
+  const blank = (): any => ({ style: {}, children: [], classList: { add() {}, remove() {} }, appendChild(el: any) { this.children.push(el); }, addEventListener() {}, remove() {}, setAttribute() {} });
   const ctx: any = {
     React,
     ReactDOM: { render: (element: unknown) => { rootElement = element; draw(); } },
-    document: { getElementById: blank, createElement: blank, querySelector: () => null, addEventListener() {}, removeEventListener() {}, head: blank(), body: { ...blank(), appendChild: (el: any) => { notices.push(el.textContent); } } },
+    document: { getElementById: blank, createElement: blank, querySelector: () => null, addEventListener() {}, removeEventListener() {}, head: blank(), body: { ...blank(), appendChild: (el: any) => { notices.push(noticeText(el)); noticeStyles.push(el.style.cssText); } } },
     location, WebSocket, URLSearchParams, URL, Blob, TextEncoder, TextDecoder,
     history: { pushState: (_s: unknown, _t: string, url: string) => { location.pathname = url; } },
     localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); } },
@@ -230,7 +236,7 @@ export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>
   const button = (label: RegExp, nth = 0) => all(el => el.type === 'button' && label.test(text(el)))[nth];
 
   return {
-    all, text, button, toasts, notices, asked, went, sockets, timers,
+    all, text, button, toasts, notices, noticeStyles, asked, went, sockets, timers,
     get path() { return location.pathname; },
     async press(label: RegExp, nth = 0) {
       const el = button(label, nth);
@@ -245,11 +251,12 @@ export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>
       el.props.onChange({ target: { value } });
       await settle();
     },
-    /** The newest websocket opens. */
+    /** The newest websocket opens, and the site takes it in. */
     async connect() {
       const ws = sockets[sockets.length - 1];
       ws.readyState = 1;
       ws.onopen?.();
+      ws.onmessage?.({ data: JSON.stringify({ type: 'connection:established', data: {} }) });
       await settle();
     },
     /** The newest websocket closes: the connection was lost, or the site closed it with this code and reason. */

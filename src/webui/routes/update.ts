@@ -279,6 +279,11 @@ const notesOf = (notes: Array<string | undefined>): string[] => notes.filter((no
 /** What the reloaded modules run without, for a page that says nothing of a plain success. */
 const noteField = (notes: Array<string | undefined>): { note?: string } => (notesOf(notes).length > 0 ? { note: notesOf(notes).join(' ') } : {});
 
+/** Why the reload has no answer, when the bot process was asked and gave none (botManager's noAnswer). */
+const unansweredReload = (reload: { noAnswer?: 'timeout' | 'stopped' } | undefined): string | null =>
+  (!reload?.noAnswer ? null : reload.noAnswer === 'timeout' ? 'the bot did not answer in time' : 'the bot stopped before it answered');
+const RELOAD_LOOK_TEXT = "The bot's log under Logs tells.";
+
 /** The bot child applies each stored update in turn (decision 44); its answers by module, for the routes' answers. */
 async function applyEach(botManager: BotManager, updated: Array<Published & { moduleName: string }>): Promise<Array<ModuleApplyAnswer & { moduleName: string }>> {
   const answers: Array<ModuleApplyAnswer & { moduleName: string }> = [];
@@ -581,14 +586,16 @@ export function createUpdateRouter(botManager: BotManager): Router {
       const notReloaded: Array<{ moduleName: string; error: string; putBack?: true }> = reloadResult?.failed ?? [];
       const settled = withPutBack(updateResult, notReloaded.filter(f => f.putBack));
       const reloaded = reloadResult?.success || (settled !== updateResult && notReloaded.every(f => f.putBack));
-      const clause = !reloaded ? 'reload had issues' : settled.totalUpdated > 0 ? 'reloaded the updated module(s)' : undefined;
+      const unanswered = unansweredReload(reloadResult);
+      const clause = unanswered ? `can't confirm whether the updated module(s) were reloaded: ${unanswered}`
+        : !reloaded ? 'reload had issues' : settled.totalUpdated > 0 ? 'reloaded the updated module(s)' : undefined;
 
       res.json({
         success: settled.success && (reloadResult?.success !== false),
         download: { ...settled, updated: settled.updated.map(shown) },
         reload: reloadResult,
         ...noteField(notes),
-        message: withTexts(describeBulkModuleUpdate(settled, clause), notesOf(notes))
+        message: withTexts(describeBulkModuleUpdate(settled, clause), [...(unanswered ? [RELOAD_LOOK_TEXT] : []), ...notesOf(notes)])
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -654,6 +661,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
         return;
       }
 
+      const unanswered = unansweredReload(reloadResult);
       res.json({
         success: reloadResult?.success !== false,
         download,
@@ -661,6 +669,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
         ...noteField([reloadResult?.note]),
         message: reloadResult?.success
           ? withTexts(`Updated and reloaded ${name}`, notesOf([reloadResult.note]))
+          : unanswered ? `Updated ${name}, but can't confirm whether it was reloaded: ${unanswered}. ${RELOAD_LOOK_TEXT}`
           : `Updated ${name} but reload failed: ${reloadResult?.error}`
       });
     } catch (error) {

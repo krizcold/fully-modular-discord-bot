@@ -104,9 +104,10 @@ function App() {
   useEffect(() => {
     const unsubscribeSignIn = api.onSignIn(news => {
       if (!news.site) return;
+      const before = signInRef.current;
       signInRef.current = news;
       setSignIn(news);
-      if (!news.ended) wsClient.resume();
+      if (!news.ended && (!before || before.ended || before.site.csrfToken !== news.site.csrfToken)) wsClient.resume();
     });
 
     // Load initial data
@@ -229,7 +230,7 @@ function App() {
         showToast(res.error || 'Failed to start bot', 'error');
       }
     } catch (err) {
-      showToast(err.message, 'error');
+      showChangeFailure(err, 'the bot was started', 'Reload the page: its header says whether the bot is online.');
     } finally {
       setLoading(false);
     }
@@ -246,7 +247,7 @@ function App() {
       // Don't call loadData() here; let WebSocket bot:startup event
       // drive the status update so BotControlPanel's restarting state works.
     } catch (err) {
-      showToast(err.message, 'error');
+      showChangeFailure(err, 'the bot was restarted', "Look at the bot's uptime on the Dashboard: a restart begins it anew.");
     } finally {
       setLoading(false);
     }
@@ -317,9 +318,11 @@ function App() {
       // An answer is a refusal: only a request whose answer was lost may have restarted the container.
       if (emergency && typeof err.status !== 'number') {
         waitForContainer(startedBefore);
-      } else {
+      } else if (emergency) {
         setContainerRestarting(false);
         showToast(err.message, 'error');
+      } else {
+        showChangeFailure(err, 'the bot was stopped', 'Reload the page: its header says whether the bot is still online.');
       }
     } finally {
       setLoading(false);

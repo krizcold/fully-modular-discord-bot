@@ -29,7 +29,7 @@ export interface InstallJob {
   loadError?: string;
   unloaded?: boolean;   // uninstall: hot-unload result
   skipped?: boolean;    // idempotent no-op
-  /** On a Postgres bot, the answer of the bot's apply when it is not today's success (NB6 decision 61). */
+  /** What to tell of the job when it is not a plain success: the bot's own answer, or that it gave none. */
   message?: string;
   /** The module runs, but `message` names what of it does not. */
   partly?: boolean;
@@ -285,6 +285,9 @@ export class InstallQueue extends EventEmitter {
       try {
         const unloadResult = await this.botManager.unloadModule(job.moduleName);
         unloaded = unloadResult?.success === true;
+        if (unloadResult?.unconfirmed === true) {
+          job.message = `${job.moduleName} was uninstalled, but can't confirm whether the running bot unloaded it: the bot did not answer. If it did not, the module runs until the bot restarts.`;
+        }
       } catch {
         unloaded = false;
       }

@@ -112,6 +112,18 @@ describe('a module reload', () => {
     expect(several).toMatchObject({ success: false, error, reloaded: [], failed: [{ moduleName: 'm', error }] });
     expect(several.noAnswer).toBe(noAnswer);
   });
+
+  it.each([
+    ['timed out', 'IPC request timed out; x', true],
+    ['lost its bot process', 'bot process exited before replying', true],
+    ['was never sent', 'Bot is not running', undefined],
+  ])('and a load or an unload that %s: unconfirmed only once it was sent', async (_how, error, unconfirmed) => {
+    for (const op of ['loadModule', 'unloadModule'] as const) {
+      const answer = await manager(error)[op]('m');
+      expect(answer, op).toMatchObject({ success: false, moduleName: 'm', error });
+      expect(answer.unconfirmed, op).toBe(unconfirmed);
+    }
+  });
 });
 
 describe('a child that never answers', () => {

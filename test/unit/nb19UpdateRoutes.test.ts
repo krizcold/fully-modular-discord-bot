@@ -63,6 +63,37 @@ describe('NB133: the update routes on a bot that keeps its data in files, a part
   });
 });
 
+it.each([
+  ['timeout', 'the bot did not answer in time'],
+  ['stopped', 'the bot stopped before it answered'],
+])('S5-7: a reload after an update that the bot process did not answer (%s) is told as not confirmed, with where to look', async (noAnswer, why) => {
+  delete up.single.listUnconfirmed;
+  delete up.bulk.updated[0].listUnconfirmed;
+  up.bulk.success = true;
+  const unanswered = { success: false, noAnswer, error: 'IPC WORDS' };
+  bot.reloadModule.mockResolvedValueOnce(unanswered as never);
+  bot.reloadModules.mockResolvedValueOnce({ ...unanswered, reloaded: [], failed: [{ moduleName: 'alpha', error: 'IPC WORDS' }] } as never);
+  const one = fakeRes();
+  await route(createUpdateRouter(bot as never), 'post', '/module-and-reload/:name')({ params: { name: 'alpha' }, body: {} }, one);
+  expect(one.body).toMatchObject({ success: false, download: { success: true }, reload: unanswered, message: `Updated alpha, but can't confirm whether it was reloaded: ${why}. The bot's log under Logs tells.` });
+  const all = fakeRes();
+  await route(createUpdateRouter(bot as never), 'post', '/modules-and-reload')({ params: {}, body: {} }, all);
+  expect(all.body).toMatchObject({ success: false, download: { totalUpdated: 1 }, reload: unanswered, message: `Updated 1 module(s); can't confirm whether the updated module(s) were reloaded: ${why}. The bot's log under Logs tells.` });
+});
+
+it('S5-7: a reload after an update that failed, or was never sent, stays a failure', async () => {
+  delete up.single.listUnconfirmed;
+  delete up.bulk.updated[0].listUnconfirmed;
+  bot.reloadModule.mockResolvedValueOnce({ success: false, error: 'Bot is not running' } as never);
+  bot.reloadModules.mockResolvedValueOnce({ success: false, error: 'Bot is not running', reloaded: [], failed: [{ moduleName: 'alpha', error: 'Bot is not running' }] } as never);
+  const one = fakeRes();
+  await route(createUpdateRouter(bot as never), 'post', '/module-and-reload/:name')({ params: { name: 'alpha' }, body: {} }, one);
+  expect(one.body).toMatchObject({ success: false, message: 'Updated alpha but reload failed: Bot is not running' });
+  const all = fakeRes();
+  await route(createUpdateRouter(bot as never), 'post', '/modules-and-reload')({ params: {}, body: {} }, all);
+  expect(all.body).toMatchObject({ success: false, message: 'Updated 1 module(s); reload had issues' });
+});
+
 it('NB133: POST /modules-and-reload on a Postgres bot, one module loaded in part, one with start-up code running and one failed: the message has the texts of all three, each once', async () => {
   const note = (name: string) => `${name} runs without a part of it: hooks.js (boom) did not load.`;
   const answers: Record<string, object> = {

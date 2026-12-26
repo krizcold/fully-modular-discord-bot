@@ -38,15 +38,13 @@ async function askSite(path, init, kind) {
   const res = await fetch(path, { ...init, redirect: 'manual' });
   if (res.type === 'opaqueredirect') throw signInEnded(endedText(kind), 401, {});
 
-  // Clone response so we can read it as text if JSON parsing fails
-  const resClone = res.clone();
   let json;
   try {
     json = await res.json();
   } catch (parseError) {
     if (res.status === 401) throw signInEnded(endedText(kind), 401, {});
-    const text = await resClone.text();
-    throw new Error(`Server returned non-JSON response (${res.status}): ${text.substring(0, 100)}`);
+    if (parseError.name !== 'SyntaxError') throw parseError; // The connection broke before the whole body came
+    throw new Error(`The server in front of the site answered with ${res.status}, and no answer of the bot came`);
   }
 
   if (res.status === 401) throw signInEnded(endedText(kind), 401, json);

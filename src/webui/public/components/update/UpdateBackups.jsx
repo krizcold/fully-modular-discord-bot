@@ -91,10 +91,8 @@ function UpdateBackups({ api, backups, unread, onRefresh }) {
       {unread && <ReadFailed text={`The backups could not be read: ${unread}`} onRetry={onRefresh} />}
 
       <div className="backups-list">
-        {!backups ? (
-          unread ? null : <div className="no-backups">Loading backups...</div>
-        ) : backups.length === 0 ? (
-          <div className="no-backups">No backups available</div>
+        {!backups || backups.length === 0 ? (
+          unread ? null : <div className="no-backups">{backups ? 'No backups available' : 'Loading backups...'}</div>
         ) : (
           backups.map(backup => (
             <div key={backup.timestamp} className="backup-item">

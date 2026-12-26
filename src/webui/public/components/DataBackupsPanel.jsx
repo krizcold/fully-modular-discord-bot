@@ -90,6 +90,7 @@ function DataBackupsPanel({ api, onBackupAlert }) {
     try {
       const res = await api.get('/backups');
       if (mine !== reads.current) return;
+      if (!res.success) throw new Error(res.error || 'no reason given');
       setBackups(res);
       setReadError(null);
       if (onBackupAlert) onBackupAlert(backupStandingAlert(res.alerts));
@@ -110,7 +111,7 @@ function DataBackupsPanel({ api, onBackupAlert }) {
     return (
       <div className="card">
         <h2>Data backups</h2>
-        {readError && <p>{readError}</p>}
+        {readError && <ReadFailed text={readError} onRetry={read} />}
       </div>
     );
   }

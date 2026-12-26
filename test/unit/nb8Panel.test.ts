@@ -1,6 +1,7 @@
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pageHelpers } from '../helpers/devPageHelpers';
 import { mount, settle } from '../helpers/jsxRig';
 import { timeText } from '../../src/bot/internalSetup/utils/folderChain';
 import { takeSyncText } from '../../src/bot/internalSetup/utils/backups/snapshotTake';
@@ -54,6 +55,7 @@ function openPanel() {
   const cleared: number[] = [];
   const alerts: unknown[] = [];
   const panel = mount(PANEL, 'DataBackupsPanel', { api, onBackupAlert: (a: unknown) => alerts.push(a) }, {
+    ...pageHelpers(),
     setInterval: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
     clearInterval: (id: number) => { cleared.push(id); },
   });
@@ -215,7 +217,7 @@ describe('the panel lines (decision 15)', () => {
     expect(p.panel.all(el => el.type === 'table')).toHaveLength(1);
     p.timers[0].fn();
     await p.rejectWith(/^\/backups$/, new TypeError('Failed to fetch'));
-    expect(p.text()).toBe('Data backupsThe backups could not be read: Failed to fetch');
+    expect(p.text()).toBe('Data backupsThe backups could not be read: Failed to fetchTry again');
   });
 
   it('a first read with no answer says the backups could not be read (fix 13, D1)', async () => {
@@ -374,6 +376,7 @@ describe('the header badge and the bot control texts (app.jsx)', () => {
     const control: { props: any } = { props: null };
     const section: { props: any } = { props: null };
     const app = mount(APP, 'App', {}, {
+      ...pageHelpers((message: string, type: string) => toasts.push({ message, type })),
       ReactDOM: { render: () => undefined },
       document: { getElementById: () => null },
       window: {

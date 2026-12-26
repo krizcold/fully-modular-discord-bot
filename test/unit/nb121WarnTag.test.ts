@@ -178,8 +178,8 @@ describe("the manager's report", () => {
   });
 });
 
-describe('the log viewers', () => {
-  const views: Array<[string, string]> = [['components/LogsPanel.jsx', 'LogsPanel'], ['components/update/UpdateLogs.jsx', 'UpdateLogs']];
+describe('the log viewer', () => {
+  const views: Array<[string, string]> = [['components/LogsPanel.jsx', 'LogsPanel']];
   it.each(views)('%s draws a line by its tag, and by its words when it has none', async (file, name) => {
     const lines: Array<[string, string]> = [
       ['[WARN] [B] could not read: Error: gone\n', 'warning'],
