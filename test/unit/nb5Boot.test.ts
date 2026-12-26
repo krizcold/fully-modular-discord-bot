@@ -212,7 +212,7 @@ describe('NB130: the restart of a process that never stopped writing', () => {
     const watch = watchDataBackend({ onLoginRefused: () => undefined, askDatabase: async () => 'answers' })!;
     expect(restartForShards('take shard 3', () => null)).toBe(false);
     expect(recordHoldsRestart()).toBe(WAITS);
-    expect(recordHoldsReshard('alpha')).toBe('/data/.main-seen.json on alpha could not be written (ENOSPC: no space left on device), so a restart there would forget the newest main database its bot process has seen; repair the disk or the file, which the bot tries to write again at every check');
+    expect(recordHoldsReshard('alpha')).toBe('/data/.main-seen.json on alpha could not be written (ENOSPC: no space left on device), so a restart there would forget the newest main database its bot process has seen; repair the disk or the file; the bot tries again at every check');
     closeMaintenanceGate('hook', 'm');
     noteClaimsLapsed(20);
     await watch.probeNow();

@@ -757,7 +757,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
       try {
         fs.rmSync(backupPath, { recursive: true, force: true });
       } catch (left) {
-        console.warn(`[Update] The unfinished ${backupName} could not be removed (${left instanceof Error ? left.message : String(left)}); node rollback.js cleanup --yes removes it`);
+        console.warn(`[Update] The unfinished ${backupName} could not be removed (${left instanceof Error ? left.message : String(left)}); delete ${backupPath} by hand, since it restores nothing`);
       }
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({

@@ -231,6 +231,31 @@ describe('a backup whose creation did not end', () => {
     expect(names()).toEqual(['backup-1', 'backup-2', 'backup-3']);
   });
 
+  it('a snapshot that ends while cleanup looks is not called one that did not end', () => {
+    heldBy(process.ppid, 'backup');
+    const list = fs.readdirSync.bind(fs);
+    vi.spyOn(fs, 'readdirSync').mockImplementation(((...given: Parameters<typeof list>) => {
+      fs.rmSync(lockFile, { force: true });
+      return list(...given);
+    }) as typeof fs.readdirSync);
+    syncBuiltinESMExports();
+    expect(rollbackJs.main(['cleanup', '2'])).toBe(0);
+    expect(vi.mocked(console.log).mock.calls[0][0]).toMatch(/^The backups are in use now, so one of these snapshots may still be in the making\./);
+  });
+
+  it('a lock that cannot be read: cleanup --yes does not say that anything will be removed, and removes nothing', () => {
+    heldBy(process.ppid, 'backup');
+    const read = fs.readFileSync.bind(fs);
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((...given: Parameters<typeof read>) => {
+      if (given[0] === lockFile) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return read(...given);
+    }) as typeof fs.readFileSync);
+    syncBuiltinESMExports();
+    expect(rollbackJs.main(['cleanup', '1', '--yes'])).toBe(1);
+    expect(vi.mocked(console.log).mock.calls.map(c => c[0]).join('\n')).not.toContain('will be removed');
+    expect(names()).toEqual(['backup-1', 'backup-2', 'backup-3']);
+  });
+
   it('is removed by cleanup --yes, also when nothing but its empty folder was made', () => {
     fs.mkdirSync(path.join(backups, 'backup-4'));
     expect(rollbackJs.main(['cleanup', '2', '--yes'])).toBe(0);

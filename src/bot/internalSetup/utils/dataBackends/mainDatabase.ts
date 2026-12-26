@@ -298,7 +298,7 @@ export function restartWaitsText(why: string): string {
 
 /** NB130: no change of the shard count starts or goes on while the newest main this machine's bot process has seen is not on file. */
 export function reshardWaitsText(node: string, why: string): string {
-  return `${SEEN_FILE_SHOWN} on ${node} ${why}, so a restart there would forget the newest main database its bot process has seen; repair the disk or the file, which the bot tries to write again at every check`;
+  return `${SEEN_FILE_SHOWN} on ${node} ${why}, so a restart there would forget the newest main database its bot process has seen; repair the disk or the file; the bot tries again at every check`;
 }
 
 /** NB130: the file of the newest main cannot be read, so nothing is chosen. */

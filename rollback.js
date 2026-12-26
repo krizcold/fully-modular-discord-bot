@@ -642,7 +642,7 @@ function createSnapshot(description = 'Manual snapshot') {
       try {
         fs.rmSync(backupPath, { recursive: true, force: true });
       } catch (left) {
-        console.warn(`[Rollback] The unfinished ${path.basename(backupPath)} could not be removed (${left.message}); cleanup --yes removes it`);
+        console.warn(`[Rollback] The unfinished ${path.basename(backupPath)} could not be removed (${left.message}); delete ${backupPath} by hand, since it restores nothing`);
       }
       throw error;
     }
@@ -794,14 +794,16 @@ function runCommand(args) {
         }
         keepCount = Number(keepText);
       }
+      // Read before the folders: a snapshot that ends between the two reads is listed as one that may still be in the making.
+      const { state } = lockState();
+      const busy = state === 'held';
       const toDelete = listBackups().slice(keepCount);
       const unfinished = unfinishedFolders();
       if (toDelete.length === 0 && unfinished.length === 0) {
         console.log(`Nothing to remove: ${keepCount} or fewer backups exist`);
         return 0;
       }
-      const busy = lockState().state === 'held';
-      const will = confirmed && !busy ? 'will be' : 'would be';
+      const will = confirmed && (state === 'missing' || state === 'stale') ? 'will be' : 'would be';
       if (unfinished.length > 0) {
         console.log(busy
           ? `The backups are in use now, so one of these snapshots may still be in the making. One that did not end restores nothing; they ${will} removed:`

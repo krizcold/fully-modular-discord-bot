@@ -246,7 +246,7 @@ describe('ra23 during a standby attempt (decisions 8, 11 and the ask)', () => {
 });
 
 describe('NB130: while the newest main this process has seen is not on file', () => {
-  const HELD = '/data/.main-seen.json on alpha could not be written (ENOSPC: no space left on device), so a restart there would forget the newest main database its bot process has seen; repair the disk or the file, which the bot tries to write again at every check';
+  const HELD = '/data/.main-seen.json on alpha could not be written (ENOSPC: no space left on device), so a restart there would forget the newest main database its bot process has seen; repair the disk or the file; the bot tries again at every check';
   const allReady: RowSpec[] = [...oldRows, ...[0, 1, 2, 3].map(id => ({ count: 4, id, process: 'p2' }))];
   const stopping = gate({ attempt: 'a', state: 'stopping', fromCount: 2, toCount: 4, metaCount: 2 });
 

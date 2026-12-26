@@ -146,7 +146,7 @@ export function takeAutoSnapshot(operation: string): void {
     try {
       if (unfinished !== null) fs.rmSync(unfinished, { recursive: true, force: true });
     } catch (left) {
-      console.error(`[AutoSnapshot] The unfinished ${path.basename(unfinished!)} could not be removed; "node /app/rollback.js cleanup --yes" removes it:`, left);
+      console.error(`[AutoSnapshot] The unfinished ${path.basename(unfinished!)} could not be removed; delete ${unfinished} by hand, since it restores nothing:`, left);
     }
   } finally {
     release();
