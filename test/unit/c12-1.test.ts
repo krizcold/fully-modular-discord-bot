@@ -11,12 +11,14 @@ const h = vi.hoisted(() => ({
   updaterType: 'managed',
   status: { inProgress: false } as any,
   combined: null as any,
+  update: null as any,
 }));
 
 vi.mock('../../src/bot/internalSetup/utils/appStoreManager', () => ({
   getAppStoreManager: () => ({
     getInstalledModules: () => h.installed,
     checkAllModulesForUpdates: async () => h.moduleCheck,
+    updateModule: async () => h.update,
   }),
 }));
 
@@ -200,6 +202,19 @@ const ctx = (accessMethod: any = 'direct_command'): any => ({
 });
 const text = (r: any) => JSON.stringify(r);
 
+it.each([['managed', loadManaged], ['local', loadLocal]])('NB151: the %s updater hands on that nothing was updated, and what changed under the same number', async (_kind, load) => {
+  const u = await load();
+  h.installed = [{ name: 'pat', version: '1.0.0' }];
+  try {
+    h.update = { success: true, newVersion: '1.0.0', upToDate: true };
+    expect(await u.triggerModuleUpdate('pat')).toEqual({ success: true, moduleName: 'pat', oldVersion: '1.0.0', newVersion: '1.0.0', upToDate: true });
+    h.update = { success: true, newVersion: '1.0.0', change: '1.0.0 (new files)' };
+    expect(await u.triggerModuleUpdate('pat')).toEqual({ success: true, moduleName: 'pat', oldVersion: '1.0.0', newVersion: '1.0.0', change: '1.0.0 (new files)' });
+  } finally {
+    h.installed = [];
+  }
+});
+
 describe('C12-1 the update panel shows the last real result', () => {
   beforeEach(() => { h.updaterType = 'managed'; h.status = { inProgress: false }; h.combined = null; });
 
@@ -230,6 +245,20 @@ describe('C12-1 the update panel shows the last real result', () => {
     p.buildPanelView(ctx(), 'main', combined({ modules: { updatesAvailable: 1, hasUpdates: true, updates: [{ moduleName: 'm1', hasUpdate: true, installedVersion: '1.0.0', availableVersion: '1.1.0' }] }, top: { summary: { totalUpdatesAvailable: 1, hasAnyUpdates: true } } }));
     const t = text(p.buildPanelView(ctx(), 'main'));
     expect(t).toContain('m1: 1.0.0');
+  });
+
+  it('names the commits of an update that keeps its number, and only the numbers of one that does not', async () => {
+    const p = await loadPanel();
+    const updates = [
+      { moduleName: 'pat', hasUpdate: true, installedVersion: '1.0.0', availableVersion: '1.0.0', change: '1.0.0 (b111216 to 5c81bf7)' },
+      { moduleName: 'm1', hasUpdate: true, installedVersion: '1.0.0', availableVersion: '1.1.0' },
+    ];
+    const check = combined({ modules: { updatesAvailable: 2, hasUpdates: true, updates }, top: { summary: { totalUpdatesAvailable: 2, hasAnyUpdates: true } } });
+    const t = text(p.buildPanelView(ctx(), 'main', check));
+    expect(t).toContain('pat: 1.0.0 (b111216 to 5c81bf7)\\n');
+    expect(t).toContain('m1: 1.0.0 → 1.1.0\\n');
+    const lines = findAll(renderUpdateStatus(check), n => n.props.className === 'module-versions').map(textOf);
+    expect(lines).toEqual(['1.0.0 (b111216 to 5c81bf7)', '1.0.0 → 1.1.0']);
   });
 
   it('the web UI open runs the check and renders its result, not Checking...', async () => {

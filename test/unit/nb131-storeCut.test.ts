@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   fail: null as null | ((fn: string, target: string) => Error | null),
   /** The disk confirms no save: each one is written and its folder sync answers EIO. */
   unconfirmed: false,
+  /** The commit of the repository's clone. */
+  head: 'a'.repeat(40),
 }));
 
 vi.mock('../../src/bot/internalSetup/utils/folderChain', async orig => {
@@ -53,7 +55,7 @@ vi.mock('fs', async orig => {
 vi.mock('child_process', async orig => {
   const real = await orig<any>();
   const execSync = (cmd: string) => {
-    if (cmd.startsWith('git rev-parse HEAD')) return Buffer.from('a'.repeat(40));
+    if (cmd.startsWith('git rev-parse HEAD')) return Buffer.from(h.head);
     if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
@@ -135,6 +137,7 @@ beforeEach(() => {
   h.left = null;
   h.fail = null;
   h.unconfirmed = false;
+  h.head = 'a'.repeat(40);
   lines = [];
   for (const name of ['log', 'warn', 'error'] as const) vi.spyOn(console, name).mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')); });
   reset();
@@ -280,6 +283,156 @@ describe('a power cut while a change that failed goes back', () => {
     h.fail = null;
     new AppStoreManager();
     expect(listed()).toBe('1.0.0');
+    expect(beside()).toEqual([]);
+  });
+});
+
+describe('NB151: an update to other files under the same number', () => {
+  const OTHER = { 'module.json': JSON.stringify({ name: 'alpha', version: '1.0.0' }), 'index.ts': "export const v = 'other';", 'commands/pong.ts': "export default 'other';", 'views/page.ts': "export default 'other';" };
+  const OLD_HEAD = 'a'.repeat(40);
+  const NEW_HEAD = 'b'.repeat(40);
+  const entry = () => JSON.parse(fs.readFileSync(INSTALLED, 'utf8')).modules.alpha;
+  /** Version 1.0.0 in place and compiled, and other files in the repository under that number. */
+  async function begun(listsFiles: boolean): Promise<AppStoreManager> {
+    h.head = OLD_HEAD;
+    let m = await installed();
+    if (!listsFiles) {
+      const { filesSha: _gone, ...rest } = entry();
+      write(INSTALLED, JSON.stringify({ modules: { alpha: rest } }));
+      m = new AppStoreManager();
+    }
+    fs.rmSync(path.join(CLONE, 'Modules', 'alpha'), { recursive: true });
+    put(path.join(CLONE, 'Modules', 'alpha'), OTHER);
+    h.head = NEW_HEAD;
+    return m;
+  }
+  const failing = (fn: string, part: string) => (f: string, target: string) => (f === fn && target.includes(part) ? new Error('EIO') : null);
+  const UPDATES = [
+    ['an update', null, NEW_HEAD],
+    ['one whose old compiled files cannot be deleted', distStays, OLD_HEAD],
+    ['one whose new folder cannot be put in place', failing('renameSync', '.alpha.module-new'), OLD_HEAD],
+    ['one that cannot fill the build folder', failing('copyFileSync', 'nb131-build'), OLD_HEAD],
+  ] as const;
+
+  describe.each([['names its files', true], ['has only its number', false]])('of a module of which the list %s', (_list, listsFiles) => {
+    describe.each(UPDATES)('%s', (_what, fail, end) => {
+      it.each(NEXT)('cut at any change of the disk: %s leaves one version whole, and the list names the commit of its files', async (_next, finish) => {
+        const seen = new Set<string>();
+        let ended = false;
+        for (let at = 0; at < 200 && !ended; at += 1) {
+          reset();
+          const m = await begun(listsFiles);
+          h.fail = fail;
+          h.left = at;
+          await m.updateModule('alpha');
+          ended = h.left >= 0;
+          h.left = null;
+          h.fail = null;
+          finish();
+          const { commitHash } = entry();
+          const where = `cut at change ${at}`;
+          seen.add(commitHash);
+          expect(treeOf(path.join(SOURCE, 'alpha')), where).toEqual(commitHash === NEW_HEAD ? OTHER : filesOf('alpha', '1.0.0'));
+          expect(beside(), where).toEqual([]);
+          if (compiled() === null || commitHash === NEW_HEAD) expect(notes(), where).not.toEqual([]);
+          const check = await new AppStoreManager().checkModuleForUpdate('alpha');
+          expect(check?.hasUpdate, where).toBe(commitHash === OLD_HEAD);
+          if (ended) expect(commitHash).toBe(end);
+        }
+        expect(ended).toBe(true);
+        expect(seen.has(OLD_HEAD)).toBe(true);
+        if (end === NEW_HEAD) expect(seen.has(NEW_HEAD)).toBe(true);
+      });
+    });
+  });
+
+  it('names both commits in the log and in the answer', async () => {
+    const m = await begun(true);
+    expect(await m.updateModule('alpha')).toEqual({ success: true, newVersion: '1.0.0', change: '1.0.0 (aaaaaaa to bbbbbbb)' });
+    expect(lines).toContain('[AppStoreManager] Updated alpha: 1.0.0 (aaaaaaa to bbbbbbb)');
+  });
+
+  it('that fails puts the files and the whole entry of the list back, commit included, and stays offered', async () => {
+    const m = await begun(true);
+    const before = entry();
+    h.fail = distStays;
+    expect(await m.updateModule('alpha')).toEqual({ success: false, error: 'Install failed: EBUSY' });
+    h.fail = null;
+    expect(entry()).toEqual(before);
+    expect(before.commitHash).toBe(OLD_HEAD);
+    expect(treeOf(path.join(SOURCE, 'alpha'))).toEqual(filesOf('alpha', '1.0.0'));
+    expect(await m.checkModuleForUpdate('alpha')).toMatchObject({ hasUpdate: true, change: '1.0.0 (aaaaaaa to bbbbbbb)' });
+    expect(await m.updateModule('alpha')).toMatchObject({ success: true });
+    expect(treeOf(path.join(SOURCE, 'alpha'))).toEqual(OTHER);
+  });
+
+  it('is refused before anything moves when the list cannot name the files in place, or the disk does not confirm it', async () => {
+    const m = await begun(false);
+    const unchanged = () => {
+      expect(treeOf(path.join(SOURCE, 'alpha'))).toEqual(filesOf('alpha', '1.0.0'));
+      expect(entry().commitHash).toBe(OLD_HEAD);
+      expect(compiled()).toBe('1.0.0');
+      expect(beside()).toEqual([]);
+    };
+    h.fail = failing('renameSync', 'installed.json');
+    expect(await m.updateModule('alpha')).toEqual({ success: false, error: 'Module alpha was not updated: the installed modules list could not be saved.' });
+    unchanged();
+    h.fail = null;
+    h.unconfirmed = true;
+    expect(await m.updateModule('alpha')).toEqual({ success: false, error: 'Module alpha was not updated: the list of installed modules could not be confirmed as saved, so its files were not replaced. Try again.' });
+    unchanged();
+    expect((await m.updateModule('alpha')).error).toContain('could not be confirmed as saved');
+    unchanged();
+    h.unconfirmed = false;
+    expect(await m.updateModule('alpha')).toMatchObject({ success: true });
+  });
+
+  describe.each([
+    ['', null, OLD_HEAD],
+    [' and whose list cannot be saved', failing('renameSync', 'installed.json'), NEW_HEAD],
+    [' and whose previous folder cannot be put in place', failing('renameSync', '.alpha.module-new'), NEW_HEAD],
+    [' and whose build folder cannot be filled', failing('copyFileSync', 'nb131-build'), NEW_HEAD],
+  ] as const)('that did not load%s, taken back', (_what, fail, end) => {
+    it.each(NEXT)('cut at any change of the disk: %s leaves one version whole, and the list names the commit of its files', async (_next, finish) => {
+      const seen = new Set<string>();
+      let ended = false;
+      for (let at = 0; at < 200 && !ended; at += 1) {
+        reset();
+        const m = await begun(true);
+        await m.updateModule('alpha');
+        h.fail = fail;
+        h.left = at;
+        const answer = await m.putBackPreviousVersion('alpha', true).catch(() => undefined);
+        ended = h.left >= 0;
+        h.left = null;
+        h.fail = null;
+        if (ended) {
+          expect(answer).toEqual(end === OLD_HEAD ? {} : { failed: expect.any(String) });
+          expect(treeOf(path.join(SOURCE, 'alpha'))).toEqual(end === OLD_HEAD ? filesOf('alpha', '1.0.0') : OTHER);
+        }
+        finish();
+        const { commitHash } = entry();
+        const where = `cut at change ${at}`;
+        seen.add(commitHash);
+        expect(treeOf(path.join(SOURCE, 'alpha')), where).toEqual(commitHash === NEW_HEAD ? OTHER : filesOf('alpha', '1.0.0'));
+        expect(beside(), where).toEqual([]);
+        expect(notes(), where).not.toEqual([]);
+        if (ended) expect(commitHash).toBe(end);
+      }
+      expect(ended).toBe(true);
+      expect(seen.has(NEW_HEAD)).toBe(true);
+    });
+  });
+
+  it('whose list the disk does not confirm: after a power cut that brings the old list back, the old files are in place again', async () => {
+    const m = await begun(true);
+    const before = fs.readFileSync(INSTALLED, 'utf8');
+    h.unconfirmed = true;
+    expect(await m.updateModule('alpha')).toMatchObject({ success: true, change: '1.0.0 (aaaaaaa to bbbbbbb)', listUnconfirmed: expect.any(String) });
+    h.unconfirmed = false;
+    write(INSTALLED, before);
+    finishModuleSwaps(SOURCE, INSTALLED, () => {});
+    expect(treeOf(path.join(SOURCE, 'alpha'))).toEqual(filesOf('alpha', '1.0.0'));
     expect(beside()).toEqual([]);
   });
 });

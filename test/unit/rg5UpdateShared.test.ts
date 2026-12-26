@@ -162,11 +162,11 @@ describe('the checks at the start of an update read the files as they are now', 
 });
 
 describe('the version the repository offers', () => {
-  it('the same version: answers success with that version, takes no snapshot and publishes nothing', async () => {
+  it('the same files: answers success with that version and that it is up to date, takes no snapshot and publishes nothing', async () => {
     const { m, sha } = await installed();
     const sent = rig.state.pg.sent.length;
     const result = await m.updateModule('m');
-    expect(result).toEqual({ success: true, newVersion: '1.0.0' });
+    expect(result).toEqual({ success: true, newVersion: '1.0.0', upToDate: true });
     expect(h.snapshots).toEqual([]);
     expect(rig.state.rows.modules.get('m')?.sha).toBe(sha);
     expect(rig.state.pg.sent.slice(sent).some(s => s.sql.includes('shared_module'))).toBe(false);

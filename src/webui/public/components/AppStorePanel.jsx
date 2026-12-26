@@ -1103,8 +1103,7 @@ function ModuleCard({ module, installed, installedEntry, jobs = [], ownJobIds, o
 
       {hasUpdate && (
         <p style={{ color: '#e67e22', margin: '4px 0 0 0', fontSize: '0.75rem' }}>
-          {updateInfo.installedVersion} → {updateInfo.availableVersion}
-          {updateInfo.installedCommit && updateInfo.availableCommit ? ` (${updateInfo.installedCommit} → ${updateInfo.availableCommit})` : ''}
+          {updateInfo.change || `${updateInfo.installedVersion} → ${updateInfo.availableVersion}${updateInfo.installedCommit && updateInfo.availableCommit ? ` (${updateInfo.installedCommit} → ${updateInfo.availableCommit})` : ''}`}
         </p>
       )}
 

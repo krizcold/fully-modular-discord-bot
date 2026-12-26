@@ -32,7 +32,8 @@ import { credentialsKeyOf, INSTALLED_KEY, moduleRelRefusal, publishModule, unpub
 import type { ApplyLater, PublisherAnswer } from './moduleApply';
 import { distDropped } from './compileRecord';
 import { dropChangeNote, endChangeNote, openChangeNote, type ChangeNote } from './moduleChangeNote';
-import { changeLeft, changeToFinish, dropFolder, finishModuleSwaps, newFolderOf, oldFolderOf, partFolderOf } from './moduleSwap';
+import { changeLeft, changeToFinish, dropFolder, finishModuleSwaps, hashFolder, newFolderOf, oldFolderOf, partFolderOf } from './moduleSwap';
+import { dropPreviousVersion, keepPreviousVersion, previousVersionOf } from './previousVersion';
 import { repoGit, RepoGitError } from './repoGit';
 import { FolderSyncError, logFolderSyncError, logSyncLine, syncFolderChainSync, syncFolderSync, syncStepError, syncWords, writeErrorText, type ChainAnswer } from './folderChain';
 
@@ -139,6 +140,8 @@ export interface InstalledModule {
 
   /** Repo HEAD commit hash at time of install/update */
   commitHash?: string;
+  /** hashFolder of the installed files: two versions of a module can have one number */
+  filesSha?: string;
 }
 
 /** Installed modules tracking file */
@@ -153,6 +156,10 @@ export interface ModuleUpdateCheck {
   availableVersion: string;
   installedCommit?: string;
   availableCommit?: string;
+  /** An update to other files under the same number, for a reader: the number and both commits */
+  change?: string;
+  /** These files were put in place by this process and did not load, so the version from before is back. */
+  didNotLoad?: true;
   hasUpdate: boolean;
   repoId: string;
   repoName: string;
@@ -455,6 +462,17 @@ export interface ModuleUpdateResult {
   applied?: PublisherAnswer;
   /** The new version is in place, but the list of installed modules can't be confirmed as saved (T9). */
   listUnconfirmed?: string;
+  /** Nothing was updated: the installed version is the repository's already. */
+  upToDate?: true;
+  /** An update to other files under the same number, for a reader: the number and both commits. */
+  change?: string;
+}
+
+/** Tells two versions with one number apart; nothing when the numbers do. */
+function sameNumberChange(from: { version: string; commitHash?: string }, to: { version: string; commitHash?: string }): { change?: string } {
+  if (from.version !== to.version) return {};
+  const [a, b] = [from.commitHash?.substring(0, 7), to.commitHash?.substring(0, 7)];
+  return { change: `${to.version} (${a && b && a !== b ? `${a} to ${b}` : 'new files'})` };
 }
 
 /** T9: the module's change is in place, but installed.json's folder chain failed. */
@@ -475,7 +493,7 @@ const STORED_DOC_SQL = 'SELECT body, sha FROM smdb_data.shared_docs WHERE key = 
 const STORED_MODULES_SQL = 'SELECT module, sha, version, updated_by FROM smdb_data.shared_modules';
 
 /** After a changed-elsewhere refusal: whether the stored installed.json entry or module row of moduleName differs from the update's start. */
-async function elsewhereChange(moduleName: string, started: { version: string; sha: string | null }, by: string | null): Promise<ElsewhereChange> {
+async function elsewhereChange(moduleName: string, started: { version: string; filesSha?: string; sha: string | null }, by: string | null): Promise<ElsewhereChange> {
   try {
     const backend = rowBackend();
     if (!backend?.sharedSelect) return { kind: 'unread', error: 'no database', by };
@@ -487,6 +505,8 @@ async function elsewhereChange(moduleName: string, started: { version: string; s
     if (started.sha !== null) {
       const row = (await backend.sharedSelect(STORED_MODULES_SQL, [], 10_000)).rows.find((r: any) => r.module === moduleName);
       if (!row || String(row.sha) !== started.sha) return { kind: 'module', by };
+    } else if (entry.filesSha && started.filesSha && entry.filesSha !== started.filesSha) {
+      return { kind: 'module', by };
     }
     return { kind: 'other', by };
   } catch (error) {
@@ -737,31 +757,6 @@ function readJsonStrict<T>(file: string, valid: (value: any) => value is T): { s
   }
 }
 
-function hashDirectory(dir: string): string | null {
-  const hash = crypto.createHash('sha256');
-  const walk = (current: string, rel: string): void => {
-    const entries = fs.readdirSync(current, { withFileTypes: true })
-      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const entry of entries) {
-      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        walk(full, relPath);
-      } else {
-        hash.update(`${relPath}\0`);
-        hash.update(fs.readFileSync(full));
-        hash.update('\0');
-      }
-    }
-  };
-  try {
-    walk(dir, '');
-    return hash.digest('hex');
-  } catch {
-    return null;
-  }
-}
-
 function readManifestVersion(moduleDir: string): string {
   const manifest = JSON.parse(fs.readFileSync(path.join(moduleDir, 'module.json'), 'utf-8'));
   if (typeof manifest?.version !== 'string' || !manifest.version) {
@@ -936,6 +931,8 @@ export class AppStoreManager {
 
   /** Tracks modules currently being updated to prevent concurrent updates */
   private updatesInProgress: Set<string> = new Set();
+  /** By module, the sha of the files that did not load in this process and were taken back out. */
+  private didNotLoad: Map<string, string> = new Map();
 
   private reposState: FileState = 'missing';
   private installedState: FileState = 'missing';
@@ -1844,7 +1841,8 @@ export class AppStoreManager {
           version: copiedVersion,
           installedFrom: repoId,
           installedAt: new Date().toISOString(),
-          commitHash
+          commitHash,
+          filesSha: hashFolder(newDir) ?? undefined
         };
 
         let saved: boolean;
@@ -1895,7 +1893,7 @@ export class AppStoreManager {
     });
   }
 
-  /** The list saved without a module; a folder sync error leaves it written but not confirmed, and is logged. */
+  /** The changed list saved; a folder sync error leaves it written but not confirmed, and is logged. */
   private savedAgain(): 'saved' | 'unconfirmed' | 'failed' {
     try {
       return this.saveInstalled() ? 'saved' : 'failed';
@@ -1903,6 +1901,26 @@ export class AppStoreManager {
       if (!(error instanceof FolderSyncError)) throw error;
       logFolderSyncError('[AppStoreManager] The installed config', error);
       return 'unconfirmed';
+    }
+  }
+
+  /**
+   * Before an update moves anything, the list names the files in place by their sha: a cut then leaves no doubt which of
+   * two folders with one number is the listed one.
+   */
+  private listInstalledFiles(moduleName: string): void {
+    const filesSha = hashFolder(path.join(getSourceModulesDir(), moduleName));
+    const entry = this.installedConfig.modules[moduleName];
+    const before = entry.filesSha;
+    if (filesSha === null || before === filesSha) return;
+    entry.filesSha = filesSha;
+    const saved = this.savedAgain();
+    if (saved === 'failed') throw new Error(`Module ${moduleName} was not updated: the installed modules list could not be saved.`);
+    if (saved === 'unconfirmed') {
+      // The list is as it was, so the next try saves the sha again and asks the disk again.
+      entry.filesSha = before;
+      this.savedAgain();
+      throw new Error(`Module ${moduleName} was not updated: the list of installed modules could not be confirmed as saved, so its files were not replaced. Try again.`);
     }
   }
 
@@ -1963,7 +1981,7 @@ export class AppStoreManager {
 
     const entry = this.installedConfig.modules[moduleName];
     if (this.filesMissing(moduleName)) {
-      if (changeToFinish(getSourceModulesDir(), moduleName, entry.version)) throw new Error(cutChangeText(moduleName, 'installed'));
+      if (changeToFinish(getSourceModulesDir(), moduleName, entry)) throw new Error(cutChangeText(moduleName, 'installed'));
     } else if (entry || fs.existsSync(sourceTargetDir) || fs.existsSync(runtimeTargetDir)) {
       throw new Error(`Module ${moduleName} is already installed`);
     }
@@ -1987,7 +2005,7 @@ export class AppStoreManager {
       this.copyDirectory(moduleInfo.repoPath, dir);
       const version = readManifestVersion(dir);
       const next: InstalledConfig = structuredClone(this.installedConfig);
-      next.modules[moduleName] = entryOf(version);
+      next.modules[moduleName] = { ...entryOf(version), filesSha: hashFolder(dir) ?? undefined };
       return { dir, version, body: JSON.stringify(next, null, 2), base: this.installedSha, moduleInfo };
     } catch (error) {
       dropStaged(dir);
@@ -2186,6 +2204,7 @@ export class AppStoreManager {
 
       // Remove credentials if any
       this.deleteCredentials(moduleName);
+      dropPreviousVersion(moduleName);
 
       console.log(`[AppStoreManager] Uninstalled module: ${moduleName}`);
       if (unconfirmed) throw unconfirmed;
@@ -2462,23 +2481,6 @@ export class AppStoreManager {
   // ============================================================================
 
   /**
-   * Compare two semver version strings
-   * Returns: -1 (v1 < v2), 0 (equal), 1 (v1 > v2)
-   */
-  private compareVersions(v1: string, v2: string): number {
-    const parts1 = v1.replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
-    const parts2 = v2.replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
-
-    for (let i = 0; i < Math.max(parts1.length, parts2.length); i++) {
-      const p1 = parts1[i] || 0;
-      const p2 = parts2[i] || 0;
-      if (p1 < p2) return -1;
-      if (p1 > p2) return 1;
-    }
-    return 0;
-  }
-
-  /**
    * Check a single installed module for available updates
    */
   async checkModuleForUpdate(moduleName: string): Promise<ModuleUpdateCheck | null> {
@@ -2507,21 +2509,7 @@ export class AppStoreManager {
         return null;
       }
 
-      const currentRepoCommit = this.getRepoCacheCommit(repo.id);
-      const versionChanged = this.compareVersions(installed.version, moduleInfo.manifest.version) < 0;
-      const commitChanged = !!(currentRepoCommit && installed.commitHash && currentRepoCommit !== installed.commitHash);
-      const hasUpdate = versionChanged || (commitChanged && !this.installedMatchesRepo(moduleName, moduleInfo.repoPath));
-
-      return {
-        moduleName,
-        installedVersion: installed.version,
-        availableVersion: moduleInfo.manifest.version,
-        installedCommit: installed.commitHash ? installed.commitHash.substring(0, 7) : undefined,
-        availableCommit: currentRepoCommit ? currentRepoCommit.substring(0, 7) : undefined,
-        hasUpdate,
-        repoId: repo.id,
-        repoName: repo.name
-      };
+      return this.updateCheckOf(installed, moduleInfo, repo, this.getRepoCacheCommit(repo.id) ?? undefined);
     } catch (error) {
       console.error(`[AppStoreManager] Failed to check update for ${moduleName}:`, error);
       return null;
@@ -2584,7 +2572,7 @@ export class AppStoreManager {
 
       // Check each module in this repo
       const repoModulesCache = this.moduleCache.get(repoId);
-      const currentRepoCommit = this.getRepoCacheCommit(repoId);
+      const currentRepoCommit = this.getRepoCacheCommit(repoId) ?? undefined;
 
       for (const installed of modules) {
         result.checked++;
@@ -2598,24 +2586,16 @@ export class AppStoreManager {
           continue;
         }
 
-        // Detect update: commit mismatch (primary) OR version bump (secondary)
-        const versionChanged = this.compareVersions(installed.version, moduleInfo.manifest.version) < 0;
-        const commitChanged = !!(currentRepoCommit && installed.commitHash && currentRepoCommit !== installed.commitHash);
-        const hasUpdate = versionChanged || (commitChanged && !this.installedMatchesRepo(installed.name, moduleInfo.repoPath));
-
-        const updateCheck: ModuleUpdateCheck = {
-          moduleName: installed.name,
-          installedVersion: installed.version,
-          availableVersion: moduleInfo.manifest.version,
-          installedCommit: installed.commitHash ? installed.commitHash.substring(0, 7) : undefined,
-          availableCommit: currentRepoCommit ? currentRepoCommit.substring(0, 7) : undefined,
-          hasUpdate,
-          repoId: repo.id,
-          repoName: repo.name
-        };
+        let updateCheck: ModuleUpdateCheck;
+        try {
+          updateCheck = this.updateCheckOf(installed, moduleInfo, repo, currentRepoCommit);
+        } catch (error) {
+          result.errors.push({ moduleName: installed.name, error: error instanceof Error ? error.message : String(error) });
+          continue;
+        }
 
         result.updates.push(updateCheck);
-        if (hasUpdate) {
+        if (updateCheck.hasUpdate) {
           result.updatesAvailable++;
         }
       }
@@ -2628,10 +2608,33 @@ export class AppStoreManager {
     return result;
   }
 
-  /** True when the installed source has the same files as the repository's module folder. */
-  private installedMatchesRepo(moduleName: string, repoPath: string): boolean {
-    const installedHash = hashDirectory(path.join(getSourceModulesDir(), moduleName));
-    return installedHash !== null && installedHash === hashDirectory(repoPath);
+  /**
+   * Whether the repository's folder of a module is another version than the installed one, by its number or its files.
+   * The check and the update both ask it. The installed files are the ones the list names: a module's folder on this
+   * machine can hold an earlier version, or a file added after the install, and neither is a change of the repository.
+   */
+  private repoHasOther(installed: InstalledModule, repoPath: string): boolean {
+    if (readManifestVersion(repoPath) !== installed.version) return true;
+    const offered = hashFolder(repoPath);
+    if (offered === null) throw new Error(`The files of ${installed.name} in the repository could not be read`);
+    return offered !== (installed.filesSha ?? hashFolder(path.join(getSourceModulesDir(), installed.name)));
+  }
+
+  private updateCheckOf(installed: InstalledModule, moduleInfo: StoreModuleInfo, repo: AppStoreRepository, commit: string | undefined): ModuleUpdateCheck {
+    const available = moduleInfo.manifest.version;
+    const hasUpdate = this.repoHasOther(installed, moduleInfo.repoPath);
+    return {
+      moduleName: installed.name,
+      installedVersion: installed.version,
+      availableVersion: available,
+      installedCommit: installed.commitHash?.substring(0, 7),
+      availableCommit: commit?.substring(0, 7),
+      hasUpdate,
+      ...(hasUpdate ? sameNumberChange(installed, { version: available, commitHash: commit }) : {}),
+      ...(this.didNotLoad.has(installed.name) && this.didNotLoad.get(installed.name) === hashFolder(moduleInfo.repoPath) ? { didNotLoad: true as const } : {}),
+      repoId: repo.id,
+      repoName: repo.name
+    };
   }
 
   /**
@@ -2696,7 +2699,7 @@ export class AppStoreManager {
       }
 
       if (!fs.existsSync(sourceDir)) {
-        if (changeToFinish(getSourceModulesDir(), moduleName, installed.version)) return { success: false, error: cutChangeText(moduleName, 'updated') };
+        if (changeToFinish(getSourceModulesDir(), moduleName, installed)) return { success: false, error: cutChangeText(moduleName, 'updated') };
         return { success: false, error: `Module ${moduleName} has no files where it was installed, so it was not updated. Reinstall it from the App Store.` };
       }
 
@@ -2707,11 +2710,12 @@ export class AppStoreManager {
         return { success: false, error: `Module ${moduleName} no longer exists in repository` };
       }
 
-      if (this.compareVersions(installed.version, moduleInfo.manifest.version) >= 0) {
-        return { success: true, newVersion: installed.version };
+      if (!this.repoHasOther(installed, moduleInfo.repoPath)) {
+        return { success: true, newVersion: installed.version, upToDate: true };
       }
 
       takeAutoSnapshot(`update ${moduleName}`);
+      this.listInstalledFiles(moduleName);
 
       console.log(`[AppStoreManager] Backing up ${moduleName} to ${backupDir}`);
       ensureDir(path.dirname(backupDir));
@@ -2738,7 +2742,8 @@ export class AppStoreManager {
           version: copiedVersion,
           installedFrom: repo.id,
           installedAt: new Date().toISOString(),
-          commitHash
+          commitHash,
+          filesSha: hashFolder(sourceDir) ?? undefined
         };
         let unconfirmed: FolderSyncError | null = null;
         let saved: boolean;
@@ -2760,10 +2765,11 @@ export class AppStoreManager {
 
         moduleInfo.installed = true;
         moduleInfo.installedVersion = copiedVersion;
+        const change = sameNumberChange(previousInstalled, { version: copiedVersion, commitHash });
 
         // The previous folder stays beside the new one then: a power cut can still bring back a list that names it.
         if (unconfirmed) {
-          return { success: true, newVersion: copiedVersion, listUnconfirmed: listUnconfirmedText(moduleName, 'updated', unconfirmed, backupDir) };
+          return { success: true, newVersion: copiedVersion, ...change, listUnconfirmed: listUnconfirmedText(moduleName, 'updated', unconfirmed, backupDir) };
         }
 
         try {
@@ -2772,13 +2778,13 @@ export class AppStoreManager {
           console.error(`[AppStoreManager] Updated ${moduleName} but could not delete its previous version at ${oldDir}; the next App Store change or start tries again:`, cleanupError);
         }
         try {
-          fs.rmSync(backupDir, { recursive: true, force: true });
-        } catch (cleanupError) {
-          console.error(`[AppStoreManager] Updated ${moduleName} but could not delete its backup at ${backupDir}:`, cleanupError);
+          keepPreviousVersion(moduleName, backupDir, previousInstalled, this.installedConfig.modules[moduleName].installedAt);
+        } catch (keepError) {
+          console.error(`[AppStoreManager] Updated ${moduleName}, but its previous version at ${backupDir} could not be noted, so it is not put back if the new one does not load:`, keepError);
         }
 
-        console.log(`[AppStoreManager] Updated ${moduleName} from ${previousInstalled.version} to ${copiedVersion}`);
-        return { success: true, newVersion: copiedVersion };
+        console.log(`[AppStoreManager] Updated ${moduleName}${change.change ? `: ${change.change}` : ` from ${previousInstalled.version} to ${copiedVersion}`}`);
+        return { success: true, newVersion: copiedVersion, ...change };
       } catch (installError) {
         console.error(`[AppStoreManager] Install failed, rolling back:`, installError);
 
@@ -2792,7 +2798,7 @@ export class AppStoreManager {
             fs.renameSync(oldDir, sourceDir);
           }
           this.readInstalled();
-          if (this.installedConfig.modules[moduleName]?.version !== previousInstalled.version) {
+          if (JSON.stringify(this.installedConfig.modules[moduleName]) !== JSON.stringify(previousInstalled)) {
             this.installedConfig.modules[moduleName] = previousInstalled;
             let saved: boolean;
             try {
@@ -2859,13 +2865,67 @@ export class AppStoreManager {
   }
 
   /**
+   * On a bot with files, after the first load of an update failed: the files and the whole list entry from before it are
+   * put back. Null when no update waits for that load; `failed` says why the new version is still in place. `ownFiles`:
+   * the new files are why it failed, so the auto updater does not try them again.
+   */
+  async putBackPreviousVersion(moduleName: string, ownFiles: boolean): Promise<{ failed?: string } | null> {
+    if (isSharedStoreDoc(INSTALLED_CONFIG_PATH)) return null;
+    return this.lockedAsync(() => {
+      this.finishCutChanges();
+      this.readInstalled();
+      this.requireInstalledReadable();
+      const previous = previousVersionOf(moduleName);
+      const replaced = this.installedConfig.modules[moduleName];
+      if (!previous || replaced?.installedAt !== previous.replacedBy) return null;
+
+      const root = getSourceModulesDir();
+      const sourceDir = path.join(root, moduleName);
+      const buildDir = path.join(getBuildModulesDir(), moduleName);
+      const runtimeDir = path.join(getModulesDir(), moduleName);
+      const oldDir = oldFolderOf(root, moduleName);
+      let saved: 'saved' | 'unconfirmed' | 'failed';
+      try {
+        if (hashFolder(previous.dir) !== previous.entry.filesSha) throw new Error(`the copy at ${previous.dir} is not whole`);
+        const newDir = this.copyNew(moduleName, previous.dir);
+        const note = openChange(moduleName);
+        if (sourceDir !== buildDir) this.fillBuild(newDir, buildDir);
+        if (runtimeDir !== sourceDir) dropRuntimeDir(sourceDir, runtimeDir);
+        dropFolder(root, moduleName, oldDir);
+        fs.renameSync(sourceDir, oldDir);
+        fs.renameSync(newDir, sourceDir);
+        this.installedConfig.modules[moduleName] = previous.entry;
+        saved = this.savedAgain();
+        if (saved === 'failed') throw new Error('the installed modules list could not be saved');
+        endChangeNote(note);
+      } catch (error) {
+        // The list still names the new version, so this puts its folder in place again.
+        this.finishCutChanges();
+        return { failed: error instanceof Error ? error.message : String(error) };
+      }
+      if (ownFiles && replaced.filesSha) this.didNotLoad.set(moduleName, replaced.filesSha);
+      // While the save is not confirmed, a power cut can still bring back a list that names the new version.
+      if (saved === 'saved') {
+        try {
+          dropFolder(root, moduleName, oldDir);
+        } catch (error) {
+          console.error(`[AppStoreManager] The previous version of ${moduleName} is in place, but the files of the new one at ${oldDir} could not be deleted; the next App Store change or start tries again:`, error);
+        }
+      }
+      dropPreviousVersion(moduleName);
+      return {};
+    });
+  }
+
+  /**
    * Decision 35's update on a Postgres bot: today's checks and the clone refresh under the store lock, the staged copy,
    * the publish outside the lock, then the apply in the bot; none of updateModule's own backup, remove, copy or
    * rollback runs (44).
    */
   private async updateModuleShared(moduleName: string): Promise<ModuleUpdateResult> {
     let hold: StoreMutexHold;
-    let started: { version: string; sha: string | null } | null = null;
+    let started: { version: string; filesSha?: string; sha: string | null } | null = null;
+    let change: { change?: string } = {};
     try {
       hold = await takeStoreMutex();
     } catch (error) {
@@ -2879,7 +2939,7 @@ export class AppStoreManager {
         const installed = this.installedConfig.modules[moduleName];
         if (!installed) return { success: false, error: `Module ${moduleName} is not installed` };
         const record = readStoreRecord();
-        started = { version: installed.version, sha: record.ok ? record.record.modules[moduleName]?.sha ?? null : null };
+        started = { version: installed.version, filesSha: installed.filesSha, sha: record.ok ? record.record.modules[moduleName]?.sha ?? null : null };
         const repo = this.getRepository(installed.installedFrom);
         if (!repo) return { success: false, error: `Repository ${installed.installedFrom} not found` };
         const waits = record.ok && !!record.record.modules[moduleName]?.waiting;
@@ -2888,17 +2948,20 @@ export class AppStoreManager {
         }
         const moduleInfo = this.refreshRepositoryLocked(repo.id).find(m => m.manifest.name === moduleName);
         if (!moduleInfo) return { success: false, error: `Module ${moduleName} no longer exists in repository` };
-        if (this.compareVersions(installed.version, moduleInfo.manifest.version) >= 0) return { success: true, newVersion: installed.version };
+        if (!this.repoHasOther(installed, moduleInfo.repoPath)) return { success: true, newVersion: installed.version, upToDate: true };
         takeAutoSnapshot(`update ${moduleName}`);
         const commitHash = this.getRepoCacheCommit(repo.id) || undefined;
-        return this.stage('update', moduleName, moduleInfo, version => ({
+        const staged = this.stage('update', moduleName, moduleInfo, version => ({
           name: moduleName, version, installedFrom: repo.id, installedAt: new Date().toISOString(), commitHash,
         }));
+        change = sameNumberChange(installed, { version: staged.version, commitHash });
+        return staged;
       });
       if ('success' in prepared) return prepared;
       const answer = await this.publishStaged('update', moduleName, prepared);
-      const change = await this.landPublished('update', moduleName, prepared, prepared.body, answer, hold);
-      return { success: true, newVersion: prepared.version, published: change, ...(change.applied ? { applied: change.applied } : {}) };
+      const published = await this.landPublished('update', moduleName, prepared, prepared.body, answer, hold);
+      if (change.change) console.log(`[AppStoreManager] Stored the update of ${moduleName}: ${change.change}`);
+      return { success: true, newVersion: prepared.version, ...change, published, ...(published.applied ? { applied: published.applied } : {}) };
     } catch (error) {
       if (error instanceof StoreWriteError && error.status === 202) return { success: false, error: error.message, unconfirmed: true };
       if (error instanceof StoreWriteError && error.status === 409) {
@@ -2913,18 +2976,18 @@ export class AppStoreManager {
   }
 
   /**
-   * Update all modules that have available updates
+   * Update all modules that have available updates; with leaveNotLoaded, except to files that this process could not load
    */
-  async updateAllModules(): Promise<{
+  async updateAllModules(leaveNotLoaded = false): Promise<{
     success: boolean;
-    updated: Array<{ moduleName: string; oldVersion: string; newVersion: string; applied?: PublisherAnswer; published?: PublishedChange; listUnconfirmed?: string }>;
+    updated: Array<{ moduleName: string; oldVersion: string; newVersion: string; change?: string; applied?: PublisherAnswer; published?: PublishedChange; listUnconfirmed?: string }>;
     failed: Array<{ moduleName: string; error: string; unconfirmed?: true; changedElsewhere?: true; elsewhere?: ElsewhereChange }>;
     checkErrors: Array<{ moduleName: string; error: string }>;
     skipped: Array<{ moduleName: string; reason: string }>;
   }> {
     const result = {
       success: true,
-      updated: [] as Array<{ moduleName: string; oldVersion: string; newVersion: string; applied?: PublisherAnswer; published?: PublishedChange; listUnconfirmed?: string }>,
+      updated: [] as Array<{ moduleName: string; oldVersion: string; newVersion: string; change?: string; applied?: PublisherAnswer; published?: PublishedChange; listUnconfirmed?: string }>,
       failed: [] as Array<{ moduleName: string; error: string; unconfirmed?: true; changedElsewhere?: true; elsewhere?: ElsewhereChange }>,
       checkErrors: [] as Array<{ moduleName: string; error: string }>,
       skipped: [] as Array<{ moduleName: string; reason: string }>
@@ -2933,7 +2996,7 @@ export class AppStoreManager {
     // First, check for all updates
     const updateCheck = await this.checkAllModulesForUpdates();
     result.checkErrors = [...(updateCheck.errors || [])];
-    const modulesWithUpdates = updateCheck.updates.filter(u => u.hasUpdate);
+    const modulesWithUpdates = updateCheck.updates.filter(u => u.hasUpdate && !(leaveNotLoaded && u.didNotLoad));
 
     if (modulesWithUpdates.length === 0) {
       return result;
@@ -2944,11 +3007,12 @@ export class AppStoreManager {
       const oldVersion = moduleUpdate.installedVersion;
       const updateResult = await this.updateModule(moduleUpdate.moduleName);
 
-      if (updateResult.success && updateResult.newVersion && updateResult.newVersion !== oldVersion) {
+      if (updateResult.success && updateResult.newVersion && !updateResult.upToDate) {
         result.updated.push({
           moduleName: moduleUpdate.moduleName,
           oldVersion,
           newVersion: updateResult.newVersion,
+          ...(updateResult.change ? { change: updateResult.change } : {}),
           ...(updateResult.applied ? { applied: updateResult.applied } : {}),
           ...(updateResult.published ? { published: updateResult.published } : {}),
           ...(updateResult.listUnconfirmed ? { listUnconfirmed: updateResult.listUnconfirmed } : {})
@@ -2965,7 +3029,7 @@ export class AppStoreManager {
       } else {
         result.skipped.push({
           moduleName: moduleUpdate.moduleName,
-          reason: `The repository changed but the version stayed ${oldVersion}, so the files were not replaced`
+          reason: 'the files the repository holds were installed already when its turn came'
         });
       }
     }

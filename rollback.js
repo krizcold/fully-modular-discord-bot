@@ -23,6 +23,7 @@ const path = require('path');
 const CUSTOM_PATH = '/app/custom';
 const DATA_ROOT = process.env.DATA_DIR || '/data';
 const APPSTORE_MODULES_PATH = path.join(DATA_ROOT, 'appstore-modules');
+const INSTALLED_PATH = path.join(DATA_ROOT, 'global', 'appstore', 'installed.json');
 const BUILD_PATH = '/app/build';
 const DIST_PATH = '/app/dist';
 const APPLIED_VERSION_PATH = path.join(DATA_ROOT, 'applied-version.json');
@@ -406,6 +407,24 @@ function removeOthers(from, to) {
 }
 
 /**
+ * Before the App Store modules are replaced: the list of installed modules no longer says which files they have, so the
+ * next update check reads the folders
+ */
+function forgetListedFiles() {
+  const incoming = `${INSTALLED_PATH}.rollback-new`;
+  try {
+    if (!fs.existsSync(INSTALLED_PATH)) return;
+    const list = JSON.parse(fs.readFileSync(INSTALLED_PATH, 'utf8'));
+    for (const entry of Object.values(list?.modules ?? {})) delete entry?.filesSha;
+    fs.writeFileSync(incoming, JSON.stringify(list, null, 2), { flush: true });
+    fs.renameSync(incoming, INSTALLED_PATH);
+  } catch (error) {
+    fs.rmSync(incoming, { force: true });
+    console.warn(`[Rollback] ${INSTALLED_PATH} could not be changed (${error.message}), so an App Store module this rollback puts back may not be offered an update until its files in the repository change`);
+  }
+}
+
+/**
  * Remove the compiled bot. Its console's place gets a script that says so.
  */
 function removeDist() {
@@ -516,6 +535,7 @@ function restoreSnapshot(snapshot) {
   if (modulesInDatabase) {
     console.log(MODULES_SKIPPED_TEXT);
   } else {
+    if (fs.existsSync(backupAppstore)) forgetListedFiles();
     restoreSubdir(backupAppstore, APPSTORE_MODULES_PATH, 'appstore-modules');
   }
 

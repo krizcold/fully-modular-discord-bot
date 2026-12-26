@@ -78,6 +78,54 @@ it('NB133: POST /modules-and-reload on a Postgres bot, one module loaded in part
   expect(res.body).toMatchObject({ success: false, message: `Updated 3 module(s). b still starts. ${note('b')} c failed to load. ${note('a')}` });
 });
 
+describe('NB151: the web answers on a bot that keeps its data in files', () => {
+  const post = async (at: string) => {
+    const res = fakeRes();
+    await route(createUpdateRouter(bot as never), 'post', at)({ params: { name: 'alpha' }, body: {} }, res);
+    return res.body;
+  };
+
+  it('an update that kept its number: the commits in the message, and the change in the answer', async () => {
+    up.single = { success: true, moduleName: 'alpha', oldVersion: '1.0.0', newVersion: '1.0.0', change: '1.0.0 (b111216 to 5c81bf7)' };
+    expect(await post('/modules/:name')).toEqual({ success: true, moduleName: 'alpha', oldVersion: '1.0.0', newVersion: '1.0.0', change: '1.0.0 (b111216 to 5c81bf7)', message: 'Module alpha updated successfully: 1.0.0 (b111216 to 5c81bf7)' });
+    expect(await post('/module-and-reload/:name')).toMatchObject({ success: true, message: 'Updated and reloaded alpha', download: { change: '1.0.0 (b111216 to 5c81bf7)' } });
+    expect(bot.reloadModule).toHaveBeenCalledTimes(1);
+  });
+
+  it('the change is in the answer also when the list is not confirmed, or the new files did not load', async () => {
+    const same = { success: true, moduleName: 'alpha', oldVersion: '1.0.0', newVersion: '1.0.0', change: '1.0.0 (new files)' };
+    up.single = { ...same, listUnconfirmed: T9 };
+    expect(await post('/modules/:name')).toEqual({ ...same, success: false, error: T9 });
+    up.single = { ...same, published: { module: 'alpha' } };
+    bot.applyModule.mockImplementationOnce((async () => ({ outcome: 'failed', text: 'boom' })) as never);
+    expect(await post('/modules/:name')).toMatchObject({ success: false, change: '1.0.0 (new files)', error: 'boom' });
+  });
+
+  it('new files that did not load, with the version from before back: no route says that it updated', async () => {
+    const error = 'alpha was not updated: its new files did not load (boom). The version from before is back and runs.';
+    up.single = { success: true, moduleName: 'alpha', oldVersion: '1.0.0', newVersion: '1.0.0', change: '1.0.0 (new files)' };
+    bot.reloadModule.mockResolvedValueOnce({ success: false, error, putBack: true } as never);
+    const one = await post('/module-and-reload/:name');
+    expect(one).toMatchObject({ success: false, error, download: { success: false, error } });
+    expect(one.message).toBeUndefined();
+    const update = (moduleName: string) => ({ moduleName, oldVersion: '1.0.0', newVersion: '1.0.0' });
+    up.bulk = { ...bulk(), success: true, totalAttempted: 2, totalUpdated: 2, updated: [update('alpha'), update('beta')] };
+    bot.reloadModules.mockResolvedValueOnce({ success: false, reloaded: ['beta'], failed: [{ moduleName: 'alpha', error, putBack: true }] } as never);
+    expect(await post('/modules-and-reload')).toMatchObject({
+      success: false, message: `Updated 1 module(s); failed: alpha (${error}); reloaded the updated module(s)`,
+      download: { success: false, totalUpdated: 1, updated: [{ moduleName: 'beta' }], failed: [{ moduleName: 'alpha', error }] },
+    });
+  });
+
+  it('nothing to update: neither route says that it updated, and nothing is reloaded', async () => {
+    up.single = { success: true, moduleName: 'alpha', oldVersion: '1.0.0', newVersion: '1.0.0', upToDate: true };
+    const message = 'alpha is already installed at version 1.0.0, so nothing was updated.';
+    expect(await post('/modules/:name')).toMatchObject({ success: true, message });
+    expect(await post('/module-and-reload/:name')).toMatchObject({ success: true, reload: null, message });
+    expect(bot.reloadModule).not.toHaveBeenCalled();
+  });
+});
+
 describe('row 72: the update routes with T9', () => {
   it('POST /modules/:name answers success false with T9 and both versions', async () => {
     const res = fakeRes();

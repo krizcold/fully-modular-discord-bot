@@ -31,14 +31,15 @@ async function postModulesAndReload(reload: any = { success: true, reloaded: [] 
 }
 
 describe('C16-4 updateAllModules reports what it did not apply', () => {
-  it('lists a flagged module whose version did not change as skipped', async () => {
+  it('lists as skipped a flagged module that needs nothing any more, and as updated one whose number stayed the same', async () => {
     const m = fakeManager(
-      { updates: [flagged('a'), flagged('b')], errors: [] },
-      { a: { success: true, newVersion: '1.1.0' }, b: { success: true, newVersion: '1.0.0' } },
+      { updates: [flagged('a'), flagged('b'), flagged('c')], errors: [] },
+      { a: { success: true, newVersion: '1.1.0' }, b: { success: true, newVersion: '1.0.0', upToDate: true }, c: { success: true, newVersion: '1.0.0', change: '1.0.0 (new files)' } },
     );
     const r = await (AppStoreManager.prototype.updateAllModules as any).call(m);
-    expect(r.updated.map((u: any) => u.moduleName)).toEqual(['a']);
-    expect(r.skipped.map((s: any) => s.moduleName)).toEqual(['b']);
+    expect(r.updated.map((u: any) => u.moduleName)).toEqual(['a', 'c']);
+    expect(r.updated[1]).toEqual({ moduleName: 'c', oldVersion: '1.0.0', newVersion: '1.0.0', change: '1.0.0 (new files)' });
+    expect(r.skipped).toEqual([{ moduleName: 'b', reason: 'the files the repository holds were installed already when its turn came' }]);
     expect(r.success).toBe(true);
   });
 

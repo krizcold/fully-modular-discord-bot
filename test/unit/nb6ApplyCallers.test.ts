@@ -191,6 +191,14 @@ describe('rows 146 and 221: the module auto-updater on a Postgres bot', () => {
     ]);
   });
 
+  it('NB151: other files under the same number are applied as any update, and the next tick finds nothing', async () => {
+    const files = { ...V1, 'index.js': 'exports.v = 11;\n' };
+    const { m } = await installed(files);
+    await tick(/^\[ModuleAutoUpdater\] Hot-reloaded/);
+    expect(rig.live('m')).toEqual(files);
+    expect((await m.checkAllModulesForUpdates()).updatesAvailable).toBe(0);
+  });
+
   it('T9: the new version failed to load here; logged, the previous version kept, no reload', async () => {
     await installed(FAILING);
     await tick(/was updated, but it failed to load/);
@@ -371,6 +379,17 @@ describe('a JSON bot (guard)', () => {
     await tick(/Hot-reloaded/);
     expect(h.reloads).toEqual([['m']]);
     expect(rig.live('m')).toEqual(V2);
+  });
+
+  it('NB151: the panel reloads nothing when the module needs no update any more, and says so in the log', async () => {
+    await installed(V1);
+    await updateManagerPanel.handleButton!({
+      client: {}, interaction: { message: { id: 'p-same' } }, panelId: 'update_manager', userId: 'u1', guildId: 'g1',
+      accessMethod: 'direct_command', navigationStack: [],
+    } as never, 'update_module_m');
+    await vi.waitFor(() => { if (h.stamps.length === 0) throw new Error('not settled'); }, { timeout: 10_000, interval: 5 });
+    expect(h.reloads).toEqual([]);
+    expect(rig.state.lines).toContain('[UpdateManagerPanel] m is already installed at version 1.0.0, so nothing was updated');
   });
 
   it('the panel reloads the module it updated', async () => {

@@ -468,7 +468,7 @@ export function buildPanelView(
       detailsContent += `Updates available: ${combinedCheck.modules.updatesAvailable}\n`;
       const modulesWithUpdates = combinedCheck.modules.updates.filter(u => u.hasUpdate);
       for (const mod of modulesWithUpdates) {
-        detailsContent += `  • ${mod.moduleName}: ${mod.installedVersion} → ${mod.availableVersion}\n`;
+        detailsContent += `  • ${mod.moduleName}: ${mod.change ?? `${mod.installedVersion} → ${mod.availableVersion}`}\n`;
       }
       detailsContent += 'Hot-reload (no restart needed)\n';
     } else if (combinedCheck.modules.checked && combinedCheck.modules.totalInstalled === 0) {
@@ -764,6 +764,8 @@ async function handleUpdateSingleModule(context: PanelContext, moduleName: strin
       if (result.success && result.applied) {
         if (result.applied.text) console.warn(`[UpdateManagerPanel] ${result.applied.text}`);
         else console.log(`[UpdateManagerPanel] Hot-reloaded ${moduleName}`);
+      } else if (result.upToDate) {
+        console.log(`[UpdateManagerPanel] ${moduleName} is already installed at version ${result.newVersion}, so nothing was updated`);
       } else if (result.success) {
         console.log(`[UpdateManagerPanel] Downloaded ${moduleName} update, hot-reloading...`);
 

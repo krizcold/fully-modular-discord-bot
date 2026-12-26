@@ -50,15 +50,17 @@ async function runModuleUpdateCheck(): Promise<void> {
     const installed = manager.getInstalledModules();
     if (installed.length === 0) return;
 
-    // Check for updates (refreshes repos and compares versions)
+    // Check for updates (refreshes repos and compares each module's files)
     const checkResult = await manager.checkAllModulesForUpdates();
     if (!checkResult.success || checkResult.updatesAvailable === 0) return;
 
-    const modulesWithUpdates = checkResult.updates.filter(u => u.hasUpdate);
+    // Files that did not load are not tried again by the timer until the repository's change.
+    const modulesWithUpdates = checkResult.updates.filter(u => u.hasUpdate && !u.didNotLoad);
+    if (modulesWithUpdates.length === 0) return;
     console.log(`[ModuleAutoUpdater] ${modulesWithUpdates.length} module update(s) available, downloading...`);
 
     // Download updates; on a Postgres bot each update is applied inside updateModule (NB6 decision 44)
-    const updateResult = await manager.updateAllModules();
+    const updateResult = await manager.updateAllModules(true);
     for (const f of updateResult.failed) {
       if (!f.changedElsewhere) continue;
       const by = f.elsewhere?.by ?? null;

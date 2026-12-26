@@ -16,7 +16,7 @@ import fs from 'fs';
 import { dropModuleFiles } from './moduleFileCache';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
-import { filesThatDidNotLoad, foldersOnOldMain, ModuleLoader, hotLoadRefusal, waitsForRestart } from './moduleLoader';
+import { filesThatDidNotLoad, foldersOnOldMain, lastLoadedBefore, ModuleLoader, hotLoadRefusal, waitsForRestart, type FileNotLoaded } from './moduleLoader';
 import { outsideModules, runAsModule } from './moduleHandlers';
 import { beginHotLoad, endHotLoad } from './moduleHooks';
 import type { LeftOut } from '../fleet/discordState';
@@ -39,14 +39,15 @@ import { createAllSettingsPanels } from './settings/settingsPanelFactory';
 import { STOPPED_SERVING_TEXT, stoppedServing } from './servingGate';
 import { getMetricsCollector } from './metrics/metricsCollector';
 import { resolveClientApplication } from './clientApplication';
-import { beginReload, endReload, recordHeldBack, recordLoadFailure } from './loadFailures';
+import { beginReload, endReload, getLoadFailures, recordHeldBack, recordLoadFailure } from './loadFailures';
 import { buildMarkOf, errnoText, leaveBuildMarkOff, putBuildMarkBack, readBuildMark, syncWithin, takeBuildMark, type TakenMark } from './buildMark';
 import { compileEnded, compileStarted } from './compileRecord';
 import { dropCompiledNotes, endedChangeNotes } from './moduleChangeNote';
+import { dropPreviousVersion, previousVersionOf } from './previousVersion';
 import { forgetIntentLeftOut, intentLeftOut, namesOf } from './privilegedIntents';
 import {
   applyOfStart, applyTails, closeWindow, endStart, INITIALIZER_LATE_MS, INITIALIZER_WAIT_MS, markLate, openWindow, startEndFailed, startModule,
-  startShaOf, startStateOf, type ModuleStart, type StartResult, type StartState,
+  startFailureOf, startShaOf, startStateOf, type ModuleStart, type StartResult, type StartState,
 } from './moduleCrashes';
 
 /** T31 (decisions 93, 104 and 109): a reload refused while the module's start is open or its last change unfinished. */
@@ -246,12 +247,14 @@ export interface ReloadResult {
   duration?: number;
   /** On a success: the files that did not load and why, and a change that waits for a restart of the bot. */
   note?: string;
+  /** On a failure: the module was just updated, its new version did not load, and the files and list entry from before are back. */
+  putBack?: true;
 }
 
 export interface BulkReloadResult {
   success: boolean;
   reloaded: string[];
-  failed: Array<{ moduleName: string; error: string }>;
+  failed: Array<{ moduleName: string; error: string; putBack?: true }>;
   /** The `note` of each reloaded module that has one. */
   notes?: Array<{ moduleName: string; note: string }>;
   compileDuration: number;
@@ -531,9 +534,11 @@ export function recompileTypeScript(opts: { timeoutMs?: number } = {}): Promise<
   return next.result;
 }
 
+const ownFile = (file: string, moduleName: string): boolean => `/${file}`.includes(`/bot/modules/${moduleName}/`);
+
 /** Files that do not compile are then what keeps the module from loading, whatever intent the version before them needed. */
 function dropIntentReason(moduleName: string, compile: CompileResult): void {
-  if (compile.diagnostics.some(diag => `/${diag.file}`.includes(`/bot/modules/${moduleName}/`))) forgetIntentLeftOut(moduleName);
+  if (compile.diagnostics.some(diag => ownFile(diag.file, moduleName))) forgetIntentLeftOut(moduleName);
 }
 
 /**
@@ -905,6 +910,118 @@ export async function reloadModule(client: Client, moduleName: string): Promise<
   }
 }
 
+/** One module's compile and load; `cause` is the bare reason of a failure and `refused` a load that was not tried. */
+interface OneLoad {
+  success: boolean;
+  error?: string;
+  cause?: string;
+  note?: string;
+  refused?: true;
+  /** A failure of the module's own files; one that has another reason can pass. */
+  ownFiles?: boolean;
+  /** The loader went on without the files that failed, so the new copy runs. */
+  inPart?: true;
+  /** The copy that a load counted as failed left registered. */
+  failedCopy?: LoadedModule;
+  unloaded: CapturedCommand[];
+}
+
+/** Whether the module's version from before its update is kept until the new files have loaded. */
+const updateWaits = (moduleName: string): boolean => !stoppedServing() && previousVersionOf(moduleName) !== null;
+
+/**
+ * Why a module is not loaded after this compile; null when it is. With `besideOthers`, for an update and the version put
+ * back after one, type errors count only in the module's own files, as in an apply (moduleApply.ts).
+ */
+function notCompiled(moduleName: string, compile: CompileResult, besideOthers: boolean): { error: string; ownFiles: boolean } | null {
+  if (!compile.success) {
+    const own = compile.diagnostics.find(diag => ownFile(diag.file, moduleName));
+    if (besideOthers && own) return { error: `${own.file}:${own.line} ${own.text}`, ownFiles: true };
+    if (!besideOthers || compile.diagnostics.length === 0) return { error: `Compilation failed: ${compile.error}`, ownFiles: false };
+  }
+  const missing = notInDistText(compile, moduleName);
+  return missing === null ? null : { error: missing, ownFiles: false };
+}
+
+/** The files of the registered copy whose failure its load recorded; none when no copy is registered. */
+function recordedFiles(moduleName: string): FileNotLoaded[] {
+  const module = getModuleRegistry().getModule(moduleName);
+  if (!module) return [];
+  const recorded = new Set(getLoadFailures().map(what => path.resolve(what)));
+  return filesThatDidNotLoad(moduleName).filter(({ file }) => recorded.has(path.resolve(module.path, file)));
+}
+
+/** recordedFiles of the version from before a waiting update; none when that version is not the one that runs. */
+function recordedBefore(moduleName: string): FileNotLoaded[] {
+  const previous = previousVersionOf(moduleName);
+  return previous && lastLoadedBefore(moduleName, previous.at) ? recordedFiles(moduleName) : [];
+}
+
+/** Why the load of an update counts as failed although the loader went on, as in an apply; null when it does not. `before`: its recordedBefore, read before the load. */
+function failedUpdate(moduleName: string, before: FileNotLoaded[], start: ModuleStart | undefined): { cause: string; error: string } | null {
+  if (!updateWaits(moduleName)) return null;
+  const rejected = start && !start.late ? startFailureOf(start) : undefined;
+  if (rejected !== undefined) return { cause: rejected, error: rejected };
+  const fresh = recordedFiles(moduleName).filter(({ file }) => !before.some(f => f.file === file));
+  if (fresh.length === 0) return null;
+  return { cause: fresh.map(({ file, error }) => `${file}: ${error}`).join(', '), error: filesText(moduleName)! };
+}
+
+async function loadCompiled(client: Client, moduleName: string, compile: CompileResult, besideOthers = updateWaits(moduleName)): Promise<OneLoad> {
+  const why = notCompiled(moduleName, compile, besideOthers);
+  if (why) {
+    dropIntentReason(moduleName, compile);
+    recordLoadFailure(moduleName);
+    return { success: false, ...why, unloaded: [] };
+  }
+  const running = getModuleRegistry().getModule(moduleName);
+  const before = recordedBefore(moduleName);
+  const loaded = await loadModuleUnmarked(client, moduleName);
+  const failed = loaded.success ? failedUpdate(moduleName, before, loaded.start) : null;
+  const registered = getModuleRegistry().getModule(moduleName);
+  return {
+    success: loaded.success && failed === null, unloaded: loaded.unloaded ?? [],
+    // A load that threw with its copy registered failed at Discord's command list.
+    ownFiles: failed !== null || loaded.unloaded === undefined || loaded.notRunning === true,
+    ...(loaded.error === undefined ? {} : { error: loaded.notRunning ? notRunningText(moduleName, loaded.error) : loaded.error, cause: loaded.error }),
+    ...(failed ? { ...failed, inPart: true as const } : {}),
+    ...(registered && registered !== running ? { failedCopy: registered } : {}),
+    ...(loaded.note === undefined ? {} : { note: loaded.note }),
+    ...(loaded.refused === undefined ? {} : { refused: true as const }),
+  };
+}
+
+/** Loads the version from before the update once it is back. When that fails too, the copy the failed update left does not go on running. */
+async function loadPutBack(client: Client, moduleName: string, compile: CompileResult, failedCopy: LoadedModule | undefined): Promise<OneLoad> {
+  const again = await loadCompiled(client, moduleName, compile, true);
+  if (!again.success && failedCopy && getModuleRegistry().getModule(moduleName) === failedCopy) await clearFailedLoad(moduleName, again.unloaded);
+  return again;
+}
+
+/** After an update failed: the version from before goes back in place. Null when there is none to put back. */
+async function putBackFiles(moduleName: string, ownFiles: boolean): Promise<{ failed?: string } | null> {
+  if (!updateWaits(moduleName)) return null;
+  try {
+    const { getAppStoreManager } = await import('./appStoreManager');
+    return await getAppStoreManager().putBackPreviousVersion(moduleName, ownFiles);
+  } catch (error) {
+    return { failed: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function stillNewText(moduleName: string, error: string, failed: string): string {
+  const text = `${error}${/[.!?]$/.test(error) ? '' : '.'} The version of ${moduleName} from before the update could not be put back (${failed}), so the new files stay in place.`;
+  console.error(`[Reloader] ${text}`);
+  return text;
+}
+
+function putBackText(moduleName: string, cause: string, again: OneLoad): string {
+  const back = again.success ? 'is back and runs' : `is back, but it did not load either (${again.cause ?? again.error})`;
+  const text = `${moduleName} was not updated: its new files did not load (${cause}). The version from before ${back}.${again.success && again.note ? ` ${again.note}` : ''}`;
+  console.error(`[Reloader] ${text}`);
+  return text;
+}
+
 async function reloadModuleBody(client: Client, moduleName: string): Promise<ReloadResult> {
   if (reloadingModules.has(moduleName)) {
     return { success: false, moduleName, error: 'Module is already being reloaded' };
@@ -918,21 +1035,30 @@ async function reloadModuleBody(client: Client, moduleName: string): Promise<Rel
 
   try {
     // Nothing is unloaded before the compile, so a compile that fails leaves the running copy in place.
-    const compile = await recompileTypeScript();
-    if (!compile.success) {
-      dropIntentReason(moduleName, compile);
-      recordLoadFailure(moduleName);
-      return { success: false, moduleName, error: `Compilation failed: ${compile.error}`, duration: Date.now() - start };
+    const loaded = await loadCompiled(client, moduleName, await recompileTypeScript());
+    let { success, error } = loaded;
+    let putBack = false;
+    if (success) {
+      dropPreviousVersion(moduleName);
+    } else if (!loaded.refused) {
+      const back = await putBackFiles(moduleName, loaded.ownFiles === true);
+      if (back?.failed !== undefined) {
+        error = stillNewText(moduleName, error!, back.failed);
+      } else if (back) {
+        const again = await loadPutBack(client, moduleName, await recompileTypeScript(), loaded.failedCopy);
+        loaded.unloaded.push(...again.unloaded);
+        error = putBackText(moduleName, loaded.cause ?? error!, again);
+        putBack = true;
+      } else if (loaded.inPart) {
+        success = true;
+        error = undefined;
+      }
     }
-    const missing = notInDistText(compile, moduleName);
-    if (missing !== null) {
-      recordLoadFailure(moduleName);
-      return { success: false, moduleName, error: missing, duration: Date.now() - start };
-    }
-    const loaded = await loadModuleUnmarked(client, moduleName);
-    await removeDeadCommands(client, moduleName, loaded.unloaded ?? []);
-    const error = loaded.notRunning ? notRunningText(moduleName, loaded.error!) : loaded.error;
-    return { success: loaded.success, moduleName, ...(error === undefined ? {} : { error }), duration: Date.now() - start, ...(loaded.note === undefined ? {} : { note: loaded.note }) };
+    await removeDeadCommands(client, moduleName, loaded.unloaded);
+    return {
+      success, moduleName, ...(error === undefined ? {} : { error }), duration: Date.now() - start,
+      ...(!success || loaded.note === undefined ? {} : { note: loaded.note }), ...(putBack ? { putBack: true as const } : {}),
+    };
   } finally {
     reloadingModules.delete(moduleName);
   }
@@ -978,49 +1104,80 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
   for (const name of available) reloadingModules.add(name);
   const starts: ModuleStart[] = [];
   let thrown: unknown;
+  /** The updates that failed and whose files from before are back; those load last. */
+  const back: Array<{ failure: BulkReloadResult['failed'][number]; cause: string; failedCopy?: LoadedModule }> = [];
+  const unloaded = new Map<string, CapturedCommand[]>();
+  const fail = (moduleName: string, error: string): BulkReloadResult['failed'][number] => {
+    const failure = { moduleName, error };
+    result.failed.push(failure);
+    return failure;
+  };
+  const putBack = async (failure: BulkReloadResult['failed'][number], cause: string, ownFiles: boolean, failedCopy?: LoadedModule): Promise<boolean> => {
+    const answer = await putBackFiles(failure.moduleName, ownFiles);
+    if (answer?.failed !== undefined) failure.error = stillNewText(failure.moduleName, failure.error, answer.failed);
+    else if (answer) back.push({ failure, cause, failedCopy });
+    return answer !== null;
+  };
+  const loadedWell = (name: string): void => {
+    result.reloaded.push(name);
+    dropPreviousVersion(name);
+    const note = noteOf(name);
+    if (note !== null) (result.notes ??= []).push({ moduleName: name, note });
+  };
 
   try {
     // 1. Single recompile for all changes, so the gate reads the manifest the compile produced
-    const compile = await recompileTypeScript();
+    let compile = await recompileTypeScript();
     result.compileDuration = compile.duration;
-    if (!compile.success) {
-      result.success = false;
-      for (const name of available) {
+
+    // The updates that do not compile go back first, so that their files keep no other module from loading.
+    let left = available;
+    for (;;) {
+      const bad = left.flatMap(name => {
+        const why = updateWaits(name) ? notCompiled(name, compile, true) : null;
+        return why ? [{ name, why }] : [];
+      });
+      if (bad.length === 0) break;
+      for (const { name, why } of bad) {
         dropIntentReason(name, compile);
         recordLoadFailure(name);
-        result.failed.push({ moduleName: name, error: `Compilation failed: ${compile.error}` });
+        await putBack(fail(name, why.error), why.error, why.ownFiles);
       }
-      result.totalDuration = Date.now() - start;
-      return result;
+      left = left.filter(name => !bad.some(b => b.name === name));
+      compile = await recompileTypeScript();
     }
 
     // Each module's start opens before step 2's unloads (decision 89); a refused one is neither unloaded nor loaded.
     const targets = new Map<string, { manifest: ModuleManifest; modulePath: string; start: ModuleStart }>();
-    for (const name of available) {
+    /** The other updates that failed; their files go back once every load was tried. */
+    const failedUpdates: Array<() => Promise<unknown>> = [];
+    for (const name of left) {
       if (stoppedServing()) {
-        result.failed.push({ moduleName: name, error: STOPPED_SERVING_TEXT });
+        fail(name, STOPPED_SERVING_TEXT);
         continue;
       }
       const unfinished = unfinishedChange(name);
       if (unfinished) {
-        result.failed.push({ moduleName: name, error: unfinished });
+        fail(name, unfinished);
         continue;
       }
-      const missing = notInDistText(compile, name);
-      if (missing !== null) {
+      const why = notCompiled(name, compile, updateWaits(name));
+      if (why) {
+        dropIntentReason(name, compile);
         recordLoadFailure(name);
-        result.failed.push({ moduleName: name, error: missing });
+        fail(name, why.error);
         continue;
       }
       const target = resolveHotLoad(client, name);
       if ('error' in target) {
         recordLoadFailure(name);
-        result.failed.push({ moduleName: name, error: target.error });
+        const failure = fail(name, target.error);
+        if (!target.refused) failedUpdates.push(() => putBack(failure, target.error, true));
         continue;
       }
       const opened = startModule(name, startShaOf(name), target.manifest.version, target.modulePath);
       if (opened === 'held' || opened === 'starting') {
-        result.failed.push({ moduleName: name, error: refusedLoad(name, target.manifest.version, opened) });
+        fail(name, refusedLoad(name, target.manifest.version, opened));
         continue;
       }
       starts.push(opened);
@@ -1029,7 +1186,7 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
     const accepted = [...targets.keys()];
 
     // 2. Unload only the accepted modules, all before the first load: one may import another's files
-    const unloaded = new Map<string, CapturedCommand[]>();
+    const before = new Map(accepted.map(name => [name, recordedBefore(name)]));
     for (const name of accepted) unloaded.set(name, await clearForLoad(name, targets.get(name)!.modulePath));
 
     // 3. Reload each module via ModuleLoader
@@ -1043,16 +1200,36 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
         } finally {
           closeWindow(begun);
         }
-        result.reloaded.push(name);
-        const note = noteOf(name);
-        if (note !== null) (result.notes ??= []).push({ moduleName: name, note });
+        const failed = failedUpdate(name, before.get(name)!, begun);
+        if (failed) {
+          const failedCopy = getModuleRegistry().getModule(name);
+          failedUpdates.push(async () => {
+            const failure = { moduleName: name, error: failed.error };
+            if (await putBack(failure, failed.cause, true, failedCopy)) result.failed.push(failure);
+            else loadedWell(name);
+          });
+        } else {
+          loadedWell(name);
+        }
       } catch (error: any) {
         recordLoadFailure(name);
         const cause = error?.message || String(error);
         const notRunning = await clearFailedLoad(name, unloaded.get(name)!);
-        result.failed.push({ moduleName: name, error: notRunning ? notRunningText(name, cause) : cause });
+        const failure = fail(name, notRunning ? notRunningText(name, cause) : cause);
+        failedUpdates.push(() => putBack(failure, cause, true));
         if (!begun.late) await endStart(begun, { failed: error });
       }
+    }
+
+    // 4. Compile and load what was put back
+    const compiled = back.length;
+    for (const settle of failedUpdates) await settle();
+    if (back.length > compiled) compile = await recompileTypeScript();
+    for (const { failure, cause, failedCopy } of back) {
+      const again = await loadPutBack(client, failure.moduleName, compile, failedCopy);
+      unloaded.set(failure.moduleName, [...(unloaded.get(failure.moduleName) ?? []), ...again.unloaded]);
+      failure.error = putBackText(failure.moduleName, cause, again);
+      failure.putBack = true;
     }
 
     // Discord is asked only now: the modules after a failed one are unloaded until their own load.

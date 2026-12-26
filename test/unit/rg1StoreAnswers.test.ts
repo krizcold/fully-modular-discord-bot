@@ -196,6 +196,17 @@ describe("an update refused because installed.json changed elsewhere names what 
     expect(result).toMatchObject({ success: false, changedElsewhere: true, elsewhere: { kind: 'other', by: 'BRAVO' } });
   });
 
+  it('with no sha of m in the record at the start, other files listed under the same number: m itself changed', async () => {
+    const m = await installed();
+    const read = readStoreRecord();
+    if (!read.ok) throw new Error(read.reason);
+    const { m: _gone, ...others } = read.record.modules;
+    writeStoreRecord({ ...read.record, modules: others });
+    clone(V2);
+    rig.state.rows.put(INSTALLED, JSON.stringify({ modules: { m: { version: '1.0.0', filesSha: 'f'.repeat(64) } } }));
+    expect(await m.updateModule('m')).toMatchObject({ success: false, changedElsewhere: true, elsewhere: { kind: 'module', by: 'BRAVO' } });
+  });
+
   it("a backend with no shared read answers that there is no database", async () => {
     const backend = rig.state.pg.backend as any;
     const real = backend.sharedSelect;

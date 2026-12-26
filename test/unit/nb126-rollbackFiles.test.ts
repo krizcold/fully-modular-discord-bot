@@ -156,6 +156,23 @@ describe.each([
     expect(buildLeft()).toEqual(GONE);
   });
 
+  it('takes the sha of the files out of the list of installed modules before it replaces them, and keeps the rest of it', async () => {
+    const list = dataPath('global', 'appstore', 'installed.json');
+    const m = { name: 'm', version: '1.0.0', installedFrom: 'r', installedAt: '2026-12-25T00:00:00.000Z', commitHash: 'b' };
+    plant(path.dirname(list), { 'installed.json': JSON.stringify({ modules: { m: { ...m, filesSha: 'f' } } }) });
+    copyFails(owner(), copy, Object.keys(NEW).length + 1);
+    expect((await run()).text).toBe(unfinished(modulesName));
+    expect(JSON.parse(fs.readFileSync(list, 'utf8'))).toEqual({ modules: { m } });
+    vi.restoreAllMocks();
+    quiet();
+    expect((await run()).ok).toBe(true);
+    expect(fs.readdirSync(path.dirname(list))).toEqual(['installed.json']);
+    fs.writeFileSync(list, 'not a list');
+    expect((await run()).ok).toBe(true);
+    expect(fs.readFileSync(list, 'utf8')).toBe('not a list');
+    fs.rmSync(list);
+  });
+
   it('a copy that fails at the second file: every file is there as the old or the new one, the build stays, and a second run ends whole', async () => {
     const before = read(backup);
     copyFails(owner(), copy, 2);

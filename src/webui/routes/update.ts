@@ -18,7 +18,8 @@ import {
   triggerModuleUpdate,
   triggerAllModuleUpdates,
   describeBulkModuleUpdate,
-  type BulkModuleUpdateResult
+  type BulkModuleUpdateResult,
+  type ModuleUpdateResult
 } from '../../updater';
 
 /** The time a request takes to arrive makes the moment worked out from its `ago` too late by as much. */
@@ -205,6 +206,31 @@ async function restoreDir(from: string, to: string, name: string): Promise<void>
   }
 }
 
+/**
+ * Before a rollback replaces the App Store modules: the list of installed modules no longer says which files they have,
+ * so the next update check reads the folders. Mirrors forgetListedFiles in rollback.js.
+ */
+async function forgetListedFiles(): Promise<void> {
+  const file = dataPath('global', 'appstore', 'installed.json');
+  const incoming = `${file}${INCOMING_SUFFIX}`;
+  try {
+    let text: string;
+    try {
+      text = await fs.promises.readFile(file, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    const list = JSON.parse(text);
+    for (const entry of Object.values<any>(list?.modules ?? {})) delete entry?.filesSha;
+    await fs.promises.writeFile(incoming, JSON.stringify(list, null, 2), { flush: true });
+    await fs.promises.rename(incoming, file);
+  } catch (error) {
+    await fs.promises.rm(incoming, { force: true }).catch(() => undefined);
+    console.warn(`[Rollback] ${file} could not be changed (${causeOf(error)}), so an App Store module this rollback puts back may not be offered an update until its files in the repository change`);
+  }
+}
+
 /** Removes the compiled bot. Its console's place gets a script that says so. */
 async function removeDist(): Promise<void> {
   try {
@@ -224,15 +250,22 @@ type Published = { published?: PublishedChange; applied?: unknown };
 /** NB6 decisions 44 and 61: the change a stored update in the web UI hands to the bot's `module:apply`; none in the bot or on a JSON bot. */
 const toApply = (result: Published): PublishedChange | null => (result.published && !result.applied ? result.published : null);
 
-/** On a Postgres bot, a successful update that stored no version: the installed one is the repository's already. */
-const nothingStored = (result: Published): boolean => resolveDataBackend() === 'postgres' && !result.published && !result.applied;
+const updatedText = (name: string, result: ModuleUpdateResult): string =>
+  `Module ${name} updated successfully${result.change ? `: ${result.change}` : ` from ${result.oldVersion} to ${result.newVersion}`}`;
 
-const nothingStoredText = (name: string, version: string | undefined): string => `${name} is already installed at version ${version}, so nothing was updated.`;
+const upToDateText = (name: string, version: string | undefined): string => `${name} is already installed at version ${version}, so nothing was updated.`;
 
 /** An update result as the route answers it: the staged folder and the writer stay inside the process. */
 function shown<T extends Published>(result: T): Omit<T, 'published'> {
   const { published: _published, ...rest } = result;
   return rest;
+}
+
+/** The updates whose new files did not load and whose version from before is back: they are failed updates. */
+function withPutBack(result: BulkModuleUpdateResult, putBack: Array<{ moduleName: string; error: string }>): BulkModuleUpdateResult {
+  if (putBack.length === 0) return result;
+  const updated = result.updated.filter(u => !putBack.some(p => p.moduleName === u.moduleName));
+  return { ...result, success: false, totalUpdated: updated.length, updated, failed: [...result.failed, ...putBack.map(({ moduleName, error }) => ({ moduleName, error }))] };
 }
 
 /** The sentence, then each apply's text (decision 61), as sentences. */
@@ -424,7 +457,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
       if (change) {
         const answer = await botManager.applyModule(change);
         if (answer.outcome === 'failed') {
-          res.json({ success: false, moduleName: result.moduleName, oldVersion: result.oldVersion, newVersion: result.newVersion, apply: answer, error: answer.text });
+          res.json({ success: false, moduleName: result.moduleName, oldVersion: result.oldVersion, newVersion: result.newVersion, ...(result.change ? { change: result.change } : {}), apply: answer, error: answer.text });
           return;
         }
         res.json({
@@ -432,20 +465,20 @@ export function createUpdateRouter(botManager: BotManager): Router {
           moduleName: result.moduleName,
           oldVersion: result.oldVersion,
           newVersion: result.newVersion,
+          ...(result.change ? { change: result.change } : {}),
           apply: answer,
-          message: answer.text ?? `Module ${name} updated successfully from ${result.oldVersion} to ${result.newVersion}`
+          message: answer.text ?? updatedText(name, result)
         });
       } else if (result.success && result.listUnconfirmed) {
-        res.json({ success: false, moduleName: result.moduleName, oldVersion: result.oldVersion, newVersion: result.newVersion, error: result.listUnconfirmed });
+        res.json({ success: false, moduleName: result.moduleName, oldVersion: result.oldVersion, newVersion: result.newVersion, ...(result.change ? { change: result.change } : {}), error: result.listUnconfirmed });
       } else if (result.success) {
         res.json({
           success: true,
           moduleName: result.moduleName,
           oldVersion: result.oldVersion,
           newVersion: result.newVersion,
-          message: nothingStored(result)
-            ? nothingStoredText(name, result.newVersion)
-            : `Module ${name} updated successfully from ${result.oldVersion} to ${result.newVersion}`
+          ...(result.change ? { change: result.change } : {}),
+          message: result.upToDate ? upToDateText(name, result.newVersion) : updatedText(name, result)
         });
       } else {
         res.json({
@@ -545,13 +578,17 @@ export function createUpdateRouter(botManager: BotManager): Router {
       const updatedNames = updateResult.updated.map(u => u.moduleName);
       const reloadResult = await botManager.reloadModules(updatedNames);
       const notes: Array<string | undefined> = (reloadResult?.notes ?? []).map((n: { note?: string }) => n.note);
+      const notReloaded: Array<{ moduleName: string; error: string; putBack?: true }> = reloadResult?.failed ?? [];
+      const settled = withPutBack(updateResult, notReloaded.filter(f => f.putBack));
+      const reloaded = reloadResult?.success || (settled !== updateResult && notReloaded.every(f => f.putBack));
+      const clause = !reloaded ? 'reload had issues' : settled.totalUpdated > 0 ? 'reloaded the updated module(s)' : undefined;
 
       res.json({
-        success: updateResult.success && (reloadResult?.success !== false),
-        download,
+        success: settled.success && (reloadResult?.success !== false),
+        download: { ...settled, updated: settled.updated.map(shown) },
         reload: reloadResult,
         ...noteField(notes),
-        message: withTexts(describeBulkModuleUpdate(updateResult, reloadResult?.success ? 'reloaded the updated module(s)' : 'reload had issues'), notesOf(notes))
+        message: withTexts(describeBulkModuleUpdate(settled, clause), notesOf(notes))
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -599,13 +636,18 @@ export function createUpdateRouter(botManager: BotManager): Router {
         return;
       }
 
-      if (nothingStored(updateResult)) {
-        res.json({ success: true, download, reload: null, message: nothingStoredText(name, updateResult.newVersion) });
+      if (updateResult.upToDate) {
+        res.json({ success: true, download, reload: null, message: upToDateText(name, updateResult.newVersion) });
         return;
       }
 
       // Step 2: Hot-reload the module
       const reloadResult = await botManager.reloadModule(name);
+
+      if (reloadResult?.putBack) {
+        res.json({ success: false, download: { ...download, success: false, error: reloadResult.error }, reload: reloadResult, error: reloadResult.error });
+        return;
+      }
 
       if (updateResult.listUnconfirmed) {
         res.json({ success: false, download, reload: reloadResult, error: updateResult.listUnconfirmed });
@@ -823,6 +865,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
           await restoreDir(backupCustom, '/app/custom', '/app/custom');
         }
         if (kinds[1] === 'dir' && !modulesInDatabase) {
+          await forgetListedFiles();
           await restoreDir(backupAppstore, dataPath('appstore-modules'), '/data/appstore-modules');
         }
 

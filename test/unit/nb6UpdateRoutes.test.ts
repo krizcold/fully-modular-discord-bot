@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // AppStoreManager's in the web UI process on its sessions over helpers/sharedRows.ts's tables; the bot child is
 // helpers/forkMock.ts's fake behind a real BotManager, answering as the bot's handler answers.
 
-const h = vi.hoisted(() => ({ dirs: { source: '', build: '', dist: '', dev: '' } }));
+const h = vi.hoisted(() => ({ dirs: { source: '', build: '', dist: '', dev: '' }, head: 'a'.repeat(40) }));
 const safety = vi.hoisted(() => ({ recordCrash: () => undefined, isInSafeMode: () => false, getStatus: () => ({}), validateHealth: () => () => undefined }));
 
 vi.mock('child_process', async orig => {
@@ -16,7 +16,7 @@ vi.mock('child_process', async orig => {
   const { fakeFork } = await import('../helpers/forkMock');
   const fork = vi.fn(() => fakeFork());
   const execSync = (cmd: string) => {
-    if (cmd.startsWith('git rev-parse HEAD')) return Buffer.from('a'.repeat(40));
+    if (cmd.startsWith('git rev-parse HEAD')) return Buffer.from(h.head);
     if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
@@ -110,6 +110,7 @@ beforeEach(async () => {
   process.env.GUILD_ID = '2';
   manager = new BotManager();
   webuiSide();
+  h.head = 'a'.repeat(40);
   await installedV1();
 });
 
@@ -279,6 +280,20 @@ describe('row 146: POST /modules/:name on a Postgres bot', () => {
     expect(body).toMatchObject({ success: true, moduleName: 'm', oldVersion: '1.0.0', newVersion: '2.0.0', message: 'Module m updated successfully from 1.0.0 to 2.0.0' });
     expect(applies).toHaveLength(1);
     expect(reloads(child)).toEqual([]);
+  });
+
+  it.each([
+    ['with another commit', 'b'.repeat(40), '1.0.0 (aaaaaaa to bbbbbbb)'],
+    ['with no other commit on record', 'a'.repeat(40), '1.0.0 (new files)'],
+  ])('NB151: other files under the same number, %s: stored, applied, and the message says what changed', async (_what, head, change) => {
+    const { applies } = await childAnswering(() => APPLIED);
+    const files = { ...V1, 'index.js': 'exports.v = 11;\n' };
+    clone(files);
+    h.head = head;
+    expect(await post('/modules/:name', { name: 'm' })).toMatchObject({ success: true, oldVersion: '1.0.0', newVersion: '1.0.0', change, message: `Module m updated successfully: ${change}` });
+    expect(applies.map(a => a.data.to)).toEqual([moduleShaOfFiles(files)]);
+    expect(rig.state.rows.modules.get('m')?.sha).toBe(moduleShaOfFiles(files));
+    expect(await post('/modules/:name', { name: 'm' })).toMatchObject({ success: true, message: 'm is already installed at version 1.0.0, so nothing was updated.' });
   });
 
   it('T9 is the error; T7 the message of a stored update', async () => {

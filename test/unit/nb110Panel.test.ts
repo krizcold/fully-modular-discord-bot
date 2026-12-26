@@ -38,6 +38,20 @@ async function answer(g: Globals, url: string, value: unknown): Promise<void> {
 
 const asked = (g: Globals, url: string) => g.held.calls.filter(c => c.url === url).length;
 
+it.each([
+  [{ installedVersion: '1.0.0', availableVersion: '1.0.0', installedCommit: 'b111216', availableCommit: '5c81bf7', change: '1.0.0 (b111216 to 5c81bf7)' }, '1.0.0 (b111216 to 5c81bf7)'],
+  [{ installedVersion: '1.0.0', availableVersion: '2.0.0', installedCommit: 'b111216', availableCommit: '5c81bf7' }, '1.0.0 → 2.0.0 (b111216 → 5c81bf7)'],
+])('NB151: the card of a module with an update names what changes: %j', async (update, line) => {
+  const g = globals();
+  const view = mount(FILE, 'ModulesView', {
+    modules: [MODULE], installed: { m: { name: 'm', version: '1.0.0', loaded: true } }, installJobs: {}, ownJobIds: new Set(), onJobQueued: () => undefined,
+    categories: ['all'], categoryFilter: 'all', onCategoryChange: () => undefined, onSelectModule: () => undefined, onModuleChanged: () => undefined, repositories: [{ id: 'r1' }], tiers: {},
+  }, g.names);
+  view.button(/^Check Updates$/).props.onClick();
+  await answer(g, '/update/check-all', { success: true, modules: { updates: [{ moduleName: 'm', hasUpdate: true, ...update }] } });
+  expect(view.all(el => el.type === 'p').map(view.text)).toContain(line);
+});
+
 describe("the Update button of a module's card", () => {
   async function updated(result: unknown) {
     const g = globals();

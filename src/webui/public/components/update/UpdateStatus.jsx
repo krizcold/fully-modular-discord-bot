@@ -305,7 +305,7 @@ function UpdateStatus({ api, status, onRefresh }) {
                 {modulesWithUpdates.map(mod => (
                   <li key={mod.moduleName}>
                     <span className="module-name">{mod.moduleName}</span>
-                    <span className="module-versions">{mod.installedVersion} &rarr; {mod.availableVersion}</span>
+                    <span className="module-versions">{mod.change || `${mod.installedVersion} → ${mod.availableVersion}`}</span>
                   </li>
                 ))}
               </ul>

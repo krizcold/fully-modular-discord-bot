@@ -64,6 +64,10 @@ export interface ModuleUpdateResult {
   moduleName: string;
   oldVersion?: string;
   newVersion?: string;
+  /** Nothing was updated: the installed version is the repository's already. */
+  upToDate?: true;
+  /** An update to other files under the same number, for a reader: the number and both commits. */
+  change?: string;
   error?: string;
   unconfirmed?: true;
   applied?: StoreUpdateResult['applied'];
@@ -77,7 +81,7 @@ export interface BulkModuleUpdateResult {
   success: boolean;
   totalAttempted: number;
   totalUpdated: number;
-  updated: Array<{ moduleName: string; oldVersion: string; newVersion: string; applied?: StoreUpdateResult['applied']; published?: StoreUpdateResult['published']; listUnconfirmed?: string }>;
+  updated: Array<{ moduleName: string; oldVersion: string; newVersion: string; change?: string; applied?: StoreUpdateResult['applied']; published?: StoreUpdateResult['published']; listUnconfirmed?: string }>;
   failed: Array<{ moduleName: string; error: string; unconfirmed?: true; changedElsewhere?: true }>;
   checkErrors: Array<{ moduleName: string; error: string }>;
   skipped: Array<{ moduleName: string; reason: string }>;
@@ -639,6 +643,8 @@ export async function triggerModuleUpdate(moduleName: string): Promise<ModuleUpd
       moduleName,
       oldVersion,
       newVersion: updateResult.newVersion,
+      ...(updateResult.upToDate ? { upToDate: true as const } : {}),
+      ...(updateResult.change ? { change: updateResult.change } : {}),
       error: updateResult.error,
       ...(updateResult.unconfirmed ? { unconfirmed: true as const } : {}),
       ...(updateResult.applied ? { applied: updateResult.applied } : {}),

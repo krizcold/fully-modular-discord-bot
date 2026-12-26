@@ -8,12 +8,13 @@ import {
   ModuleDependencyGraph
 } from '../../types/moduleTypes';
 import { getModuleRegistry } from './moduleRegistry';
-import { clearLoadFailures, recordHeldBack, recordLoadFailure } from './loadFailures';
+import { clearLoadFailures, getLoadFailures, recordHeldBack, recordLoadFailure } from './loadFailures';
 import {
   closeWindow, endStart, handToBootTurn, isHeld, openWindow, startShaOf, type ModuleStart,
 } from './moduleCrashes';
 import { foldersWithOldMain } from './moduleFileCache';
 import { loadAsModule } from './moduleHandlers';
+import { loadedAtStart } from './previousVersion';
 import { adoptedSession, isPrivileged, namesOf, noteIntentLeftOut, switchedOff, switchOnStep } from './privilegedIntents';
 import {
   findModuleManifests,
@@ -40,10 +41,16 @@ export interface FileNotLoaded {
 
 const filesNotLoaded = new Map<string, FileNotLoaded[]>();
 const oldMains = new Map<string, string[]>();
+const loadBegan = new Map<string, number>();
 
 /** The files of the module that did not load at its last load. */
 export function filesThatDidNotLoad(moduleName: string): FileNotLoaded[] {
   return [...(filesNotLoaded.get(moduleName) ?? [])];
+}
+
+/** Whether the last load of the module in this process began before `at`; false when it had none. */
+export function lastLoadedBefore(moduleName: string, at: number): boolean {
+  return (loadBegan.get(moduleName) ?? Infinity) < at;
 }
 
 /** The folders of the module whose main file changed while Node keeps the earlier one, at its last load. */
@@ -192,8 +199,10 @@ export class ModuleLoader {
       let handed = false;
       let failure: unknown;
       if (start) openWindow(start);
+      const recorded = getLoadFailures().length;
       try {
         const module = await this.loadModule(manifestData.manifest, manifestData.path);
+        if (getLoadFailures().length === recorded) loadedAtStart(moduleName);
         loadedModules.push(module);
 
         // Register in module registry
@@ -353,6 +362,7 @@ export class ModuleLoader {
    * @returns Loaded module
    */
   async loadModule(manifest: ModuleManifest, modulePath: string): Promise<LoadedModule> {
+    loadBegan.set(manifest.name, Date.now());
     try {
       return await loadAsModule(manifest.name, () => this.loadModuleFiles(manifest, modulePath));
     } finally {
