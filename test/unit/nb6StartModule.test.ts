@@ -240,14 +240,15 @@ describe('a live apply whose initializers pass 60 s (91, 89)', () => {
     expect(crashLines().m).toBeUndefined();
   });
 
-  it('357: a late end that throws after step 6\'s record write (the backup deletion refused): T33 without its tail, applying clear, the backup stays', async () => {
+  it('357: a late end whose backup deletion is refused after step 6\'s record write: a line names the backup that stays, applying clear, no failed end', async () => {
     const pending = deferredPromise();
     const { u } = await lateApply(() => pending.promise);
     const backup = rig.entry('m')!.applying!.backup!;
     h.rmRefused = backup;
     pending.resolve();
     await vi.advanceTimersByTimeAsync(10);
-    await vi.waitFor(() => expect(rig.state.lines).toContain('[Error] m: finishing its start failed (EBUSY: resource busy or locked, rmdir)'));
+    await vi.waitFor(() => expect(rig.state.lines).toContain(`[Shared] m was applied; the backup of the version before it stays in ${backup}, because it could not be deleted (EBUSY: resource busy or locked, rmdir)`));
+    expect(rig.state.lines.join('\n')).not.toContain('finishing its start failed');
     h.rmRefused = null;
     expect(rig.entry('m')).toMatchObject({ sha: u });
     expect(rig.entry('m')?.applying ?? null).toBeNull();
