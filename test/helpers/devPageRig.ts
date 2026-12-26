@@ -80,7 +80,7 @@ export interface Node { type: string; props: Record<string, any>; children: Arra
 interface Instance { type: unknown; hooks: any[]; cleanups: Map<number, () => void>; seen: boolean; hookCount: number | null }
 
 /** Loads the page at an address. `unbatched`: each state set after an await is drawn at once, as ReactDOM.render does. */
-export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>, at = '/', { unbatched = false } = {}) {
+export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>, at = '/', { unbatched = false, noSockets = false } = {}) {
   const instances = new Map<string, Instance>();
   let current: Instance | null = null;
   let index = 0;
@@ -194,12 +194,17 @@ export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>
   let timerId = 0;
   const addTimer = (every: boolean) => (fn: () => void, ms = 0) => { timers.set(++timerId, { fn, ms, every }); return timerId; };
   const sockets: Array<{ readyState: number; onopen?: () => void; onclose?: (e: object) => void; onmessage?: (e: { data: string }) => void; close: () => void }> = [];
+  /** While `refused`, the browser makes no websocket: its constructor throws. */
+  const net = { refused: noSockets };
   class WebSocket {
     static CONNECTING = 0;
     static OPEN = 1;
     static CLOSED = 3;
     readyState = 0;
-    constructor(public url: string) { sockets.push(this as never); }
+    constructor(public url: string) {
+      if (net.refused) throw new Error('refused');
+      sockets.push(this as never);
+    }
     close() { this.readyState = 3; }
   }
   const stored = new Map<string, string>();
@@ -236,7 +241,7 @@ export async function openPage(adminJs: string, port: Pick<FakeDevPort, 'fetch'>
   const button = (label: RegExp, nth = 0) => all(el => el.type === 'button' && label.test(text(el)))[nth];
 
   return {
-    all, text, button, toasts, notices, noticeStyles, asked, went, sockets, timers,
+    all, text, button, toasts, notices, noticeStyles, asked, went, sockets, net, timers,
     get path() { return location.pathname; },
     async press(label: RegExp, nth = 0) {
       const el = button(label, nth);

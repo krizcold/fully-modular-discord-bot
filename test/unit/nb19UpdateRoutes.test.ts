@@ -171,6 +171,17 @@ describe('row 72: the update routes with T9', () => {
     expect(res.body).toMatchObject({ success: false, error: T9 });
   });
 
+  it.each([
+    ['failed', { success: false, error: 'boom' }, ' Updated alpha but reload failed: boom'],
+    ['was not answered', { success: false, noAnswer: 'timeout', error: 'IPC WORDS' }, " Updated alpha, but can't confirm whether it was reloaded: the bot did not answer in time. The bot's log under Logs tells."],
+    ['worked', { success: true, note: 'NOTE' }, ''],
+  ])('S5-8: POST /module-and-reload/:name with T9 and a reload that %s', async (_how, reload, more) => {
+    bot.reloadModule.mockResolvedValueOnce(reload as never);
+    const res = fakeRes();
+    await route(createUpdateRouter(bot as never), 'post', '/module-and-reload/:name')({ params: { name: 'alpha' }, body: {} }, res);
+    expect(res.body).toMatchObject({ success: false, reload, error: `${T9}${more}` });
+  });
+
   it('POST /modules answers success false with a message that ends with T9', async () => {
     const res = fakeRes();
     await route(createUpdateRouter(bot as never), 'post', '/modules')({ params: {}, body: {} }, res);

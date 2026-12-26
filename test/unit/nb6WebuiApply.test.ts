@@ -304,12 +304,12 @@ describe('rows 144, 224 and 225: module:apply unanswered', () => {
     expect(uninstall.outcome).toBe('not-running');
   });
 
-  it('the bot child exits before it took requests: T8 (c)', async () => {
+  it('the bot child exits before it took requests: nothing was sent, so T7 for an uninstall', async () => {
     const { child } = await startedWith([{ stage: 'shared' }], manager);
     const pending = manager.applyModule({ ...(await published()), operation: 'uninstall', to: 'absent', staged: null, version: null });
     await new Promise(resolve => setTimeout(resolve, 5));
     exitChild(child, 1);
-    expect((await pending).text).toBe("m was uninstalled, but can't confirm whether this machine removed its files: the bot stopped before it answered. If it did not, it removes them when it next starts normally.");
+    expect(await pending).toMatchObject({ outcome: 'not-running', text: "m was uninstalled. This machine's bot is not running, so it removes the module's files when it next starts normally." });
   });
 });
 

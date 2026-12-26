@@ -3140,9 +3140,9 @@ export class BotManager {
 
   /**
    * NB6 decisions 44 and 61, C16: a publish or uninstall of the web UI landed; the bot child applies the row from the
-   * staged folder. No child: T7, and the staged folder goes. The wait for the child to take requests and its answer
-   * share IPC_TIMEOUT_MODULE_OP_MS; with no answer the folder is left for the apply that may still run (the bot's pass
-   * deletes it after 10 minutes once no apply runs).
+   * staged folder. No child, or a message that was never sent to it: T7, and the staged folder goes. The wait for the
+   * child to take requests and its answer share IPC_TIMEOUT_MODULE_OP_MS; with no answer the folder is left for the apply
+   * that may still run (the bot's pass deletes it after 10 minutes once no apply runs).
    */
   async applyModule(change: PublishedChange): Promise<ModuleApplyAnswer> {
     const version = change.version ?? '';
@@ -3151,10 +3151,11 @@ export class BotManager {
     };
     const ended = (outcome: ModuleApplyAnswer['outcome'], text: string | null, error: string | null = null): ModuleApplyAnswer =>
       ({ outcome, loaded: false, error, text });
-    if (!this.isRunning() || !this.botProcess) {
+    const notSent = () => {
       dropStaged();
       return ended('not-running', notAppliedText(change.operation, change.module, version, 'not-running'));
-    }
+    };
+    if (!this.isRunning() || !this.botProcess) return notSent();
     const deadline = Date.now() + IPC_TIMEOUT_MODULE_OP_MS;
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), IPC_TIMEOUT_MODULE_OP_MS); });
@@ -3166,7 +3167,9 @@ export class BotManager {
         module: change.module, to: change.to, staged: change.staged, tag: change.tag, version: change.version, updatedBy: change.updatedBy, reason: change.operation,
       }, Math.max(1, deadline - Date.now()));
     } catch (error) {
-      const why = noAnswerOf(error) === 'timeout' ? 'no-answer' : 'stopped';
+      const cause = noAnswerOf(error);
+      if (cause === 'failed') return notSent();
+      const why = cause === 'timeout' ? 'no-answer' : 'stopped';
       return ended(why, unansweredApplyText(change.operation, change.module, version, why));
     } finally {
       clearTimeout(timer);

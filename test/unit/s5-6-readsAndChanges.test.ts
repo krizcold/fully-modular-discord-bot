@@ -18,6 +18,10 @@ const USAGE = {
 };
 const FILES = [{ id: 'config.json', name: 'Bot', category: 'config', exists: true }, { id: 'x.json', name: 'X', category: 'data', moduleName: 'mod', exists: true }];
 
+const row = (...components: object[]) => ({ type: 'action_row', components });
+const PANEL = { embeds: [{ title: 'first' }], components: [row({ type: 'button', customId: 'panel_p_btn_go', label: 'Go', style: 1 }, { type: 'select', customId: 'panel_p_dropdown_pick', options: [{ label: 'A', value: 'a' }] })] };
+const FORM = { modal: { customId: 'm', title: 'The form', components: [row({ type: 'text_input', customId: 'name', label: 'Name', style: 1 })] } };
+
 type Page = Awaited<ReturnType<typeof openPage>>;
 type Handler = (body: any, asked: any) => unknown;
 
@@ -59,6 +63,10 @@ const ANSWERS: Record<string, Handler> = {
   'GET /api/config/backups': () => ({ success: true, backups: [{ filename: 'old.json', timestamp: 1, size: 10 }] }),
   'GET /api/backups': () => ({ success: true, json: true, enabled: true, snapshots: [], newest: null, alerts: {} }),
   'GET /api/setup/owner-channel': () => ({ readable: true, channelId: '5' }),
+  'GET /api/panels/list': () => ({ success: true, panels: [{ id: 'p', name: 'Panel P', scope: 'system' }, { id: 'c', name: 'Panel C', scope: 'guild', requiresChannel: true }] }),
+  'GET /api/panels/channels': () => ({ success: true, channels: [{ id: '100000000000000005', name: 'general' }] }),
+  'POST /api/panels/button': () => ({ success: true, panel: FORM }),
+  'POST /api/panels/execute': () => ({ success: true, panel: PANEL }),
   'GET /api/data/graveyard': () =>({ success: true, entries: [{ retiredAt: 5000, reason: 'deleted by hand', backend: 'file' }] }),
 };
 
@@ -74,6 +82,7 @@ function devPort() {
 }
 
 const CHANGE_ROUTES = [
+  'POST /auth/logout', 'POST /api/panels/button', 'POST /api/panels/dropdown', 'POST /api/panels/modal',
   'POST /api/bot/logs/clear', 'POST /api/bot/start', 'POST /api/bot/restart', 'POST /api/bot/shutdown', 'PUT /api/setup/owner-channel','POST /api/update/backup', 'POST /api/update/rollback/5', 'DELETE /api/update/backup/5', 'POST /api/update/clear-crash-history',
   'POST /api/update/modules', 'POST /api/update/modules-and-reload', 'POST /api/update/module-and-reload/polls', 'POST /api/update/trigger', 'POST /api/devmodules/mine/reload',
   'POST /api/devmodules/reload-all', 'POST /api/plugins/publish', 'POST /api/plugins/save', 'DELETE /api/plugins/mine', 'PUT /api/appstore/components/_internal/command/ping',
@@ -94,6 +103,9 @@ const openPlugin = inOrder(tab('Dev Modules'), tab('Open'));
 const commands = inOrder(tab('App Store'), tab('Commands'));
 const codeModules = inOrder(tab('Dev Modules'), tab('Code modules'));
 const updateBackups = inOrder(tab('Update'), page => page.press(/^💾 Backups/));
+const channelPanel = inOrder(pickServer, page => page.press(/Panel C/));
+const openPanel = (page: Page) => page.press(/Panel P/);
+const submitForm = (page: Page) => { page.all(n => n.type === 'form')[0].props.onSubmit({ preventDefault() {} }); return page.tick(0); };
 const serverData = inOrder(tab('Config'), pickServer, tab('Data Files'));
 
 interface Unread {
@@ -131,10 +143,11 @@ const UNREAD: Record<string, Unread> = {
   'Config, a file': { go: tab('Config'), route: 'GET /api/config/get', says: 'The file could not be loaded: ', then: 'old.json' },
   "Config, a file's backups": { go: tab('Config'), route: 'GET /api/config/backups', says: 'The backups could not be read: ', never: 'No backups available', then: 'old.json' },
   "Config, a server's deleted data": { before: inOrder(tab('Config'), pickServer), go: tab('Data Files'), route: 'GET /api/data/graveyard', says: 'The deleted data of this guild could not be read: ', then: 'deleted by hand' },
+  "Panels, a server's channels": { go: channelPanel, route: 'GET /api/panels/channels', says: 'The channels could not be read: ', never: 'No text channels found', then: '#general' },
 };
 const READS = Object.keys(UNREAD);
 
-/** The Panels tab reads nothing that a case here breaks. */
+/** The page opens on the Panels tab. */
 async function broken(name: string, by: 'the route' | 'the sign-in', answer = EIO) {
   const spot = UNREAD[name];
   const { port, broken: routes } = devPort();
@@ -216,6 +229,36 @@ describe('beside a failed read', () => {
     routes.set(route, none);
     await page.press(/^Try again$/);
     expect(page.text()).toContain(words);
+  });
+
+  it('Panels: a server without text channels is said to have none, with nothing to read again', async () => {
+    const { port, broken: routes } = devPort();
+    routes.set('GET /api/panels/channels', () => ({ success: true, channels: [] }));
+    const page = await openPage(adminJs, port, '/panels');
+    await channelPanel(page);
+    expect(page.text()).toContain('No text channels found');
+    expect(page.button(/^Try again$/)).toBeUndefined();
+  });
+
+  it('Panels: a late answer with the channels of a panel that was left is not shown in the panel of another server', async () => {
+    const MAIN = '222222222222222222';
+    const { port, broken: routes } = devPort();
+    port.site.guildIds = { GUILD_ID: GUILD, MAIN_GUILD_ID: MAIN };
+    routes.set('GET /api/panels/channels', EIO);
+    const page = await openPage(adminJs, port, '/panels');
+    await channelPanel(page);
+    let release = () => {};
+    routes.set('GET /api/panels/channels', (_body, asked) => (asked.path.includes(MAIN)
+      ? { success: true, channels: [{ id: '100000000000000006', name: 'lobby' }] }
+      : new Promise(resolve => { release = () => resolve({ success: true, channels: [{ id: '100000000000000005', name: 'general' }] }); })));
+    await page.press(/^Try again$/);
+    await page.press(/Back to Panels/);
+    await page.type(n => n.type === 'select' && n.props.value === 'test', 'main');
+    await page.press(/Panel C/);
+    release();
+    await page.tick(0);
+    expect(page.text()).toContain('#lobby');
+    expect(page.text()).not.toContain('#general');
   });
 
   it("Config: a file's backups are not said to be none while they are read", async () => {
@@ -352,7 +395,12 @@ interface Change { go: (page: Page) => Promise<unknown>; press: (page: Page) => 
 const flip = (page: Page) => { page.all(n => n.type === 'input' && n.props.type === 'checkbox')[0].props.onChange(); return page.tick(0); };
 const checked = inOrder(tab('Update'), tab('Check for Updates'));
 const stopped = (page: Page) => page.event('bot:status', { running: false, uptime: 0, crashed: false });
+const PANEL_LOOK = 'Go back to the list and open the panel again to see its state.';
 const CHANGES: Record<string, Change> = {
+  'sign out': { go: async () => undefined, press: tab('Sign out'), route: 'POST /auth/logout', failed: 'disk', lost: "Can't confirm whether you were signed out: CAUSE. Reload the page: its header says whether you are signed in." },
+  "press a panel's button": { go: openPanel, press: tab('Go'), route: 'POST /api/panels/button', failed: 'disk', lost: `Can't confirm whether the button press arrived: CAUSE. ${PANEL_LOOK}` },
+  "choose in a panel's menu": { go: openPanel, press: page => page.type(n => n.type === 'select', 'a'), route: 'POST /api/panels/dropdown', failed: 'disk', lost: `Can't confirm whether the choice arrived: CAUSE. ${PANEL_LOOK}` },
+  "submit a panel's pop-up": { go: inOrder(openPanel, tab('Go')), press: submitForm, route: 'POST /api/panels/modal', failed: 'disk', lost: `Can't confirm whether the form arrived: CAUSE. ${PANEL_LOOK}` },
   'start the bot': { go: inOrder(tab('Dashboard'), stopped), press: tab('Start Bot'), route: 'POST /api/bot/start', failed: 'disk', lost: "Can't confirm whether the bot was started: CAUSE. Reload the page: its header says whether the bot is online." },
   'restart the bot': { go: tab('Dashboard'), press: tab('Restart Bot'), route: 'POST /api/bot/restart', failed: 'disk', lost: "Can't confirm whether the bot was restarted: CAUSE. Look at the bot's uptime on the Dashboard: a restart begins it anew." },
   'stop the bot': { go: tab('Dashboard'), press: tab('Stop Bot'), route: 'POST /api/bot/shutdown', failed: 'disk', lost: "Can't confirm whether the bot was stopped: CAUSE. Reload the page: its header says whether the bot is still online." },
@@ -418,6 +466,16 @@ describe.each(Object.keys(CHANGES))('a change: %s', name => {
     expect(all).toContain(change.failed);
     expect(all).not.toContain("Can't confirm");
   });
+});
+
+it('a panel press that the bot refuses for its rate limit is told to wait', async () => {
+  const { port, broken: routes } = devPort();
+  const page = await openPage(adminJs, port, '/panels');
+  await openPanel(page);
+  routes.set('POST /api/panels/button', () => ({ status: 429, body: { success: false, error: 'Rate limit exceeded' } }));
+  await page.press(/^Go$/);
+  expect(page.text()).toContain('Please wait a moment before trying again.');
+  expect(page.text()).not.toContain('Rate limit');
 });
 
 describe('the switch of a command', () => {

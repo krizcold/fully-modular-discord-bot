@@ -6,7 +6,7 @@
  * with its country. Independent of the console CLIs; inert unless configured.
  */
 
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, MessageFlags } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, DiscordAPIError, EmbedBuilder, MessageFlags } from 'discord.js';
 import { getConfigProperty } from './configManager';
 import { confirmWrite, loadGlobalData, updateGlobalData } from './dataManager';
 import { countryOf } from './ipCountry';
@@ -38,25 +38,33 @@ function accessLogChannelId(): string | null {
   return (getConfigProperty<string>('security.accessLog.channelId') || '').trim() || null;
 }
 
-/** Whether Discord took the message; a failure is logged. */
-async function postToChannel(client: Client, channelId: string, message: () => unknown): Promise<boolean> {
+/** Whether the message is in the channel, 'unknown' when the answer to its send was lost; anything but 'posted' is logged. */
+async function postToChannel(client: Client, channelId: string, message: () => unknown): Promise<'posted' | 'not-posted' | 'unknown'> {
   let channel;
   try {
     channel = await client.channels.fetch(channelId, { allowUnknownGuild: true });
   } catch (err) {
     console.error(`[AccessLog] Access-log message not posted: channel ${channelId} could not be fetched:`, err instanceof Error ? err.message : err);
-    return false;
+    return 'not-posted';
   }
   if (!channel || !channel.isTextBased() || !('send' in channel)) {
     console.error(`[AccessLog] Access-log message not posted: channel ${channelId} is not a text channel the bot can send to`);
-    return false;
+    return 'not-posted';
   }
+  let sending = false;
   try {
-    await (channel as { send: (opts: unknown) => Promise<unknown> }).send(await message());
-    return true;
+    const content = await message();
+    sending = true;
+    await (channel as { send: (opts: unknown) => Promise<unknown> }).send(content);
+    return 'posted';
   } catch (err) {
-    console.error(`[AccessLog] Access-log message not posted in channel ${channelId}:`, err instanceof Error ? err.message : err);
-    return false;
+    const cause = err instanceof Error ? err.message : err;
+    if (sending && !(err instanceof DiscordAPIError)) {
+      console.error(`[AccessLog] can't confirm whether the access-log message was posted in channel ${channelId}:`, cause);
+      return 'unknown';
+    }
+    console.error(`[AccessLog] Access-log message not posted in channel ${channelId}:`, cause);
+    return 'not-posted';
   }
 }
 
@@ -121,7 +129,7 @@ async function forgetCountry(devId: string, code: string): Promise<void> {
   } catch (err) {
     cause = err instanceof Error ? err.message : String(err);
   }
-  console.error(`[AccessLog] can't confirm that the country of a sign-in without a message was taken out of the dev's list again (${cause}), so the next one from there may be silent`);
+  console.error(`[AccessLog] can't confirm that the country of a sign-in whose message is not confirmed as posted was taken out of the dev's list again (${cause}), so the next one from there may be silent`);
 }
 
 /** Drops the list of an account that is no longer a dev. */
@@ -175,7 +183,7 @@ export async function postDevSignIn(client: Client, { account, refused, address 
   if (unsaid === null) return;
 
   let takeCountryBack = async () => {};
-  const posted = await postToChannel(client, channelId, async () => {
+  const outcome = await postToChannel(client, channelId, async () => {
     const country = await countryOf(address);
     const from = `from ${country?.name ?? 'an unknown country'}`;
     let known: boolean | null = null;
@@ -200,12 +208,12 @@ export async function postDevSignIn(client: Client, { account, refused, address 
         : { flags: MessageFlags.SuppressEmbeds, components: [new ActionRowBuilder<ButtonBuilder>().addComponents(stopButton())] }),
     };
   });
-  if (posted) return;
+  if (outcome === 'posted') return;
   await takeCountryBack();
   const claimed = refusals.get(account.id);
   if (refused !== null && claimed) {
     claimed.since = -Infinity;
-    claimed.unsaid += 1 + unsaid;
+    claimed.unsaid += unsaid + (outcome === 'not-posted' ? 1 : 0);
   }
 }
 

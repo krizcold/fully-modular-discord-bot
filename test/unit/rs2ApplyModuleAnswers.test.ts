@@ -1,3 +1,6 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BotManager, type ModuleApplyAnswer } from '../../src/webui/botManager';
@@ -57,6 +60,27 @@ describe('applyModule with no bot child to apply it', () => {
     const bot = fakeBot({ running: false, botProcess: null });
     const answer = await apply(bot, install({ version: null }));
     expect(answer.text).toBe("m  was installed. This machine's bot is not running, so it applies the module when it next starts normally.");
+  });
+});
+
+describe('applyModule with a message that was never sent', () => {
+  const stagedFolder = () => fs.mkdtempSync(path.join(os.tmpdir(), 's5-8-staged-'));
+
+  it.each([
+    ['the bot does not take requests', () => ({ reply: async () => { throw new Error('The bot is starting and cannot take requests yet; nothing was sent to it. Try again in a moment.'); } })],
+    ['the bot exits before it opened the data files', () => ({ stage: Promise.reject(new Error('The bot process exited before it opened the data files')) })],
+  ])('%s: answers not-running and drops the staged folder', async (_how, over) => {
+    const staged = stagedFolder();
+    expect(await apply(fakeBot(over()), install({ staged }))).toEqual({ outcome: 'not-running', loaded: false, error: null, text: NOT_RUNNING });
+    expect(fs.existsSync(staged)).toBe(false);
+  });
+
+  it('a bot that stopped after the message was sent stays unconfirmed and keeps the staged folder', async () => {
+    const staged = stagedFolder();
+    const answer = await apply(fakeBot({ reply: async () => { throw new Error('bot process exited before replying'); } }), install({ staged }));
+    expect(answer).toMatchObject({ outcome: 'stopped', text: expect.stringContaining("can't confirm whether this machine applied it") });
+    expect(fs.existsSync(staged)).toBe(true);
+    fs.rmSync(staged, { recursive: true, force: true });
   });
 });
 

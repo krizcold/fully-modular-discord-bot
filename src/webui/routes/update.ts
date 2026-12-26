@@ -656,21 +656,22 @@ export function createUpdateRouter(botManager: BotManager): Router {
         return;
       }
 
+      const unanswered = unansweredReload(reloadResult);
+      const notReloaded = reloadResult?.success ? null
+        : unanswered ? `Updated ${name}, but can't confirm whether it was reloaded: ${unanswered}. ${RELOAD_LOOK_TEXT}`
+        : `Updated ${name} but reload failed: ${reloadResult?.error}`;
+
       if (updateResult.listUnconfirmed) {
-        res.json({ success: false, download, reload: reloadResult, error: updateResult.listUnconfirmed });
+        res.json({ success: false, download, reload: reloadResult, error: withTexts(updateResult.listUnconfirmed, notReloaded ? [notReloaded] : []) });
         return;
       }
 
-      const unanswered = unansweredReload(reloadResult);
       res.json({
         success: reloadResult?.success !== false,
         download,
         reload: reloadResult,
         ...noteField([reloadResult?.note]),
-        message: reloadResult?.success
-          ? withTexts(`Updated and reloaded ${name}`, notesOf([reloadResult.note]))
-          : unanswered ? `Updated ${name}, but can't confirm whether it was reloaded: ${unanswered}. ${RELOAD_LOOK_TEXT}`
-          : `Updated ${name} but reload failed: ${reloadResult?.error}`
+        message: notReloaded ?? withTexts(`Updated and reloaded ${name}`, notesOf([reloadResult.note]))
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';

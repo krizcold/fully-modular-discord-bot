@@ -2,6 +2,12 @@
 
 const BOT_STOPPED_TEXT = '⚠️ Bot is not running. Please start the bot from the Dashboard tab to use panels.';
 
+// What to tell of a button, a menu choice or a pop-up that threw
+function pressFailureText(err, done) {
+  if (err.message.includes('Rate limit')) return 'Please wait a moment before trying again.';
+  return changeFailure(err, done, 'Go back to the list and open the panel again to see its state.').text;
+}
+
 function PanelsPanel() {
   const { useState, useEffect, useRef } = React;
 
@@ -26,6 +32,8 @@ function PanelsPanel() {
   const [selectedChannel, setSelectedChannel] = useState(null);
   const [availableChannels, setAvailableChannels] = useState([]);
   const [loadingChannels, setLoadingChannels] = useState(false);
+  const [channelsUnread, setChannelsUnread] = useState(null);
+  const latestChannels = useRef(null); // The newest channel list asked for: a late answer of an older one is dropped
   // NB15: the machine that ran the shown panel, a note shown in its place, and whether the view is live
   const [servedBy, setServedBy] = useState(null);
   const [note, setNote] = useState(null);
@@ -202,28 +210,22 @@ function PanelsPanel() {
 
   // Load channels for a guild (for channel-required panels)
   async function loadChannels(guildId) {
-    if (!guildId) {
-      setAvailableChannels([]);
-      return;
-    }
-
+    const stamp = {};
+    latestChannels.current = stamp;
+    let channels = [];
+    let unread = null;
+    setLoadingChannels(true);
     try {
-      setLoadingChannels(true);
       const res = await api.get(`/panels/channels?guildId=${guildId}`);
-      if (res.success) {
-        // Group channels by category (parent)
-        const channelsWithCategories = res.channels || [];
-        setAvailableChannels(channelsWithCategories);
-      } else {
-        console.error('Failed to load channels:', res.error);
-        setAvailableChannels([]);
-      }
+      if (res.success) channels = res.channels || [];
+      else unread = res.error || 'Failed to get channels';
     } catch (err) {
-      console.error('Error loading channels:', err);
-      setAvailableChannels([]);
-    } finally {
-      setLoadingChannels(false);
+      unread = err.message;
     }
+    if (latestChannels.current !== stamp) return;
+    setAvailableChannels(channels);
+    setChannelsUnread(unread);
+    setLoadingChannels(false);
   }
 
   async function executePanel(panelId, channelIdOverride = null) {
@@ -318,12 +320,7 @@ function PanelsPanel() {
         setError(res.error || 'Failed to handle button');
       }
     } catch (err) {
-      // Detect common error types and provide helpful messages
-      if (err.message.includes('Rate limit')) {
-        setError('Please wait a moment before trying again.');
-      } else {
-        setError(err.message);
-      }
+      setError(pressFailureText(err, 'the button press arrived'));
     } finally {
       setExecuting(false);
     }
@@ -360,12 +357,7 @@ function PanelsPanel() {
         setError(res.error || 'Failed to handle dropdown');
       }
     } catch (err) {
-      // Detect common error types and provide helpful messages
-      if (err.message.includes('Rate limit')) {
-        setError('Please wait a moment before trying again.');
-      } else {
-        setError(err.message);
-      }
+      setError(pressFailureText(err, 'the choice arrived'));
     } finally {
       setExecuting(false);
     }
@@ -418,12 +410,7 @@ function PanelsPanel() {
         setError(res.error || 'Failed to handle modal');
       }
     } catch (err) {
-      // Detect common error types and provide helpful messages
-      if (err.message.includes('Rate limit')) {
-        setError('Please wait a moment before trying again.');
-      } else {
-        setError(err.message);
-      }
+      setError(pressFailureText(err, 'the form arrived'));
     } finally {
       setExecuting(false);
     }
@@ -493,6 +480,9 @@ function PanelsPanel() {
     underPopUp.current = null;
     setSelectedChannel(null);
     setAvailableChannels([]);
+    setChannelsUnread(null);
+    setLoadingChannels(false);
+    latestChannels.current = null;
   }
 
   // Handle modal cancel - restore pre-modal panel state
@@ -535,6 +525,8 @@ function PanelsPanel() {
             <span style={{ color: '#feb2b2' }}>Select a guild context first</span>
           ) : loadingChannels ? (
             <span style={{ color: '#a0aec0' }}>Loading...</span>
+          ) : channelsUnread ? (
+            <ReadFailed text={`The channels could not be read: ${channelsUnread}`} onRetry={() => loadChannels(currentContext.guildId)} />
           ) : availableChannels.length === 0 ? (
             <span style={{ color: '#faf089' }}>No text channels found</span>
           ) : (

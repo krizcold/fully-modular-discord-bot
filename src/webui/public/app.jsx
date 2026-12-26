@@ -208,7 +208,7 @@ function App() {
       await api.signOut();
     } catch (err) {
       if (!(err.signIn && err.body && err.body.code === 'signin')) {
-        showToast(typeof err.status === 'number' ? err.message : `Can't confirm whether you were signed out: ${err.message}`, 'error');
+        showChangeFailure(err, 'you were signed out', 'Reload the page: its header says whether you are signed in.');
         return;
       }
     }
@@ -316,7 +316,7 @@ function App() {
       }
     } catch (err) {
       // An answer is a refusal: only a request whose answer was lost may have restarted the container.
-      if (emergency && typeof err.status !== 'number') {
+      if (emergency && answerLost(err)) {
         waitForContainer(startedBefore);
       } else if (emergency) {
         setContainerRestarting(false);

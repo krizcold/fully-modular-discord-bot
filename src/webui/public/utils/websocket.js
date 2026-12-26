@@ -45,20 +45,7 @@ class WebSocketClient {
 
       this.ws.onclose = (event) => {
         console.log('[WebSocket] Disconnected:', event.code, event.reason);
-        this.connected = false;
-        this.emit('_connection', { connected: false, signInEnded: event.code === 1008 && event.reason === 'Sign-in ended' });
-
-        // Attempt reconnect unless manually closed
-        if (!this.isManualClose) {
-          this.reconnectAttempts++;
-          // Exponential backoff: 2^attempts * base delay, capped at max
-          const delay = Math.min(
-            this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1),
-            this.maxReconnectDelay
-          );
-          console.log(`[WebSocket] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})...`);
-          this.reconnectTimer = setTimeout(() => this.connect(), delay);
-        }
+        this.connectionDown(event.code === 1008 && event.reason === 'Sign-in ended');
       };
 
       this.ws.onerror = (error) => {
@@ -67,7 +54,25 @@ class WebSocketClient {
 
     } catch (err) {
       console.error('[WebSocket] Connection failed:', err);
+      this.connectionDown(false);
     }
+  }
+
+  /**
+   * Tells the page that there is no connection and plans the next try, unless it was closed by hand
+   */
+  connectionDown(signInEnded) {
+    this.connected = false;
+    this.emit('_connection', { connected: false, signInEnded });
+    if (this.isManualClose) return;
+    this.reconnectAttempts++;
+    // Exponential backoff: 2^attempts * base delay, capped at max
+    const delay = Math.min(
+      this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1),
+      this.maxReconnectDelay
+    );
+    console.log(`[WebSocket] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})...`);
+    this.reconnectTimer = setTimeout(() => this.connect(), delay);
   }
 
   /**

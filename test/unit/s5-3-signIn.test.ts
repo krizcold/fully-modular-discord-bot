@@ -465,6 +465,22 @@ describe('the header', () => {
     expect(page.sockets.length).toBe(tries + 1);
   });
 
+  it('a websocket that the browser refuses to make is said in the header and tried again after a growing wait', async () => {
+    const page = await openPage(adminJs, devPort().port, '/logs', { noSockets: true });
+    expect(page.text()).toContain(DOWN);
+    const next = () => [...page.timers.values()].filter(timer => !timer.every && timer.ms > 0).map(timer => timer.ms);
+    for (const ms of [2000, 4000, 8000]) {
+      expect(next()).toEqual([ms]);
+      await page.tick(ms);
+    }
+    expect(page.sockets).toEqual([]);
+    page.net.refused = false;
+    await page.tick(16000);
+    expect(page.sockets).toHaveLength(1);
+    await page.connect();
+    expect(page.text()).not.toContain(DOWN);
+  });
+
   it('a live connection that the site closes for an ended sign-in changes the header, on a tab that sends nothing', async () => {
     const { port } = devPort();
     const page = await openPage(adminJs, port, '/logs');
@@ -579,6 +595,13 @@ describe('a refused button', () => {
     expect([...page.timers.values()].some(t => t.ms === 3000)).toBe(false);
   });
 
+  it("Restart Container: the bot's own 503 is a refusal, with no wait for a restart", async () => {
+    const { page, waits } = await restarted({ 'POST /api/bot/shutdown': () => ({ status: 503, body: { success: false, error: 'disk' } }) });
+    await page.press(/^Restart Container$/);
+    expect(page.toasts).toEqual([{ text: 'disk', type: 'error', sticky: false }]);
+    expect(waits()).toBe(false);
+  });
+
   it('Restart Container: a sign-in that ends during the wait stops the wait, says so and reloads nothing', async () => {
     const { port } = devPort({ 'POST /api/bot/shutdown': () => ({ success: true, message: 'Container restarting...' }) });
     const page = await openPage(adminJs, port, '/dashboard');
@@ -597,7 +620,8 @@ describe('a refused button', () => {
     return { port, page, waits };
   };
 
-  it.each([['answered', {}], ['whose answer was lost', { 'POST /api/bot/shutdown': () => { throw new TypeError('Failed to fetch'); } }]])(
+  it.each([['answered', {}], ['whose answer was lost', { 'POST /api/bot/shutdown': () => { throw new TypeError('Failed to fetch'); } }],
+    ["answered with a gateway's 502", { 'POST /api/bot/shutdown': () => ({ status: 502, body: { message: 'upstream gone' } }) }]])(
     'Restart Container, a request %s: the page reloads for a new process alone, not for the old one that still answers', async (_how, over) => {
       const { port, page, waits } = await restarted(over);
       // The process was replaced once since the page was opened: the one to compare with is the one that took the request.

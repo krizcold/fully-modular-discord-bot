@@ -11,7 +11,7 @@ vi.mock('../../src/bot/internalSetup/utils/configManager', async orig => {
 
 // S5-4 (webui-rework/S5.md test 28): the message about a sign-in to the devs' site, over the real country table and the
 // real data layer. Each case loads the modules anew, as a started bot does.
-import { MessageFlags } from 'discord.js';
+import { DiscordAPIError, MessageFlags } from 'discord.js';
 import { dataPath } from '../../src/utils/dataRoot';
 import { BotManager } from '../../src/webui/botManager';
 import { setBackendKind } from '../helpers/backendKind';
@@ -26,7 +26,7 @@ const CREDIT = '\n-# [IP Geolocation by DB-IP](https://db-ip.com)';
 const LOUD = MessageFlags.SuppressEmbeds;
 const SILENT = MessageFlags.SuppressEmbeds | MessageFlags.SuppressNotifications;
 const FILE = dataPath('global', 'dev-site', 'countries.json');
-const NOT_TAKEN_OUT = "can't confirm that the country of a sign-in without a message was taken out of the dev's list again";
+const NOT_TAKEN_OUT = "can't confirm that the country of a sign-in whose message is not confirmed as posted was taken out of the dev's list again";
 const TABLE = path.join(__dirname, '../../src/ipCountry/dbip-country-lite.mmdb');
 
 type Sent = { content: string; flags: number; allowedMentions: unknown; components?: any[] };
@@ -34,6 +34,9 @@ let sent: Sent[];
 let errors: string[];
 let logs: string[];
 let sendFails: Error | null;
+/** Discord's refusal of a message; any other error of a send leaves open whether it was posted. */
+const refusal = () => new DiscordAPIError({ code: 50013, message: 'Missing Permissions' }, 50013, 403, 'POST', 'https://discord.com/api/v10/x', {});
+const LOST = "[AccessLog] can't confirm whether the access-log message was posted in channel ch1: other side closed";
 const fetchChannel = vi.fn(async (_id: string, _options?: unknown) => ({
   isTextBased: () => true,
   send: async (message: Sent) => {
@@ -112,7 +115,7 @@ describe('a sign-in', () => {
   it('from a new country whose message Discord did not take: the next one from there notifies as the first on record', async () => {
     store({ [MAYA.id]: ['US'] });
     const { signIn, dm } = await boot();
-    sendFails = new Error('Missing Permissions');
+    sendFails = refusal();
     await signIn(BRAZIL);
     await signIn(US);
     await dm.flushAll();
@@ -127,10 +130,37 @@ describe('a sign-in', () => {
     expect(errors).toEqual(Array(2).fill('[AccessLog] Access-log message not posted in channel ch1: Missing Permissions'));
   });
 
+  it('from a new country whose message got no answer: a line says so, and the next one from there notifies as the first on record', async () => {
+    const { signIn, dm } = await boot();
+    sendFails = new Error('other side closed');
+    await signIn(BRAZIL);
+    await dm.flushAll();
+    expect(stored()).toEqual({ [MAYA.id]: [] });
+    sendFails = null;
+    await signIn(BRAZIL);
+    expect(sent.map(m => [m.content, m.flags])).toEqual([[`\`maya\` signed in to the devs' site from Brazil, for the first time on record.${CREDIT}`, LOUD]]);
+    expect(errors).toEqual([LOST]);
+  });
+
+  it('whose channel cannot be fetched: the message is not posted, whatever the error', async () => {
+    const { signIn, dm } = await boot();
+    fetchChannel.mockImplementationOnce(async () => { throw new Error('other side closed'); });
+    await signIn(BRAZIL);
+    await dm.flushAll();
+    expect(errors).toEqual(['[AccessLog] Access-log message not posted: channel ch1 could not be fetched: other side closed']);
+    expect(fs.existsSync(FILE)).toBe(false);
+  });
+
+  it('whose message could not be put together was never sent, so it is not posted', async () => {
+    const { signIn } = await boot();
+    await signIn(PRIVATE, { id: MAYA.id, name: undefined as never });
+    expect(errors).toEqual([expect.stringMatching(/^\[AccessLog\] Access-log message not posted in channel ch1: /)]);
+  });
+
   it('whose list cannot be read and whose message Discord did not take: the file stays, and no line speaks of taking a country out', async () => {
     store('{ "8000');
     const { signIn } = await boot();
-    sendFails = new Error('Missing Permissions');
+    sendFails = refusal();
     await signIn(BRAZIL);
     expect(errors.filter(line => line.startsWith("[AccessLog] can't confirm that the country of a sign-in to the devs' site was saved"))).toHaveLength(1);
     expect(errors.filter(line => line.includes(NOT_TAKEN_OUT))).toEqual([]);
@@ -224,13 +254,25 @@ describe('a refused sign-in', () => {
 
   it('whose message Discord did not take does not hold the next one back, which counts it', async () => {
     const { refuse } = await boot();
-    sendFails = new Error('Missing Permissions');
+    sendFails = refusal();
     await refuse(BRAZIL);
     await refuse(BRAZIL);
     sendFails = null;
     await refuse(BRAZIL);
     expect(sent.map(m => m.content)).toEqual([expect.stringContaining(' 2 earlier refused sign-ins of this account had no message.')]);
     expect(errors).toEqual(Array(2).fill('[AccessLog] Access-log message not posted in channel ch1: Missing Permissions'));
+  });
+
+  it('whose message got no answer does not hold the next one back, which counts only the refusals known to have none', async () => {
+    const { refuse } = await boot();
+    sendFails = refusal();
+    await refuse(BRAZIL);
+    sendFails = new Error('other side closed');
+    await refuse(BRAZIL);
+    sendFails = null;
+    await refuse(BRAZIL);
+    expect(sent.map(m => m.content)).toEqual([expect.stringContaining(' 1 earlier refused sign-in of this account had no message.')]);
+    expect(errors[1]).toBe(LOST);
   });
 
   it('of 1001 accounts: the bot keeps the last thousand', async () => {
@@ -353,7 +395,7 @@ describe('the list of countries over a restart', () => {
       const world = sharedRows();
       const bot = await bootOn(world);
       world.fault = () => new Error('Connection terminated unexpectedly');
-      sendFails = new Error('Missing Permissions');
+      sendFails = refusal();
       await bot.signIn(BRAZIL);
       world.fault = undefined;
       sendFails = null;
@@ -372,7 +414,7 @@ describe('the list of countries over a restart', () => {
       const bot = await bootOn(world);
       await bot.signIn(US);
       world.fault = () => new Error('Connection terminated unexpectedly');
-      sendFails = new Error('Missing Permissions');
+      sendFails = refusal();
       await bot.signIn(BRAZIL);
       world.fault = undefined;
       sendFails = null;
@@ -391,7 +433,7 @@ describe('the list of countries over a restart', () => {
         isTextBased: () => true,
         send: async () => {
           world.fault = () => new Error('Connection terminated unexpectedly');
-          throw new Error('Missing Permissions');
+          throw refusal();
         },
       }));
       await bot.signIn(BRAZIL);
