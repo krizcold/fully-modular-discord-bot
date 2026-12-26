@@ -117,6 +117,11 @@ describe('a reload while the module\'s last change is still being finished (T31 
   });
 });
 
+/** The module's files are read from the disk before its start, and no fake timer moves that. */
+const turnBegun = async (): Promise<void> => {
+  while (!openStarts.get('m')?.turnAt) await new Promise(resolve => setImmediate(resolve));
+};
+
 describe('the initializer turn of a live load', () => {
   it('begins at the first initializer and keeps that time for the ones after it', async () => {
     let t = 1_000_000;
@@ -178,6 +183,7 @@ describe('a turn past 60 s', () => {
     let start: ModuleStart | undefined;
     h.initialize = [() => { start = openStarts.get('m'); return pending.promise; }];
     const run = loadModuleUnmarked(client, 'm');
+    await turnBegun();
     await vi.advanceTimersByTimeAsync(60_001);
     const out = await run;
     expect(out).toMatchObject({ success: true, late: true });
@@ -199,6 +205,7 @@ describe('a turn past 60 s', () => {
     const pending = deferred();
     h.initialize = [() => { current = openStarts.get('m'); return pending.promise; }];
     const run = loadModuleUnmarked(client, 'm');
+    await turnBegun();
     await vi.advanceTimersByTimeAsync(60_001);
     expect(await run).toMatchObject({ success: true, late: true });
     expect(windowOpenAtEnd).toBe(false);

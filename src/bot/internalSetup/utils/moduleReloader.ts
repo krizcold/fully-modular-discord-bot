@@ -13,7 +13,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import fs from 'fs';
-import { dropModuleFiles } from './moduleFileCache';
+import { dropModuleFiles, readAhead } from './moduleFileCache';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
 import { filesThatDidNotLoad, foldersOnOldMain, lastLoadedBefore, ModuleLoader, hotLoadRefusal, waitsForRestart, type FileNotLoaded } from './moduleLoader';
@@ -837,6 +837,8 @@ export async function loadModuleUnmarked(client: Client, moduleName: string): Pr
       return { success: false, moduleName, error: target.error, duration: Date.now() - t0, ...(target.refused ? { refused: target.refused } : {}) };
     }
     const { manifest, modulePath } = target;
+    await readAhead(modulePath);
+    if (stoppedServing()) return { success: false, moduleName, error: STOPPED_SERVING_TEXT, duration: Date.now() - t0 };
     const opened = startModule(moduleName, startShaOf(moduleName), manifest.version, modulePath);
     if (opened === 'held' || opened === 'starting') {
       return { success: false, moduleName, error: refusedLoad(moduleName, manifest.version, opened), duration: Date.now() - t0, refused: opened };
@@ -1173,6 +1175,11 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
         recordLoadFailure(name);
         const failure = fail(name, target.error);
         if (!target.refused) failedUpdates.push(() => putBack(failure, target.error, true));
+        continue;
+      }
+      await readAhead(target.modulePath);
+      if (stoppedServing()) {
+        result.failed.push({ moduleName: name, error: STOPPED_SERVING_TEXT });
         continue;
       }
       const opened = startModule(name, startShaOf(name), target.manifest.version, target.modulePath);

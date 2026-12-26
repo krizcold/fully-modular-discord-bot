@@ -46,10 +46,14 @@ export function scrubEnv<T extends Record<string, string | undefined>>(env: T): 
 // cwd, under the temp dir, whatever repository holds the temp dir. These point
 // both at nothing: PGHOST at a socket dir that does not exist, PGPASSFILE at no
 // file, and git no higher than the dir that holds the bot root (in a sandbox,
-// .stryker-tmp) or than the temp dir.
+// .stryker-tmp) or than the temp dir. A test that forgets its fake git reaches
+// no server and asks nobody to sign in: git takes local repositories only.
 const botRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEAD_ENDS = {
   PGHOST: '/smdb-no-postgres',
   PGPASSFILE: path.join(botRoot, 'test', 'no-pgpass'),
   GIT_CEILING_DIRECTORIES: [path.dirname(botRoot), os.tmpdir()].join(path.delimiter),
+  GIT_ALLOW_PROTOCOL: 'file',
+  GIT_TERMINAL_PROMPT: '0',
+  GCM_INTERACTIVE: 'never',
 };

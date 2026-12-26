@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn, type ChildProcess } from 'child_process';
 
 export interface GitRepo {
   url: string;
@@ -40,16 +40,109 @@ export function withoutCredential(text: string, token: string | null | undefined
   return out;
 }
 
-/** Runs one git command for the repository, without a shell. Throws RepoGitError. */
+function gitError(repo: GitRepo, args: string[], timeout: number, error: any): RepoGitError {
+  const stderr = String(error?.stderr ?? '').split(/\r?\n/).filter(line => line.trim() && !line.startsWith('Cloning into ')).join('\n');
+  const said = error?.code === 'ETIMEDOUT'
+    ? `no answer within ${timeout / 1000} s`
+    : stderr || (typeof error?.status === 'number' ? `git ended with status ${error.status}` : String(error?.message ?? error));
+  const detail = withoutCredential(said, repo.githubToken);
+  return new RepoGitError(`git ${args[0]} failed: ${detail}`, detail, typeof error?.status === 'number' ? error.status : null);
+}
+
+/** Runs one local git command for the repository, without a shell; it blocks the event loop, so none that reaches the network. Throws RepoGitError. */
 export function repoGit(repo: GitRepo, args: string[], options: { cwd?: string; timeout: number }): void {
   try {
     execFileSync('git', args, { cwd: options.cwd, timeout: options.timeout, stdio: 'pipe', env: gitEnv(repo) });
   } catch (error: any) {
-    const stderr = String(error?.stderr ?? '').split(/\r?\n/).filter(line => line.trim() && !line.startsWith('Cloning into ')).join('\n');
-    const said = error?.code === 'ETIMEDOUT'
-      ? `no answer within ${options.timeout / 1000} s`
-      : stderr || (typeof error?.status === 'number' ? `git ended with status ${error.status}` : String(error?.message ?? error));
-    const detail = withoutCredential(said, repo.githubToken);
-    throw new RepoGitError(`git ${args[0]} failed: ${detail}`, detail, typeof error?.status === 'number' ? error.status : null);
+    throw gitError(repo, args, options.timeout, error);
+  }
+}
+
+const OUTPUT_KEPT = 64 * 1024;
+/** How long a git that was told to end has before it is killed. */
+const KILL_AFTER_MS = 5_000;
+const LOCK_RETRY_MS = 250;
+const LOCK_MET = /\.lock': File exists|could not lock config file [^\n]*: File exists/;
+
+/** Ends git with the processes it started: its own process group on Linux, its process tree on Windows. */
+function endGit(child: ChildProcess, signal: 'SIGTERM' | 'SIGKILL'): void {
+  if (child.pid === undefined) return;
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill());
+    return;
+  }
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    child.kill(signal);
+  }
+}
+
+const running = new Set<ChildProcess>();
+const endRunning = (): void => { for (const child of running) endGit(child, 'SIGTERM'); };
+
+/** The last whole lines of an output, so a line that holds a credential is never kept in part. */
+function keepLines(kept: string, chunk: string): string {
+  const text = kept + chunk;
+  if (text.length <= OUTPUT_KEPT) return text;
+  const cut = text.slice(-OUTPUT_KEPT);
+  const line = cut.indexOf('\n');
+  return line < 0 ? '' : cut.slice(line + 1);
+}
+
+function gitOnce(repo: GitRepo, args: string[], cwd: string | undefined, timeout: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, {
+      cwd, env: gitEnv(repo), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
+    });
+    let stdout = '';
+    let stderr = '';
+    let late = false;
+    let killer: NodeJS.Timeout | undefined;
+    if (running.size === 0) process.on('exit', endRunning);
+    running.add(child);
+    const settle = (error: unknown): void => {
+      clearTimeout(timer);
+      clearTimeout(killer);
+      running.delete(child);
+      if (running.size === 0) process.off('exit', endRunning);
+      if (late) reject({ code: 'ETIMEDOUT' });
+      else if (error) reject(error);
+      else resolve(stdout);
+    };
+    // A git that could not be started for want of file descriptors has no stdout and stderr, and says so in this event alone.
+    child.on('error', settle);
+    const timer = setTimeout(() => {
+      late = true;
+      endGit(child, 'SIGTERM');
+      killer = setTimeout(() => {
+        endGit(child, 'SIGKILL');
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settle(null);
+      }, KILL_AFTER_MS);
+    }, timeout);
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { stdout = keepLines(stdout, chunk); });
+    child.stderr?.setEncoding('utf8').on('data', (chunk: string) => { stderr = keepLines(stderr, chunk); });
+    child.on('close', (status, signal) => {
+      settle(status === 0 ? null : { stderr, ...(status === null ? { message: `git was ended by ${signal}` } : { status }) });
+    });
+  });
+}
+
+/**
+ * Runs one git command for the repository, without a shell and without blocking the event loop, and answers its output.
+ * One that meets another git's lock file is tried again within the limit. Rejects with RepoGitError.
+ */
+export async function repoGitAwaited(repo: GitRepo, args: string[], options: { cwd?: string; timeout: number }): Promise<string> {
+  const deadline = Date.now() + options.timeout;
+  for (;;) {
+    try {
+      return await gitOnce(repo, args, options.cwd, Math.max(1, deadline - Date.now()));
+    } catch (cause) {
+      const error = gitError(repo, args, options.timeout, cause);
+      if (!LOCK_MET.test(error.detail) || Date.now() + LOCK_RETRY_MS >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, LOCK_RETRY_MS));
+    }
   }
 }

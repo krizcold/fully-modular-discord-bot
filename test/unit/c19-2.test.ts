@@ -151,6 +151,33 @@ describe('a refused reload leaves the running module loaded', () => {
   });
 });
 
+describe('NB150: a module\'s files are read without holding the process before its running copy is unloaded', () => {
+  it.each([
+    ['one', () => reloadModule(client([]), 'read-mod')],
+    ['several', () => reloadModules(client([]), ['read-mod'])],
+  ])('a reload of %s', async (_what, reload) => {
+    const dir = path.join(root, 'dist', 'read');
+    state.manifests = [writeModule(dir, { name: 'read-mod' })];
+    fs.mkdirSync(path.join(dir, 'commands'), { recursive: true });
+    for (const file of ['index.js', 'commands/ping.js', 'notes.txt']) fs.writeFileSync(path.join(dir, file), '');
+    state.running = new Set(['read-mod']);
+    const read: string[] = [];
+    const real = fs.promises.readFile;
+    const spy = vi.spyOn(fs.promises, 'readFile').mockImplementation((async (file: string, ...rest: any[]) => {
+      expect(state.unloads).toEqual([]);
+      read.push(path.relative(dir, file).split(path.sep).join('/'));
+      return (real as any)(file, ...rest);
+    }) as any);
+    try {
+      expect(await reload()).toMatchObject({ success: true });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(read.sort()).toEqual(['commands/ping.js', 'index.js', 'module.json']);
+    expect(state.unloads).toEqual(['read-mod']);
+  });
+});
+
 describe('reloadModules gates the manifest the compile produced', () => {
   it('loads a module whose manifest appears only after the compile', async () => {
     const dir = path.join(root, 'dist', 'fresh');

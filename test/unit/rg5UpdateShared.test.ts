@@ -4,18 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // L5 run A, chunk rg5: updateModule on a Postgres bot (NB6 decision 35) through the real AppStoreManager, the real
 // publish over scripted clients (helpers/sharedRows.ts) and the real apply with the fake loader (helpers/nb6FakeLoader.ts).
 
-const h = vi.hoisted(() => ({ dirs: { source: '', build: '', dist: '', dev: '' }, snapshots: [] as string[] }));
+const h = vi.hoisted(() => ({ dirs: { source: '', build: '', dist: '', dev: '' }, snapshots: [] as string[], onFetch: null as (() => void) | null }));
 
 vi.mock('child_process', async orig => {
   const real = await orig<any>();
   const execSync = (cmd: string) => {
     if (cmd.startsWith('git rev-parse HEAD')) return Buffer.from('a'.repeat(40));
+    if (cmd.startsWith('git fetch')) h.onFetch?.();
     if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, execFileSync, default: { ...real, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, execFileSync, spawn, default: { ...real, execFileSync, spawn } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: (label: string) => { h.snapshots.push(label); } }));
@@ -60,6 +62,7 @@ beforeEach(async () => {
   await rig.setup();
   h.dirs = { source: rig.state.source, build: rig.state.build, dist: rig.state.dist, dev: path.join(rig.state.root, 'modulesDev') };
   h.snapshots = [];
+  h.onFetch = null;
   fs.rmSync(dataPath('global'), { recursive: true, force: true });
   fs.mkdirSync(STORE, { recursive: true });
   fs.writeFileSync(REPOS_FILE, JSON.stringify({ repositories: [{ id: REPO, name: 'Repo', url: 'https://github.com/example/r', branch: 'main', enabled: true }] }, null, 2));
@@ -94,6 +97,20 @@ async function installed(): Promise<{ m: AppStoreManager; sha: string }> {
 }
 
 describe('the checks at the start of an update read the files as they are now', () => {
+  it('NB150: the store mutex and the store lock are free while the repository is fetched', async () => {
+    const { m } = await installed();
+    clone({ m: V2 });
+    let free: Promise<boolean> | undefined;
+    let locked: boolean | undefined;
+    h.onFetch = () => {
+      locked = fs.existsSync(path.join(STORE, 'cache', '.store.lock'));
+      free = storeMutex.acquire(0).then(hold => { hold?.release(); return hold !== null; });
+    };
+    expect(await m.updateModule('m')).toMatchObject({ success: true, newVersion: '2.0.0' });
+    expect(await free).toBe(true);
+    expect(locked).toBe(false);
+  });
+
   it('installed.json no longer lists the module: not installed, nothing published', async () => {
     const { m, sha } = await installed();
     fs.writeFileSync(INSTALLED_FILE, JSON.stringify({ modules: {} }, null, 2));

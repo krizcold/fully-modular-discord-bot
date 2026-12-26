@@ -60,6 +60,8 @@ vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({
     return h.manifests;
   },
 }));
+// The read of a module's files before its load waits for the real disk, which no fake clock moves (c19-2.test.ts tests it).
+vi.mock('../../src/bot/internalSetup/utils/moduleFileCache', async orig => ({ ...(await orig<any>()), readAhead: async () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/commandUtils', async orig => ({
   ...(await orig<any>()),
   reRegisterSlashCommands: async () => {

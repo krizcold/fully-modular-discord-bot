@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   calls: [] as { file: string; args: string[]; opts: any }[],
   shell: [] as string[],
   fail: null as ((args: string[]) => any) | null,
+  hang: false,
+  noFiles: false,
 }));
 
 vi.mock('child_process', async orig => {
@@ -26,7 +28,28 @@ vi.mock('child_process', async orig => {
     h.shell.push(cmd);
     return answer(cmd.split(' ').slice(1), cmd);
   };
-  return { ...real, execFileSync, execSync, default: { ...real, execFileSync, execSync } };
+  const { asSpawn } = await import('../helpers/gitMock');
+  const spawn = (file: string, args: string[], opts: any) => {
+    h.calls.push({ file, args, opts });
+    const { EventEmitter } = require('events');
+    if (h.noFiles) {
+      // What node's spawn answers for EMFILE and ENFILE: no pid, stdout or stderr, and the error in the next tick.
+      const child = Object.assign(new EventEmitter(), { stdout: undefined, stderr: undefined, kill: () => false });
+      process.nextTick(() => child.emit('error', Object.assign(new Error('spawn git EMFILE'), { code: 'EMFILE' })));
+      return child;
+    }
+    if (h.hang) {
+      const { PassThrough } = require('stream');
+      return Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
+    }
+    return asSpawn(() => {
+      const out = answer(args, [file, ...args].join(' '));
+      if (args[0] === 'clone') require('fs').mkdirSync(args[args.length - 1], { recursive: true });
+      if (args[0] === 'rev-parse') throw new Error('this git has no commit');
+      return out;
+    }, real.spawn)(file, args, opts);
+  };
+  return { ...real, execFileSync, execSync, spawn, default: { ...real, execFileSync, execSync, spawn } };
 });
 
 import { AppStoreManager, validateRepoUrl } from '../../src/bot/internalSetup/utils/appStoreManager';
@@ -45,13 +68,15 @@ beforeEach(() => {
   h.calls = [];
   h.shell = [];
   h.fail = null;
+  h.hang = false;
+  h.noFiles = false;
   printed = [];
   fs.rmSync(dataPath('global', 'appstore'), { recursive: true, force: true });
   for (const m of ['log', 'warn', 'error'] as const) {
     vi.spyOn(console, m).mockImplementation((...a: unknown[]) => { printed.push(a.map(x => (typeof x === 'string' ? x : inspect(x, { depth: 5 }))).join(' ')); });
   }
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 function onlyByEnv(token = BASIC): void {
   expect(h.shell).toEqual([]);
@@ -72,7 +97,7 @@ describe('a private repository', () => {
     const repo = m.addRepository('Private', URL_, 'main', TOKEN);
     await m.refreshRepository(repo.id);
     onlyByEnv();
-    expect(h.calls.map(c => c.args[0])).toEqual(['clone']);
+    expect(h.calls.map(c => c.args[0])).toEqual(['clone', 'rev-parse']);
     expect(h.calls[0].args).toContain(URL_);
   });
 
@@ -82,10 +107,14 @@ describe('a private repository', () => {
     fs.mkdirSync(path.join(cache(repo.id), '.git'), { recursive: true });
     await m.refreshRepository(repo.id);
     onlyByEnv();
+    const ref = h.calls[3].args[2];
+    expect(ref).toMatch(/^refs\/smdb\/\d+-\d+$/);
     expect(h.calls.map(c => c.args)).toEqual([
       ['remote', 'set-url', 'origin', URL_],
-      ['fetch', 'origin', 'main'],
-      ['reset', '--hard', 'FETCH_HEAD'],
+      ['fetch', '--no-tags', '--no-write-fetch-head', URL_, `+main:${ref}`],
+      ['rev-parse', `${ref}^{commit}`],
+      ['update-ref', '-d', ref],
+      ['reset', '--hard', '0'.repeat(40)],
     ]);
   });
 
@@ -96,7 +125,7 @@ describe('a private repository', () => {
     const order: string[] = [];
     const found = { manifest: { name: 'demo-nb101' }, repoPath: cache(repo.id) };
     vi.spyOn(m as any, 'scanForModules').mockImplementation(() => { order.push(`scan after ${h.calls.length} git calls`); return [found]; });
-    return { repo, order, found, check: () => (m as any).installChecks('demo-nb101', repo.id) };
+    return { repo, order, found, check: () => (m as any).installChecks('demo-nb101', repo.id, { first: true }) };
   }
 
   it('has an old clone\'s address replaced before an install reads the clone', () => {
@@ -129,41 +158,60 @@ describe('a private repository', () => {
   it('says that git did not answer in time', async () => {
     const m = new AppStoreManager();
     const repo = m.addRepository('Private', URL_, 'main', TOKEN);
-    h.fail = () => ({ code: 'ETIMEDOUT' });
-    await expect(m.refreshRepository(repo.id)).rejects.toThrow('git clone failed: no answer within 45 s');
+    h.hang = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const refresh = m.refreshRepository(repo.id).then(() => null, e => e);
+    await vi.waitUntil(() => { vi.advanceTimersByTime(0); return h.calls.length > 0; });
+    let error: any = 'open';
+    void refresh.then(e => { error = e; });
+    await vi.advanceTimersByTimeAsync(44_000);
+    expect(error).toBe('open');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await refresh).message).toBe('git clone failed: no answer within 45 s');
+  });
+
+  it('says that git could not be started for want of open files, and no timer of it is left', async () => {
+    const m = new AppStoreManager();
+    const repo = m.addRepository('Private', URL_, 'main', TOKEN);
+    h.noFiles = true;
+    const exits = process.listenerCount('exit');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await expect(m.refreshRepository(repo.id)).rejects.toThrow('git clone failed: spawn git EMFILE');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(process.listenerCount('exit')).toBe(exits);
   });
 
   it('gives git no header when it has no token', async () => {
-    new AppStoreManager().testRepoAccess(repoOf(null));
+    await new AppStoreManager().testRepoAccess(repoOf(null));
     expect(h.calls).toHaveLength(1);
     expect(h.calls[0].opts.env.GIT_CONFIG_VALUE_0).toBeUndefined();
   });
 });
 
 describe('the access test', () => {
-  it('asks for the branch', () => {
-    expect(new AppStoreManager().testRepoAccess(repoOf())).toEqual({ ok: true });
+  it('asks for the branch', async () => {
+    expect(await new AppStoreManager().testRepoAccess(repoOf())).toEqual({ ok: true });
     onlyByEnv();
     expect(h.calls[0].args).toEqual(['ls-remote', '--exit-code', URL_, 'refs/heads/main']);
   });
 
-  it('refuses a branch the repository does not have', () => {
+  it('refuses a branch the repository does not have', async () => {
     h.fail = () => ({ status: 2 });
-    expect(new AppStoreManager().testRepoAccess({ ...repoOf(), branch: 'mian' }))
+    expect(await new AppStoreManager().testRepoAccess({ ...repoOf(), branch: 'mian' }))
       .toEqual({ ok: false, error: 'The repository has no branch named "mian": check the branch name' });
   });
 
-  it('answers any other failure without the credential', () => {
+  it('answers any other failure without the credential', async () => {
     h.fail = () => ({ status: 128, stderr: `fatal: https://${TOKEN}@github.com/ broke` });
-    const answer = new AppStoreManager().testRepoAccess(repoOf());
+    const answer = await new AppStoreManager().testRepoAccess(repoOf());
     expect(answer.ok).toBe(false);
     expect(answer.error).toContain('broke');
     clean(JSON.stringify(answer) + printed.join('\n'));
   });
 
-  it('refuses an address that holds a token before git runs or anything is logged', () => {
+  it('refuses an address that holds a token before git runs or anything is logged', async () => {
     const url = `https://${encodeURIComponent(TOKEN)}@github.com/owner/private-modules`;
-    const answer = new AppStoreManager().testRepoAccess({ ...repoOf(null), url });
+    const answer = await new AppStoreManager().testRepoAccess({ ...repoOf(null), url });
     expect(answer.error).toBe('The repository address must not hold a user name or token: give the token in its own field');
     expect(h.calls).toEqual([]);
     clean(JSON.stringify(answer) + printed.join('\n'));

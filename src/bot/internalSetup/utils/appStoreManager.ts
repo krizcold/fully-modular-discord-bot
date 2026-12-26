@@ -34,8 +34,9 @@ import { distDropped } from './compileRecord';
 import { dropChangeNote, endChangeNote, openChangeNote, type ChangeNote } from './moduleChangeNote';
 import { changeLeft, changeToFinish, dropFolder, finishModuleSwaps, hashFolder, newFolderOf, oldFolderOf, partFolderOf } from './moduleSwap';
 import { dropPreviousVersion, keepPreviousVersion, previousVersionOf } from './previousVersion';
-import { repoGit, RepoGitError } from './repoGit';
-import { FolderSyncError, logFolderSyncError, logSyncLine, syncFolderChainSync, syncFolderSync, syncStepError, syncWords, writeErrorText, type ChainAnswer } from './folderChain';
+import { repoGit, repoGitAwaited, RepoGitError } from './repoGit';
+import { dropLeftGitLocks, fetchRepo, forgetFolder, holdFolder, leftFolders, type RepoFetch, type RepoSource } from './repoFetch';
+import { FolderSyncError, logFolderSyncError, logSyncLine, syncFolder, syncFolderChainSync, syncFolderSync, syncStepError, syncWords, writeErrorText, type ChainAnswer } from './folderChain';
 
 /**
  * Find a Dev module whose manifest name matches. Installing a store module
@@ -221,7 +222,45 @@ const LOCK_UNREADABLE_STALE_MS = 10_000;
 const TAKEOVER_STALE_MS = 5_000;
 const GIT_TIMEOUT_MS = 45_000;
 
+/** How often one change fetches or copies again while what it needs changes during each try. */
+const AWAITED_ROUNDS = 5;
+
 type FileState = 'read' | 'missing' | 'unreadable';
+
+/** Ends a section under the store lock that needs a commit not fetched yet; withAwaited fetches it and runs the section again. */
+class FetchFirst extends Error {
+  constructor(readonly source: RepoSource, readonly cacheDir: string) {
+    super(`Repository ${source.id} changed while it was being fetched, so nothing was changed. Try again.`);
+  }
+}
+
+/** Ends a section under the store lock that needs a copy of a clone's module folder; withAwaited makes it and runs the section again. */
+class CopyFirst extends Error {
+  constructor(readonly module: string, readonly from: string) {
+    super(`The files of ${module} in the local copy of its repository changed while they were being copied, so nothing was changed. Try again.`);
+  }
+}
+
+/** A clone's module folder copied to a folder of its own in the cache with its files on disk, or why it was not. */
+interface ModuleCopy {
+  module: string;
+  from: string;
+  got: { dir: string; unsynced: string | null } | { error: unknown };
+}
+
+/** What a section under the store lock gets from the parts that are awaited with the lock free. A change it makes before it asks for them must be whole. */
+interface Awaited {
+  /** False when the section runs again. */
+  first: boolean;
+  /** The repository's modules at its latest commit. */
+  modules(repoId: string): StoreModuleInfo[];
+  /** A copy with exactly the files the clone's module folder holds now. */
+  copy(module: string, from: string): ModuleCopy;
+  /** The automatic snapshot, once for the change; before copy, so the two do not hold the process in one stretch. */
+  snapshot(operation: string): void;
+}
+
+const isAwaitedFirst = (error: unknown): boolean => error instanceof FetchFirst || error instanceof CopyFirst;
 
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -601,18 +640,55 @@ function filePathRefusal(module: string, dir: string, operation: ModuleOperation
 }
 
 /** Decision 35 step 2: the staged files on disk before their sha is taken. A folder's sync that fails goes to `onFolder`. */
-function fsyncTree(dir: string, onFolder: (failed: Extract<ChainAnswer, { failed: true }>) => void = failed => { throw syncStepError(failed); }): void {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+async function fsyncTree(dir: string, onFolder: (failed: Extract<ChainAnswer, { failed: true }>) => void = failed => { throw syncStepError(failed); }): Promise<void> {
+  for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
     const abs = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      fsyncTree(abs, onFolder);
+      await fsyncTree(abs, onFolder);
       continue;
     }
-    const fd = fs.openSync(abs, 'r+');
-    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    const handle = await fs.promises.open(abs, 'r+');
+    try { await handle.sync(); } finally { await handle.close(); }
   }
-  const synced = syncFolderSync(dir);
+  const synced = await syncFolder(dir);
   if (synced.failed) onFolder(synced);
+}
+
+async function copyTree(from: string, to: string): Promise<void> {
+  await fs.promises.mkdir(to, { recursive: true });
+  for (const entry of await fs.promises.readdir(from, { withFileTypes: true })) {
+    const [src, dest] = [path.join(from, entry.name), path.join(to, entry.name)];
+    if (entry.isDirectory()) await copyTree(src, dest);
+    else await fs.promises.copyFile(src, dest);
+  }
+}
+
+function dropCopied(dir: string): void {
+  forgetFolder(dir);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/** The copy is made without the store lock, so its user compares it with the clone under the lock. */
+async function copyModule(module: string, from: string): Promise<ModuleCopy> {
+  for (const left of leftFolders(CACHE_DIR, 'copy')) {
+    await fs.promises.rm(left, { recursive: true, force: true }).catch(error => {
+      console.error(`[AppStoreManager] Could not delete the unused copy at ${left}; the next install or update tries again:`, error);
+    });
+  }
+  for (let tries = 0; ; tries++) {
+    const dir = holdFolder(CACHE_DIR, 'copy');
+    try {
+      await copyTree(from, dir);
+      let unsynced: string | null = null;
+      await fsyncTree(dir, failed => { unsynced ??= syncWords(failed.kind, failed.dir, failed.errno).why; });
+      return { module, from, got: { dir, unsynced } };
+    } catch (error: any) {
+      try { dropCopied(dir); } catch { /* the next install or update deletes it */ }
+      // The other process brings the clone to another commit by deleting and writing files.
+      if (error?.code !== 'ENOENT' || tries > 0) return { module, from, got: { error } };
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
 }
 
 /** Null when each folder that is there is on disk with the names in it, else why that is not confirmed. */
@@ -1159,23 +1235,23 @@ export class AppStoreManager {
     }
   }
 
-  /** The clone's module folder copied whole and its files on disk, before it gets the name of the new folder beside the modules. */
-  private copyNew(moduleName: string, repoPath: string): string {
+  /** The copy of the clone's module folder, whole and its files on disk, gets the name of the new folder beside the modules. */
+  private placeCopy(moduleName: string, copy: ModuleCopy): string {
     const root = getSourceModulesDir();
     const dir = newFolderOf(root, moduleName);
-    const part = partFolderOf(root, moduleName);
     dropFolder(root, moduleName, dir);
-    fs.rmSync(part, { recursive: true, force: true });
-    let unsynced: string | null = null;
+    if ('error' in copy.got) throw copy.got.error;
+    ensureDir(root);
     try {
-      this.copyDirectory(repoPath, part);
-      fsyncTree(part, failed => { unsynced ??= syncWords(failed.kind, failed.dir, failed.errno).why; });
+      fs.renameSync(copy.got.dir, dir);
+    } catch (error: any) {
+      if (error?.code !== 'EXDEV') throw error;
+      const part = partFolderOf(root, moduleName);
+      fs.rmSync(part, { recursive: true, force: true });
+      this.copyDirectory(copy.got.dir, part);
       fs.renameSync(part, dir);
-    } catch (error) {
-      try { fs.rmSync(part, { recursive: true, force: true }); } catch { /* the next App Store change or start deletes it */ }
-      throw error;
     }
-    unsynced ??= foldersUnsynced([root]);
+    const unsynced = copy.got.unsynced ?? foldersUnsynced([root]);
     if (unsynced !== null) console.warn(`[AppStoreManager] can't confirm that the new files of ${moduleName} are on disk (${unsynced}); a power cut now can leave them incomplete`);
     return dir;
   }
@@ -1479,15 +1555,7 @@ export class AppStoreManager {
       this.moduleCache.delete(id);
 
       // Clean up cached repo files
-      if (!validateRepoId(id).valid) {
-        console.error(`[AppStoreManager] Removed repository ${JSON.stringify(id)}; its id is not a folder name, so no cached clone was deleted.`);
-      } else {
-        try {
-          fs.rmSync(path.join(CACHE_DIR, id), { recursive: true, force: true });
-        } catch (error) {
-          console.error(`[AppStoreManager] Removed repository ${id} but could not delete its cached clone:`, error);
-        }
-      }
+      this.dropCacheFolder(id);
       if (unconfirmed) throw unconfirmed;
       return true;
     });
@@ -1534,32 +1602,85 @@ export class AppStoreManager {
    * Clones/pulls the repo and scans for module.json files
    */
   async refreshRepository(repoId: string): Promise<StoreModuleInfo[]> {
-    return this.lockedAsync(() => this.refreshRepositoryLocked(repoId));
+    return this.withAwaited(awaited => this.lockedAsync(() => awaited.modules(repoId)));
   }
 
-  /** The clone is only pulled, reset or copied from while the store lock is held. */
-  private refreshRepositoryLocked(repoId: string): StoreModuleInfo[] {
+  /**
+   * Runs a change whose section under the store lock needs a repository's latest commit or a copy of a clone's module
+   * folder. The lock is free while either is awaited: the section ends where it first asks for one, that is fetched or
+   * copied, and the section runs again from its first check. What changed meanwhile is fetched or copied again.
+   */
+  private async withAwaited<T>(run: (awaited: Awaited) => Promise<T>): Promise<T> {
+    let fetched: RepoFetch | null = null;
+    let copy: ModuleCopy | null = null;
+    let snapshotTaken = false;
+    const awaited: Awaited = {
+      first: true,
+      modules: repoId => this.refreshRepositoryLocked(repoId, fetched),
+      copy: (module, from) => this.takeCopy(module, from, copy),
+      snapshot: operation => {
+        if (!snapshotTaken) takeAutoSnapshot(operation);
+        snapshotTaken = true;
+      },
+    };
+    const dropCopy = (): void => {
+      if (copy && 'dir' in copy.got) dropCopied(copy.got.dir);
+      copy = null;
+    };
+    try {
+      for (let round = 0; ; round++) {
+        try {
+          return await run(awaited);
+        } catch (error) {
+          if (round === AWAITED_ROUNDS) throw error;
+          awaited.first = false;
+          if (error instanceof FetchFirst) {
+            await fetched?.release();
+            fetched = null;
+            fetched = await fetchRepo(error.source, error.cacheDir, GIT_TIMEOUT_MS);
+          } else if (error instanceof CopyFirst) {
+            dropCopy();
+            copy = await copyModule(error.module, error.from);
+          } else {
+            throw error;
+          }
+        }
+      }
+    } finally {
+      try {
+        dropCopy();
+      } catch (error) {
+        console.error('[AppStoreManager] Could not delete an unused copy of a module; the next install or update tries again:', error);
+      }
+      await fetched?.release();
+    }
+  }
+
+  private takeCopy(module: string, from: string, copy: ModuleCopy | null): ModuleCopy {
+    if (copy?.module === module && copy.from === from) {
+      if ('error' in copy.got) return copy;
+      const held = hashFolder(from);
+      if (held !== null && held === hashFolder(copy.got.dir)) return copy;
+    }
+    throw new CopyFirst(module, from);
+  }
+
+  /** The clone is only reset, replaced or copied from while the store lock is held. */
+  private refreshRepositoryLocked(repoId: string, fetched: RepoFetch | null): StoreModuleInfo[] {
     this.readRepos();
     this.readInstalled();
     const repo = this.getRepository(repoId);
     if (!repo) {
+      if (fetched?.source.id === repoId && this.reposState === 'read') this.dropCacheFolder(repoId);
       throw new Error(`Repository ${repoId} not found`);
     }
     const idCheck = validateRepoId(repoId);
     if (!idCheck.valid) throw new Error(`Repository ${JSON.stringify(repoId)} cannot be refreshed: ${idCheck.error}`);
 
     const cacheDir = path.join(CACHE_DIR, repoId);
-    ensureDir(cacheDir);
 
     try {
-      // Clone or pull the repository
-      if (fs.existsSync(path.join(cacheDir, '.git'))) {
-        // Pull latest
-        this.gitPull(cacheDir, repo);
-      } else {
-        // Clone
-        this.gitClone(repo, cacheDir);
-      }
+      this.takeFetched(repo, cacheDir, fetched);
 
       // Scan for modules
       const modules = this.scanForModules(cacheDir, repo);
@@ -1567,9 +1688,12 @@ export class AppStoreManager {
       // Update cache
       this.moduleCache.set(repoId, modules);
 
-      // Update last refreshed timestamp
+      // Update last refreshed timestamp, once for each fetch
       try {
-        this.stampRefreshed(repoId, new Date().toISOString());
+        if (!fetched!.stamped) {
+          fetched!.stamped = true;
+          this.stampRefreshed(repoId, new Date().toISOString());
+        }
       } catch (error) {
         if (!(error instanceof FolderSyncError)) throw error;
         logSyncLine(error.file, error.kind, `[AppStoreManager] ${error.message}`);
@@ -1577,8 +1701,49 @@ export class AppStoreManager {
 
       return modules;
     } catch (error) {
-      console.error(`[AppStoreManager] Failed to refresh repository ${repoId}:`, error);
+      if (!(error instanceof FetchFirst)) console.error(`[AppStoreManager] Failed to refresh repository ${repoId}:`, error);
       throw error;
+    }
+  }
+
+  /** Under the store lock: the cache folder at exactly the commit that was fetched for the repository as it is stored now. */
+  private takeFetched(repo: AppStoreRepository, cacheDir: string, fetched: RepoFetch | null): void {
+    const validation = validateRepoConfig(repo);
+    if (!validation.valid) {
+      throw new Error(`Invalid repository configuration: ${validation.error}`);
+    }
+    const token = repo.githubToken ?? null;
+    const cloned = fs.existsSync(path.join(cacheDir, '.git'));
+    const options = { cwd: cacheDir, timeout: GIT_TIMEOUT_MS };
+    const asked = fetched !== null && fetched.source.id === repo.id && fetched.source.url === repo.url
+      && fetched.source.branch === repo.branch && fetched.source.githubToken === token;
+    if (asked && 'error' in fetched.got) throw fetched.got.error;
+    // A clone the other process placed meanwhile stays; what this one brought is then fetched into it.
+    const usable = asked && cloned === (fetched.cloneDir === null || fetched.placed);
+    if (cloned) dropLeftGitLocks(cacheDir);
+    if (!usable) {
+      if (cloned) repoGit(repo, ['remote', 'set-url', 'origin', repo.url], options);
+      throw new FetchFirst({ id: repo.id, url: repo.url, branch: repo.branch, githubToken: token }, cacheDir);
+    }
+    if (cloned) {
+      repoGit(repo, ['reset', '--hard', (fetched.got as { commit: string }).commit], options);
+      return;
+    }
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.renameSync(fetched.cloneDir!, cacheDir);
+    fetched.placed = true;
+  }
+
+  /** Under the store lock: a repository's cached clone deleted. */
+  private dropCacheFolder(repoId: string): void {
+    if (!validateRepoId(repoId).valid) {
+      console.error(`[AppStoreManager] Removed repository ${JSON.stringify(repoId)}; its id is not a folder name, so no cached clone was deleted.`);
+      return;
+    }
+    try {
+      fs.rmSync(path.join(CACHE_DIR, repoId), { recursive: true, force: true });
+    } catch (error) {
+      console.error(`[AppStoreManager] Removed repository ${repoId} but could not delete its cached clone:`, error);
     }
   }
 
@@ -1606,12 +1771,12 @@ export class AppStoreManager {
    * Test that the repository answers with this token and has the branch.
    * Uses git ls-remote (fast, no data transfer).
    */
-  testRepoAccess(repo: AppStoreRepository): { ok: boolean; error?: string } {
+  async testRepoAccess(repo: AppStoreRepository): Promise<{ ok: boolean; error?: string }> {
     const validation = validateRepoConfig(repo);
     if (!validation.valid) return { ok: false, error: validation.error };
     try {
       console.log(`[AppStoreManager] Testing repo access: ${repo.url} (token: ${repo.githubToken ? 'yes' : 'no'})`);
-      repoGit(repo, ['ls-remote', '--exit-code', repo.url, `refs/heads/${repo.branch}`], { timeout: 15000 });
+      await repoGitAwaited(repo, ['ls-remote', '--exit-code', repo.url, `refs/heads/${repo.branch}`], { timeout: 15000 });
       return { ok: true };
     } catch (err) {
       if (!(err instanceof RepoGitError)) throw err;
@@ -1628,31 +1793,6 @@ export class AppStoreManager {
       }
       return { ok: false, error: `Could not reach the repository: ${cause.split('\n')[0]}` };
     }
-  }
-
-  /**
-   * Clone a repository
-   */
-  private gitClone(repo: AppStoreRepository, targetDir: string): void {
-    const validation = validateRepoConfig(repo);
-    if (!validation.valid) {
-      throw new Error(`Invalid repository configuration: ${validation.error}`);
-    }
-    repoGit(repo, ['clone', '--depth', '1', '--branch', repo.branch, repo.url, targetDir], { timeout: GIT_TIMEOUT_MS });
-  }
-
-  /**
-   * Pull latest from a repository
-   */
-  private gitPull(repoDir: string, repo: AppStoreRepository): void {
-    const validation = validateRepoConfig(repo);
-    if (!validation.valid) {
-      throw new Error(`Invalid repository configuration: ${validation.error}`);
-    }
-    const options = { cwd: repoDir, timeout: GIT_TIMEOUT_MS };
-    repoGit(repo, ['remote', 'set-url', 'origin', repo.url], options);
-    repoGit(repo, ['fetch', 'origin', repo.branch], options);
-    repoGit(repo, ['reset', '--hard', 'FETCH_HEAD'], options);
   }
 
   /**
@@ -1816,14 +1956,16 @@ export class AppStoreManager {
    * HEAD read under the store lock, and the record keeps the copied version.
    */
   async installModule(moduleName: string, repoId: string): Promise<boolean | PublishedChange> {
-    if (isSharedStoreDoc(INSTALLED_CONFIG_PATH)) return this.installModuleShared(moduleName, repoId);
-    return this.lockedAsync(() => {
+    if (isSharedStoreDoc(INSTALLED_CONFIG_PATH)) return this.withAwaited(awaited => this.installModuleShared(moduleName, repoId, awaited));
+    return this.withAwaited(awaited => this.lockedAsync(() => {
       this.finishCutChanges();
-      const moduleInfo = this.installChecks(moduleName, repoId);
+      const moduleInfo = this.installChecks(moduleName, repoId, awaited);
       const sourceTargetDir = path.join(getSourceModulesDir(), moduleName);
       const buildTargetDir = path.join(getBuildModulesDir(), moduleName);
 
-      takeAutoSnapshot(`install ${moduleName}`);
+      awaited.snapshot(`install ${moduleName}`);
+      const copy = awaited.copy(moduleName, moduleInfo.repoPath);
+      if ('error' in copy.got) throw copy.got.error;
       if (this.installedConfig.modules[moduleName]) this.unlistMissing(moduleName);
 
       const commitHash = this.getRepoCacheCommit(repoId) || undefined;
@@ -1831,7 +1973,7 @@ export class AppStoreManager {
       let note: ChangeNote | null = null;
       let listed = false;
       try {
-        const newDir = this.copyNew(moduleName, moduleInfo.repoPath);
+        const newDir = this.placeCopy(moduleName, copy);
         const copiedVersion = readManifestVersion(newDir);
         note = openChange(moduleName);
         if (sourceTargetDir !== buildTargetDir) this.fillBuild(newDir, buildTargetDir);
@@ -1890,7 +2032,7 @@ export class AppStoreManager {
         throw unconfirmed;
       }
       return true;
-    });
+    }));
   }
 
   /** The changed list saved; a folder sync error leaves it written but not confirmed, and is logged. */
@@ -1936,11 +2078,11 @@ export class AppStoreManager {
     const saved = this.savedAgain();
     if (saved === 'failed') throw new Error(`Module ${moduleName} was not installed: the installed modules list could not be saved.`);
     // Not the FolderSyncError itself, which the install queue takes as an install that is in place.
-    if (saved === 'unconfirmed') throw new Error(`Module ${moduleName} was not installed: the list of installed modules could not be confirmed as saved, so nothing was copied. Try again.`);
+    if (saved === 'unconfirmed') throw new Error(`Module ${moduleName} was not installed: the list of installed modules could not be confirmed as saved, so its files were not put in place. Try again.`);
   }
 
   /** Today's checks of an install, under the store lock; answers the clone's module. */
-  private installChecks(moduleName: string, repoId: string): StoreModuleInfo {
+  private installChecks(moduleName: string, repoId: string, awaited: Awaited): StoreModuleInfo {
     this.readRepos();
     this.readInstalled();
     this.requireInstalledReadable();
@@ -1954,7 +2096,7 @@ export class AppStoreManager {
     let moduleInfo: StoreModuleInfo | undefined;
     if (fs.existsSync(path.join(cacheDir, '.git'))) {
       try {
-        repoGit(repo, ['remote', 'set-url', 'origin', repo.url], { cwd: cacheDir, timeout: GIT_TIMEOUT_MS });
+        if (awaited.first) repoGit(repo, ['remote', 'set-url', 'origin', repo.url], { cwd: cacheDir, timeout: GIT_TIMEOUT_MS });
       } catch (error) {
         console.error(`[AppStoreManager] Could not reset the address in the local copy of repository ${repoId}; the next refresh or install tries again:`, error);
       }
@@ -1964,10 +2106,13 @@ export class AppStoreManager {
     }
 
     if (!moduleInfo) {
-      console.log(`[AppStoreManager] Module ${moduleName} not in cache, refreshing repository...`);
       try {
-        moduleInfo = this.refreshRepositoryLocked(repoId).find(m => m.manifest.name === moduleName);
+        moduleInfo = awaited.modules(repoId).find(m => m.manifest.name === moduleName);
       } catch (refreshError) {
+        if (refreshError instanceof FetchFirst) {
+          console.log(`[AppStoreManager] Module ${moduleName} not in cache, refreshing repository...`);
+          throw refreshError;
+        }
         console.error(`[AppStoreManager] Failed to refresh repository:`, refreshError);
       }
     }
@@ -2016,7 +2161,7 @@ export class AppStoreManager {
   /** Decision 35 step 2, outside the lock: the staged files synced, then one publish of them with installed.json. */
   private async publishStaged(operation: 'install' | 'update', moduleName: string, s: Staged): Promise<ModuleSaveAnswer> {
     try {
-      fsyncTree(s.dir);
+      await fsyncTree(s.dir);
       return await publishModule(moduleName, s.dir, s.body, s.base, { operation, version: s.version });
     } catch (error) {
       dropStaged(s.dir);
@@ -2077,11 +2222,11 @@ export class AppStoreManager {
   }
 
   /** Decision 35 on a Postgres bot: stage under the store lock, publish outside it, then land and apply, all in one hold. */
-  private async installModuleShared(moduleName: string, repoId: string): Promise<PublishedChange> {
+  private async installModuleShared(moduleName: string, repoId: string, awaited: Awaited): Promise<PublishedChange> {
     const hold = await takeStoreMutex();
     try {
       const s = this.locked(() => {
-        const moduleInfo = this.installChecks(moduleName, repoId);
+        const moduleInfo = this.installChecks(moduleName, repoId, awaited);
         takeAutoSnapshot(`install ${moduleName}`);
         const commitHash = this.getRepoCacheCommit(repoId) || undefined;
         return this.stage('install', moduleName, moduleInfo, version => ({
@@ -2665,14 +2810,18 @@ export class AppStoreManager {
 
     // Mark update as in progress
     this.updatesInProgress.add(moduleName);
-    if (isSharedStoreDoc(INSTALLED_CONFIG_PATH)) {
-      try {
-        return await this.updateModuleShared(moduleName);
-      } finally {
-        this.updatesInProgress.delete(moduleName);
-      }
+    try {
+      return await this.withAwaited(awaited => (isSharedStoreDoc(INSTALLED_CONFIG_PATH)
+        ? this.updateModuleShared(moduleName, awaited)
+        : this.updateModuleHere(moduleName, awaited)));
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      this.updatesInProgress.delete(moduleName);
     }
+  }
 
+  private async updateModuleHere(moduleName: string, awaited: Awaited): Promise<ModuleUpdateResult> {
     const sourceDir = path.join(getSourceModulesDir(), moduleName);
     const buildDir = path.join(getBuildModulesDir(), moduleName);
     const runtimeDir = path.join(getModulesDir(), moduleName);
@@ -2703,7 +2852,7 @@ export class AppStoreManager {
         return { success: false, error: `Module ${moduleName} has no files where it was installed, so it was not updated. Reinstall it from the App Store.` };
       }
 
-      const modules = this.refreshRepositoryLocked(repo.id);
+      const modules = awaited.modules(repo.id);
       const moduleInfo = modules.find(m => m.manifest.name === moduleName);
 
       if (!moduleInfo) {
@@ -2714,7 +2863,8 @@ export class AppStoreManager {
         return { success: true, newVersion: installed.version, upToDate: true };
       }
 
-      takeAutoSnapshot(`update ${moduleName}`);
+      awaited.snapshot(`update ${moduleName}`);
+      const copy = awaited.copy(moduleName, moduleInfo.repoPath);
       this.listInstalledFiles(moduleName);
 
       console.log(`[AppStoreManager] Backing up ${moduleName} to ${backupDir}`);
@@ -2728,7 +2878,7 @@ export class AppStoreManager {
       let aside = false;
       let distTouched = false;
       try {
-        const newDir = this.copyNew(moduleName, moduleInfo.repoPath);
+        const newDir = this.placeCopy(moduleName, copy);
         const copiedVersion = readManifestVersion(newDir);
         note = openChange(moduleName);
         if (sourceDir !== buildDir) this.fillBuild(newDir, buildDir);
@@ -2850,6 +3000,7 @@ export class AppStoreManager {
         return { success: false, error: `Install failed: ${reason}` };
       }
     } catch (error) {
+      if (isAwaitedFirst(error)) throw error;
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     } finally {
       if (lockHeld) {
@@ -2859,8 +3010,6 @@ export class AppStoreManager {
           this.installedFresh = false;
         }
       }
-      // Always release the update lock
-      this.updatesInProgress.delete(moduleName);
     }
   }
 
@@ -2871,7 +3020,7 @@ export class AppStoreManager {
    */
   async putBackPreviousVersion(moduleName: string, ownFiles: boolean): Promise<{ failed?: string } | null> {
     if (isSharedStoreDoc(INSTALLED_CONFIG_PATH)) return null;
-    return this.lockedAsync(() => {
+    return this.withAwaited(awaited => this.lockedAsync(() => {
       this.finishCutChanges();
       this.readInstalled();
       this.requireInstalledReadable();
@@ -2885,9 +3034,10 @@ export class AppStoreManager {
       const runtimeDir = path.join(getModulesDir(), moduleName);
       const oldDir = oldFolderOf(root, moduleName);
       let saved: 'saved' | 'unconfirmed' | 'failed';
+      const copy = awaited.copy(moduleName, previous.dir);
       try {
         if (hashFolder(previous.dir) !== previous.entry.filesSha) throw new Error(`the copy at ${previous.dir} is not whole`);
-        const newDir = this.copyNew(moduleName, previous.dir);
+        const newDir = this.placeCopy(moduleName, copy);
         const note = openChange(moduleName);
         if (sourceDir !== buildDir) this.fillBuild(newDir, buildDir);
         if (runtimeDir !== sourceDir) dropRuntimeDir(sourceDir, runtimeDir);
@@ -2914,7 +3064,7 @@ export class AppStoreManager {
       }
       dropPreviousVersion(moduleName);
       return {};
-    });
+    }));
   }
 
   /**
@@ -2922,7 +3072,7 @@ export class AppStoreManager {
    * the publish outside the lock, then the apply in the bot; none of updateModule's own backup, remove, copy or
    * rollback runs (44).
    */
-  private async updateModuleShared(moduleName: string): Promise<ModuleUpdateResult> {
+  private async updateModuleShared(moduleName: string, awaited: Awaited): Promise<ModuleUpdateResult> {
     let hold: StoreMutexHold;
     let started: { version: string; filesSha?: string; sha: string | null } | null = null;
     let change: { change?: string } = {};
@@ -2946,7 +3096,7 @@ export class AppStoreManager {
         if (!waits && !fs.existsSync(path.join(getSourceModulesDir(), moduleName))) {
           return { success: false, error: `Module ${moduleName} has no files where it was installed, so it was not updated. Reinstall it from the App Store.` };
         }
-        const moduleInfo = this.refreshRepositoryLocked(repo.id).find(m => m.manifest.name === moduleName);
+        const moduleInfo = awaited.modules(repo.id).find(m => m.manifest.name === moduleName);
         if (!moduleInfo) return { success: false, error: `Module ${moduleName} no longer exists in repository` };
         if (!this.repoHasOther(installed, moduleInfo.repoPath)) return { success: true, newVersion: installed.version, upToDate: true };
         takeAutoSnapshot(`update ${moduleName}`);
@@ -2963,6 +3113,7 @@ export class AppStoreManager {
       if (change.change) console.log(`[AppStoreManager] Stored the update of ${moduleName}: ${change.change}`);
       return { success: true, newVersion: prepared.version, ...change, published, ...(published.applied ? { applied: published.applied } : {}) };
     } catch (error) {
+      if (isAwaitedFirst(error)) throw error;
       if (error instanceof StoreWriteError && error.status === 202) return { success: false, error: error.message, unconfirmed: true };
       if (error instanceof StoreWriteError && error.status === 409) {
         const by = error.by ?? null;
@@ -3006,6 +3157,8 @@ export class AppStoreManager {
     for (const moduleUpdate of modulesWithUpdates) {
       const oldVersion = moduleUpdate.installedVersion;
       const updateResult = await this.updateModule(moduleUpdate.moduleName);
+      // Without a turn of the event loop the end of this update and the start of the next hold the process in one stretch.
+      await new Promise(resolve => setImmediate(resolve));
 
       if (updateResult.success && updateResult.newVersion && !updateResult.upToDate) {
         result.updated.push({

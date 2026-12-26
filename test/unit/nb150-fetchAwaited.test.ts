@@ -1,0 +1,535 @@
+import { spawnSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ComponentType } from 'discord.js';
+
+// NB150: the process answers presses while git waits for the network, and what a fetch brought is used only for the
+// repository it was fetched for. The git on the PATH is slowGit.ts's; the repositories are local.
+
+const h = vi.hoisted(() => ({ stamps: [] as unknown[][], reloads: [] as string[][], snapshots: [] as string[] }));
+
+vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: (operation: string) => { h.snapshots.push(operation); } }));
+vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => {
+  const real = await orig<any>();
+  const root = process.env.DATA_DIR as string;
+  return {
+    ...real,
+    getModulesDir: () => path.join(root, 'dist', 'bot', 'modules'),
+    getSourceModulesDir: () => path.join(root, 'appstore-modules'),
+    getBuildModulesDir: () => path.join(root, 'build-modules'),
+    getModulesDevDir: () => path.join(root, 'modulesDev'),
+  };
+});
+vi.mock('../../src/bot/internalSetup/utils/moduleReloader', () => ({
+  reloadModules: async (_client: unknown, modules: string[]) => {
+    h.reloads.push([...modules]);
+    return { success: true, reloaded: [...modules], failed: [], totalDuration: 1 };
+  },
+}));
+vi.mock('../../src/bot/internalSetup/utils/panel/persistentPanelStorage', async orig => ({
+  ...(await orig<object>()),
+  updatePersistentPanelState: async (...args: unknown[]) => { h.stamps.push(args); return true; },
+}));
+vi.mock('../../src/bot/internalSetup/utils/panel/persistentPanelResponse', async orig => ({
+  ...(await orig<object>()),
+  updatePanelDynamic: async () => true,
+}));
+
+import { dataPath } from '../../src/utils/dataRoot';
+import { AppStoreManager, getAppStoreManager } from '../../src/bot/internalSetup/utils/appStoreManager';
+import { repoGitAwaited } from '../../src/bot/internalSetup/utils/repoGit';
+import updateManagerPanel from '../../src/bot/internalSetup/panels/updateManager';
+import buttonEvent from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
+import { registerPanelButtonHandler } from '../../src/bot/internalSetup/utils/panel/panelButtonHandler';
+import { rawButton, rig, textOf } from '../helpers/gateRig';
+import { SlowGit, type LocalRepo } from '../helpers/slowGit';
+import { HEAVY_TEST_MS } from '../helpers/time.mjs';
+
+vi.setConfig({ testTimeout: HEAVY_TEST_MS });
+
+const STORE = dataPath('global', 'appstore');
+const CACHE = path.join(STORE, 'cache');
+const LOCK = path.join(CACHE, '.store.lock');
+const SOURCE = dataPath('appstore-modules');
+const REPO_ID = 'official-modules';
+const CLONE = path.join(CACHE, REPO_ID);
+const URL_A = 'https://github.com/krizcold/discord-bot-modules';
+const TOKEN = 'github_pat_SECRET+value1';
+
+let git: SlowGit;
+let origin: LocalRepo;
+let errors: string[];
+let round = 0;
+const root = dataPath('nb150-git');
+
+beforeAll(() => { git = new SlowGit(root); });
+afterAll(() => { git.restore(); });
+beforeEach(() => {
+  errors = [];
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { errors.push(a.map(String).join(' ')); });
+  for (const dir of [STORE, SOURCE, dataPath('build-modules'), dataPath('dist')]) fs.rmSync(dir, { recursive: true, force: true });
+  h.stamps = [];
+  h.reloads = [];
+  h.snapshots = [];
+  git.delay({});
+  git.forget();
+  round += 1;
+  origin = git.repo(`${URL_A}-${round}`);
+  origin.commit({ alpha: '1.0.0', beta: '1.0.0' });
+  fs.mkdirSync(STORE, { recursive: true });
+  fs.writeFileSync(path.join(STORE, 'repos.json'), JSON.stringify({
+    repositories: [{ id: REPO_ID, name: 'Store', url: `${URL_A}-${round}`, branch: 'main', githubToken: null, enabled: true, lastRefreshed: null }],
+  }));
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const head = () => git.run(CLONE, 'rev-parse', 'HEAD');
+const started = (verb: string, count = 1) => vi.waitUntil(() => git.calls(verb).length >= count);
+const versions = (modules: { manifest: { name: string; version: string } }[]) => Object.fromEntries(modules.map(m => [m.manifest.name, m.manifest.version]));
+const endedPid = () => spawnSync(process.execPath, ['-e', ''], { env: { ...process.env, NODE_OPTIONS: '' } }).pid;
+const clones = () => fs.readdirSync(CACHE).filter(name => name.startsWith('.clone-'));
+const listed = () => JSON.parse(fs.readFileSync(path.join(STORE, 'installed.json'), 'utf8')).modules;
+
+/** A timer that ticks every 50 ms; longest answers the longest wait between two ticks from `from` to `to`. */
+function ticker() {
+  const ticks = [Date.now()];
+  const timer = setInterval(() => ticks.push(Date.now()), 50);
+  return {
+    stop: () => clearInterval(timer),
+    longest: (from: number, to: number) => {
+      const inside = [from, ...ticks.filter(t => t > from && t < to), to];
+      return Math.max(...inside.slice(1).map((t, i) => t - inside[i]));
+    },
+  };
+}
+/** The longest wait while each network git ran; a git's first moments, before it logs, are the caller's start of it. */
+function longestDuring(ticks: ReturnType<typeof ticker>, verb: string): number {
+  const ends = git.calls(verb, 'end');
+  const starts = git.calls(verb);
+  expect(starts.length).toBeGreaterThan(0);
+  expect(ends).toHaveLength(starts.length);
+  return Math.max(...starts.map((s, i) => ticks.longest(s.at, ends[i].at)));
+}
+
+describe('the bot answers while modules are fetched', () => {
+  function pressRig() {
+    const r = rig();
+    const client = r.client as any;
+    client.buttonHandlers = new Map();
+    registerPanelButtonHandler(client, async (context: any, buttonId: string) => (
+      context.panelId === 'update_manager' ? updateManagerPanel.handleButton!({ ...context, client }, buttonId) : { content: 'Other view' } as never
+    ), new Map());
+    let id = 0;
+    const press = async (customId: string) => {
+      const raw = { ...rawButton(`nb150-${++id}`), data: { custom_id: customId, component_type: ComponentType.Button } };
+      const at = Date.now();
+      const { error } = await r.emit(raw, i => buttonEvent(client, i));
+      expect(error).toBeUndefined();
+      return Date.now() - at;
+    };
+    return { ...r, press };
+  }
+
+  it('Update Modules is answered at once with the working view, and another press during each fetch within a second', async () => {
+    const m = getAppStoreManager();
+    await m.installModule('alpha', REPO_ID);
+    await m.installModule('beta', REPO_ID);
+    origin.commit({ alpha: '2.0.0', beta: '2.0.0' });
+    git.forget();
+    git.delay({ fetch: 4000 });
+    const { press, wire } = pressRig();
+    const ticks = ticker();
+
+    expect(await press('panel_update_manager_btn_update_modules')).toBeLessThan(1000);
+    expect(JSON.stringify(wire)).toContain('Updating modules via hot-reload...');
+    for (const fetches of [1, 2]) {
+      await started('fetch', fetches);
+      expect(await press('panel_other_btn_go')).toBeLessThan(1000);
+      expect(git.calls('fetch', 'end')).toHaveLength(fetches - 1);
+    }
+    expect(wire.map(textOf).filter(t => t === 'Other view')).toHaveLength(2);
+    await vi.waitUntil(() => h.stamps.length > 0, { timeout: HEAVY_TEST_MS });
+    ticks.stop();
+    expect(longestDuring(ticks, 'fetch')).toBeLessThan(500);
+    expect(h.stamps[0][1]).toBe('modules_updated');
+    expect(h.reloads).toEqual([['alpha', 'beta']]);
+    expect(listed()).toMatchObject({ alpha: { version: '2.0.0', commitHash: head() }, beta: { version: '2.0.0' } });
+  });
+
+  it('an update of several modules lets the process go between two modules', async () => {
+    const m = new AppStoreManager();
+    await m.installModule('alpha', REPO_ID);
+    await m.installModule('beta', REPO_ID);
+    origin.commit({ alpha: '2.0.0', beta: '2.0.0' });
+    const order: string[] = [];
+    vi.spyOn(m, 'updateModule').mockImplementation(async name => {
+      order.push(name);
+      setImmediate(() => order.push(`turn after ${name}`));
+      return { success: true, newVersion: '2.0.0' };
+    });
+    await m.updateAllModules();
+    expect(order).toEqual(['alpha', 'turn after alpha', 'beta', 'turn after beta']);
+  });
+
+  it('a first clone and the access test of a repository hold nothing up either', async () => {
+    git.delay({ clone: 4000, 'ls-remote': 4000 });
+    const m = new AppStoreManager();
+    const ticks = ticker();
+    const [modules, access] = await Promise.all([m.refreshRepository(REPO_ID), m.testRepoAccess(m.getRepository(REPO_ID)!)]);
+    ticks.stop();
+    expect(versions(modules)).toEqual({ alpha: '1.0.0', beta: '1.0.0' });
+    expect(access).toEqual({ ok: true });
+    expect(longestDuring(ticks, 'clone')).toBeLessThan(500);
+    expect(longestDuring(ticks, 'ls-remote')).toBeLessThan(500);
+  });
+});
+
+describe('two refreshes at once', () => {
+  it('share one clone, then one fetch, and both have the modules', async () => {
+    git.delay({ clone: 1000, fetch: 1000 });
+    const m = new AppStoreManager();
+    const other = new AppStoreManager();
+    const both = async () => (await Promise.all([m.refreshRepository(REPO_ID), other.refreshRepository(REPO_ID)])).map(versions);
+    expect(await both()).toEqual([{ alpha: '1.0.0', beta: '1.0.0' }, { alpha: '1.0.0', beta: '1.0.0' }]);
+    expect(git.calls('clone')).toHaveLength(1);
+    expect(git.calls('fetch')).toHaveLength(0);
+    expect(clones()).toEqual([]);
+    const commit = origin.commit({ alpha: '1.1.0' });
+    expect(await both()).toEqual([{ alpha: '1.1.0' }, { alpha: '1.1.0' }]);
+    expect(git.calls('fetch')).toHaveLength(1);
+    expect(head()).toBe(commit);
+  });
+
+  it('a clone the other process put in place first stays, and is brought to the commit', async () => {
+    const m = new AppStoreManager();
+    git.delay({ clone: 1500 });
+    const refresh = m.refreshRepository(REPO_ID);
+    await started('clone');
+    git.run(CACHE, 'clone', '-q', '--depth', '1', '--branch', 'main', `${URL_A}-${round}`, CLONE);
+    fs.writeFileSync(path.join(CLONE, '.git', 'placed-by-the-other'), '');
+    expect(versions(await refresh)).toEqual({ alpha: '1.0.0', beta: '1.0.0' });
+    expect(fs.existsSync(path.join(CLONE, '.git', 'placed-by-the-other'))).toBe(true);
+    expect(clones()).toEqual([]);
+  });
+
+  it('a fetch of the other process at the same time does not change which commit is used', async () => {
+    const m = new AppStoreManager();
+    await m.refreshRepository(REPO_ID);
+    const commit = origin.commit({ alpha: '1.1.0' });
+    origin.commit({ alpha: '9.0.0' }, 'next');
+    git.delay({ 'rev-parse': 1000 });
+    const refresh = m.refreshRepository(REPO_ID);
+    await started('rev-parse', 2);
+    git.run(CLONE, 'fetch', '-q', `${URL_A}-${round}`, 'next');
+    expect(versions(await refresh)).toEqual({ alpha: '1.1.0' });
+    expect(head()).toBe(commit);
+  });
+});
+
+describe('a fetch that fails or is cut', () => {
+  it('ends at its limit with the text of before, its git ended and the cache as it was', async () => {
+    const m = new AppStoreManager();
+    await m.refreshRepository(REPO_ID);
+    const before = head();
+    origin.commit({ alpha: '1.1.0' });
+    git.delay({ fetch: 600_000 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const refresh = m.refreshRepository(REPO_ID).then(() => null, e => e);
+    while (git.calls('fetch').length === 0) await new Promise(resolve => setImmediate(resolve));
+    vi.advanceTimersByTime(45_000);
+    expect((await refresh).message).toBe('git fetch failed: no answer within 45 s');
+    vi.useRealTimers();
+    const [{ pid }] = git.calls('fetch');
+    await vi.waitUntil(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+    expect(head()).toBe(before);
+    expect(versions(m.getCachedModules())).toEqual({ alpha: '1.0.0', beta: '1.0.0' });
+    git.delay({});
+    expect(versions(await m.refreshRepository(REPO_ID))).toEqual({ alpha: '1.1.0' });
+  });
+
+  it('the half clone of a process that ended is removed at the next try, and a live one\'s stays', async () => {
+    const half = path.join(CACHE, `.clone-${endedPid()}-1`);
+    const live = path.join(CACHE, `.clone-${process.ppid}-1`);
+    const earlier = path.join(CACHE, `.clone-${process.pid}-0`);
+    for (const dir of [half, live, earlier]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    expect(versions(await new AppStoreManager().refreshRepository(REPO_ID))).toEqual({ alpha: '1.0.0', beta: '1.0.0' });
+    expect(clones()).toEqual([path.basename(live)]);
+  });
+
+  it('a half clone with the very name the next clone would take, left by an earlier process with this pid, does not stop it', async () => {
+    const m = new AppStoreManager();
+    await m.refreshRepository(REPO_ID);
+    const [, pid, last] = /^\.clone-(\d+)-(\d+)$/.exec(path.basename(git.calls('clone')[0].args.at(-1)!))!;
+    expect(Number(pid)).toBe(process.pid);
+    fs.rmSync(CLONE, { recursive: true, force: true });
+    const left = path.join(CACHE, `.clone-${pid}-${Number(last) + 1}`);
+    fs.mkdirSync(path.join(left, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(left, '.git', 'half'), 'half');
+    expect(versions(await m.refreshRepository(REPO_ID))).toEqual({ alpha: '1.0.0', beta: '1.0.0' });
+    expect(clones()).toEqual([]);
+  });
+
+  it('a repository whose branch field names a tag is refreshed like its first clone', async () => {
+    const m = new AppStoreManager();
+    const commit = origin.commit({ alpha: '1.1.0' });
+    git.run(origin.dir, 'tag', '-a', '-m', 'release', 'v1.1');
+    origin.commit({ alpha: '9.0.0' });
+    m.updateRepository(REPO_ID, { branch: 'v1.1' });
+    for (const verb of ['clone', 'fetch']) {
+      expect(versions(await m.refreshRepository(REPO_ID))).toEqual({ alpha: '1.1.0' });
+      expect(git.calls(verb)).toHaveLength(1);
+      expect(head()).toBe(commit);
+    }
+  });
+
+  it('a clone that ends at its limit leaves no folder', async () => {
+    const m = new AppStoreManager();
+    git.delay({ clone: 600_000 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const refresh = m.refreshRepository(REPO_ID).then(() => null, e => e);
+    while (git.calls('clone').length === 0 || clones().length === 0) await new Promise(resolve => setImmediate(resolve));
+    vi.advanceTimersByTime(45_000);
+    expect((await refresh).message).toBe('git clone failed: no answer within 45 s');
+    expect(clones()).toEqual([]);
+    expect(fs.existsSync(CLONE)).toBe(false);
+  });
+
+  it('the lock file of a git that was killed is removed once no git can hold it', async () => {
+    const m = new AppStoreManager();
+    await m.refreshRepository(REPO_ID);
+    origin.commit({ alpha: '1.1.0' });
+    const lock = path.join(CLONE, '.git', 'index.lock');
+    fs.writeFileSync(lock, '');
+    await expect(m.refreshRepository(REPO_ID)).rejects.toThrow('git reset failed: ');
+    const old = new Date(Date.now() - 5 * 60_000);
+    fs.utimesSync(lock, old, old);
+    expect(versions(await m.refreshRepository(REPO_ID))).toEqual({ alpha: '1.1.0' });
+  });
+
+  it('a git that meets the lock file of another waits for it within its limit', async () => {
+    await new AppStoreManager().refreshRepository(REPO_ID);
+    const lock = path.join(CLONE, '.git', 'refs', 'heads', 'kept.lock');
+    const write = (timeout: number) => repoGitAwaited({ url: `${URL_A}-${round}` }, ['update-ref', 'refs/heads/kept', 'HEAD'], { cwd: CLONE, timeout });
+    fs.writeFileSync(lock, '');
+    await expect(write(1500)).rejects.toThrow('git update-ref failed: ');
+    const tries = git.calls('update-ref').length;
+    const written = write(30_000);
+    await started('update-ref', tries + 2);
+    fs.rmSync(lock);
+    await written;
+    expect(git.run(CLONE, 'rev-parse', 'refs/heads/kept')).toBe(head());
+  });
+});
+
+describe('a change of the store during a fetch', () => {
+  /** A refresh that is waiting for its fetch, with the store lock free. */
+  async function during() {
+    const m = new AppStoreManager();
+    await m.refreshRepository(REPO_ID);
+    git.forget();
+    git.delay({ fetch: 1500 });
+    const refresh = m.refreshRepository(REPO_ID);
+    await started('fetch');
+    expect(fs.existsSync(LOCK)).toBe(false);
+    return { m, refresh, other: new AppStoreManager() };
+  }
+
+  it('is made at once and kept', async () => {
+    const { m, refresh, other } = await during();
+    const added = other.addRepository('Extra', 'https://github.com/example/extra', 'main');
+    expect(git.calls('fetch', 'end')).toHaveLength(0);
+    await refresh;
+    expect(m.getRepositories().map(r => r.id)).toEqual([REPO_ID, added.id]);
+    expect(m.getRepository(REPO_ID)!.lastRefreshed).not.toBeNull();
+  });
+
+  it('of the address: the clone gets the new one\'s modules and never the old one\'s new commit', async () => {
+    const moved = git.repo(`https://github.com/other/moved-${round}`);
+    const commit = moved.commit({ gamma: '3.0.0' });
+    const { m, refresh, other } = await during();
+    expect(other.updateRepository(REPO_ID, { url: `https://github.com/other/moved-${round}` })).toBe(true);
+    expect(versions(await refresh)).toEqual({ gamma: '3.0.0' });
+    expect(head()).toBe(commit);
+    expect(git.calls('fetch')).toHaveLength(2);
+    expect(versions(m.getCachedModules())).toEqual({ gamma: '3.0.0' });
+  });
+
+  it.each([['branch', { branch: 'next' }], ['token', { githubToken: TOKEN }]])('of the %s: it is fetched again', async (_what, change) => {
+    origin.commit({ alpha: '9.0.0' }, 'next');
+    const { refresh, other } = await during();
+    other.updateRepository(REPO_ID, change);
+    expect(versions(await refresh)).toEqual('branch' in change ? { alpha: '9.0.0' } : { alpha: '1.0.0', beta: '1.0.0' });
+    expect(git.calls('fetch')).toHaveLength(2);
+  });
+
+  it('that comes with every fetch ends the refresh after five', async () => {
+    const { m, refresh, other } = await during();
+    git.delay({ fetch: 300 });
+    for (let i = 1; i <= 5; i++) {
+      await started('fetch', i);
+      other.updateRepository(REPO_ID, { githubToken: `t${i}` });
+    }
+    await vi.waitUntil(() => git.calls('fetch', 'end').length === 5);
+    await expect(refresh).rejects.toThrow(`Repository ${REPO_ID} changed while it was being fetched, so nothing was changed. Try again.`);
+    expect(m.getRepository(REPO_ID)!.githubToken).toBe('t5');
+  });
+
+  it('that removes the repository: the refresh says so and leaves no clone', async () => {
+    const { refresh, other } = await during();
+    other.removeRepository(REPO_ID);
+    fs.mkdirSync(CLONE, { recursive: true });
+    await expect(refresh).rejects.toThrow(`Repository ${REPO_ID} not found`);
+    expect(fs.existsSync(CLONE)).toBe(false);
+  });
+
+  it('that uninstalls the module: its update does not bring it back', async () => {
+    const m = new AppStoreManager();
+    await m.installModule('alpha', REPO_ID);
+    origin.commit({ alpha: '2.0.0' });
+    git.delay({ fetch: 1500 });
+    const update = m.updateModule('alpha');
+    await started('fetch');
+    expect(await m.updateModule('alpha')).toEqual({ success: false, error: 'Update already in progress for alpha' });
+    await new AppStoreManager().uninstallModule('alpha');
+    expect(await update).toEqual({ success: false, error: 'Module alpha is not installed' });
+    expect(fs.existsSync(path.join(SOURCE, 'alpha'))).toBe(false);
+    expect(m.isUpdateInProgress('alpha')).toBe(false);
+  });
+});
+
+describe('the copy of a module that is installed or updated', () => {
+  const inClone = (name: string) => path.join(CLONE, 'Modules', name, 'index.ts');
+  const incoming = () => [...fs.readdirSync(SOURCE), ...fs.readdirSync(CACHE)].filter(name => /^\.(?!store\.lock)/.test(name));
+  /** Each file copied with the lock free, and what `then` does after the first. */
+  function onCopy(then: (from: string, to: string) => Promise<void> | void): string[] {
+    const copied: string[] = [];
+    const real = fs.promises.copyFile;
+    vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to) => {
+      await real(from, to);
+      expect(fs.existsSync(LOCK)).toBe(false);
+      copied.push(path.basename(String(from)));
+      if (copied.length === 1) await then(String(from), String(to));
+    });
+    return copied;
+  }
+
+  it('waits for the disk with the lock free: another change of the store is made meanwhile', async () => {
+    const m = new AppStoreManager();
+    let added = '';
+    const copied = onCopy(async () => {
+      await sleep(100);
+      added = new AppStoreManager().addRepository('Extra', 'https://github.com/example/extra', 'main').id;
+    });
+    await m.installModule('alpha', REPO_ID);
+    expect(copied.sort()).toEqual(['index.ts', 'module.json']);
+    expect(m.getRepositories().map(r => r.id)).toEqual([REPO_ID, added]);
+    expect(fs.readdirSync(SOURCE)).toEqual(['alpha']);
+  });
+
+  it('is made again when the clone changed under it, so the module is one commit whole', async () => {
+    const m = new AppStoreManager();
+    await m.installModule('alpha', REPO_ID);
+    const commit = origin.commit({ alpha: '2.0.0' });
+    const copied = onCopy((from, to) => { fs.writeFileSync(to, 'of another commit'); });
+    expect(await m.updateModule('alpha')).toEqual({ success: true, newVersion: '2.0.0' });
+    expect(copied).toHaveLength(4);
+    expect(fs.readFileSync(path.join(SOURCE, 'alpha', 'index.ts'), 'utf8')).toBe(fs.readFileSync(inClone('alpha'), 'utf8'));
+    expect(listed().alpha).toMatchObject({ version: '2.0.0', commitHash: commit });
+    expect(incoming()).toEqual([]);
+  });
+
+  it('that never matches the clone ends the install of a listed module with no files, and the list still names it', async () => {
+    const m = new AppStoreManager();
+    await m.installModule('alpha', REPO_ID);
+    fs.rmSync(path.join(SOURCE, 'alpha'), { recursive: true });
+    const before = listed();
+    const real = fs.promises.copyFile;
+    vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to) => {
+      await real(from, to);
+      fs.writeFileSync(String(to), 'of another commit');
+    });
+    await expect(m.installModule('alpha', REPO_ID)).rejects.toThrow('The files of alpha in the local copy of its repository changed while they were being copied, so nothing was changed. Try again.');
+    expect(listed()).toEqual(before);
+    expect(incoming()).toEqual([]);
+    vi.mocked(fs.promises.copyFile).mockRestore();
+    expect(await m.installModule('alpha', REPO_ID)).toBe(true);
+    expect(listed().alpha.version).toBe('1.0.0');
+  });
+
+  it('that cannot be made leaves the version that is in place and no files', async () => {
+    const m = new AppStoreManager();
+    await m.installModule('alpha', REPO_ID);
+    origin.commit({ alpha: '2.0.0' });
+    vi.spyOn(fs.promises, 'copyFile').mockRejectedValue(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }));
+    expect(await m.updateModule('alpha')).toEqual({ success: false, error: 'Install failed: ENOSPC: no space left on device' });
+    expect(JSON.parse(fs.readFileSync(path.join(SOURCE, 'alpha', 'module.json'), 'utf8')).version).toBe('1.0.0');
+    expect(listed().alpha.version).toBe('1.0.0');
+    expect(incoming()).toEqual([]);
+  });
+
+  it('that a process left behind is deleted by the next install; a live one keeps its own for 10 minutes', async () => {
+    const m = new AppStoreManager();
+    const live = `.copy-${process.ppid}-1`;
+    const late = `.copy-${process.ppid}-2`;
+    for (const name of [`.copy-${endedPid()}-1`, `.copy-${process.pid}-0`, live, late]) fs.mkdirSync(path.join(CACHE, name), { recursive: true });
+    const old = new Date(Date.now() - 11 * 60_000);
+    fs.utimesSync(path.join(CACHE, late), old, old);
+    await m.installModule('alpha', REPO_ID);
+    expect(incoming()).toEqual([live]);
+  });
+
+  it('comes after the snapshot of before the change, which is taken once', async () => {
+    const m = new AppStoreManager();
+    const seen: string[][] = [];
+    onCopy(() => { seen.push([...h.snapshots]); });
+    await m.installModule('alpha', REPO_ID);
+    expect(h.snapshots).toEqual(['install alpha']);
+    vi.mocked(fs.promises.copyFile).mockRestore();
+    origin.commit({ alpha: '2.0.0' });
+    onCopy(() => { seen.push([...h.snapshots]); });
+    await m.updateModule('alpha');
+    expect(h.snapshots).toEqual(['install alpha', 'update alpha']);
+    expect(seen).toEqual([['install alpha'], ['install alpha', 'update alpha']]);
+  });
+
+  it('that is on another disk than the modules is copied over', async () => {
+    const real = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.basename(String(from)).startsWith('.copy-')) throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
+      real(from, to);
+    });
+    await new AppStoreManager().installModule('alpha', REPO_ID);
+    expect(fs.readdirSync(path.join(SOURCE, 'alpha')).sort()).toEqual(['index.ts', 'module.json']);
+    expect(incoming()).toEqual([]);
+  });
+});
+
+it('a failed fetch is an update\'s answer in the text of before', async () => {
+  const m = new AppStoreManager();
+  await m.installModule('alpha', REPO_ID);
+  fs.rmSync(origin.dir, { recursive: true, force: true });
+  const answer = await m.updateModule('alpha');
+  expect(answer.success).toBe(false);
+  expect(answer.error).toMatch(/^git fetch failed: fatal: /);
+  expect((await m.checkAllModulesForUpdates()).errors[0].error).toMatch(/^Failed to refresh repository: git fetch failed: fatal: /);
+  expect(errors.some(line => line.startsWith(`[AppStoreManager] Failed to refresh repository ${REPO_ID}:`))).toBe(true);
+  await sleep(50);
+});
+
+it('the token is in no argument of a clone, a fetch or an access test, and git has it from its environment', async () => {
+  const m = new AppStoreManager();
+  m.updateRepository(REPO_ID, { githubToken: TOKEN });
+  await m.refreshRepository(REPO_ID);
+  await m.refreshRepository(REPO_ID);
+  await m.testRepoAccess(m.getRepository(REPO_ID)!);
+  const basic = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
+  expect(new Set(git.calls().map(call => call.verb))).toEqual(new Set(['clone', 'rev-parse', 'remote', 'fetch', 'update-ref', 'reset', 'ls-remote']));
+  for (const call of git.calls()) {
+    for (const form of [TOKEN, encodeURIComponent(TOKEN), basic]) expect(call.args.join(' ')).not.toContain(form);
+    if (['clone', 'fetch', 'ls-remote'].includes(call.verb)) expect(call.header).toBe(`Authorization: Basic ${basic}`);
+  }
+});

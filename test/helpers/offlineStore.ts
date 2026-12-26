@@ -4,7 +4,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 
 // The App Store routes clone the default repository (appStoreManager.ts DEFAULT_REPOS_CONFIG) when no clone is on
 // disk. These tests lay that clone down themselves, and refuse every git command that would reach a remote (given
-// to child_process's execFileSync by gitMock.ts's asExecFile).
+// to child_process's execFileSync and spawn by gitMock.ts's asExecFile and asSpawn).
 
 export const remoteGit: string[] = [];
 

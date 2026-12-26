@@ -48,6 +48,12 @@ vi.mock('fs', async orig => {
     writeFileSync: (target: any, ...rest: any[]) => { if (typeof target !== 'number') gate('writeFileSync', target); return real.writeFileSync(target, ...rest); },
     mkdirSync: (target: any, o: any) => { if (!real.existsSync(target)) gate('mkdirSync', target); return real.mkdirSync(target, o); },
     unlinkSync: (target: any) => { if (real.existsSync(target)) gate('unlinkSync', target); return real.unlinkSync(target); },
+    // The copy of a module is awaited; its changes count as the others do.
+    promises: {
+      ...real.promises,
+      copyFile: async (from: any, to: any) => { gate('copyFileSync', to); return real.promises.copyFile(from, to); },
+      mkdir: async (target: any, o: any) => { if (!real.existsSync(target)) gate('mkdirSync', target); return real.promises.mkdir(target, o); },
+    },
   };
   return { ...wrapped, default: wrapped };
 });
@@ -59,9 +65,10 @@ vi.mock('child_process', async orig => {
     if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, execFileSync, default: { ...real, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, execFileSync, spawn, default: { ...real, execFileSync, spawn } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => {} }));
@@ -526,7 +533,7 @@ describe('a list the disk does not confirm, brought back as it was by a power cu
   const NAMED = JSON.stringify({ modules: { alpha: { name: 'alpha', version: '1.0.0', installedFrom: 'official-modules', installedAt: '2026-12-25T00:00:00.000Z' } } });
   const install = (m: AppStoreManager) => m.installModule('alpha', 'official-modules');
   const moveFails = (fn: string, target: string) => (fn === 'renameSync' && target === NEW ? new Error('EIO') : null);
-  const REFUSED = 'Module alpha was not installed: the list of installed modules could not be confirmed as saved, so nothing was copied. Try again.';
+  const REFUSED = 'Module alpha was not installed: the list of installed modules could not be confirmed as saved, so its files were not put in place. Try again.';
 
   async function lost(): Promise<AppStoreManager> {
     const m = await installed();
@@ -543,20 +550,31 @@ describe('a list the disk does not confirm, brought back as it was by a power cu
     return m;
   }
 
-  it('an install of a listed module with no files is refused before anything is copied, as an error that is no install', async () => {
+  it('an install of a listed module with no files is refused before anything is put beside the modules, as an error that is no install', async () => {
     const m = await lost();
     h.unconfirmed = true;
-    const copied: string[] = [];
-    h.fail = (fn, target) => { if (fn === 'copyFileSync') copied.push(target); return null; };
+    const placed: string[] = [];
+    // The copy in the cache is made before the refusal and no start reads it; moving it out is what puts it beside the modules.
+    h.fail = (fn, target) => { if (fn === (target.includes('.copy-') ? 'renameSync' : 'copyFileSync')) placed.push(target); return null; };
     const error = await install(m).then(() => null, (e: Error) => e);
     expect(error?.message).toBe(REFUSED);
     expect(error?.name).toBe('Error');
-    expect(copied).toEqual([]);
+    expect(placed).toEqual([]);
+    expect(fs.readdirSync(path.join(STORE, 'cache')).filter(name => name.startsWith('.copy-'))).toEqual([]);
     expect(fs.existsSync(path.join(SOURCE, 'alpha'))).toBe(false);
     expect(lines.some(l => l.startsWith("[AppStoreManager] The installed config can't be confirmed as saved: "))).toBe(true);
     h.unconfirmed = false;
     expect(await install(m)).toBe(true);
     expect(treeOf(path.join(SOURCE, 'alpha'))).toEqual(filesOf('alpha', '1.0.0'));
+  });
+
+  it('an install of a listed module with no files whose copy fails says why and takes the module off no list', async () => {
+    const m = await lost();
+    vi.spyOn(fs.promises, 'copyFile').mockRejectedValue(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }));
+    await expect(install(m)).rejects.toThrow('ENOSPC');
+    expect(listed()).not.toBeNull();
+    vi.mocked(fs.promises.copyFile).mockRestore();
+    expect(await install(m)).toBe(true);
   });
 
   it('an install whose folder cannot be put in place keeps it whole and says so; the start after a power cut puts it in place', async () => {
@@ -703,7 +721,7 @@ describe('a full disk', () => {
   };
 
   it.each([
-    ['the new files', 'copyFileSync', '.module-part'],
+    ['the new files', 'copyFileSync', '.copy-'],
     ['the note', 'writeFileSync', '.module-change-'],
     ['the build folder', 'copyFileSync', 'nb131-build'],
   ])('an install that cannot write %s fails and leaves nothing of the module and no note', async (_what, fn, part) => {
@@ -717,7 +735,7 @@ describe('a full disk', () => {
   });
 
   it.each([
-    ['the new files', 'copyFileSync', '.module-part'],
+    ['the new files', 'copyFileSync', '.copy-'],
     ['the note', 'writeFileSync', '.module-change-'],
     ['the list', 'renameSync', 'installed.json'],
   ])('an update that cannot write %s fails with the previous version whole, its compiled files too, and no note', async (_what, fn, part) => {

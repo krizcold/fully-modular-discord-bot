@@ -49,9 +49,10 @@ vi.mock('child_process', async (orig) => {
     }
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, execFileSync, default: { ...real, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, execFileSync, spawn, default: { ...real, execFileSync, spawn } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => {} }));
@@ -348,14 +349,16 @@ describe('C16-1 the store lock between the web UI and the bot child', () => {
     expect(fs.existsSync(GUARD)).toBe(false);
   }, 10_000);
 
-  it('every git call under the lock has a timeout below the lock wait', async () => {
+  it('every local git call has a timeout below the lock wait, and a refresh clones, then fetches', async () => {
     const m = new AppStoreManager();
     await m.refreshRepository('official-modules');
     fs.rmSync(CLONE, { recursive: true, force: true });
     await m.refreshRepository('official-modules');
-    const git = h.execs.filter(e => /^git (clone|fetch|remote|rev-parse)/.test(e.cmd));
-    expect(new Set(git.map(e => e.cmd.split(' ')[1]))).toEqual(new Set(['clone', 'fetch', 'remote']));
-    for (const e of git) {
+    const git = h.execs.map(e => ({ verb: e.cmd.split(' ')[1], timeout: e.timeout }));
+    expect(new Set(git.map(e => e.verb))).toEqual(new Set(['clone', 'fetch', 'remote', 'rev-parse']));
+    const local = git.filter(e => e.verb === 'remote');
+    expect(local.length).toBeGreaterThan(0);
+    for (const e of local) {
       expect(typeof e.timeout).toBe('number');
       expect(e.timeout as number).toBeGreaterThan(0);
       expect(e.timeout as number).toBeLessThan(60_000);

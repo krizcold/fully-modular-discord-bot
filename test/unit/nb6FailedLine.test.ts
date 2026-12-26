@@ -18,9 +18,10 @@ vi.mock('child_process', async orig => {
   const { offlineExecSync } = await import('../helpers/offlineStore');
   const fork = vi.fn(() => fakeFork());
   const execSync = offlineExecSync(real.execSync);
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, fork, execFileSync, default: { ...real, fork, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, fork, execFileSync, spawn, default: { ...real, fork, execFileSync, spawn } };
 });
 vi.mock('../../src/utils/updateSafety', () => ({ getSafetyManager: () => safety }));
 // Its providers load by require, which this suite does not resolve; no row here takes a payment.

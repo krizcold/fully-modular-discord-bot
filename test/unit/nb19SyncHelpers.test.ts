@@ -68,9 +68,10 @@ vi.mock('child_process', async orig => {
     }
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, execFileSync, default: { ...real, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, execFileSync, spawn, default: { ...real, execFileSync, spawn } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => {} }));
@@ -470,7 +471,7 @@ describe('rows 19, 20, 34, 35 and 37: the App Store lists', () => {
   it('79: POST /repos whose folder open fails answers 500 with T11 added and the open clause, stored once', async () => {
     const manager = getAppStoreManager();
     await new Promise(resolve => setTimeout(resolve, 50));
-    vi.spyOn(manager, 'testRepoAccess').mockReturnValue({ ok: true });
+    vi.spyOn(manager, 'testRepoAccess').mockResolvedValue({ ok: true });
     const router = createAppStoreRoutes({} as never) as any;
     const layer = router.stack.find((l: any) => l.route?.path === '/repos' && l.route.methods.post);
     const res: any = { statusCode: 200, body: undefined };

@@ -20,9 +20,10 @@ vi.mock('child_process', async orig => {
     if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, execFileSync, default: { ...real, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, execFileSync, spawn, default: { ...real, execFileSync, spawn } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => undefined }));
@@ -112,20 +113,18 @@ describe('decision 35 step 2: every staged file is on disk before the publish st
   it('each staged file, nested folders included, was fsynced before the COMMIT', async () => {
     clone(V1);
     const m = new AppStoreManager();
-    const opened = new Map<number, string>();
     const synced = new Set<string>();
-    const open = fs.openSync;
-    vi.spyOn(fs, 'openSync').mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
-      const fd = (open as any)(p, ...rest);
-      opened.set(fd, String(p));
-      return fd;
-    }) as typeof fs.openSync);
-    const fsync = fs.fsyncSync;
-    vi.spyOn(fs, 'fsyncSync').mockImplementation(((fd: number) => {
-      const rel = opened.has(fd) ? stagedRel(opened.get(fd)!) : null;
-      if (rel && fs.fstatSync(fd).isFile()) synced.add(rel);
-      return (fsync as any)(fd);
-    }) as typeof fs.fsyncSync);
+    const open = fs.promises.open;
+    vi.spyOn(fs.promises, 'open').mockImplementation(async (p, flags, mode) => {
+      const handle = await open(p, flags, mode);
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        const rel = stagedRel(String(p));
+        if (rel && (await handle.stat()).isFile()) synced.add(rel);
+        await sync();
+      };
+      return handle;
+    });
     let atCommit: string[] | null = null;
     rig.state.rows.fault = sql => {
       if (sql === 'COMMIT' && atCommit === null) atCommit = [...synced].sort();

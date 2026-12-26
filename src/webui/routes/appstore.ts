@@ -513,7 +513,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
 
       // Test access before saving; catches bad tokens / wrong URLs early
       const testRepo = { url: normalized.url, branch: finalBranch, githubToken: githubToken || null } as any;
-      const access = manager.testRepoAccess(testRepo);
+      const access = await manager.testRepoAccess(testRepo);
       if (!access.ok) {
         return res.status(400).json({
           success: false,

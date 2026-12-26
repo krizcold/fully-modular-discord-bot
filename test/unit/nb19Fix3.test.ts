@@ -34,7 +34,18 @@ vi.mock('fs', async importOriginal => {
     return real.fsyncSync(fd);
   };
   const closeSync = (fd: number) => { h.fdDir.delete(fd); return real.closeSync(fd); };
-  const over = { openSync, fsyncSync, closeSync };
+  const promises = {
+    ...real.promises,
+    open: async (file: any, ...rest: any[]) => {
+      const handle = await real.promises.open(file, ...rest);
+      const code = h.failSync.get(norm(file));
+      if (code) {
+        handle.sync = async () => { h.failSync.delete(norm(file)); throw Object.assign(new Error(`${code}: i/o error, fsync`), { code }); };
+      }
+      return handle;
+    },
+  };
+  const over = { openSync, fsyncSync, closeSync, promises };
   return { ...real, ...over, default: { ...real, ...over } };
 });
 

@@ -9,6 +9,8 @@
 const path = require('path');
 const fs = require('fs');
 const childProcess = require('child_process');
+const { EventEmitter } = require('events');
+const { PassThrough } = require('stream');
 
 const repo = path.resolve(__dirname, '..', '..', '..');
 const dist = path.join(repo, 'dist');
@@ -31,6 +33,15 @@ childProcess.execFileSync = (file, args, opts) => {
   if (command === 'rev-parse HEAD') return Buffer.from('a'.repeat(40));
   if (/^(remote set-url|fetch|reset) /.test(command)) return Buffer.from('');
   return realExecFileSync(file, args, opts);
+};
+const realSpawn = childProcess.spawn;
+childProcess.spawn = (file, args, opts) => {
+  if (file !== 'git') return realSpawn(file, args, opts);
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
+  child.stdout.end(args[0] === 'rev-parse' ? 'a'.repeat(40) : '');
+  child.stderr.end();
+  setImmediate(() => child.emit('close', 0, null));
+  return child;
 };
 
 const { PostgresBackend } = require(path.join(utils, 'dataBackends', 'postgresBackend.js'));

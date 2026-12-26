@@ -36,9 +36,10 @@ vi.mock('child_process', async orig => {
     const lines = wrong.map((name: string) => `src/bot/modules/${name}/wrong.ts(3,1): error TS2322: ${name} is wrong.`);
     callback(Object.assign(new Error('Command failed: tsc'), { code: 2, stdout: lines.join('\n'), stderr: '' }));
   };
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, exec, execFileSync, default: { ...real, exec, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, exec, execFileSync, spawn, default: { ...real, exec, execFileSync, spawn } };
 });
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => {

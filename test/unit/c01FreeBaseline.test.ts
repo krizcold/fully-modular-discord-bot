@@ -15,9 +15,10 @@ vi.mock('child_process', async orig => {
   const real = await orig<any>();
   const { offlineExecSync } = await import('../helpers/offlineStore');
   const execSync = offlineExecSync(real.execSync);
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, execFileSync, default: { ...real, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, execFileSync, spawn, default: { ...real, execFileSync, spawn } };
 });
 
 import { createAppStoreRoutes } from '../../src/webui/routes/appstore';

@@ -17,6 +17,20 @@ export function dropModuleFiles(modulePath: string): void {
   }
 }
 
+/**
+ * Reads the module's files once without blocking the event loop. The load then requires them in one go, and the first
+ * read of a file the compiler has just written can take many times longer than the next (a virus scanner, a slow disk).
+ */
+export async function readAhead(modulePath: string): Promise<void> {
+  try {
+    for (const entry of await fs.promises.readdir(modulePath, { withFileTypes: true })) {
+      const file = path.join(modulePath, entry.name);
+      if (entry.isDirectory()) await readAhead(file);
+      else if (/\.js(?:on)?$/.test(entry.name)) await fs.promises.readFile(file);
+    }
+  } catch { /* the load reads it again and says why it cannot */ }
+}
+
 /** The `main` each folder had when a load of this process first saw it; null for a folder with none. */
 const firstMains = new Map<string, string | null>();
 

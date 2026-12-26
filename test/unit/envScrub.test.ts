@@ -57,8 +57,9 @@ describe('the env scrub', () => {
   });
 
   it('points pg and git at nothing in every test', () => {
-    expect(Object.keys(DEAD_ENDS).sort()).toEqual(['GIT_CEILING_DIRECTORIES', 'PGHOST', 'PGPASSFILE']);
+    expect(Object.keys(DEAD_ENDS).sort()).toEqual(['GCM_INTERACTIVE', 'GIT_ALLOW_PROTOCOL', 'GIT_CEILING_DIRECTORIES', 'GIT_TERMINAL_PROMPT', 'PGHOST', 'PGPASSFILE']);
     for (const [key, value] of Object.entries(DEAD_ENDS)) expect(process.env[key], key).toBe(value);
+    expect(() => execFileSync('git', ['ls-remote', 'https://127.0.0.1:9/none'], { stdio: 'pipe' })).toThrow(/transport 'https' not allowed/);
     expect(fs.existsSync(DEAD_ENDS.PGHOST)).toBe(false);
     expect(fs.existsSync(DEAD_ENDS.PGPASSFILE)).toBe(false);
     expect(DEAD_ENDS.GIT_CEILING_DIRECTORIES).toBe([path.resolve(__dirname, '..', '..', '..'), os.tmpdir()].join(path.delimiter));

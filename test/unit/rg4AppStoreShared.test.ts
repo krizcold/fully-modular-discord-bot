@@ -14,9 +14,10 @@ vi.mock('child_process', async orig => {
     if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  const { asExecFile } = await import('../helpers/gitMock');
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
   const execFileSync = asExecFile(execSync);
-  return { ...real, execFileSync, default: { ...real, execFileSync } };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, execFileSync, spawn, default: { ...real, execFileSync, spawn } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({ takeAutoSnapshot: (operation: string) => { h.snaps.push(operation); } }));
@@ -139,20 +140,17 @@ describe('the staged folder on a failure', () => {
   it('a staged file that cannot be synced to disk: not installed, nothing published, the staged copy deleted', async () => {
     clone({ m: V1 });
     const m = new AppStoreManager();
-    const stagedFds = new Set<number>();
-    const realOpen = fs.openSync.bind(fs);
-    const realFsync = fs.fsyncSync.bind(fs);
-    vi.spyOn(fs, 'openSync').mockImplementation(((file: fs.PathLike, flags: fs.OpenMode = 'r', mode?: fs.Mode | null) => {
-      const fd = realOpen(file, flags, mode);
-      if (flags === 'r+' && String(file).includes('.incoming-m-')) stagedFds.add(fd);
-      return fd;
-    }) as typeof fs.openSync);
-    vi.spyOn(fs, 'fsyncSync').mockImplementation((fd: number) => {
-      if (stagedFds.has(fd)) throw Object.assign(new Error('EIO: i/o error, fsync'), { code: 'EIO' });
-      realFsync(fd);
+    let stagedSyncs = 0;
+    const realOpen = fs.promises.open;
+    vi.spyOn(fs.promises, 'open').mockImplementation(async (file, flags, mode) => {
+      const handle = await realOpen(file, flags, mode);
+      if (flags === 'r+' && String(file).includes('.incoming-m-')) {
+        handle.sync = async () => { stagedSyncs += 1; throw Object.assign(new Error('EIO: i/o error, fsync'), { code: 'EIO' }); };
+      }
+      return handle;
     });
     const error = await m.installModule('m', REPO).catch(e => e);
-    expect(stagedFds.size).toBeGreaterThan(0);
+    expect(stagedSyncs).toBe(1);
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toBe('EIO: i/o error, fsync');
     expect(rig.state.rows.modules.has('m')).toBe(false);

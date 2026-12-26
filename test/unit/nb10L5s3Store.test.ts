@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The App Store lock: which instance may save, and what a section nested in a held lock leaves behind.
 
-const h = vi.hoisted(() => ({ fetchHook: null as null | (() => void), snapshotHook: null as null | (() => void) }));
+const h = vi.hoisted(() => ({ resetHook: null as null | (() => void), snapshotHook: null as null | (() => void) }));
 
 vi.mock('child_process', async orig => {
   const real = await orig<any>();
@@ -12,18 +12,20 @@ vi.mock('child_process', async orig => {
     if (cmd.startsWith('git rev-parse HEAD')) {
       return Buffer.from(fsReal.readFileSync(path.join(opts.cwd, '.git', 'HEAD_HASH'), 'utf-8'));
     }
-    if (cmd.startsWith('git remote set-url')) return Buffer.from('');
-    if (cmd.startsWith('git fetch')) {
-      const hook = h.fetchHook;
-      h.fetchHook = null;
-      hook?.();
-      return Buffer.from('');
-    }
+    if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     throw new Error(`unexpected command in test: ${cmd.split(' ').slice(0, 2).join(' ')}`);
   };
-  const { asExecFile } = await import('../helpers/gitMock');
-  const execFileSync = asExecFile(execSync);
-  return { ...real, execFileSync, default: { ...real, execFileSync } };
+  const { asExecFile, asSpawn } = await import('../helpers/gitMock');
+  const plain = asExecFile(execSync);
+  // The reset to the fetched commit is the refresh's git command under the store lock.
+  const execFileSync = (file: string, args: string[], opts: any) => {
+    const hook = args[0] === 'reset' ? h.resetHook : null;
+    if (hook) h.resetHook = null;
+    hook?.();
+    return plain(file, args, opts);
+  };
+  const spawn = asSpawn(execSync, real.spawn);
+  return { ...real, execFileSync, spawn, default: { ...real, execFileSync, spawn } };
 });
 
 vi.mock('../../src/utils/autoSnapshot', () => ({
@@ -75,7 +77,7 @@ const saves = (m: AppStoreManager) => m as unknown as Saves;
 
 beforeEach(() => {
   for (const dir of [STORE, SOURCE, BUILD, dataPath('runtime-modules')]) fs.rmSync(dir, { recursive: true, force: true });
-  h.fetchHook = null;
+  h.resetHook = null;
   h.snapshotHook = null;
   vi.restoreAllMocks();
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -87,7 +89,7 @@ describe('a section nested in a held store lock', () => {
     publish('alpha', '1.0.0');
     const m = new AppStoreManager();
     let cacheBack: boolean | undefined;
-    h.fetchHook = () => {
+    h.resetHook = () => {
       fs.rmSync(CACHE, { recursive: true, force: true });
       m.addRepository('Extra', 'https://github.com/someone/extra-modules');
       cacheBack = fs.existsSync(CACHE);
@@ -118,7 +120,7 @@ describe('a section nested in a held store lock', () => {
     publish('alpha', '1.0.0');
     const m = new AppStoreManager();
     let seen: string[] = [];
-    h.fetchHook = () => {
+    h.resetHook = () => {
       const cur = JSON.parse(fs.readFileSync(REPOS, 'utf-8'));
       cur.repositories.push({ ...cur.repositories[0], id: 'zeta', name: 'Zeta' });
       write(REPOS, JSON.stringify(cur));
@@ -140,7 +142,7 @@ describe('a save is refused unless this instance read the file under the lock it
     const viaUpdate = new AppStoreManager();
     await viaUpdate.updateModule('ghost');
     let answers: Record<string, boolean> = {};
-    h.fetchHook = () => {
+    h.resetHook = () => {
       answers = {
         lockedRepos: saves(viaLocked).saveRepos(),
         lockedInstalled: saves(viaLocked).saveInstalled(),
@@ -158,7 +160,7 @@ describe('a save is refused unless this instance read the file under the lock it
     publish('alpha', '1.0.0');
     const holder = new AppStoreManager();
     const m = new AppStoreManager();
-    h.fetchHook = () => {
+    h.resetHook = () => {
       expect(m.updateRepository('nope', {})).toBe(false);
       void m.uninstallModule('ghost').catch(() => undefined);
     };
@@ -178,7 +180,7 @@ describe('a save is refused unless this instance read the file under the lock it
     expect(m.getRepositories().map(r => r.id)).toContain(REPO_ID);
     expect(m.getInstalledModules()).toEqual([]);
     let answers: boolean[] = [];
-    h.fetchHook = () => { answers = [saves(m).saveRepos(), saves(m).saveInstalled()]; };
+    h.resetHook = () => { answers = [saves(m).saveRepos(), saves(m).saveInstalled()]; };
     await holder.refreshRepository(REPO_ID);
     expect(answers).toEqual([false, false]);
     expect(fs.readFileSync(INSTALLED, 'utf-8')).toBe(JSON.stringify({ modules: {} }, null, 4));
@@ -192,7 +194,7 @@ describe('a save is refused unless this instance read the file under the lock it
     let updated: boolean | undefined;
     let saved: boolean | undefined;
     let after = '';
-    h.fetchHook = () => {
+    h.resetHook = () => {
       write(REPOS, garbage);
       updated = m.updateRepository('nope', {});
       saved = saves(m).saveRepos();
