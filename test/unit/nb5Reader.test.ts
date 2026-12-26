@@ -152,7 +152,7 @@ describe('decision 17: the three cases', () => {
   it('with no bot process: a one-entry main behind a newer notice refuses with its reason', async () => {
     fake.notice = { kind: 'notice', generation: 2, machine: 'N', date: DATE };
     const answer = await settledOwnChoice();
-    expect('refusal' in answer && answer.refusal).toMatch(/^can't confirm that a\.example:5432\/bot is the main: it holds generation 1 \(M\), but generation 2 was announced for N/);
+    expect('refusal' in answer && answer.refusal).toMatch(/^can't confirm that a\.example:5432\/bot is the main: it holds generation 1 \(M\), but 2 was announced for N/);
   });
 
   it('runs the own choice at most once every 10 s', async () => {

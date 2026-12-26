@@ -39,7 +39,7 @@ describe('decideMain', () => {
     const d = decideMain([db('a:5432/bot')], notice(2, 'node-b'), opts);
     expect(d.outcome).toBe('behind-notice');
     if (d.outcome !== 'chosen' && d.outcome !== 'needs-notice') {
-      expect(d.reason).toBe(`can't confirm that a:5432/bot is the main: it holds generation 1 (node-a), but generation 2 was announced for node-b on ${DATE}, and no database in DATA_BACKEND_URL holds it. The bot stays stopped. If node-b holds the main now and a:5432/bot is on this machine, rejoin it as a live copy in the Bot Manager; otherwise join the new main's code or add its address to DATA_BACKEND_URL. If a restore lowered this database's generation, the Bot Manager must raise it to 2 or above`);
+      expect(d.reason).toBe(`can't confirm that a:5432/bot is the main: it holds generation 1 (node-a), but 2 was announced for node-b. The bot stays stopped. If node-b is gone for good, press Keep this machine as the main on this database's Database screen in the Bot Manager; what only node-b saved stays there. If it holds the main now, rejoin as its copy on this database's machine; elsewhere, join its code or add its address to DATA_BACKEND_URL. If a restore lowered this database's generation and node-b does not hold the main, press Keep too. Press it again while the generation it names is not above 2 (announced on ${DATE})`);
     }
   });
 
@@ -47,7 +47,7 @@ describe('decideMain', () => {
     const d = decideMain([db('a:5432/bot', { generation: 2 })], notice(3, 'node-a'), opts);
     expect(d).toMatchObject({
       outcome: 'behind-notice',
-      reason: `can't confirm that a:5432/bot is the main: it holds generation 2, but generation 3 was announced for this machine (node-a) on ${DATE}; a restore may have lowered it. The bot stays stopped until the Bot Manager raises this database's generation to 3 or above`,
+      reason: `can't confirm that a:5432/bot is the main: it holds generation 2, but generation 3 was announced for this machine (node-a); a restore may have lowered it. The bot stays stopped until this database holds generation 3 or above. To go on with this database, press Keep this machine as the main on this database's Database screen in the Bot Manager; data from generation 3 that it lacks is not brought back. Press it again while the generation it names is below 3 (announced on ${DATE})`,
     });
   });
 

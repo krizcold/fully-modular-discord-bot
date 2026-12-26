@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // NB99 test 6: the reports a fake manager on this machine receives from the real sender, on a fake clock.
 
+import { behindNoticeText } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { dataPath } from '../../src/utils/dataRoot';
 import { detailToSend, startManagerReport } from '../../src/webui/managerReport';
 
@@ -147,6 +148,15 @@ describe('the report to the manager', () => {
     const { detail } = got[0].body;
     expect(detail).toHaveLength(500);
     expect(detail).toMatch(/^it crashed 3 times in 5 minutes\. Last error: x+\.\.\.$/);
+  });
+
+  it.each([
+    ['203.0.113.20:5432/bot', 'contabo-01', 'yundera-01'],
+    ['db.example-home.net:15432/bot', 'office-server', 'living-room-pc'],
+  ])('NB148: the wait behind a notice keeps Keep, what is lost and the way for a live main (%s)', (address, own, other) => {
+    const sent = (machine: string) => detailToSend(`it waits for its database: ${behindNoticeText(address, 12, own, { generation: 13, machine, date: '2026-12-26T10:00:00.000Z' })}`);
+    expect(sent(other)).toContain(`If ${other} is gone for good, press Keep this machine as the main on this database's Database screen in the Bot Manager; what only ${other} saved stays there. If it holds the main now, rejoin as its copy on this database's machine; elsewhere, join its code or add its address`);
+    expect(sent(own)).toContain("To go on with this database, press Keep this machine as the main on this database's Database screen in the Bot Manager; data from generation 13 that it lacks is not brought back.");
   });
 });
 

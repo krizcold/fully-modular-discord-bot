@@ -125,7 +125,7 @@ describe('NB103 decideMain with a record at 1 of A and W, of the store this mach
     expect(below.outcome).toBe('tie');
     expect(below.reason).toMatch(/^2 machines announced main generation 1 in the switch notices \(K and N\); b:5432\/bot holds generation 2 \(N\), but no switch notice above generation 1 naming one machine has been read, so the bot stays stopped until one is read\. /);
     expect(at(notice(2, 'K'))).toEqual(waits('tie', "Two databases accept writes at main generation 2: b:5432/bot (N) and K (K); can't confirm which is the main, so the bot stays stopped until the owner chooses one in the Bot Manager"));
-    expect(at(notice(3, 'K'))).toEqual(waits('behind-notice', `can't confirm that b:5432/bot is the main: it holds generation 2 (N), but generation 3 was announced for K on ${DATE}, and no database in DATA_BACKEND_URL holds it. The bot stays stopped. If K holds the main now and b:5432/bot is on this machine, rejoin it as a live copy in the Bot Manager; otherwise join the new main's code or add its address to DATA_BACKEND_URL. If a restore lowered this database's generation, the Bot Manager must raise it to 3 or above`));
+    expect(at(notice(3, 'K'))).toEqual(waits('behind-notice', `can't confirm that b:5432/bot is the main: it holds generation 2 (N), but 3 was announced for K. The bot stays stopped. If K is gone for good, press Keep this machine as the main on this database's Database screen in the Bot Manager; what only K saved stays there. If it holds the main now, rejoin as its copy on this database's machine; elsewhere, join its code or add its address to DATA_BACKEND_URL. If a restore lowered this database's generation and K does not hold the main, press Keep too. Press it again while the generation it names is not above 3 (announced on ${DATE})`));
   });
 
   it('U7 row 6: C at 1 beside W at 1 is a tie, with A silent', () => {
@@ -155,7 +155,7 @@ describe('NB103 decideMain with a record at 1 of A and W, of the store this mach
   });
 
   it('U10 row 12: a notice above 1 answers behind-notice as today', () => {
-    expect(said(decide([AT_1], [silent(A), db(W)], notice(2, 'K')))).toEqual(waits('behind-notice', `can't confirm that b:5432/bot is the main: it holds generation 1 (N), but generation 2 was announced for K on ${DATE}, and no database in DATA_BACKEND_URL holds it. The bot stays stopped. If K holds the main now and b:5432/bot is on this machine, rejoin it as a live copy in the Bot Manager; otherwise join the new main's code or add its address to DATA_BACKEND_URL. If a restore lowered this database's generation, the Bot Manager must raise it to 2 or above`));
+    expect(said(decide([AT_1], [silent(A), db(W)], notice(2, 'K')))).toEqual(waits('behind-notice', `can't confirm that b:5432/bot is the main: it holds generation 1 (N), but 2 was announced for K. The bot stays stopped. If K is gone for good, press Keep this machine as the main on this database's Database screen in the Bot Manager; what only K saved stays there. If it holds the main now, rejoin as its copy on this database's machine; elsewhere, join its code or add its address to DATA_BACKEND_URL. If a restore lowered this database's generation and K does not hold the main, press Keep too. Press it again while the generation it names is not above 2 (announced on ${DATE})`));
   });
 
   it('U11 row 13: the notices cannot be read and DATA_NOTICE_CHECK is off, W is held back', () => {
