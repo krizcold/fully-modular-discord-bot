@@ -1,9 +1,10 @@
 // Update Backups Component
-function UpdateBackups({ api, backups, onRefresh }) {
+function UpdateBackups({ api, backups, unread, onRefresh }) {
   const [loading, setLoading] = React.useState(false);
 
   const createBackup = async () => {
     const description = prompt('Enter backup description (optional):');
+    if (description === null) return;
     setLoading(true);
     try {
       const res = await api.post('/update/backup', { description });
@@ -12,7 +13,7 @@ function UpdateBackups({ api, backups, onRefresh }) {
         onRefresh();
       }
     } catch (error) {
-      alert('Failed to create backup: ' + error.message);
+      alert(changeFailure(error, 'the backup was created', 'Press Refresh to see whether it is listed.', 'Failed to create backup: ').text);
     } finally {
       setLoading(false);
     }
@@ -30,7 +31,8 @@ function UpdateBackups({ api, backups, onRefresh }) {
         onRefresh();
       }
     } catch (error) {
-      alert('Failed to restore backup: ' + error.message);
+      alert(changeFailure(error, 'the backup was restored', "A restore stops the bot and can take a few minutes. Press Refresh Status under Status: if Bot Status says Stopped, press Start Bot on the Dashboard, and its answer says whether the bot's container must be restarted for the restored files. If it still says Running after a few minutes, nothing was restored, unless the bot's container was restarted since.", 'Failed to restore backup: ').text);
+      if (answerLost(error)) onRefresh();
     } finally {
       setLoading(false);
     }
@@ -47,7 +49,7 @@ function UpdateBackups({ api, backups, onRefresh }) {
         onRefresh();
       }
     } catch (error) {
-      alert('Failed to delete backup: ' + error.message);
+      alert(changeFailure(error, 'the backup was deleted', 'Press Refresh to see whether it is still listed.', 'Failed to delete backup: ').text);
     } finally {
       setLoading(false);
     }
@@ -86,8 +88,12 @@ function UpdateBackups({ api, backups, onRefresh }) {
         {loading && <span className="loading-indicator">Loading...</span>}
       </div>
 
+      {unread && <ReadFailed text={`The backups could not be read: ${unread}`} onRetry={onRefresh} />}
+
       <div className="backups-list">
-        {backups.length === 0 ? (
+        {!backups ? (
+          unread ? null : <div className="no-backups">Loading backups...</div>
+        ) : backups.length === 0 ? (
           <div className="no-backups">No backups available</div>
         ) : (
           backups.map(backup => (

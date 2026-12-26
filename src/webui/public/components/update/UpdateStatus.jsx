@@ -83,22 +83,29 @@ function watchUpdate(api, { updateId, since, pressedAt }, note) {
 }
 
 // Update Status Component: Three-button layout (System / Modules / Everything)
-function UpdateStatus({ api, status, onRefresh }) {
+function UpdateStatus({ api, status, unread, onRefresh }) {
   const [loading, setLoading] = React.useState(false);
   const [checkResult, setCheckResult] = React.useState(null);
   const [actionMessage, setShownMessage] = React.useState(() => updateWatch.message);
   const setActionMessage = publishUpdateMessage;
+  const [progressUnread, setProgressUnread] = React.useState(null); // why the first read of a running update failed
+
+  const readProgress = () => {
+    if (updateWatch.stop) return setProgressUnread(null);
+    api.get('/update/progress').then(progress => {
+      if (!progress.success) throw new Error(progress.error || 'no reason given');
+      if (progress.state === 'no-answer') throw new Error(progress.cause);
+      setProgressUnread(null);
+      if (progress.state !== 'running' || updateWatch.stop) return;
+      publishUpdateMessage({ type: 'info', text: progress.text });
+      watchUpdate(api, {});
+    }).catch(error => setProgressUnread(error.message));
+  };
 
   React.useEffect(() => {
     updateWatch.listeners.add(setShownMessage);
     setShownMessage(updateWatch.message);
-    if (!updateWatch.stop) {
-      api.get('/update/progress').then(progress => {
-        if (!progress.success || progress.state !== 'running' || updateWatch.stop) return;
-        publishUpdateMessage({ type: 'info', text: progress.text });
-        watchUpdate(api, {});
-      }).catch(() => {});
-    }
+    readProgress();
     return () => { updateWatch.listeners.delete(setShownMessage); };
   }, []);
 
@@ -114,7 +121,7 @@ function UpdateStatus({ api, status, onRefresh }) {
         onRefresh();
       }
     } catch (error) {
-      alert('Failed to clear crash history: ' + error.message);
+      alert(changeFailure(error, 'the crash history was cleared', 'Press Refresh Status to see the crash count.', 'Failed to clear crash history: ').text);
     } finally {
       setLoading(false);
     }
@@ -143,13 +150,16 @@ function UpdateStatus({ api, status, onRefresh }) {
     try {
       result = await api.post('/update/trigger');
     } catch (error) {
-      if (error.body !== undefined) throw error;
+      if (!answerLost(error)) throw error;
       result = { outcome: 'unknown', pressedAt, error: "Can't confirm whether the update started: the bot did not answer." };
     }
     setActionMessage(result.success
       ? { type: 'info', text: result.message, note }
       : { type: 'error', text: result.error || 'Failed to trigger system update', note });
-    if (result.outcome === 'accepted' || result.outcome === 'unknown') watchUpdate(api, result, note);
+    if (result.outcome === 'accepted' || result.outcome === 'unknown') {
+      setProgressUnread(null);
+      watchUpdate(api, result, note);
+    }
   };
 
   const triggerSystemUpdate = async () => {
@@ -183,7 +193,7 @@ function UpdateStatus({ api, status, onRefresh }) {
         if (recheck?.success) setCheckResult(recheck);
       }
     } catch (error) {
-      setActionMessage({ type: 'error', text: 'Failed to update modules: ' + error.message });
+      setActionMessage({ type: 'error', text: changeFailure(error, 'the modules were updated', 'Press Check for Updates to see which updates are left.', 'Failed to update modules: ').text });
     } finally {
       setLoading(false);
     }
@@ -204,7 +214,7 @@ function UpdateStatus({ api, status, onRefresh }) {
         setActionMessage({ type: 'error', text: 'The system update did not start: ' + error.message, note: modulesText });
       }
     } catch (error) {
-      setActionMessage({ type: 'error', text: 'Failed: ' + error.message });
+      setActionMessage({ type: 'error', text: changeFailure(error, 'the modules were updated', 'The system update was not started. Press Check for Updates to see which updates are left.', 'Failed: ').text });
     } finally {
       setLoading(false);
     }
@@ -214,8 +224,6 @@ function UpdateStatus({ api, status, onRefresh }) {
     const date = new Date(timestamp);
     return date.toLocaleString();
   };
-
-  if (!status) return <div>Loading status...</div>;
 
   const hasSystemUpdate = checkResult?.baseCode?.hasUpdates === true;
   const hasModuleUpdates = (checkResult?.modules?.updatesAvailable || 0) > 0;
@@ -260,25 +268,30 @@ function UpdateStatus({ api, status, onRefresh }) {
         </button>
       </div>
 
+      {unread && <ReadFailed text={`The update status could not be read: ${unread}`} onRetry={onRefresh} />}
+      {progressUnread && !updateWatch.stop && <ReadFailed text={`Can't confirm whether an update is running: ${progressUnread}`} onRetry={readProgress} />}
+
       {/* Status grid */}
-      <div className="status-grid">
-        <div className="status-item">
-          <strong>Bot Status:</strong>
-          <span className={status.bot?.running ? 'status-running' : 'status-stopped'}>
-            {status.bot?.running ? 'Running' : 'Stopped'}
-          </span>
+      {!status ? (unread ? null : <div>Loading status...</div>) : (
+        <div className="status-grid">
+          <div className="status-item">
+            <strong>Bot Status:</strong>
+            <span className={status.bot?.running ? 'status-running' : 'status-stopped'}>
+              {status.bot?.running ? 'Running' : 'Stopped'}
+            </span>
+          </div>
+          <div className="status-item">
+            <strong>Safe Mode:</strong>
+            <span className={status.safety?.safeMode ? 'status-warning' : 'status-ok'}>
+              {status.safety?.safeMode ? 'Enabled' : 'Disabled'}
+            </span>
+          </div>
+          <div className="status-item">
+            <strong>Crash Count:</strong>
+            <span>{status.safety?.crashHistory?.length || 0}</span>
+          </div>
         </div>
-        <div className="status-item">
-          <strong>Safe Mode:</strong>
-          <span className={status.safety?.safeMode ? 'status-warning' : 'status-ok'}>
-            {status.safety?.safeMode ? 'Enabled' : 'Disabled'}
-          </span>
-        </div>
-        <div className="status-item">
-          <strong>Crash Count:</strong>
-          <span>{status.safety?.crashHistory?.length || 0}</span>
-        </div>
-      </div>
+      )}
 
       {/* Combined update check results */}
       {checkResult && (
@@ -357,7 +370,7 @@ function UpdateStatus({ api, status, onRefresh }) {
       )}
 
       {/* Crash history */}
-      {status.safety?.crashHistory?.length > 0 && (
+      {status?.safety?.crashHistory?.length > 0 && (
         <div className="crash-history">
           <h3>Recent Crashes</h3>
           <div className="crash-list">

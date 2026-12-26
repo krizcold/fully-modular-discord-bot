@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pageHelpers } from '../helpers/devPageHelpers';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const babel = require('@babel/core');
@@ -34,7 +35,7 @@ function load(api: Record<string, unknown>) {
   };
   const reload = vi.fn();
   const ctx: Record<string, unknown> = {
-    React, api, setTimeout, clearTimeout, Date, JSON, URLSearchParams, Promise,
+    ...pageHelpers(), React, api, setTimeout, clearTimeout, Date, JSON, URLSearchParams, Promise,
     confirm: () => true, disabledButtonStyle: () => ({}),
     window: { location: { reload } },
   };

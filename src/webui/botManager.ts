@@ -3079,7 +3079,7 @@ export class BotManager {
       return await this.sendIPCMessage('module:reload', { moduleName }, IPC_TIMEOUT_MODULE_OP_MS);
     } catch (error) {
       console.error('[BotManager] Error reloading module:', error);
-      return { success: false, moduleName, error: error instanceof Error ? error.message : 'Unknown error' };
+      return { ...panelIpcFailure(error), moduleName };
     }
   }
 
@@ -3091,7 +3091,8 @@ export class BotManager {
       return await this.sendIPCMessage('module:reload-all', { moduleNames }, IPC_TIMEOUT_MODULE_OP_MS);
     } catch (error) {
       console.error('[BotManager] Error reloading modules:', error);
-      return { success: false, reloaded: [], failed: moduleNames.map(n => ({ moduleName: n, error: error instanceof Error ? error.message : 'Unknown error' })), compileDuration: 0, totalDuration: 0 };
+      const failure = panelIpcFailure(error);
+      return { ...failure, reloaded: [], failed: moduleNames.map(n => ({ moduleName: n, error: failure.error })), compileDuration: 0, totalDuration: 0 };
     }
   }
 

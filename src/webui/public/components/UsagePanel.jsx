@@ -74,18 +74,25 @@ function UsageLeaderboardTable({ title, columns, rows, sortKey, sortDir, onSort,
 function GuildUsageDetail({ api, guildId }) {
   const [detail, setDetail] = React.useState(null);
   const [error, setError] = React.useState(null);
+  const [reads, setReads] = React.useState(0);
 
   React.useEffect(() => {
     let cancelled = false;
     setDetail(null);
     setError(null);
     api.get(`/usage/guild/${encodeURIComponent(guildId)}`)
-      .then((res) => { if (!cancelled) res.success ? setDetail(res) : setError(res.error || 'Failed to load'); })
+      .then((res) => { if (!cancelled) res.success ? setDetail(res) : setError(res.error || 'no reason given'); })
       .catch((err) => { if (!cancelled) setError(err.message); });
     return () => { cancelled = true; };
-  }, [guildId]);
+  }, [guildId, reads]);
 
-  if (error) return <div className="usage-guild-detail usage-empty">Error: {error}</div>;
+  if (error) {
+    return (
+      <div className="usage-guild-detail usage-empty">
+        <ReadFailed text={`This guild's usage could not be read: ${error}`} onRetry={() => setReads((n) => n + 1)} />
+      </div>
+    );
+  }
   if (!detail) return <div className="usage-guild-detail usage-empty">Loading guild usage...</div>;
 
   const maxDiskMb = Math.max(1, ...detail.disk.byModule.map((d) => d.mb));
@@ -174,6 +181,8 @@ function UsagePanel({ api, wsClient }) {
   const metricsEnabledRef = React.useRef(true);
   const errorRef = React.useRef(false);
   errorRef.current = loadError != null || guildError != null;
+  const runningRef = React.useRef(false);
+  runningRef.current = data != null && data.running === true;
 
   const loadData = React.useCallback(async (isRefresh) => {
     if (isRefresh) setRefreshing(true);
@@ -199,7 +208,8 @@ function UsagePanel({ api, wsClient }) {
       }
     } catch (err) {
       console.error('[Usage] Failed to load usage data:', err);
-      showToast(`Failed to load usage data: ${err.message}`, 'error');
+      if (runningRef.current) showToast(`Failed to load usage data: ${err.message}`, 'error');
+      else setLoadError(err.message);
     } finally {
       setFirstLoad(false);
       setRefreshing(false);
@@ -245,22 +255,19 @@ function UsagePanel({ api, wsClient }) {
     return <FirstLoadPlaceholder label="Loading usage data..." />;
   }
 
-  if (loadError) {
+  if (loadError || !data) {
     return (
       <div className="usage-panel">
         <div className="usage-offline">
           <h3>Usage unavailable</h3>
-          <p>{loadError}</p>
-          <button onClick={() => loadData(true)} disabled={refreshing} style={disabledButtonStyle(refreshing)}>
-            {refreshing ? 'Refreshing...' : 'Retry'}
-          </button>
+          <ReadFailed text={loadError} label={refreshing ? 'Refreshing...' : 'Retry'} busy={refreshing} onRetry={() => loadData(true)} />
         </div>
         <FleetView api={api} wsClient={wsClient} guildNames={{}} />
       </div>
     );
   }
 
-  if (!data || !data.running) {
+  if (!data.running) {
     return (
       <div className="usage-panel">
         <div className="usage-offline">
@@ -407,7 +414,7 @@ function UsagePanel({ api, wsClient }) {
             Disk is {usageDiskScopeLabel(guildDiskScope)}. CPU is <em>~ share of bot work (approx)</em>. RAM is a <em>cache estimate</em>.
           </div>
           {guildError ? (
-            <div className="usage-empty">{guildError}</div>
+            <div className="usage-empty"><ReadFailed text={guildError} busy={refreshing} onRetry={() => loadData(true)} /></div>
           ) : guildRows.length === 0 ? (
             <div className="usage-empty">No guild data yet</div>
           ) : (

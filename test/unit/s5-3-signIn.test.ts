@@ -164,8 +164,8 @@ describe.each(EACH)('%s that is not saved', place => {
 
 describe('a Save whose answer is lost', () => {
   it.each([
-    ['a plugin', "Can't confirm whether the plugin was saved: Failed to fetch"],
-    ['a config file', "Can't confirm whether the file was saved: Failed to fetch"],
+    ['a plugin', "Can't confirm whether the plugin was saved: Failed to fetch. Open Plugin Studio in a new tab to see what is stored."],
+    ['a config file', "Can't confirm whether the file was saved: Failed to fetch. Open Config in a new tab to see what the file holds."],
     ['the owner messages channel', "Can't confirm whether the setting was saved: Failed to fetch"],
   ] as Array<[Place, string]>)('%s: is told as not confirmed, and what was typed can be saved again', async (place, words) => {
     const r = await edited(place);
@@ -208,7 +208,7 @@ describe('Delete in an open plugin', () => {
   });
 
   it('with a lost answer, is told as not confirmed', async () => {
-    expect(await pressDelete(port => { port.down = 'Failed to fetch'; })).toEqual({ text: "Can't confirm whether the plugin was deleted: Failed to fetch", type: 'warning', sticky: true });
+    expect(await pressDelete(port => { port.down = 'Failed to fetch'; })).toEqual({ text: "Can't confirm whether the plugin was deleted: Failed to fetch. Open Plugin Studio in a new tab to see whether it is still listed.", type: 'warning', sticky: true });
   });
 
   it('an answered refusal keeps its reason', async () => {
@@ -480,7 +480,8 @@ describe('a refused read or press is told', () => {
     const gone = () => ({ status: 401, body: { success: false, error: 'x', code: 'signin' } });
     const { port } = devPort({ 'GET /api/update/status': gone, 'GET /api/appstore/config': gone, 'GET /api/bot/logs': (_b: any, a: any) => (a.path.includes('200') ? gone() : { success: true, logs: { current: [] } }) });
     const page = await openPage(adminJs, port, at);
-    expect(page.toasts.map(t => t.text)).toContain(words);
+    expect(page.text()).toContain(words);
+    expect(page.button(/^Try again$/)).toBeDefined();
   });
 
   it('Clear on the Logs tab', async () => {

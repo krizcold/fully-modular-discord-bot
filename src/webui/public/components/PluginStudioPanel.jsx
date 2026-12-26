@@ -457,11 +457,13 @@ function PsIcon({ name, size = 16 }) {
 }
 
 async function psSend(endpoint, body, kind) {
-  const { json } = await sendChange(`/api/plugins${endpoint}`, {
+  const { res, json } = await sendChange(`/api/plugins${endpoint}`, {
     method: 'POST',
     headers: { 'Content-Type': PS_CONTENT_TYPE },
     body: JSON.stringify(body),
   }, kind);
+  const err = res.ok ? null : httpError(res, json);
+  if (err && answerLost(err)) throw err;
   return json;
 }
 
@@ -2054,7 +2056,7 @@ function PsChannelPicker({ value, onChange, ctx, allowAny }) {
   else options.push({ value: '{channel.id}', label: here });
   options.push(...psOptionRefs(ctx, 'channel'));
   for (const c of (ctx.guild && ctx.guild.channels) || []) options.push({ value: c.id, label: `#${c.name}`, group: c.parent ? `Channels in ${c.parent}` : 'Channels' });
-  if (!ctx.guild) options.push({ value: '__none', label: 'Start the bot with GUILD_ID set to list channels', group: 'Channels' });
+  if (!ctx.guild) options.push({ value: '__none', label: ctx.guildUnread ? 'The channels could not be read' : 'Start the bot with GUILD_ID set to list channels', group: 'Channels' });
   return <PsPicker value={value} onChange={v => onChange(v === '__none' ? value : v)} options={options} ctx={ctx} customLabel="Another channel (ID)..." customHelp="Right-click a channel in Discord with Developer Mode on, then Copy Channel ID." />;
 }
 
@@ -4816,12 +4818,15 @@ function PsIssues({ result, plugin, catalog, onGo }) {
 
 function PsRuns({ pluginId }) {
   const [runs, setRuns] = useState(null);
+  const [unread, setUnread] = useState(null); // why the last read failed
   async function load() {
     try {
       const res = await api.get(`/plugins/${pluginId}/runs`);
+      if (res.success === false) throw new Error(res.error || 'no reason given');
       setRuns(res.runs || []);
+      setUnread(null);
     } catch (err) {
-      showToast('Could not load runs: ' + err.message, 'error');
+      setUnread(err.message);
     }
   }
   useEffect(() => { load(); }, [pluginId]);
@@ -4832,7 +4837,8 @@ function PsRuns({ pluginId }) {
         <button className="btn btn-secondary btn-sm" onClick={load}>Refresh</button>
       </div>
       <div className="ps-help" style={{ marginBottom: 8 }}>The last runs on this bot process, newest first. Restarting the bot clears them.</div>
-      {runs === null && <div className="loading">Loading...</div>}
+      {unread && <ReadFailed text={`The runs could not be read: ${unread}`} onRetry={load} />}
+      {runs === null && !unread && <div className="loading">Loading...</div>}
       {runs && runs.length === 0 && <div className="ps-sub">Nothing has run yet. Try the plugin in your test server.</div>}
       <div className="ps-runs">
         {(runs || []).map((r, i) => (
@@ -4991,7 +4997,7 @@ function psOpenIssues(warnings) {
   return warnings && warnings.length ? { errors: [], warnings } : null;
 }
 
-function PsEditor({ initial, isNew, catalog, guild, warnings, onSaved, onDeleted, onClose }) {
+function PsEditor({ initial, isNew, catalog, guild, guildUnread, warnings, onSaved, onDeleted, onClose }) {
   const [plugin, setPlugin] = useState(() => psToFlows(psClone(initial)));
   const [dirty, setDirty] = useState(isNew);
   const [issues, setIssues] = useState(() => psOpenIssues(warnings));
@@ -5099,7 +5105,7 @@ function PsEditor({ initial, isNew, catalog, guild, warnings, onSaved, onDeleted
   }
 
   const ctx = {
-    catalog, plugin, trigger: soleTrigger, flow, tokens, guild,
+    catalog, plugin, trigger: soleTrigger, flow, tokens, guild, guildUnread,
     addVariable(name) {
       if ((plugin.variables || []).some(v => v.name === name)) return;
       update({ ...plugin, variables: [...(plugin.variables || []), { name, scope: 'user', default: 0 }] });
@@ -5352,9 +5358,7 @@ function PsEditor({ initial, isNew, catalog, guild, warnings, onSaved, onDeleted
       }
       showToast(told.toast, told.type);
     } catch (err) {
-      if (err.signIn) showToast(err.message, 'error', { sticky: true });
-      else if (typeof err.status === 'number') showToast('Save failed: ' + err.message, 'error');
-      else showToast(`Can't confirm whether the plugin was saved: ${err.message}`, 'warning', { sticky: true });
+      showChangeFailure(err, 'the plugin was saved', 'Open Plugin Studio in a new tab to see what is stored.', 'Save failed: ');
     } finally {
       setBusy(false);
     }
@@ -5368,8 +5372,7 @@ function PsEditor({ initial, isNew, catalog, guild, warnings, onSaved, onDeleted
       showToast(told.toast, told.type);
       if (res.success) onDeleted(plugin.id, res.unpublished || []);
     } catch (err) {
-      if (err.signIn) showToast(err.message, 'error', { sticky: true });
-      else if (typeof err.status !== 'number') showToast(`Can't confirm whether the plugin was deleted: ${err.message}`, 'warning', { sticky: true });
+      if (err.signIn || answerLost(err)) showChangeFailure(err, 'the plugin was deleted', 'Open Plugin Studio in a new tab to see whether it is still listed.');
       else {
         const told = psDeleteAnswer(err.body);
         showToast(told.toast, told.type);
@@ -5642,6 +5645,7 @@ function PluginStudioPanel() {
   const [intentNeeds, setIntentNeeds] = useState(null);
   const [testGuild, setTestGuild] = useState(true);
   const [guild, setGuild] = useState(null);
+  const [guildUnread, setGuildUnread] = useState(null); // why the test server's channels and roles could not be read
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
@@ -5665,14 +5669,25 @@ function PluginStudioPanel() {
       setUnpublished(list.unpublished || []);
       setIntentNeeds(list.intentNeeds || null);
       setError('');
-      api.get('/plugins/guild-info').then(r => setGuild(r.guild || null)).catch(() => setGuild(null));
+      loadGuild();
     } catch (err) {
-      setError(err.status === 503 && !(err.body && err.body.code === 'no-answer')
+      setError(err.status === 503 && !answerLost(err) && err.body.code !== 'no-answer'
         ? 'Start the bot to build plugins. Plugin Studio talks to the running bot.'
-        : (err.body && err.body.error) || err.message);
+        : err.message);
     } finally {
       setLoading(false);
       loadedOnce.current = true;
+    }
+  }
+
+  async function loadGuild() {
+    try {
+      const res = await api.get('/plugins/guild-info');
+      if (res.success === false) throw new Error(res.error || 'no reason given');
+      setGuild(res.guild || null);
+      setGuildUnread(null);
+    } catch (err) {
+      setGuildUnread(err.message);
     }
   }
 
@@ -5725,7 +5740,7 @@ function PluginStudioPanel() {
       load();
     } catch (err) {
       if (err.body && err.body.code === 'no-answer') showToast(err.message, 'warning');
-      else showToast('Publish failed: ' + err.message, 'error');
+      else showChangeFailure(err, 'the commands were published', 'Open Plugin Studio in a new tab in a minute and look at Commands on Discord.', 'Publish failed: ');
     } finally {
       setPublishing(false);
     }
@@ -5739,7 +5754,7 @@ function PluginStudioPanel() {
       if (res.success === false) showToast(res.error || 'Restart failed', 'error');
       else showToast('Restarting the bot...', 'success');
     } catch (err) {
-      showToast('Restart failed: ' + err.message, 'error');
+      showChangeFailure(err, 'the bot was restarted', "Look at the bot's uptime on the Dashboard: a restart begins it anew.", 'Restart failed: ');
     } finally {
       setRestarting(false);
     }
@@ -5750,21 +5765,25 @@ function PluginStudioPanel() {
   // Before the error: a list that can't be read again must not take an open plugin off the page.
   if (editing && catalog) {
     return (
-      <PsEditor
-        key={editing.plugin.id || 'new'}
-        initial={editing.plugin}
-        warnings={editing.warnings}
-        isNew={editing.isNew}
-        catalog={catalog}
-        guild={guild}
-        onClose={() => { setEditing(null); load(); }}
-        onSaved={(p, changes) => { setEditing({ plugin: p, isNew: false }); setUnpublished(changes); }}
-        onDeleted={(id, changes) => { setEditing(null); setUnpublished(changes); load(); }}
-      />
+      <div>
+        {guildUnread && <ReadFailed text={`The channels and roles of the test server could not be read: ${guildUnread}`} onRetry={loadGuild} />}
+        <PsEditor
+          key={editing.plugin.id || 'new'}
+          initial={editing.plugin}
+          warnings={editing.warnings}
+          isNew={editing.isNew}
+          catalog={catalog}
+          guild={guild}
+          guildUnread={guildUnread}
+          onClose={() => { setEditing(null); load(); }}
+          onSaved={(p, changes) => { setEditing({ plugin: p, isNew: false }); setUnpublished(changes); }}
+          onDeleted={(id, changes) => { setEditing(null); setUnpublished(changes); load(); }}
+        />
+      </div>
     );
   }
 
-  if (error) return <div className="ps-root ps-section"><h3>Plugin Studio</h3><p>{error}</p><button className="btn btn-secondary" onClick={load}>Try again</button></div>;
+  if (error) return <div className="ps-root ps-section"><h3>Plugin Studio</h3><ReadFailed text={error} onRetry={load} /></div>;
   if (!catalog) return null;
 
   const needy = new Set();

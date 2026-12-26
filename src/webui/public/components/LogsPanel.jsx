@@ -4,6 +4,7 @@ function LogsPanel({ api, wsClient }) {
     bot: [],
     webui: []
   });
+  const [unread, setUnread] = React.useState({ bot: null, webui: null }); // why the last read of each failed
   const [loading, setLoading] = React.useState(false);
   const [autoScroll, setAutoScroll] = React.useState(true);
   const logContainerRef = React.useRef(null);
@@ -27,25 +28,15 @@ function LogsPanel({ api, wsClient }) {
   const fetchLogs = React.useCallback(async (source) => {
     setLoading(true);
     try {
-      if (source === 'bot') {
-        const response = await api.get('/bot/logs?limit=200');
-        if (response.success && response.logs) {
-          setLogs(prev => ({
-            ...prev,
-            bot: response.logs.current || []
-          }));
-        }
-      } else if (source === 'webui') {
-        const response = await api.get('/bot/logs/webui?limit=200');
-        if (response.success && response.logs) {
-          setLogs(prev => ({
-            ...prev,
-            webui: response.logs || []
-          }));
-        }
-      }
+      const response = await api.get(source === 'bot' ? '/bot/logs?limit=200' : '/bot/logs/webui?limit=200');
+      if (!response.success || !response.logs) throw new Error(response.error || 'no reason given');
+      setLogs(prev => ({
+        ...prev,
+        [source]: (source === 'bot' ? response.logs.current : response.logs) || []
+      }));
+      setUnread(prev => ({ ...prev, [source]: null }));
     } catch (error) {
-      showToast(`The logs could not be read: ${error.message}`, 'error');
+      setUnread(prev => ({ ...prev, [source]: error.message }));
     } finally {
       setLoading(false);
     }
@@ -72,7 +63,7 @@ function LogsPanel({ api, wsClient }) {
         setLogs({ bot: [], webui: [] });
       }
     } catch (error) {
-      showToast(typeof error.status === 'number' ? error.message : `Can't confirm whether the logs were cleared: ${error.message}`, 'error');
+      showChangeFailure(error, 'the logs were cleared', 'Press Refresh to see which lines are left.');
     }
   };
 
@@ -151,11 +142,15 @@ function LogsPanel({ api, wsClient }) {
         ))}
       </div>
 
+      {!loading && unread[activeTab] && (
+        <ReadFailed text={`The logs could not be read: ${unread[activeTab]}`} onRetry={() => fetchLogs(activeTab)} />
+      )}
+
       <div className="logs-container" ref={logContainerRef}>
         {loading ? (
           <div className="logs-empty">Loading logs...</div>
         ) : currentLogs.length === 0 ? (
-          <div className="logs-empty">No logs available</div>
+          <div className="logs-empty">{unread[activeTab] ? '' : 'No logs available'}</div>
         ) : (
           currentLogs.map((log, i) => {
             const sanitized = sanitizeLog(log);

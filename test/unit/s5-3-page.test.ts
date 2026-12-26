@@ -250,6 +250,7 @@ describe('a module on the App Store tab', () => {
     card.props.onClick();
     await page.tick(0);
     expect(page.text()).toContain('Installed, but the bot has not loaded it.');
+    expect(page.text()).not.toContain('What this module includes could not be read');
     expect(page.button(/^Uninstall$/)).toBeDefined();
     now.installed = [];
     await page.event('appstore:uninstall:completed', job('uninstall', 'completed', { moduleName: 'quiz', unloaded: true }));
@@ -370,7 +371,7 @@ describe('a module on the App Store tab', () => {
     expect(page.toasts.pop()!.text).toMatch(/^Your sign-in ended, so nothing was done\./);
     port.down = 'Failed to fetch';
     await page.press(/^Update$/, 1);
-    expect(page.toasts.pop()!.text).toBe("Can't confirm whether polls was updated: Failed to fetch");
+    expect(page.toasts.pop()!.text).toBe("Can't confirm whether polls was updated: Failed to fetch. Press Check Updates to see whether an update is left.");
   });
 
   it('an App Store that cannot be read claims no empty list, and Try again reads it', async () => {

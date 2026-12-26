@@ -121,6 +121,7 @@ function AppStorePanel({ status, configured, onStartBot, onRestartBot }) {
       if (!hasLoadedOnce.current) setLoading(true);
       const seen = jobEvents.current;
       const res = await api.get('/appstore/bundle');
+      if (!res.success) throw new Error(res.error || 'no reason given');
 
       setModules(res.modules || []);
       showInstalled(res.installed, res);
@@ -171,8 +172,7 @@ function AppStorePanel({ status, configured, onStartBot, onRestartBot }) {
     return (
       <div className="panel">
         <h2>App Store</h2>
-        <p>{`The App Store could not be read: ${unread}`}</p>
-        <button className="btn btn-secondary" onClick={() => loadData()}>Try again</button>
+        <ReadFailed text={`The App Store could not be read: ${unread}`} onRetry={() => loadData()} />
       </div>
     );
   }
@@ -352,24 +352,28 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
   const [autoUpdate, setAutoUpdate] = useState(false);
   const [cleanupStatus, setCleanupStatus] = useState(null); // { running, success, error } from /appstore/config
   const [configLoaded, setConfigLoaded] = useState(false);
+  const [configUnread, setConfigUnread] = useState(null); // why the switches could not be read
   const [moduleUpdates, setModuleUpdates] = useState(null); // { moduleName: ModuleUpdateCheck }
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
 
-  useEffect(() => {
-    api.get('/appstore/config')
-      .then(res => {
-        if (res.success) {
-          setAutoCleanup(!!res.autoCleanup);
-          setAutoUpdate(res.autoUpdate === true);
-          // Adopt only an in-flight run on load (survives refresh); stale
-          // finished runs from earlier sessions are not worth a badge.
-          if (res.cleanup?.running) setCleanupStatus(res.cleanup);
-          setConfigLoaded(true);
-        }
-      })
-      .catch(err => showToast(`The App Store's switches could not be read: ${err.message}`, 'error'));
-  }, []);
+  useEffect(() => { loadConfig(); }, []);
+
+  async function loadConfig() {
+    try {
+      const res = await api.get('/appstore/config');
+      if (!res.success) throw new Error(res.error || 'no reason given');
+      setAutoCleanup(!!res.autoCleanup);
+      setAutoUpdate(res.autoUpdate === true);
+      // Adopt only an in-flight run on load (survives refresh); stale
+      // finished runs from earlier sessions are not worth a badge.
+      if (res.cleanup?.running) setCleanupStatus(res.cleanup);
+      setConfigLoaded(true);
+      setConfigUnread(null);
+    } catch (err) {
+      setConfigUnread(err.message);
+    }
+  }
 
   useEffect(() => {
     if (!cleanupStatus?.running) return;
@@ -415,7 +419,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
     const now = err.signIn ? null : await api.get('/appstore/config').catch(() => null);
     set(now ? now[key] === true : !wanted);
     if (now?.cleanup?.running) setCleanupStatus(now.cleanup);
-    if (typeof err.status === 'number') showToast(err.message, 'error');
+    if (!answerLost(err)) showToast(err.message, 'error');
     else {
       const shown = now ? 'The switch shows what the bot answered after that.' : 'The switch is back where it was; reload the page to see what is stored.';
       showToast(`Can't confirm whether ${label} was turned ${wanted ? 'on' : 'off'} (${err.message}). ${shown}`, 'warning', { sticky: true });
@@ -463,7 +467,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
         showToast(res.message || res.error || 'Module update failed', 'warning', { sticky: true });
       }
     } catch (err) {
-      showToast(typeof err.status === 'number' ? err.message : `Can't confirm whether the modules were updated: ${err.message}`, 'error', { sticky: true });
+      showToast(changeFailure(err, 'the modules were updated', 'Press Check Updates to see which updates are left.').text, 'error', { sticky: true });
     } finally {
       setUpdating(false);
     }
@@ -486,7 +490,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
         showToast(res.message || res.error || 'Module update failed', 'warning', { sticky: true });
       }
     } catch (err) {
-      showToast(typeof err.status === 'number' ? err.message : `Can't confirm whether ${moduleName} was updated: ${err.message}`, 'error', { sticky: true });
+      showToast(changeFailure(err, `${moduleName} was updated`, 'Press Check Updates to see whether an update is left.').text, 'error', { sticky: true });
     } finally {
       setUpdating(false);
     }
@@ -507,6 +511,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
           {/* Config Toggles */}
+          {configUnread && <ReadFailed text={`The App Store's switches could not be read: ${configUnread}`} onRetry={loadConfig} />}
           {configLoaded && (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} title="When enabled, modules are periodically checked for updates and hot-reloaded automatically.">
@@ -650,27 +655,44 @@ function ToggleSwitch({ checked, onChange }) {
 // Module Card Component
 function CommandsView({ showSuccess, setError }) {
   const [data, setData] = useState(null);
+  const [unread, setUnread] = useState(null); // why the last read failed
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(new Set(['_internal']));
 
-  useEffect(() => {
-    api.get('/appstore/components')
-      .then(res => { if (res.success) setData(res.modules); })
-      .catch(err => setError(err.message))
-      .finally(() => setLoading(false));
-  }, []);
+  useEffect(() => { loadComponents().finally(() => setLoading(false)); }, []);
+
+  async function loadComponents() {
+    try {
+      const res = await api.get('/appstore/components');
+      if (!res.success) throw new Error(res.error || 'no reason given');
+      setData(res.modules);
+      setUnread(null);
+      return true;
+    } catch (err) {
+      setUnread(err.message);
+      return false;
+    }
+  }
 
   async function toggleComponent(moduleName, type, name, currentEnabled) {
+    const wanted = !currentEnabled ? 'enabled' : 'disabled';
     try {
       await api.put(`/appstore/components/${moduleName}/${type}/${name}`, { enabled: !currentEnabled });
-      const res = await api.get('/appstore/components');
-      if (res.success) setData(res.modules);
-      showSuccess(`${name} ${!currentEnabled ? 'enabled' : 'disabled'}`);
+    } catch (err) {
+      const readAgain = answerLost(err) && await loadComponents();
+      showChangeFailure(err, `${name} was ${wanted}`, readAgain
+        ? 'This list was read again after that: its switch shows what is stored.'
+        : 'This list could not be read again, so its switch shows the state from before. Press Try again to see what is stored.');
+      return;
+    }
+    await loadComponents();
+    showSuccess(`${name} ${wanted}`);
+    try {
       const answer = await api.get(`/appstore/components/${moduleName}/${type}/${name}/switch`);
       if (!answer.success) setError(answer.error);
       else if (answer.message) showSuccess(answer.message);
     } catch (err) {
-      setError(err.message);
+      setError(`${name} is stored as ${wanted}. Can't confirm whether the running bot took that over: ${err.message}`);
     }
   }
 
@@ -683,7 +705,9 @@ function CommandsView({ showSuccess, setError }) {
   }
 
   if (loading) return <div className="loading">Loading components...</div>;
-  if (!data || data.length === 0) return <p style={{ color: '#888' }}>No components found. Components appear here after the bot starts.</p>;
+  const readFailed = unread && <ReadFailed text={`The components could not be read: ${unread}`} onRetry={loadComponents} />;
+  if (!data) return readFailed;
+  if (data.length === 0) return readFailed || <p style={{ color: '#888' }}>No components found. Components appear here after the bot starts.</p>;
 
   const totalCommands = data.reduce((sum, m) => sum + m.commands.length, 0);
   const totalEvents = data.reduce((sum, m) => sum + m.events.length, 0);
@@ -691,6 +715,7 @@ function CommandsView({ showSuccess, setError }) {
 
   return (
     <div>
+      {readFailed}
       <div style={{ marginBottom: '15px', color: '#888', fontSize: '0.85rem' }}>
         {data.length} modules &middot; {totalCommands} commands &middot; {totalEvents} events &middot; {totalPanels} panels
       </div>
@@ -894,7 +919,7 @@ function ModuleCard({ module, installed, installedEntry, jobs = [], ownJobIds, o
       const res = await api.post(`/appstore/modules/${module.name}/install`, { repoId: module.repoId });
       if (res?.jobId) onJobQueued?.(res.jobId);
     } catch (err) {
-      showToast(err.message || 'Install request failed', 'error');
+      showChangeFailure(err, `${module.name} was queued for install`, 'Open this page in a new tab to see its state.');
     }
   }
 
@@ -905,7 +930,7 @@ function ModuleCard({ module, installed, installedEntry, jobs = [], ownJobIds, o
       const res = await api.delete(`/appstore/modules/${module.name}`);
       if (res?.jobId) onJobQueued?.(res.jobId);
     } catch (err) {
-      showToast(err.message || 'Uninstall request failed', 'error');
+      showChangeFailure(err, `${module.name} was queued for uninstall`, 'Open this page in a new tab to see its state.');
     }
   }
 
@@ -914,7 +939,7 @@ function ModuleCard({ module, installed, installedEntry, jobs = [], ownJobIds, o
     try {
       await api.delete(`/appstore/modules/${module.name}/${kind}`);
     } catch (err) {
-      showToast(err.message || 'Cancel failed', 'error');
+      showChangeFailure(err, `the ${kind} of ${module.name} was cancelled`, 'Open this page in a new tab to see its state.');
     }
   }
 
@@ -1182,6 +1207,8 @@ function ModuleCard({ module, installed, installedEntry, jobs = [], ownJobIds, o
 // Module Detail View Component
 function ModuleDetailView({ module, installed, jobs = [], ownJobIds, onJobQueued, settling, installNote, showSuccess, setError }) {
   const [components, setComponents] = useState(null);
+  const [componentsUnread, setComponentsUnread] = useState(null);
+  const [componentReads, setComponentReads] = useState(0);
   const installJob = appStoreCurrentJob(jobs);
   const waitingJobs = jobs.filter(j => j !== installJob && j.status === 'queued');
   const jobKind = installJob?.kind || null;
@@ -1192,12 +1219,13 @@ function ModuleDetailView({ module, installed, jobs = [], ownJobIds, onJobQueued
   useEffect(() => {
     api.get(`/appstore/modules/${module.name}`)
       .then(res => {
-        if (res.success && res.module?.components) {
-          setComponents(res.module.components);
-        }
+        if (!res.success) throw new Error(res.error || 'no reason given');
+        setComponentsUnread(null);
+        if (res.module?.components) setComponents(res.module.components);
       })
-      .catch(() => {});
-  }, [module.name]);
+      // For a module that no repository offers, the bot's 404 is the answer: it holds no listing of it.
+      .catch(err => setComponentsUnread(module.unlisted && err.status === 404 ? null : err.message));
+  }, [module.name, componentReads]);
 
   async function handleInstall() {
     try {
@@ -1208,7 +1236,7 @@ function ModuleDetailView({ module, installed, jobs = [], ownJobIds, onJobQueued
         showSuccess(`${module.displayName || module.name} queued for install.`);
       }
     } catch (err) {
-      setError(err.message);
+      showChangeFailure(err, `${module.name} was queued for install`, 'Open this page in a new tab to see its state.');
     }
   }
 
@@ -1217,7 +1245,7 @@ function ModuleDetailView({ module, installed, jobs = [], ownJobIds, onJobQueued
       setError(null);
       await api.delete(`/appstore/modules/${module.name}/${kind}`);
     } catch (err) {
-      setError(err.message);
+      showChangeFailure(err, `the ${kind} of ${module.name} was cancelled`, 'Open this page in a new tab to see its state.');
     }
   }
 
@@ -1231,7 +1259,7 @@ function ModuleDetailView({ module, installed, jobs = [], ownJobIds, onJobQueued
         showSuccess(`${module.displayName || module.name} queued for uninstall.`);
       }
     } catch (err) {
-      setError(err.message);
+      showChangeFailure(err, `${module.name} was queued for uninstall`, 'Open this page in a new tab to see its state.');
     }
   }
 
@@ -1269,6 +1297,8 @@ function ModuleDetailView({ module, installed, jobs = [], ownJobIds, onJobQueued
             </span>
           )}
         </p>
+
+        {componentsUnread && <ReadFailed text={`What this module includes could not be read: ${componentsUnread}`} onRetry={() => setComponentReads(n => n + 1)} />}
 
         {/* Components Included */}
         {components && (components.commands.length > 0 || components.events.length > 0 || components.panels.length > 0) && (
@@ -1447,7 +1477,7 @@ function RepositoriesView({ repositories, onRefresh, showSuccess, setError }) {
         onRefresh();
       }
     } catch (err) {
-      setError(err.message);
+      showChangeFailure(err, 'the repository was refreshed', 'Open this page in a new tab: under Repositories it shows when the repository was last refreshed.');
     } finally {
       setRefreshing({ ...refreshing, [repoId]: false });
     }

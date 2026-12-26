@@ -2,6 +2,7 @@ import fs from 'fs';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
+import { pageHelpers } from '../helpers/devPageHelpers';
 import { mount, settle } from '../helpers/jsxRig';
 import { restoreNoAnswerEnding } from '../../src/bot/internalSetup/utils/dataManager';
 
@@ -115,6 +116,7 @@ async function openDataView(confirms: boolean[]) {
   const asked: string[] = [];
   const { restoreNextStep, restoreDoneText, restoreNoAnswerText } = graveyardRestore();
   const panel = mount(PANEL, 'ConfigPanel', {}, {
+    ...pageHelpers(),
     api,
     showToast: (message: string, type: string, opts?: any) => toasts.push({ message, type, ...(opts ? { opts } : {}) }),
     confirm: (q: string) => { asked.push(q); return confirms.shift() ?? false; },

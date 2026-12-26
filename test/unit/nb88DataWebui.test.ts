@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
+import { pageHelpers } from '../helpers/devPageHelpers';
 import { mount, settle } from '../helpers/jsxRig';
 import { createPluginRoutes } from '../../src/webui/routes/plugins';
 import { IPC_TIMEOUT_MODULE_OP_MS } from '../../src/webui/constants';
@@ -81,6 +82,7 @@ function panelWith(answers: Record<string, (body?: unknown) => Promise<unknown>>
   };
   const api = { get: call('GET'), post: call('POST'), put: call('PUT'), delete: call('DELETE') };
   const panel = mount(PANEL, 'PluginStudioPanel', {}, {
+    ...pageHelpers(),
     api,
     showToast: (message: string, type: string) => toasts.push({ message, type }),
     wsClient: { on: () => () => undefined },

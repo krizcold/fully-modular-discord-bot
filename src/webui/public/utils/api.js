@@ -96,6 +96,27 @@ async function changeApi(method, endpoint, data, kind) {
   return json;
 }
 
+// Whether the answer to a request never came. A 502, 503 or 504 that is not the bot's own JSON is a gateway's.
+function answerLost(err) {
+  if (err.signIn) return false;
+  if (typeof err.status !== 'number') return true;
+  return [502, 503, 504].includes(err.status) && typeof (err.body && err.body.success) !== 'boolean';
+}
+
+/**
+ * What to tell of a change that threw: `done` completes "Can't confirm whether ...", `look` says where the outcome shows,
+ * and `failed` stands before the reason of an answer that refused the change.
+ */
+function changeFailure(err, done, look, failed = '') {
+  if (answerLost(err)) return { text: `Can't confirm whether ${done}: ${err.message.replace(/\.$/, '')}. ${look}`, type: 'warning', sticky: true };
+  return err.signIn ? { text: err.message, type: 'error', sticky: true } : { text: failed + err.message, type: 'error', sticky: false };
+}
+
+function showChangeFailure(err, done, look, failed) {
+  const { text, type, sticky } = changeFailure(err, done, look, failed);
+  showToast(text, type, ...(sticky ? [{ sticky: true }] : []));
+}
+
 const api = {
   async get(endpoint) {
     const { res, json } = await askSite(`/api${endpoint}`, undefined, 'read');

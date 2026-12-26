@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
+import { pageHelpers } from '../helpers/devPageHelpers';
 import { heldApi, mount, settle } from '../helpers/jsxRig';
 
 // C01 (lanes/C01/sheet.md, cluster 4: R3-J9, R46-J7, R50-J4, with R34-13's option keys, R8-13's toast and R33-2's
@@ -19,6 +20,7 @@ async function open() {
   const { calls, api } = heldApi();
   const toasts: Array<{ message: string; type: string }> = [];
   const panel = mount(PANEL, 'ConfigPanel', {}, {
+    ...pageHelpers(),
     api,
     showToast: (message: string, type: string) => toasts.push({ message, type }),
     confirm: () => true,
@@ -274,6 +276,7 @@ describe('review round 3', () => {
     const { calls, api } = heldApi();
     const toasts: Array<{ message: string; type: string }> = [];
     const panel = mount(PANEL, 'ConfigPanel', {}, {
+      ...pageHelpers(),
       api,
       showToast: (message: string, type: string) => toasts.push({ message, type }),
       confirm: () => true,

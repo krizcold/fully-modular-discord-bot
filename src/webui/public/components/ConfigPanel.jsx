@@ -12,7 +12,7 @@ function ConfigPanel() {
   const [selectedFileType, setSelectedFileType] = useState('config'); // 'config' or 'data'
   const [config, setConfig] = useState(null);
   const [configText, setConfigText] = useState('');
-  const [backups, setBackups] = useState([]);
+  const [backups, setBackups] = useState(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   function setError(msg) { if (msg) showToast(msg, 'error'); }
@@ -29,8 +29,12 @@ function ConfigPanel() {
   // Restore writes only to the file and guild its content was loaded from.
   const [filesStamp, setFilesStamp] = useState(null);
   const [loaded, setLoaded] = useState(null);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [listFailed, setListFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(null);
+  // Why the last read of each failed: the file list, the open file, its backups, the servers, the deleted data.
+  const [listFailed, setListFailed] = useState(null);
+  const [backupsUnread, setBackupsUnread] = useState(null);
+  const [serversUnread, setServersUnread] = useState(null);
+  const [graveyardUnread, setGraveyardUnread] = useState(null);
   const seqRef = useRef(0);
   const latestList = useRef(null);
   const latestLoad = useRef(null);
@@ -49,14 +53,15 @@ function ConfigPanel() {
     loadGuildContextOptions();
   }, []);
 
+  // Not on guildContextOptions: servers read later must not take an open file, and what was typed in it, off the page.
   useEffect(() => {
-    if (guildContextOptions.length > 0) {
+    if (!booting) {
       // The previous context's list says nothing about this one.
       clearEditor();
       setConfigFiles([]);
       loadConfigFiles(guildContext);
     }
-  }, [guildContext, guildContextOptions]);
+  }, [guildContext, booting]);
 
   // A new file list (a context switch, or the re-read after a save) or a new
   // selection reloads the selected file and its backups.
@@ -74,6 +79,7 @@ function ConfigPanel() {
     else {
       latestGraveyard.current = null;
       setGraveyard({ guildId: null, entries: [] });
+      setGraveyardUnread(null);
     }
   }, [dataGuildId]);
 
@@ -81,14 +87,16 @@ function ConfigPanel() {
     const seq = ++seqRef.current;
     latestGraveyard.current = seq;
     setGraveyard(g => (g.guildId === guildId ? g : { guildId, entries: [] }));
+    setGraveyardUnread(null);
     try {
       const res = await api.get(`/data/graveyard?guildId=${encodeURIComponent(guildId)}`);
       if (latestGraveyard.current !== seq) return;
+      if (!res.success) throw new Error(res.error || 'no reason given');
       setGraveyard({ guildId, entries: Array.isArray(res.entries) ? res.entries : [] });
     } catch (err) {
       if (latestGraveyard.current !== seq) return;
       setGraveyard({ guildId, entries: [] });
-      setError(err.message);
+      setGraveyardUnread(err.message);
     }
   }
 
@@ -99,9 +107,10 @@ function ConfigPanel() {
     setConfig(null);
     setConfigText('');
     setJsonError(null);
-    setBackups([]);
+    setBackups(null);
+    setBackupsUnread(null);
     setLoading(false);
-    setLoadFailed(false);
+    setLoadFailed(null);
   }
 
   async function loadGuildContextOptions() {
@@ -139,14 +148,16 @@ function ConfigPanel() {
         }
 
         setGuildContextOptions(options);
+        setServersUnread(null);
 
         // Default to system context
         setGuildContext('system');
         setBooting(false);
         return;
       }
+      setServersUnread(res.error || 'no reason given');
     } catch (err) {
-      console.error('Failed to load guild context options:', err);
+      setServersUnread(err.message);
     }
     // The guild ids are unknown: the system context still works.
     setGuildContextOptions([{ value: 'system', label: 'System Config', guildId: null }]);
@@ -160,13 +171,12 @@ function ConfigPanel() {
     const stamp = { ctx, seq: ++seqRef.current };
     latestList.current = stamp;
     setListing(true);
-    setListFailed(false);
+    setListFailed(null);
     // A failed list shows no file at all, so nothing stale stays on screen to save or delete.
     const failed = message => {
       setConfigFiles([]);
       clearEditor();
-      setListFailed(true);
-      setError(message);
+      setListFailed(message);
     };
     try {
       const guildId = guildIdOf(ctx);
@@ -200,7 +210,7 @@ function ConfigPanel() {
     setConfig(null);
     setConfigText('');
     setJsonError(null);
-    setLoadFailed(false);
+    setLoadFailed(null);
     setLoading(true);
     try {
       const selectedInfo = findFile(configFiles, fileKey);
@@ -223,13 +233,11 @@ function ConfigPanel() {
         if (res.notice) showToast(res.notice, 'warning');
         setLoaded(isDataFile ? { ...stamp, sha: res.sha } : { ...stamp, version: res.version });
       } else {
-        setLoadFailed(true);
-        setError(res.error || 'Failed to load file');
+        setLoadFailed(res.error || 'no reason given');
       }
     } catch (err) {
       if (latestLoad.current !== stamp) return;
-      setLoadFailed(true);
-      setError(err.message);
+      setLoadFailed(err.message);
     } finally {
       if (latestLoad.current === stamp) setLoading(false);
     }
@@ -239,16 +247,16 @@ function ConfigPanel() {
     const guildId = guildIdOf(guildContext);
     const stamp = { fileKey, guildId, seq: ++seqRef.current };
     latestBackups.current = stamp;
-    setBackups([]);
+    setBackups(null);
+    setBackupsUnread(null);
     try {
       const category = findFile(configFiles, fileKey)?.category === 'data' ? 'data' : 'config';
       const res = await api.get(`/config/backups?file=${encodeURIComponent(fileKey)}${guildId ? `&guildId=${guildId}` : ''}&category=${category}`);
       if (latestBackups.current !== stamp) return;
-      if (res.success) {
-        setBackups(res.backups);
-      }
+      if (!res.success) throw new Error(res.error || 'no reason given');
+      setBackups(res.backups);
     } catch (err) {
-      console.error('Failed to load backups:', err);
+      if (latestBackups.current === stamp) setBackupsUnread(err.message);
     }
   }
 
@@ -342,9 +350,7 @@ function ConfigPanel() {
         setError(res.error || 'Failed to save file');
       }
     } catch (err) {
-      if (err.signIn) showToast(err.message, 'error', { sticky: true });
-      else if (typeof err.status === 'number') setError(err.message);
-      else showToast(`Can't confirm whether the file was saved: ${err.message}`, 'warning', { sticky: true });
+      showChangeFailure(err, 'the file was saved', 'Open Config in a new tab to see what the file holds.');
     } finally {
       setSaving(false);
     }
@@ -378,7 +384,7 @@ function ConfigPanel() {
         setError(res.error || 'Failed to restore config');
       }
     } catch (err) {
-      setError(err.message);
+      showChangeFailure(err, 'the backup was restored', 'Open Config in a new tab to see what the file holds.');
     } finally {
       setSaving(false);
     }
@@ -411,7 +417,7 @@ function ConfigPanel() {
         setError(res.error || 'Failed to delete data file');
       }
     } catch (err) {
-      setError(err.message);
+      showChangeFailure(err, 'the data file was deleted', 'Open Config in a new tab to see whether it is still there.');
     } finally {
       setSaving(false);
     }
@@ -436,7 +442,7 @@ function ConfigPanel() {
         setError(res.error || 'Failed to delete guild data');
       }
     } catch (err) {
-      setError(err.message);
+      showChangeFailure(err, "this guild's data was deleted", 'Open Config in a new tab: under Data Files of this guild, Deleted data lists what was deleted.');
     } finally {
       setSaving(false);
     }
@@ -481,7 +487,7 @@ function ConfigPanel() {
       const res = await api.post('/data/graveyard/restore', body);
       return { next: restoreNextStep(200, res), body: res, message: res.error };
     } catch (err) {
-      return { next: restoreNextStep(err.status, err.body), body: err.body, message: err.message };
+      return { next: restoreNextStep(answerLost(err) ? undefined : err.status, err.body), body: err.body, message: err.message };
     }
   }
 
@@ -514,6 +520,10 @@ function ConfigPanel() {
           }}>
             ℹ️ {initMessage}
           </div>
+        )}
+
+        {serversUnread && (
+          <ReadFailed text={`The bot's servers could not be read, so only the system files can be opened here: ${serversUnread}`} onRetry={loadGuildContextOptions} />
         )}
 
         {/* Guild Context Selector */}
@@ -608,19 +618,15 @@ function ConfigPanel() {
             ))}
           </select>
           {listFailed && (
-            <small style={{color: '#F04747', display: 'block', marginTop: '5px'}}>
-              The file list for this context could not be loaded, so no file is shown for it.
-            </small>
+            <ReadFailed
+              text={`The file list for this context could not be loaded, so no file is shown for it: ${listFailed}`}
+              label="Load the file list again"
+              busy={busy}
+              onRetry={() => loadConfigFiles(guildContext)}
+            />
           )}
-          {listFailed && (
-            <button
-              onClick={() => loadConfigFiles(guildContext)}
-              className="btn btn-primary"
-              style={{marginTop: '8px'}}
-              disabled={busy}
-            >
-              Load the file list again
-            </button>
+          {loadFailed && (
+            <ReadFailed text={`The file could not be loaded: ${loadFailed}`} busy={busy} onRetry={() => { loadConfig(selectedFile); loadBackups(selectedFile); }} />
           )}
         </div>
 
@@ -697,6 +703,7 @@ function ConfigPanel() {
           <textarea
             value={configText}
             onChange={e => handleConfigChange(e.target.value)}
+            readOnly={!!loadFailed || !!listFailed}
             style={{
               width: '100%',
               minHeight: '400px',
@@ -751,6 +758,9 @@ function ConfigPanel() {
             <div style={{color: '#999', fontSize: '0.85rem', marginTop: '6px'}}>
               Removes every data file for this guild. Deleted data stays restorable for the graveyard's keep time (14 days by default).
             </div>
+            {graveyardUnread && (
+              <ReadFailed text={`The deleted data of this guild could not be read: ${graveyardUnread}`} onRetry={() => loadGraveyard(currentGuildId)} />
+            )}
             {graveyard.guildId === currentGuildId && graveyard.entries.length > 0 && (
               <div style={{marginTop: '15px'}}>
                 <h4 style={{marginBottom: '8px'}}>Deleted data</h4>
@@ -794,6 +804,10 @@ function ConfigPanel() {
 
         {!showBackups ? (
           <div style={{color: '#999', fontSize: '0.9rem'}}>{busy ? 'Loading…' : 'Backups show once the file has loaded.'}</div>
+        ) : backupsUnread ? (
+          <ReadFailed text={`The backups could not be read: ${backupsUnread}`} onRetry={() => loadBackups(selectedFile)} />
+        ) : !backups ? (
+          <div style={{color: '#999', fontSize: '0.9rem'}}>Loading…</div>
         ) : backups.length === 0 ? (
           <div style={{color: '#999', fontSize: '0.9rem'}}>No backups available</div>
         ) : (

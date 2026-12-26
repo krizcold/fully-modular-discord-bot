@@ -97,6 +97,23 @@ describe('a child that exits before answering a change', () => {
   });
 });
 
+describe('a module reload', () => {
+  const manager = (error: string) => Object.assign(new BotManager() as any, { sendIPCMessage: async () => { throw new Error(error); } }) as BotManager;
+
+  it.each([
+    ['timed out', 'IPC request timed out; x', 'timeout'],
+    ['lost its bot process', 'bot process exited before replying', 'stopped'],
+    ['was never sent', 'Bot is not running', undefined],
+  ])('that %s says whether an answer is missing', async (_how, error, noAnswer) => {
+    const one = await manager(error).reloadModule('m');
+    expect(one).toMatchObject({ success: false, moduleName: 'm', error });
+    expect(one.noAnswer).toBe(noAnswer);
+    const several = await manager(error).reloadModules(['m']);
+    expect(several).toMatchObject({ success: false, error, reloaded: [], failed: [{ moduleName: 'm', error }] });
+    expect(several.noAnswer).toBe(noAnswer);
+  });
+});
+
 describe('a child that never answers', () => {
   it('a guild write past 15 s and a premium op past its bound carry noAnswer timeout, and no background text', async () => {
     const { manager } = await silentChild(false);

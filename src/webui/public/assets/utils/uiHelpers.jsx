@@ -97,3 +97,19 @@ window.FirstLoadPlaceholder = function FirstLoadPlaceholder({ label }) {
     </div>
   );
 };
+
+/**
+ * What the devs' page shows for a read that failed: the text with the reason, and the button that reads again. While it
+ * is shown, it also reads again by itself each time the sign-in is there (api.onSignIn).
+ */
+window.ReadFailed = function ReadFailed({ text, onRetry, label = 'Try again', busy = false }) {
+  const retry = React.useRef(onRetry);
+  retry.current = onRetry;
+  React.useEffect(() => api.onSignIn(({ ended }) => { if (!ended) retry.current(); }), []);
+  return (
+    <div style={{ marginBottom: '15px' }}>
+      <p>{text}</p>
+      <button type="button" className="btn btn-secondary" style={{ marginTop: '8px', ...disabledButtonStyle(busy) }} onClick={() => onRetry()} disabled={busy}>{label}</button>
+    </div>
+  );
+};

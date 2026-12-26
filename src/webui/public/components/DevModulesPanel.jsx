@@ -14,6 +14,7 @@ var { useState, useEffect, useRef } = React;
 function DevModulesPanel() {
   const [repos, setRepos] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [unread, setUnread] = useState(null); // why the last read failed
   const [reloading, setReloading] = useState({});
   const [reloadingAll, setReloadingAll] = useState(false);
   const [expandedRepos, setExpandedRepos] = useState(new Set());
@@ -35,17 +36,17 @@ function DevModulesPanel() {
     try {
       if (!hasLoadedOnce.current) setLoading(true);
       const res = await api.get('/devmodules/list');
-      if (res.success) {
-        setRepos(res.repos || []);
-        if (!hasLoadedOnce.current) {
-          setExpandedRepos(new Set((res.repos || []).map(r => r.name)));
-        }
+      if (!res.success) throw new Error(res.error || 'no reason given');
+      setRepos(res.repos || []);
+      if (!hasLoadedOnce.current) {
+        setExpandedRepos(new Set((res.repos || []).map(r => r.name)));
       }
+      hasLoadedOnce.current = true;
+      setUnread(null);
     } catch (err) {
-      showToast('Failed to load dev modules: ' + err.message, 'error');
+      setUnread(err.message);
     } finally {
       setLoading(false);
-      hasLoadedOnce.current = true;
     }
   }
 
@@ -53,6 +54,7 @@ function DevModulesPanel() {
     setReloading(prev => ({ ...prev, [moduleName]: true }));
     try {
       const res = await api.post(`/devmodules/${moduleName}/reload`);
+      if (res.noAnswer) throw new Error(res.error);
       if (res.success) {
         showToast(`${moduleName} reloaded` + (res.note ? '' : ' successfully') + (res.duration ? ` (${(res.duration / 1000).toFixed(1)}s)` : '') + (res.note ? `. ${res.note}` : ''), res.note ? 'warning' : 'success');
         loadData();
@@ -60,7 +62,7 @@ function DevModulesPanel() {
         showToast(`Failed to reload ${moduleName}: ${res.error || 'unknown error'}`, 'error');
       }
     } catch (err) {
-      showToast(`Failed to reload ${moduleName}: ${err.message}`, 'error');
+      showChangeFailure(err, `${moduleName} was reloaded`, "The bot's log under Logs tells.", `Failed to reload ${moduleName}: `);
     } finally {
       setReloading(prev => ({ ...prev, [moduleName]: false }));
     }
@@ -70,6 +72,7 @@ function DevModulesPanel() {
     setReloadingAll(true);
     try {
       const res = await api.post('/devmodules/reload-all');
+      if (res.noAnswer) throw new Error(res.error);
       if (res.success) {
         if (res.message) {
           showToast(res.message, 'info');
@@ -83,7 +86,7 @@ function DevModulesPanel() {
         showToast(`Reload all failed: ${res.error || 'unknown error'}`, 'error');
       }
     } catch (err) {
-      showToast('Failed to reload all: ' + err.message, 'error');
+      showChangeFailure(err, 'the dev modules were reloaded', "The bot's log under Logs tells.", 'Failed to reload all: ');
     } finally {
       setReloadingAll(false);
     }
@@ -112,10 +115,12 @@ function DevModulesPanel() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
         <div>
           <h2 style={{ margin: 0, color: '#fff', fontSize: '1.3rem' }}>Dev Modules</h2>
-          <span style={{ color: '#888', fontSize: '0.85rem' }}>
-            {totalModules} module{totalModules !== 1 ? 's' : ''} across {repos.length} repo{repos.length !== 1 ? 's' : ''}
-            {hasAnyLoaded && ` \u00B7 ${loadedCount} loaded`}
-          </span>
+          {!(unread && repos.length === 0) && (
+            <span style={{ color: '#888', fontSize: '0.85rem' }}>
+              {totalModules} module{totalModules !== 1 ? 's' : ''} across {repos.length} repo{repos.length !== 1 ? 's' : ''}
+              {hasAnyLoaded && ` \u00B7 ${loadedCount} loaded`}
+            </span>
+          )}
         </div>
         {hasAnyLoaded && (
           <button
@@ -154,8 +159,10 @@ function DevModulesPanel() {
         Changes to module files require a reload to take effect.
       </div>
 
+      {unread && <ReadFailed text={`The dev modules could not be read: ${unread}`} onRetry={loadData} />}
+
       {/* Empty state */}
-      {repos.length === 0 && (
+      {!unread && repos.length === 0 && (
         <div style={{
           border: '2px dashed #444',
           borderRadius: '10px',
