@@ -179,8 +179,8 @@ describe('registration of the Mod Tools entries', () => {
   it('a staff tool switched off then on creates no entry of its own', async () => {
     h.local = [tool('Ping Message', MSG), tool('Send Reply', MSG)];
     const { client, log, lists } = fakeApp({ global: [{ id: 'group-1', name: 'Mod Tools', type: MSG, defaultMemberPermissions: String(PermissionsBitField.Flags.ManageMessages), contexts: [InteractionContextType.Guild], integrationTypes: [ApplicationIntegrationType.GuildInstall] }] });
-    expect((await toggleCommand(client, 'Ping Message', false)).success).toBe(true);
-    expect((await toggleCommand(client, 'Ping Message', true)).success).toBe(true);
+    expect((await toggleCommand(client, '_internal', 'Ping Message', false)).success).toBe(true);
+    expect((await toggleCommand(client, '_internal', 'Ping Message', true)).success).toBe(true);
     expect(log.filter(l => l.includes('Ping Message'))).toEqual([]);
     expect(log.filter(l => l.startsWith('create') || l.startsWith('delete'))).toEqual([]);
     expect(lists.global.map(c => `${c.name}/${c.type}`)).toEqual(['Mod Tools/3']);
@@ -191,23 +191,41 @@ describe('registration of the Mod Tools entries', () => {
     const { client, log, lists } = fakeApp({ global: [{ id: 'group-1', name: 'Mod Tools', type: MSG }, { id: 'group-2', name: 'Mod Tools', type: USR }] });
     recordLoadFailure('moderation');
     try {
-      expect((await toggleCommand(client, 'Ping Message', false)).success).toBe(true);
+      expect((await toggleCommand(client, '_internal', 'Ping Message', false)).success).toBe(true);
       expect(log.filter(l => l.startsWith('delete'))).toEqual([]);
     } finally {
       clearLoadFailures();
     }
-    await toggleCommand(client, 'Ping Message', false);
+    await toggleCommand(client, '_internal', 'Ping Message', false);
     expect(log.filter(l => l.startsWith('delete'))).toEqual(['delete global Mod Tools/3']);
-    await toggleCommand(client, 'Ping Message', true);
+    await toggleCommand(client, '_internal', 'Ping Message', true);
     expect(log.filter(l => l.startsWith('create'))).toEqual(['create global Mod Tools/3']);
     expect(lists.global.map(c => `${c.name}/${c.type}`).sort()).toEqual(['Mod Tools/2', 'Mod Tools/3']);
+  });
+
+  it('NB154: the entry goes with the last tool that is on, two of one name counted apart', async () => {
+    const file = dataPath('global', 'appstore', 'component-config.json');
+    h.local = [tool('Ping', MSG, { _moduleName: 'a' }), tool('Ping', MSG, { _moduleName: 'b' })];
+    const { client, lists } = fakeApp();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try {
+      fs.writeFileSync(file, JSON.stringify({ 'a:command:Ping': false }));
+      await registerCommands(client, { runOrphanCleanup: false });
+      expect(lists.global.map(c => c.name)).toEqual(['Mod Tools']);
+      expect((await toggleCommand(client, 'a', 'Ping', false)).success).toBe(true);
+      expect(lists.global.map(c => c.name)).toEqual(['Mod Tools']);
+      expect((await toggleCommand(client, 'b', 'Ping', false)).success).toBe(true);
+      expect(lists.global).toEqual([]);
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
   });
 
   it('a module command named Mod Tools switched off and on is not created', async () => {
     h.local = [{ name: 'Mod Tools', type: MSG, callback: () => undefined }];
     const { client, log } = fakeApp();
-    expect((await toggleCommand(client, 'Mod Tools', false)).success).toBe(true);
-    expect((await toggleCommand(client, 'Mod Tools', true)).success).toBe(false);
+    expect((await toggleCommand(client, '_internal', 'Mod Tools', false)).success).toBe(true);
+    expect((await toggleCommand(client, '_internal', 'Mod Tools', true)).success).toBe(false);
     expect(log.filter(l => l.startsWith('create'))).toEqual([]);
   });
 
@@ -218,8 +236,8 @@ describe('registration of the Mod Tools entries', () => {
     await registerCommands(full.client, { runOrphanCleanup: false });
     const fromRegistration = full.created.find(c => c.data.name === 'Bonk User')!.data;
     const { client, created } = fakeApp();
-    expect((await toggleCommand(client, 'Bonk User', false)).success).toBe(true);
-    expect((await toggleCommand(client, 'Bonk User', true)).success).toBe(true);
+    expect((await toggleCommand(client, '_internal', 'Bonk User', false)).success).toBe(true);
+    expect((await toggleCommand(client, '_internal', 'Bonk User', true)).success).toBe(true);
     expect(created.map(c => c.data)).toEqual([fromRegistration]);
     expect(fromRegistration.default_member_permissions).toBe(String(PermissionsBitField.Flags.ManageRoles));
   });
@@ -229,7 +247,7 @@ describe('registration of the Mod Tools entries', () => {
     h.local = [tool('Ping Message', MSG)];
     const { client } = fakeApp();
     client.application.commands.create = vi.fn(async () => { throw Object.assign(new Error('Missing Access'), { code: 50001 }); });
-    const answer = await toggleCommand(client, 'Ping Message', true);
+    const answer = await toggleCommand(client, '_internal', 'Ping Message', true);
     expect(answer.success).toBe(false);
     expect(answer.error).toBe('The Mod Tools entry on Discord was not updated for "Ping Message" (see the bot log)');
   });
@@ -460,6 +478,24 @@ describe('the chooser', () => {
     expect(warns.filter(w => w.startsWith('[ModTools]') && w.includes('"Throws"'))).toHaveLength(1);
   });
 
+  it('NB154: two modules with a tool of one name: with one switched off, the list and a press give the other', async () => {
+    const file = dataPath('global', 'appstore', 'component-config.json');
+    const of = (module: string) => tool('Report: spam', MSG, { _moduleName: module, callback: async () => { ran.push({ name: module, interaction: null }); } });
+    h.local = [of('a'), of('b')];
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try {
+      for (const [off, runs] of [['a', 'b'], ['b', 'a']]) {
+        ran = [];
+        fs.writeFileSync(file, JSON.stringify({ [`${off}:command:Report: spam`]: false }));
+        expect((await open(MSG)).ids).toEqual([run('Report: spam')]);
+        await pressButton(run('Report: spam'));
+        expect(ran.map(r => r.name)).toEqual([runs]);
+      }
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  });
+
   it('a tool is listed only for a member with its own permissions, and checked again at the press', async () => {
     h.local = [tool('Ping', MSG), tool('Edit Roles', MSG, { permissionsRequired: [PermissionsBitField.Flags.ManageRoles] })];
     expect((await open(MSG)).ids).toEqual([run('Ping')]);
@@ -651,7 +687,7 @@ describe('NB94: the switch-off asks registration, and a failed stale delete has 
   it('switching off a module User command named Mod Tools leaves the bot Mod Tools User entry', async () => {
     h.local = [tool('Ping User', USR), { name: 'Mod Tools', type: USR, callback: () => undefined }];
     const { client, log, lists } = fakeApp({ global: [{ id: 'group-u', name: 'Mod Tools', type: USR }] });
-    const answer: any = await toggleCommand(client, 'Mod Tools', false);
+    const answer: any = await toggleCommand(client, '_internal', 'Mod Tools', false);
     expect(answer.success).toBe(true);
     expect(answer.message).toBe('Command "Mod Tools" is switched off; registration skips it, so it has no Discord entry of its own');
     expect(log.filter(l => l.startsWith('delete'))).toEqual([]);
@@ -661,14 +697,14 @@ describe('NB94: the switch-off asks registration, and a failed stale delete has 
   it('switching off a ChatInput command with no description leaves the entry of the same name', async () => {
     h.local = [{ name: 'stats', type: ApplicationCommandType.ChatInput, callback: () => undefined }];
     const { client, log } = fakeApp({ global: [{ id: 'stats-1', name: 'stats', type: ApplicationCommandType.ChatInput }] });
-    expect((await toggleCommand(client, 'stats', false)).success).toBe(true);
+    expect((await toggleCommand(client, '_internal', 'stats', false)).success).toBe(true);
     expect(log.filter(l => l.startsWith('delete'))).toEqual([]);
   });
 
   it('switching off an ordinary command deletes its entry', async () => {
     h.local = [{ name: 'Bonk User', type: USR, callback: () => undefined }];
     const { client, log } = fakeApp({ global: [{ id: 'bonk-1', name: 'Bonk User', type: USR }] });
-    expect((await toggleCommand(client, 'Bonk User', false)).success).toBe(true);
+    expect((await toggleCommand(client, '_internal', 'Bonk User', false)).success).toBe(true);
     expect(log.filter(l => l.startsWith('delete'))).toEqual(['delete global Bonk User/2']);
   });
 

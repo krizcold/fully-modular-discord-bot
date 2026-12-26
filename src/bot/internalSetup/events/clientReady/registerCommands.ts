@@ -16,6 +16,7 @@ import { componentConfigPath, getLastAppliedDisabledCommands, readConfigFile, se
 import { resolveClientApplication } from '../../utils/clientApplication';
 import { getHeldBack, getLoadFailures, getReloadState } from '../../utils/loadFailures';
 import { MOD_TOOLS_NAME, isStaffTool, modToolsEntries } from '../../utils/modTools';
+import { commandKey, moduleOfCommand, ownerText, parseComponentKey } from '../../utils/componentKey';
 import { otherVersionsReason } from '../../utils/moduleMachines';
 
 /** Check if auto-cleanup is enabled in AppStore config (default: false) */
@@ -76,7 +77,7 @@ async function installedButAbsent(): Promise<string[] | null> {
   }
 }
 
-/** Disabled command names; on a read error, the last applied set, or null when none was applied yet. */
+/** The keys of the disabled commands; on a read error, the last applied set, or null when none was applied yet. */
 function getDisabledCommands(): Set<string> | null {
   const read = readConfigFile(componentConfigPath());
   if (!read.ok) {
@@ -85,13 +86,7 @@ function getDisabledCommands(): Set<string> | null {
   }
   const disabled = new Set<string>();
   for (const [key, value] of Object.entries(read.config)) {
-    if (value === false && key.includes(':command:')) {
-      // key format: "moduleName:command:commandName"; extract commandName
-      const parts = key.split(':');
-      if (parts.length >= 3) {
-        disabled.add(parts[parts.length - 1]);
-      }
-    }
+    if (value === false && parseComponentKey(key)?.type === 'command') disabled.add(key);
   }
   setLastAppliedDisabledCommands(disabled);
   return disabled;
@@ -358,10 +353,12 @@ export default async function registerCommands(
         continue;
       }
 
+      const shared = otherHolderOfEntry(localCommand, localCommands, c => disabledCommands.has(commandKey(c)));
+
       // Skip commands disabled via component config toggle
-      if (disabledCommands.has(name)) {
-        // If already registered on Discord, delete it
-        const existing = (testOnly ? guildCommands : globalCommands)?.find(cmd => cmd.name === name && cmd.type === (type ?? typeChat));
+      if (disabledCommands.has(commandKey(localCommand))) {
+        // If already registered on Discord, delete it, unless another module's command has the same entry
+        const existing = shared ? undefined : (testOnly ? guildCommands : globalCommands)?.find(cmd => cmd.name === name && cmd.type === (type ?? typeChat));
         if (existing) {
           try {
             await (testOnly ? guildCmds : appCommands).delete(existing.id);
@@ -376,6 +373,12 @@ export default async function registerCommands(
             }
           }
         }
+        continue;
+      }
+
+      // A use runs the first of the commands that share an entry, so the entry is that one's.
+      if (shared && localCommands.indexOf(shared) < localCommands.indexOf(localCommand)) {
+        console.warn(`[registerCommands] Did not register "${name}" of ${ownerText(moduleOfCommand(localCommand))}: ${ownerText(moduleOfCommand(shared))} has a command of that name that is on too, and that one runs`);
         continue;
       }
 
@@ -621,7 +624,7 @@ interface LayoutState {
 
 /** Deletes stale staff entries under the gates, then registers the Mod Tools entries the layout gives. */
 async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; createFailed: number; deleteFailed: number }> {
-  const staffTools = s.localCommands.filter((c: any) => isStaffTool(c) && !skipCommand(c, true) && !s.disabledCommands.has(c.name));
+  const staffTools = s.localCommands.filter((c: any) => isStaffTool(c) && !skipCommand(c, true) && !s.disabledCommands.has(commandKey(c)));
   const entries = modToolsEntries(staffTools);
   const inScope = (type: number): boolean => !s.types || s.types.includes(type);
   const known = [...s.localCommands.filter((c: any) => !isStaffTool(c)), ...entries];
@@ -679,7 +682,7 @@ async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; createF
  * Applies the Mod Tools layout of one context type again after a staff tool was switched on or off, through the
  * same gates as a full registration. Answers ok false when an entry it concerns was not brought up to date.
  */
-export async function syncModTools(client: Client, type: number, toggled: { name: string; enabled: boolean }): Promise<{ ok: boolean; error?: string }> {
+export async function syncModTools(client: Client, type: number, toggled: { name: string; _moduleName?: string }, enabled: boolean): Promise<{ ok: boolean; error?: string }> {
   if (!guildId) return { ok: false };
   const reloadAtRead = getReloadState();
   const noReloadSinceRead = (): boolean => {
@@ -688,10 +691,10 @@ export async function syncModTools(client: Client, type: number, toggled: { name
   };
   const read = getDisabledCommands();
   if (!read) return { ok: false };
-  const switchedOff = new Set(read).add(toggled.name);
+  const switchedOff = new Set(read).add(commandKey(toggled));
   const switchedOn = new Set(read);
-  switchedOn.delete(toggled.name);
-  const disabledCommands = toggled.enabled ? switchedOn : switchedOff;
+  switchedOn.delete(commandKey(toggled));
+  const disabledCommands = enabled ? switchedOn : switchedOff;
   const application = await resolveClientApplication(client);
   if (!application) return { ok: false };
   const appCommands = application.commands;
@@ -716,14 +719,22 @@ export async function syncModTools(client: Client, type: number, toggled: { name
   });
   if (layout.createFailed > 0 || layout.deleteFailed > 0) return { ok: false };
   const inServerOnly = (off: Set<string>): boolean =>
-    modToolsEntries(localCommands.filter((c: any) => !off.has(c.name))).some(e => e.type === type && e.testOnly);
+    modToolsEntries(localCommands.filter((c: any) => !off.has(commandKey(c)))).some(e => e.type === type && e.testOnly);
   if (serverNote && (inServerOnly(switchedOn) || inServerOnly(switchedOff))) {
     return { ok: false, error: `The Mod Tools entry of the server set as GUILD_ID was not updated for "${toggled.name}": ${serverNote}` };
   }
   return { ok: true };
 }
 
-/** Registers one command that was switched back on, by the same rules and payload as a full registration. */
+export const entryOf = (c: any): string => `${c.type ?? typeChat}:${!!c.testOnly}:${c.name}`;
+
+/** Discord holds one entry per name, type and place: the first other command that is on and registered under the same one. */
+export function otherHolderOfEntry(command: any, localCommands: any[], isOff: (c: any) => boolean): any | undefined {
+  return localCommands.find(c =>
+    entryOf(c) === entryOf(command) && commandKey(c) !== commandKey(command) && !isStaffTool(c) && !isOff(c) && !skipCommand(c));
+}
+
+/** Registers one command that was switched on, or that keeps the entry of one switched off, by the same rules and payload as a full registration. */
 export async function registerOneCommand(client: Client, localCommand: any): Promise<{ success: boolean; error?: string }> {
   const name = localCommand?.name;
   if (localCommand?.testOnly && !guildId) return { success: false, error: 'GUILD_ID is not set' };

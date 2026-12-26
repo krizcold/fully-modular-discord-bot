@@ -589,7 +589,10 @@ describe('a module panel switched off and on', () => {
   it('NB125: a panel of another module that took over the id takes no handler of the first one', async () => {
     await hotLoad('a', { panel: { initialize: removed('a') } });
     await hotLoad('b', { panel: { id: 'a_panel', initialize: removed('b') } });
+    // NB154: the switch of a's panel leaves b's, which holds the id now.
     await toggle(false);
+    expect(await answers()).toEqual(['a', 'b']);
+    expect(await switchPanel(false, 'a_panel', 'b')).toEqual({ success: true });
     expect(await answers()).toEqual(['a']);
   });
 

@@ -91,7 +91,7 @@ function isDev(userId: string): boolean {
 export async function fittingTools(client: Client, interaction: any, type: ToolType): Promise<any[]> {
   const testServer = process.env.GUILD_ID || '';
   const candidates = staffToolsOf(type).filter(tool => {
-    if (!isCommandRunnable(tool.name).runnable) return false;
+    if (!isCommandRunnable(tool).runnable) return false;
     if (tool.testOnly && interaction.guildId !== testServer) return false;
     if (tool.devOnly && !isDev(interaction.user?.id)) return false;
     return memberMayUse(interaction, tool);

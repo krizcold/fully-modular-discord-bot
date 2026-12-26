@@ -30,11 +30,12 @@ vi.mock('../../src/bot/internalSetup/utils/moduleEventManager', () => ({
 vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
   getModuleRegistry: () => ({
     getModule: (name: string) => (name === 'm1'
-      ? { manifest: { name: 'm1' }, events: new Map([['messageCreate', [() => undefined]]]), panels: [{ id: 'a:b' }] }
+      ? { manifest: { name: 'm1' }, events: new Map([['messageCreate', [() => undefined]]]), panels: [{ id: 'a:b', _moduleName: 'm1' }] }
       : undefined),
   }),
 }));
 vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({
+  extractModuleNameFromPanel: (panel: { _moduleName?: string }) => panel._moduleName ?? null,
   getPanelManager: () => ({
     getPanel: (id: string) => fake.panels.get(id),
     registerPanel: (def: { id: string }) => { fake.calls.push(`register ${def.id}`); fake.panels.set(def.id, def); },
@@ -42,7 +43,7 @@ vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({
   }),
 }));
 vi.mock('../../src/bot/internalSetup/utils/getLocalCommands', () => ({
-  default: () => [{ name: 'c1', description: 'c1' }, { name: 'c2', description: 'c2' }, { name: 'c3', description: 'c3' }],
+  default: () => [...['c1', 'c2', 'c3'].map(name => ({ name, description: name, _moduleName: 'm1' })), { name: 'c1', description: 'c1', _moduleName: 'm2' }],
 }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
   resolveClientApplication: async () => ({
@@ -57,7 +58,7 @@ vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
 }));
 
 // NB6 decisions 55 and 62 and the toggle chains: a toggle of one `<module>:<type>:<name>` waits for the one before it on
-// that key and no other; another machine's change to component-config.json, and only that file's, toggles events and
+// that key, and a command also for one of the same name of another module (NB154); another machine's change to component-config.json, and only that file's, toggles events and
 // panels to match.
 
 const CONFIG = dataPath('global', 'appstore', 'component-config.json');
@@ -85,7 +86,7 @@ beforeEach(async () => {
   fake.calls = [];
   fake.creates = [];
   fake.attached = new Map([['m1:messageCreate', 1]]);
-  fake.panels = new Map([['a:b', { id: 'a:b' }], ['ab', { id: 'ab' }]]);
+  fake.panels = new Map([['a:b', { id: 'a:b', _moduleName: 'm1' }], ['ab', { id: 'ab', _moduleName: 'm1' }]]);
   replies = [];
   for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
   fs.rmSync(CONFIG, { force: true });
@@ -112,8 +113,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function toggleCommand(requestId: string, name: string): void {
-  listener!({ type: 'component:toggle', requestId, data: { module: 'm1', componentType: 'command', name, enabled: true } });
+function toggleCommand(requestId: string, name: string, module = 'm1'): void {
+  listener!({ type: 'component:toggle', requestId, data: { module, componentType: 'command', name, enabled: true } });
 }
 
 function release(name: string): void {
@@ -150,6 +151,18 @@ describe('the toggle chain of one key', () => {
     await vi.waitFor(() => expect(replies).toEqual([{ requestId: 'k2', data: { success: true } }]), { timeout: WAIT_MS, interval: 2 });
     release('c1');
     await vi.waitFor(() => expect(replies.map(r => r.requestId)).toEqual(['k2', 'k1']), { timeout: WAIT_MS, interval: 2 });
+  });
+
+  it("NB154: toggles of two modules' commands of one name, which share an entry on Discord, wait for each other", async () => {
+    toggleCommand('n1', 'c1');
+    toggleCommand('n2', 'c1', 'm2');
+    await settle();
+    expect(fake.creates).toHaveLength(1);
+    fake.creates[0].release();
+    await vi.waitFor(() => expect(fake.creates).toHaveLength(2), { timeout: WAIT_MS, interval: 2 });
+    expect(replies.map(r => r.requestId)).toEqual(['n1']);
+    fake.creates[1].release();
+    await vi.waitFor(() => expect(replies.map(r => r.requestId)).toEqual(['n1', 'n2']), { timeout: WAIT_MS, interval: 2 });
   });
 
   it('a toggle message without data is answered with a failure', async () => {

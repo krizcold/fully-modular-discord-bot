@@ -6,7 +6,7 @@ const h = vi.hoisted(() => (process.env.GUILD_ID = 'g1', {
   created: [] as string[],
   deleted: [] as string[],
   removedEvents: [] as string[],
-  local: [{ name: 'alpha', description: 'a' }, { name: 'beta', description: 'b' }] as any[],
+  local: [{ name: 'alpha', description: 'a', _moduleName: 'mod' }, { name: 'beta', description: 'b', _moduleName: 'mod' }] as any[],
 }));
 
 vi.mock('../../src/bot/internalSetup/utils/getLocalCommands', () => ({ default: () => h.local }));
@@ -59,7 +59,7 @@ function fakeRes(): any {
   return res;
 }
 
-const botManager: any = { isRunning: () => false, getCommandCleanupStatus: () => ({}), startCommandCleanup: () => undefined };
+const botManager: any = { listModuleParts: async () => ({ modules: [{ name: 'mod', commands: [{ name: 'beta' }], events: [{ name: 'ping' }], panels: [] }] }), isRunning: () => false, getCommandCleanupStatus: () => ({}), startCommandCleanup: () => undefined };
 
 beforeEach(() => {
   h.created.length = 0;
@@ -74,8 +74,7 @@ describe('a torn component-config.json is never read as empty', () => {
     writeRaw(componentFile, TORN);
     const router = createAppStoreRoutes(botManager);
     const res = fakeRes();
-    await route(router, 'put', '/components/:module/:type/:name')(
-      { params: { module: 'mod', type: 'command', name: 'beta' }, body: { enabled: false } }, res);
+    await route(router, 'put', '/components')({ params: {}, body: { module: 'mod', type: 'command', name: 'beta', enabled: false } }, res);
     expect(res.statusCode).toBe(500);
     expect(res.body.success).toBe(false);
     expect(res.body.error).toMatch(/^component-config\.json cannot be read: /);
@@ -94,8 +93,7 @@ describe('a torn component-config.json is never read as empty', () => {
   it('still saves a toggle when the file is missing', async () => {
     const router = createAppStoreRoutes(botManager);
     const res = fakeRes();
-    await route(router, 'put', '/components/:module/:type/:name')(
-      { params: { module: 'mod', type: 'command', name: 'beta' }, body: { enabled: false } }, res);
+    await route(router, 'put', '/components')({ params: {}, body: { module: 'mod', type: 'command', name: 'beta', enabled: false } }, res);
     expect(res.body.success).toBe(true);
     expect(JSON.parse(fs.readFileSync(componentFile, 'utf-8'))).toEqual({ 'mod:command:beta': false });
   });

@@ -680,7 +680,7 @@ function CommandsView({ showSuccess, setError }) {
   async function toggleComponent(moduleName, type, name, currentEnabled) {
     const wanted = !currentEnabled ? 'enabled' : 'disabled';
     try {
-      await api.put(`/appstore/components/${encodeURIComponent(moduleName)}/${type}/${encodeURIComponent(name)}`, { enabled: !currentEnabled });
+      await api.put('/appstore/components', { module: moduleName, type, name, enabled: !currentEnabled });
     } catch (err) {
       const readAgain = answerLost(err) && await loadComponents();
       let look = 'This list could not be read again, so its switch shows the state from before. Press Try again to see what is stored.';
@@ -695,7 +695,7 @@ function CommandsView({ showSuccess, setError }) {
     showSuccess(`${name} ${wanted}`);
     await loadComponents();
     try {
-      const answer = await api.get(`/appstore/components/${encodeURIComponent(moduleName)}/${type}/${encodeURIComponent(name)}/switch`);
+      const answer = await api.get(`/appstore/components/switch?module=${encodeURIComponent(moduleName)}&type=${type}&name=${encodeURIComponent(name)}`);
       if (!answer.success) setError(answer.error);
       else if (answer.message) showSuccess(answer.message);
     } catch (err) {

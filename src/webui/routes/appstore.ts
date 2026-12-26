@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { waitsForRestart } from '../../bot/internalSetup/utils/moduleLoader';
 import { extractCommandOptions } from '../../bot/internalSetup/utils/componentList';
+import { COMPONENT_TYPES, INTERNAL_MODULE, componentKey, type ComponentPart, type ComponentType } from '../../bot/internalSetup/utils/componentKey';
 import {
   getAppStoreManager,
   AppStoreManager,
@@ -2593,7 +2594,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
               options: extractCommandOptions(cmd),
               testOnly: !!cmd.testOnly,
               devOnly: !!cmd.devOnly,
-              enabled: config[`_internal:command:${cmd.name}`] !== false
+              enabled: config[componentKey(INTERNAL_MODULE, 'command', cmd.name)] !== false
             });
           }
         } catch { /* skip broken files */ }
@@ -2612,7 +2613,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
             name: eventFolder,
             handlerCount: handlers.length,
             handlers: handlers.map(h => h.replace(ext, '')),
-            enabled: config[`_internal:event:${eventFolder}`] !== false
+            enabled: config[componentKey(INTERNAL_MODULE, 'event', eventFolder)] !== false
           });
         }
       }
@@ -2632,7 +2633,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
               id: panel.id || file.replace(ext, ''),
               description: panel.description || '',
               scope: panel.panelScope || 'guild',
-              enabled: config[`_internal:panel:${panel.id || file.replace(ext, '')}`] !== false
+              enabled: config[componentKey(INTERNAL_MODULE, 'panel', panel.id || file.replace(ext, ''))] !== false
             });
           }
         } catch { /* skip broken files */ }
@@ -2640,7 +2641,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     }
 
     return {
-      name: '_internal',
+      name: INTERNAL_MODULE,
       displayName: 'Internal',
       category: 'core',
       commands,
@@ -2665,7 +2666,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
         return res.json({ success: true, modules: [internal], modulesUnread: `The commands, events and panels of the bot's modules can't be shown. ${parts.unread}` });
       }
 
-      const on = (module: string, type: string, name: string) => config[`${module}:${type}:${name}`] !== false;
+      const on = (module: string, type: ComponentType, name: string) => config[componentKey(module, type, name)] !== false;
       const modules = parts.modules.map(mod => ({
         ...mod,
         commands: mod.commands.map(cmd => ({ ...cmd, enabled: on(mod.name, 'command', cmd.name) })),
@@ -2688,25 +2689,58 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     }
   });
 
+  /** The part a request names, or what is wrong with it. */
+  function readPart(values: Record<string, unknown> | undefined): ComponentPart | { error: string } {
+    const { module, type, name } = values ?? {};
+    if (!COMPONENT_TYPES.includes(type as ComponentType)) return { error: 'type must be command, event, or panel' };
+    if (typeof module !== 'string' || !module || typeof name !== 'string' || !name) return { error: 'module and name are required, each as text' };
+    return { module, type: type as ComponentType, name };
+  }
+
   /**
-   * PUT /api/appstore/components/:module/:type/:name
-   * Toggle a component on/off
+   * Whether the part exists: the framework's by its own folders, which need no running bot, a module's by the bot
+   * process's list. `unread` says why that list could not be had.
    */
-  router.put('/components/:module/:type/:name', async (req: Request, res: Response) => {
+  async function partExists({ module, type, name }: ComponentPart): Promise<boolean | { unread: string }> {
+    let parts: { commands: { name: string }[]; events: { name: string }[]; panels: { id: string }[] } | undefined;
+    if (module === INTERNAL_MODULE) {
+      parts = getInternalComponents({});
+    } else {
+      const list = await botManager.listModuleParts();
+      if ('unread' in list) return list;
+      parts = list.modules.find(mod => mod.name === module);
+    }
+    if (!parts) return false;
+    if (type === 'panel') return parts.panels.some(panel => panel.id === name);
+    return (type === 'command' ? parts.commands : parts.events).some(part => part.name === name);
+  }
+
+  /**
+   * PUT /api/appstore/components
+   * Toggle a component on/off
+   * Body: { module, type, name, enabled }
+   */
+  router.put('/components', async (req: Request, res: Response) => {
     try {
       if (!(await storeFirst(res))) return;
-      const { module: moduleName, type, name } = req.params;
+      const part = readPart(req.body);
+      if ('error' in part) return res.status(400).json({ success: false, error: part.error });
+      const { module: moduleName, type, name } = part;
       const { enabled } = req.body;
-
-      if (!['command', 'event', 'panel'].includes(type)) {
-        return res.status(400).json({ success: false, error: 'type must be command, event, or panel' });
-      }
 
       if (typeof enabled !== 'boolean') {
         return res.status(400).json({ success: false, error: 'enabled (boolean) is required' });
       }
 
-      const key = `${moduleName}:${type}:${name}`;
+      const exists = await partExists(part);
+      if (typeof exists === 'object') {
+        return res.status(503).json({ success: false, error: `Nothing was changed: can't confirm that the bot has this ${type}. ${exists.unread}` });
+      }
+      if (!exists) {
+        return res.status(404).json({ success: false, error: `Nothing was changed: the bot has not loaded ${type} "${name}" of module ${moduleName}.` });
+      }
+
+      const key = componentKey(moduleName, type, name);
       const { config, sha } = readComponentConfig();
       const changed = (config[key] !== false) !== enabled;
 
@@ -2731,7 +2765,7 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
       if (botManager.isRunning()) {
         switchAnswers.set(key, toggleDebouncer.debounce(key, enabled, async (finalEnabled) => {
           try {
-            return await botManager.toggleComponent(moduleName, type as 'command' | 'event' | 'panel', name, finalEnabled);
+            return await botManager.toggleComponent(moduleName, type, name, finalEnabled);
           } catch (err) {
             console.error(`[AppStore] Runtime toggle failed for ${key}:`, err);
             return { success: false, error: err instanceof Error ? err.message : String(err) };
@@ -2754,13 +2788,14 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
   });
 
   /**
-   * GET /api/appstore/components/:module/:type/:name/switch
+   * GET /api/appstore/components/switch?module=&type=&name=
    * Waits for the running bot's answer to the last switch of the component: why it failed, or its message. With no
    * running bot, or once a later switch replaced it, there is nothing to say.
    */
-  router.get('/components/:module/:type/:name/switch', async (req: Request, res: Response) => {
-    const { module: moduleName, type, name } = req.params;
-    const answer = await switchAnswers.get(`${moduleName}:${type}:${name}`);
+  router.get('/components/switch', async (req: Request, res: Response) => {
+    const part = readPart(req.query);
+    if ('error' in part) return res.status(400).json({ success: false, error: part.error });
+    const answer = await switchAnswers.get(componentKey(part.module, part.type, part.name));
     res.json({
       success: answer?.success !== false,
       ...(typeof answer?.error === 'string' ? { error: answer.error } : {}),

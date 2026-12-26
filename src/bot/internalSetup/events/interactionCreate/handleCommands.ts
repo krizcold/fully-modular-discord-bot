@@ -6,7 +6,7 @@ import { instrument } from '../../utils/metrics/instrument';
 import { logLostAnswer } from '../../utils/lostAnswer';
 import { DataBackendUnavailableError } from '../../utils/dataManager';
 import { dataUnavailableMessage } from '../../utils/dataBackends/boot';
-import { isCommandRunnable } from '../../utils/commandGate';
+import { commandToRun, isCommandRunnable } from '../../utils/commandGate';
 import { noteConsoleOutcome } from '../../utils/consoleInteraction';
 import { MOD_TOOLS_NAME, MOD_TOOLS_PANEL_ID } from '../../utils/modTools';
 import { getPanelManager } from '../../utils/panelManager';
@@ -79,10 +79,10 @@ export default async function handleCommands(client: Client, interaction: Intera
   });
 
   const wantedType = (interaction as any).commandType;
-  const commandObject = localCommands.find(
+  const commandObject = commandToRun(localCommands.filter(
     (cmd) => cmd.name === interaction.commandName &&
       (wantedType === undefined || (cmd.type ?? ApplicationCommandType.ChatInput) === wantedType)
-  );
+  ));
 
   if (!commandObject) {
     noteConsoleOutcome(interaction, { refusal: `no such command: ${interaction.commandName}` });
@@ -94,7 +94,7 @@ export default async function handleCommands(client: Client, interaction: Intera
 
 export async function runCommand(client: Client, interaction: CommandInteraction, commandObject: any): Promise<void> {
   try {
-    const gate = isCommandRunnable(commandObject.name);
+    const gate = isCommandRunnable(commandObject);
     if (!gate.runnable) {
       refuse(interaction, {
         content: gate.reason === 'disabled'

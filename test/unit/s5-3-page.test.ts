@@ -14,7 +14,7 @@ beforeAll(async () => { adminJs = await builtAdminJs(); });
 /** The pinned list of test 3: a new request of the page is added here by hand, after its row in the access table. */
 const CALLED = [
   'DELETE /api/appstore/modules/:x', 'DELETE /api/appstore/modules/:x/:x', 'DELETE /api/plugins/:x', 'DELETE /api/update/backup/:x',
-  'GET /api/appstore/bundle', 'GET /api/appstore/components', 'GET /api/appstore/components/:x/:x/:x/switch', 'GET /api/appstore/config',
+  'GET /api/appstore/bundle', 'GET /api/appstore/components', 'GET /api/appstore/components/switch', 'GET /api/appstore/config',
   'GET /api/appstore/installed', 'GET /api/appstore/modules/:x', 'GET /api/backups', 'GET /api/bot/logs', 'GET /api/bot/logs/webui',
   'GET /api/bot/status', 'GET /api/config/backups', 'GET /api/config/data/get', 'GET /api/config/get', 'GET /api/config/list',
   'GET /api/data/graveyard', 'GET /api/devmodules/list', 'GET /api/fleet/state', 'GET /api/panels/channels', 'GET /api/panels/list',
@@ -28,7 +28,7 @@ const CALLED = [
   'POST /api/panels/execute', 'POST /api/panels/modal', 'POST /api/panels/watch', 'POST /api/plugins/publish', 'POST /api/plugins/save',
   'POST /api/plugins/validate', 'POST /api/update/backup', 'POST /api/update/check-all', 'POST /api/update/clear-crash-history',
   'POST /api/update/module-and-reload/:x', 'POST /api/update/modules', 'POST /api/update/modules-and-reload',
-  'POST /api/update/rollback/:x', 'POST /api/update/trigger', 'PUT /api/appstore/components/:x/:x/:x', 'PUT /api/appstore/config',
+  'POST /api/update/rollback/:x', 'POST /api/update/trigger', 'PUT /api/appstore/components', 'PUT /api/appstore/config',
   'PUT /api/setup/owner-channel',
 ];
 /** The dev port's own routes (job S5-1), and the two files the page reads. */

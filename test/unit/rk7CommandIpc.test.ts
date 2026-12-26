@@ -12,7 +12,7 @@ vi.mock('../../src/bot/internalSetup/utils/panelManager', async importOriginal =
   const real = await importOriginal<typeof import('../../src/bot/internalSetup/utils/panelManager')>();
   return { ...real, getPanelManager: () => ({ getClient: () => h.client }) };
 });
-vi.mock('../../src/bot/internalSetup/utils/commandGate', () => ({ isCommandRunnable: () => h.gate }));
+vi.mock('../../src/bot/internalSetup/utils/commandGate', async orig => ({ ...(await orig<object>()), isCommandRunnable: () => h.gate }));
 vi.mock('../../src/bot/internalSetup/utils/maintenanceGate', async importOriginal => {
   const real = await importOriginal<typeof import('../../src/bot/internalSetup/utils/maintenanceGate')>();
   return { ...real, runTracked: (fn: () => unknown) => (h.tracked ? h.tracked() : real.runTracked(fn as never)) };

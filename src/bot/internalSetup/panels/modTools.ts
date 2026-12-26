@@ -27,6 +27,7 @@ import {
   targetOfEntry,
   tellPress,
 } from '../utils/modTools';
+import { commandToRun } from '../utils/commandGate';
 
 const PREFIX = `panel_${MOD_TOOLS_PANEL_ID}`;
 const letterOf = (type: ToolType) => (type === ApplicationCommandType.Message ? 'm' : 'u');
@@ -81,7 +82,7 @@ async function runTool(context: PanelContext, type: ToolType, targetId: string, 
     return null;
   };
   const lookUp = (): { tool: any } | { refused: string } => {
-    const tool = staffToolsOf(type).find(t => t.name === toolName);
+    const tool = commandToRun(staffToolsOf(type).filter(t => t.name === toolName));
     if (!tool) return { refused: MOD_TOOLS_TEXTS.gone };
     return memberMayUse(press, tool) ? { tool } : { refused: MOD_TOOLS_TEXTS.noRights };
   };

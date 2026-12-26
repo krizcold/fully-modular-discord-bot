@@ -85,8 +85,8 @@ const CHANGE_ROUTES = [
   'POST /auth/logout', 'POST /api/panels/button', 'POST /api/panels/dropdown', 'POST /api/panels/modal',
   'POST /api/bot/logs/clear', 'POST /api/bot/start', 'POST /api/bot/restart', 'POST /api/bot/shutdown', 'PUT /api/setup/owner-channel','POST /api/update/backup', 'POST /api/update/rollback/5', 'DELETE /api/update/backup/5', 'POST /api/update/clear-crash-history',
   'POST /api/update/modules', 'POST /api/update/modules-and-reload', 'POST /api/update/module-and-reload/polls', 'POST /api/update/trigger', 'POST /api/devmodules/mine/reload',
-  'POST /api/devmodules/reload-all', 'POST /api/plugins/publish', 'POST /api/plugins/save', 'DELETE /api/plugins/mine', 'PUT /api/appstore/components/_internal/command/ping',
-  'PUT /api/appstore/config', 'GET /api/appstore/components/_internal/command/ping/switch', 'POST /api/appstore/modules/quiz/install', 'DELETE /api/appstore/modules/polls', 'POST /api/appstore/repos/r1/refresh',
+  'POST /api/devmodules/reload-all', 'POST /api/plugins/publish', 'POST /api/plugins/save', 'DELETE /api/plugins/mine', 'PUT /api/appstore/components',
+  'PUT /api/appstore/config', 'GET /api/appstore/components/switch', 'POST /api/appstore/modules/quiz/install', 'DELETE /api/appstore/modules/polls', 'POST /api/appstore/repos/r1/refresh',
   'DELETE /api/appstore/modules/polls/uninstall', 'POST /api/config/update', 'POST /api/config/restore', 'POST /api/config/data/delete', 'POST /api/config/data/delete-guild', 'POST /api/data/graveyard/restore',
 ];
 
@@ -423,7 +423,7 @@ const CHANGES: Record<string, Change> = {
   'save a plugin': { go: inOrder(openPlugin, page => page.type(n => n.props.className === 'ps-name', 'After')), press: tab('Save'), route: 'POST /api/plugins/save', failed: 'disk', lost: "Can't confirm whether the plugin was saved: CAUSE. Open Plugin Studio in a new tab to see what is stored." },
   'delete a plugin': { go: openPlugin, press: tab('Delete'), route: 'DELETE /api/plugins/mine', failed: 'Delete failed: disk', lost: "Can't confirm whether the plugin was deleted: CAUSE. Open Plugin Studio in a new tab to see whether it is still listed." },
   'clear the logs': { go: tab('Logs'), press: tab('Clear All'), route: 'POST /api/bot/logs/clear', failed: 'disk', lost: "Can't confirm whether the logs were cleared: CAUSE. Press Refresh to see which lines are left." },
-  'switch a command off': { go: commands, press: flip, route: 'PUT /api/appstore/components/_internal/command/ping', failed: 'disk', lost: "Can't confirm whether ping was disabled: CAUSE. This list was read again after that: its switch shows what is stored." },
+  'switch a command off': { go: commands, press: flip, route: 'PUT /api/appstore/components', failed: 'disk', lost: "Can't confirm whether ping was disabled: CAUSE. This list was read again after that: its switch shows what is stored." },
   'turn Auto-Update Modules on': { go: tab('App Store'), press: flip, route: 'PUT /api/appstore/config', failed: 'disk', lost: "Can't confirm whether Auto-Update Modules was turned on (CAUSE). The switch shows what the bot answered after that." },
   'install from a card': { go: tab('App Store'), press: tab('Install'), route: 'POST /api/appstore/modules/quiz/install', failed: 'disk', lost: "Can't confirm whether quiz was queued for install: CAUSE. Open this page in a new tab to see its state." },
   'uninstall from a card': { go: tab('App Store'), press: tab('Uninstall'), route: 'DELETE /api/appstore/modules/polls', failed: 'disk', lost: "Can't confirm whether polls was queued for uninstall: CAUSE. Open this page in a new tab to see its state." },
@@ -491,14 +491,14 @@ describe('the switch of a command', () => {
 
   it('with a lost answer shows what is stored', async () => {
     const r = await open();
-    r.routes.set('PUT /api/appstore/components/_internal/command/ping', () => { r.kept.enabled = false; throw new TypeError('Failed to fetch'); });
+    r.routes.set('PUT /api/appstore/components', () => { r.kept.enabled = false; throw new TypeError('Failed to fetch'); });
     await flip(r.page);
     expect(r.box()).toBe(false);
   });
 
   it('with a lost answer and a list that cannot be read again claims nothing of what is stored', async () => {
     const r = await open();
-    r.routes.set('PUT /api/appstore/components/_internal/command/ping', () => {
+    r.routes.set('PUT /api/appstore/components', () => {
       r.kept.enabled = false;
       r.routes.set('GET /api/appstore/components', EIO);
       throw new TypeError('Failed to fetch');
@@ -513,7 +513,7 @@ describe('the switch of a command', () => {
 
   it("stored, with the bot's part of it unread: is not told as a failed change", async () => {
     const r = await open();
-    r.routes.set('GET /api/appstore/components/_internal/command/ping/switch', EIO);
+    r.routes.set('GET /api/appstore/components/switch', EIO);
     await flip(r.page);
     expect(r.page.toasts.map(t => t.text)).toEqual(['ping disabled', "ping is stored as disabled. Can't confirm whether the running bot took that over: EIO"]);
   });

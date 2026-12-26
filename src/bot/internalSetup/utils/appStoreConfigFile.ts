@@ -58,12 +58,13 @@ export function writeConfigFile(file: string, config: Record<string, any>, base?
   });
 }
 
+/** The componentKey.ts keys of the commands last read as switched off. */
 let lastAppliedDisabledCommands: Set<string> | null = null;
 
 export function getLastAppliedDisabledCommands(): Set<string> | null {
   return lastAppliedDisabledCommands;
 }
 
-export function setLastAppliedDisabledCommands(names: Set<string>): void {
-  lastAppliedDisabledCommands = new Set(names);
+export function setLastAppliedDisabledCommands(keys: Set<string>): void {
+  lastAppliedDisabledCommands = new Set(keys);
 }

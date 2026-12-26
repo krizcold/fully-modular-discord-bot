@@ -385,7 +385,7 @@ describe('a delete that throws is counted (C09-3h)', () => {
 });
 
 describe('the disabled-command branch reports its deletions (C09-3d)', () => {
-  const local = [{ name: 'off-cmd', description: 'd' }, { name: 'off-two', description: 'd' }];
+  const local = [{ name: 'off-cmd', description: 'd', _moduleName: 'mod' }, { name: 'off-two', description: 'd', _moduleName: 'mod' }];
 
   it('counts what it unregistered', async () => {
     setAutoCleanup(false);

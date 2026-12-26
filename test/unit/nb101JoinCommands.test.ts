@@ -116,13 +116,13 @@ describe('a staff tool switched while the server\'s command list cannot be read'
   it('updates a global Mod Tools entry and answers success', async () => {
     h.extra = [userTool('Ping User')];
     const { client, created } = fakeApp(missingAccess());
-    expect(await toggleCommand(client, 'Ping User', true)).toEqual({ success: true });
+    expect(await toggleCommand(client, '_internal', 'Ping User', true)).toEqual({ success: true });
     expect(created).toEqual(['global Mod Tools']);
   });
 
   it('says that the server\'s own entry was not updated, and what to do', async () => {
     const { client, created } = fakeApp(missingAccess());
-    const answer = await toggleCommand(client, 'Ping Message', true);
+    const answer = await toggleCommand(client, '_internal', 'Ping Message', true);
     expect(answer.success).toBe(false);
     expect(answer.error).toContain('invite the bot to it');
     expect(created).toEqual([]);

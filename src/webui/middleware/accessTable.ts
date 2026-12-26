@@ -117,7 +117,7 @@ export const ROUTE_ROWS: AccessRow[] = [
     ['GET', '/bundle'], ['POST', '/repos/:id/refresh'],
     ['GET', '/modules/:name'], ['POST', '/modules/:name/install'], ['DELETE', '/modules/:name/install'],
     ['DELETE', '/modules/:name/uninstall'], ['DELETE', '/modules/:name'], ['GET', '/installed'],
-    ['GET', '/components'], ['PUT', '/components/:module/:type/:name'], ['GET', '/components/:module/:type/:name/switch'], ['GET', '/config'], ['PUT', '/config'],
+    ['GET', '/components'], ['PUT', '/components'], ['GET', '/components/switch'], ['GET', '/config'], ['PUT', '/config'],
   ]),
   ...under('/api/appstore', 'console', [
     ['GET', '/repos'], ['GET', '/modules'], ['GET', '/install-queue'], ['GET', '/credentials'],

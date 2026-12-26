@@ -4,6 +4,7 @@ import { getPremiumManager } from '../../utils/premiumManager';
 import { instrument } from '../../utils/metrics/instrument';
 import { runAsModule } from '../../utils/moduleHandlers';
 import { logLostAnswer } from '../../utils/lostAnswer';
+import { commandToRun } from '../../utils/commandGate';
 
 /** Whether the module's user gate names this command, as handleCommands reads it. */
 function userGated(commandObject: any): boolean {
@@ -45,7 +46,7 @@ export default async function handleAutocomplete(client: Client, interaction: In
     }
   });
 
-  const commandObject = localCommands.find((cmd) => cmd.name === interaction.commandName);
+  const commandObject = commandToRun(localCommands.filter((cmd) => cmd.name === interaction.commandName));
   if (!commandObject || typeof commandObject.autocomplete !== 'function') {
     if (!interaction.responded) {
       await sendChoices(interaction, []);

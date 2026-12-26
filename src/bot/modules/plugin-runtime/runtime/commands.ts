@@ -11,10 +11,12 @@ import {
   PermissionsString,
 } from 'discord.js';
 import areCommandsDifferent from '@internal/utils/areCommandsDifferent';
+import { INTERNAL_MODULE, moduleOfCommand } from '@internal/utils/componentKey';
+import getLocalCommands from '@internal/utils/getLocalCommands';
 import { getModuleRegistry } from '@internal/utils/moduleRegistry';
 import { reRegisterSlashCommands } from '@internal/utils/commandUtils';
 import { resolveClientApplication } from '@internal/utils/clientApplication';
-import { MOD_TOOLS_NAME, modToolsEntries } from '@internal/utils/modTools';
+import { MOD_TOOLS_NAME, isStaffTool, modToolsEntries } from '@internal/utils/modTools';
 import { LIMITS } from '../engine/limits';
 import { ContextMenuTrigger, OptionType, PluginDef, SlashCommandTrigger, TriggerAccess } from '../engine/types';
 import { CommandKind, getPublished, listPlugins, MODULE_NAME, pluginListRead, PublishedCommand, setPublished } from './store';
@@ -123,22 +125,17 @@ export function collectCommands(plugins: PluginDef[] = listPlugins()): { command
   return { commands, skipped };
 }
 
-/** Command names that other modules already own. */
+/** Command names that the bot itself or another module already has, each with whose it is in words. */
 export function namesOwnedElsewhere(): Map<string, string> {
   const owners = new Map<string, string>();
-  for (const cmd of commandsElsewhere()) owners.set(cmd.name, cmd.module);
+  for (const cmd of commandsElsewhere()) owners.set(cmd.name, cmd.module === INTERNAL_MODULE ? 'the bot itself' : `the ${cmd.module} module`);
   return owners;
 }
 
 function commandsElsewhere(): Array<{ name: string; module: string; type?: number; testOnly: boolean; staffTool: boolean }> {
-  const list: Array<{ name: string; module: string; type?: number; testOnly: boolean; staffTool: boolean }> = [];
-  for (const mod of getModuleRegistry().getAllModules()) {
-    if (mod.manifest.name === MODULE_NAME) continue;
-    for (const cmd of mod.commands ?? []) {
-      if (cmd?.name) list.push({ name: cmd.name, module: mod.manifest.name, type: cmd.type, testOnly: !!cmd.testOnly, staffTool: cmd.staffTool === true });
-    }
-  }
-  return list;
+  return getLocalCommands()
+    .map(cmd => ({ name: cmd.name, module: moduleOfCommand(cmd), type: cmd.type, testOnly: !!cmd.testOnly, staffTool: isStaffTool(cmd) }))
+    .filter(cmd => cmd.module !== MODULE_NAME);
 }
 
 /** Puts plugin commands into this module's registry entry, keeping any non-plugin commands it has. */
@@ -162,7 +159,7 @@ export function installCommands(): { installed: BuiltCommand[]; skipped: string[
     }
     const owner = owners.get(cmd.name);
     if (owner) {
-      skipped.push(`${labelOf(cmd)} is already a command of the ${owner} module`);
+      skipped.push(`${labelOf(cmd)} is already a command of ${owner}`);
       continue;
     }
     const kind = kindOf(cmd);
@@ -260,14 +257,15 @@ async function deleteStale(application: Application | null, held: HeldLists | nu
   const stale = before.filter(c => !keep.has(publishedKey(c, c.kind ?? 'slash')));
   const removed: string[] = [];
   const left: PublishedCommand[] = [];
-  const owners = namesOwnedElsewhere();
+  // A staff tool stands in the Mod Tools entry, so it holds none under its own name.
+  const entriesElsewhere = new Set(commandsElsewhere().filter(c => !c.staffTool).map(c => publishedKey(c, kindOf(c))));
   const stay = (cmd: PublishedCommand, why: string) => {
     left.push({ ...cmd, removing: true });
     skipped.push(`${commandLabel(cmd.name, cmd.kind ?? 'slash')} is still on Discord: ${why}. Publish again to remove it.`);
   };
   for (const cmd of stale) {
-    if (owners.has(cmd.name)) continue;
     const kind = cmd.kind ?? 'slash';
+    if (entriesElsewhere.has(publishedKey(cmd, kind))) continue;
     if (kind !== 'slash' && cmd.name === MOD_TOOLS_NAME) continue;
     if (!application || !held) {
       stay(cmd, 'the bot could not read its commands on Discord');

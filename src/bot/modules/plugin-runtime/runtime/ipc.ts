@@ -99,7 +99,7 @@ function summary(plugin: PluginDef) {
   };
 }
 
-/** Errors for command names that another module or plugin already uses. */
+/** Errors for command names that the bot itself, another module or another plugin already uses. */
 function nameClashes(plugin: PluginDef): string[] {
   const owners = namesOwnedElsewhere();
   const others = new Map<string, string>();
@@ -112,7 +112,7 @@ function nameClashes(plugin: PluginDef): string[] {
     if (t.type !== 'slashCommand' && t.type !== 'contextMenu') continue;
     const label = t.type === 'slashCommand' ? commandLabel(t.name) : commandLabel(t.name, t.target);
     const owner = owners.get(t.name);
-    if (owner) clashes.push(`${label} is already a command of the ${owner} module`);
+    if (owner) clashes.push(`${label} is already a command of ${owner}`);
     const other = others.get(t.name);
     if (other) clashes.push(`${label} is already used by the plugin ${other}`);
   }

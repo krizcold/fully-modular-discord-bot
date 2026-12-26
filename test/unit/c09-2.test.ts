@@ -314,7 +314,7 @@ describe('review round rows (C09-2)', () => {
   it('toggles a command on a node whose application was never resolved by the gateway', async () => {
     const client = new Client({ intents: [GatewayIntentBits.Guilds] });
     vi.spyOn(client.rest, 'get').mockResolvedValue({ id: '123', name: 'app', flags: 0 } as any);
-    const result = await toggleCommand(client, 'nope', true);
+    const result = await toggleCommand(client, 'mod', 'nope', true);
     expect(result.error).not.toBe('Command manager not available');
     await client.destroy().catch(() => undefined);
   });

@@ -11,7 +11,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 const fake = vi.hoisted(() => ({
   calls: [] as string[],
   attached: new Map<string, number>(),
-  panels: new Map<string, { id: string }>(),
+  panels: new Map<string, { id: string; _moduleName: string }>(),
   commandCalls: [] as string[],
   unloaded: false,
   startFailure: undefined as string | undefined,
@@ -36,14 +36,15 @@ vi.mock('../../src/bot/internalSetup/utils/moduleEventManager', () => ({
 vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
   getModuleRegistry: () => ({
     getModule: (name: string) => (name === 'm1' && !fake.unloaded
-      ? { manifest: { name: 'm1' }, events: new Map([['messageCreate', [() => undefined]]]), panels: [{ id: 'p1' }] }
+      ? { manifest: { name: 'm1' }, events: new Map([['messageCreate', [() => undefined]]]), panels: [{ id: 'p1', _moduleName: 'm1' }] }
       : undefined),
   }),
 }));
 vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({
+  extractModuleNameFromPanel: (panel: { _moduleName?: string }) => panel._moduleName ?? null,
   getPanelManager: () => ({
     getPanel: (id: string) => fake.panels.get(id),
-    registerPanel: (def: { id: string }) => {
+    registerPanel: (def: { id: string; _moduleName: string }) => {
       fake.calls.push(`register ${def.id}`);
       fake.panels.set(def.id, def);
       return fake.startFailure;
@@ -83,7 +84,7 @@ beforeEach(async () => {
   fake.unloaded = false;
   fake.startFailure = undefined;
   fake.attached = new Map([['m1:messageCreate', 1]]);
-  fake.panels = new Map([['p1', { id: 'p1' }]]);
+  fake.panels = new Map([['p1', { id: 'p1', _moduleName: 'm1' }]]);
   logs = [];
   for (const level of ['log', 'warn', 'error'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')); });
@@ -147,7 +148,7 @@ describe('row 181: another machine changed component-config.json', () => {
     await applied({});
     expect(fake.calls).toEqual([]);
     fake.unloaded = false;
-    fake.panels.set('p1', { id: 'p1' });
+    fake.panels.set('p1', { id: 'p1', _moduleName: 'm1' });
     await applied({ [EVENT]: false, [PANEL]: false });
     expect(fake.calls).toEqual(['detach m1:messageCreate', 'unregister p1']);
   });
@@ -203,7 +204,7 @@ describe('row 181: another machine changed component-config.json', () => {
     };
     const loadedAgain = async () => {
       fake.unloaded = false;
-      fake.panels.set('p1', { id: 'p1' });
+      fake.panels.set('p1', { id: 'p1', _moduleName: 'm1' });
       fake.attached.set('m1:messageCreate', 1);
       await toggles.applyComponentToggleState(client, { manifest: { name: 'm1' } } as any);
       fake.calls = [];
@@ -237,6 +238,40 @@ describe('row 181: another machine changed component-config.json', () => {
   it('before the boot applied a set, the hook does nothing', async () => {
     await applied({ [EVENT]: false });
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe('NB154: another module has a panel with the same id', () => {
+  const theirs = { id: 'p1', _moduleName: 'm2' };
+  const ask = async (enabled: boolean) => {
+    const sent: any[] = [];
+    const original = process.send;
+    (process as any).send = (message: any) => { sent.push(message.data); return true; };
+    try {
+      listener!({ type: 'component:toggle', requestId: 'nb154', data: { module: 'm1', componentType: 'panel', name: 'p1', enabled } });
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+    } finally {
+      (process as any).send = original;
+    }
+    return sent[0];
+  };
+
+  beforeEach(() => { fake.panels = new Map([['p1', theirs]]); });
+
+  it('switched off at the start, by another machine, at a load and from the page: the other panel stays', async () => {
+    writeConfig({ [PANEL]: false });
+    toggles.applyAllDisabledStatesOnBoot();
+    await applied({});
+    await applied({ [PANEL]: false });
+    await toggles.applyComponentToggleState(client, { manifest: { name: 'm1' } } as any);
+    expect(await ask(false)).toEqual({ success: true });
+    expect(fake.calls).toEqual([]);
+    expect(fake.panels.get('p1')).toBe(theirs);
+  });
+
+  it('switched on: the other panel stays, and the answer says why this one is not registered', async () => {
+    expect(await ask(true)).toEqual({ success: false, error: 'Panel p1 of module m1 was not registered: module m2 has a panel with that id' });
+    expect(fake.panels.get('p1')).toBe(theirs);
   });
 });
 

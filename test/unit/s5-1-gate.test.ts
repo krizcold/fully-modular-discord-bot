@@ -277,7 +277,7 @@ const DEV_ROUTES = [
   'GET /api/config/data/get', 'POST /api/config/data/update', 'POST /api/config/data/delete', 'POST /api/config/data/delete-guild',
   'GET /api/appstore/bundle', 'POST /api/appstore/repos/:id/refresh', 'GET /api/appstore/modules/:name', 'POST /api/appstore/modules/:name/install',
   'DELETE /api/appstore/modules/:name/install', 'DELETE /api/appstore/modules/:name/uninstall', 'DELETE /api/appstore/modules/:name', 'GET /api/appstore/installed',
-  'GET /api/appstore/components', 'PUT /api/appstore/components/:module/:type/:name', 'GET /api/appstore/components/:module/:type/:name/switch',
+  'GET /api/appstore/components', 'PUT /api/appstore/components', 'GET /api/appstore/components/switch',
   'GET /api/appstore/config', 'PUT /api/appstore/config',
   'GET /api/panels/list', 'POST /api/panels/execute', 'POST /api/panels/button', 'POST /api/panels/dropdown', 'POST /api/panels/modal', 'GET /api/panels/roles',
   'GET /api/panels/channels', 'POST /api/panels/watch',

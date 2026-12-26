@@ -87,13 +87,13 @@ describe('C13-1 a switched-off command is refused on every dispatch path', () =>
   });
 
   it('handleCommands runs a command that is on', async () => {
-    writeConfig({ 'mod:command:other': false });
+    writeConfig({ '_internal:command:other': false, 'mod:command:alpha': false });
     await handleCommands({} as any, fakeInteraction());
     expect(h.calls).toEqual(['alpha']);
   });
 
   it('the console invoke answers disabled in Components and does not run it', async () => {
-    writeConfig({ 'mod:command:alpha': false });
+    writeConfig({ '_internal:command:alpha': false });
     h.client = { isReady: () => true, guilds: { cache: new Map() }, users: { cache: new Map() }, user: { id: 'bot' } };
     const answer = await ipc(() => setupCommandIPCHandlers(), 'command:invoke', { command: 'alpha' });
     expect(answer.success).toBe(false);
@@ -146,17 +146,17 @@ describe('C13-1 one key\'s toggles run in order', () => {
     let running = true;
     const asked: unknown[][] = [];
     let reply: any = { success: false, error: 'Module mod not loaded' };
-    const router: any = createAppStoreRoutes({ isRunning: () => running, toggleComponent: async (...a: unknown[]) => { asked.push(a); return reply; } } as any);
+    const router: any = createAppStoreRoutes({ listModuleParts: async () => ({ modules: [{ name: 'mod', commands: [{ name: 'beta' }], events: [{ name: 'ping' }], panels: [] }] }), isRunning: () => running, toggleComponent: async (...a: unknown[]) => { asked.push(a); return reply; } } as any);
     const call = async (method: string, routePath: string, body = {}) => {
       const layer = router.stack.find((l: any) => l.route?.path === routePath && l.route.methods[method]);
       const res: any = { status: () => res, json: (b: any) => { res.body = b; return res; } };
-      await layer.route.stack[0].handle({ params: { module: 'mod', type: 'event', name: 'ping' }, body }, res);
+      await layer.route.stack[0].handle({ params: {}, query: { module: 'mod', type: 'event', name: 'ping' }, body: { module: 'mod', type: 'event', name: 'ping', ...body } }, res);
       return res.body;
     };
-    const put = (enabled: boolean) => call('put', '/components/:module/:type/:name', { enabled });
-    const outcome = () => call('get', '/components/:module/:type/:name/switch');
+    const put = (enabled: boolean) => call('put', '/components', { enabled });
+    const outcome = () => call('get', '/components/switch');
 
-    expect(ROUTE_ROWS).toContainEqual(expect.objectContaining({ method: 'GET', path: '/api/appstore/components/:module/:type/:name/switch', who: ROUTE_ROWS.find(r => r.path === '/api/appstore/components/:module/:type/:name')!.who }));
+    expect(ROUTE_ROWS).toContainEqual(expect.objectContaining({ method: 'GET', path: '/api/appstore/components/switch', who: ROUTE_ROWS.find(r => r.method === 'PUT' && r.path === '/api/appstore/components')!.who }));
     expect(await outcome()).toEqual({ success: true });
     await put(false);
     const replaced = outcome();
@@ -178,12 +178,12 @@ describe('C13-1 one key\'s toggles run in order', () => {
 
   it('the components PUT answers already enabled when the stored state did not change', async () => {
     writeConfig({});
-    const router = createAppStoreRoutes({ isRunning: () => false } as any);
-    const layer = (router as any).stack.find((l: any) => l.route?.path === '/components/:module/:type/:name' && l.route.methods.put);
+    const router = createAppStoreRoutes({ listModuleParts: async () => ({ modules: [{ name: 'mod', commands: [{ name: 'beta' }], events: [{ name: 'ping' }], panels: [] }] }), isRunning: () => false } as any);
+    const layer = (router as any).stack.find((l: any) => l.route?.path === '/components' && l.route.methods.put);
     const res: any = { statusCode: 200 };
     res.status = (c: number) => { res.statusCode = c; return res; };
     res.json = (b: any) => { res.body = b; return res; };
-    await layer.route.stack[0].handle({ params: { module: 'mod', type: 'event', name: 'ping' }, body: { enabled: true } }, res);
+    await layer.route.stack[0].handle({ params: {}, body: { module: 'mod', type: 'event', name: 'ping', enabled: true } }, res);
     expect(res.body.changed).toBe(false);
     expect(res.body.message).toBe('already enabled');
   });
@@ -206,7 +206,7 @@ describe('C13-1 the bot applies one key\'s toggles in arrival order', () => {
     const before = process.listeners('message').length;
     try {
       setupToggleIPCHandlers(client);
-      const data = { module: 'mod', componentType: 'command', name: 'alpha' };
+      const data = { module: '_internal', componentType: 'command', name: 'alpha' };
       process.emit('message' as any, { type: 'component:toggle', requestId: 'off', data: { ...data, enabled: false } } as any);
       process.emit('message' as any, { type: 'component:toggle', requestId: 'on', data: { ...data, enabled: true } } as any);
       await vi.waitFor(() => expect(order).toContain('fetch'));

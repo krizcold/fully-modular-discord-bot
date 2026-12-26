@@ -153,12 +153,13 @@ describe('row 62: the component toggle and PUT /config', () => {
   }
   const makeBot = () => ({
     isRunning: () => true,
+    listModuleParts: async () => ({ modules: [{ name: 'mod', commands: [{ name: 'beta' }], events: [{ name: 'ping' }], panels: [] }] }),
     toggleComponent: vi.fn(async () => undefined),
     startCommandCleanup: vi.fn(() => undefined),
     getCommandCleanupStatus: () => ({ running: false }),
   });
-  const toggle = (router: any, res: any) => route(router, 'put', '/components/:module/:type/:name')(
-    { params: { module: 'mod', type: 'command', name: 'beta' }, body: { enabled: false } }, res);
+  const toggle = (router: any, res: any) => route(router, 'put', '/components')(
+    { params: {}, body: { module: 'mod', type: 'command', name: 'beta', enabled: false } }, res);
   beforeEach(() => {
     fs.rmSync(COMPONENTS, { force: true });
     fs.rmSync(STORE_CONFIG, { force: true });

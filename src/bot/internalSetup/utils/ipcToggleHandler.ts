@@ -8,10 +8,10 @@
  * to re-disable components that should stay off.
  */
 
-import { Client } from 'discord.js';
+import { ApplicationCommandType, Client } from 'discord.js';
 import { getModuleRegistry } from './moduleRegistry';
 import { getModuleEventManager } from './moduleEventManager';
-import { getPanelManager } from './panelManager';
+import { extractModuleNameFromPanel, getPanelManager } from './panelManager';
 import getLocalCommands from './getLocalCommands';
 import { resolveClientApplication } from './clientApplication';
 import { LoadedModule } from '../../types/moduleTypes';
@@ -21,6 +21,8 @@ import { onSharedApplied } from './dataManager';
 import { onIpcMessage } from '../../../utils/ipcRouter';
 import { isStaffTool } from './modTools';
 import { startOfPanel, type PanelStart } from './moduleHandlers';
+import { isCommandRunnable } from './commandGate';
+import { INTERNAL_MODULE, commandKey, componentKey, moduleOfCommand, ownerText, parseComponentKey, type ComponentType } from './componentKey';
 import { partsOfModule } from './componentList';
 
 const componentConfigKey = 'global/appstore/component-config.json';
@@ -32,7 +34,8 @@ let lastAppliedDisabled: Record<string, false> | null = null;
 // NB6 decision 62: the event and panel keys this process last applied as disabled; null before the boot applied a set.
 let appliedDisabled: Record<string, false> | null = null;
 
-// One chain per `<module>:<type>:<name>`, so a local toggle and the shared hook of one key run one after the other.
+// One chain per key, so a local toggle and the shared hook of one part run one after the other; commands of one name
+// share a chain, as they can share an entry on Discord.
 const toggleChains = new Map<string, Promise<void>>();
 
 function chainToggle(key: string, run: () => Promise<void>): Promise<void> {
@@ -43,8 +46,8 @@ function chainToggle(key: string, run: () => Promise<void>): Promise<void> {
 }
 
 const isEventOrPanel = (key: string): boolean => {
-  const type = key.split(':')[1];
-  return key.split(':').length >= 3 && (type === 'event' || type === 'panel');
+  const type = parseComponentKey(key)?.type;
+  return type === 'event' || type === 'panel';
 };
 
 function eventAndPanelKeys(set: Record<string, false>): Record<string, false> {
@@ -74,16 +77,16 @@ function loadDisabledComponents(): Record<string, false> {
   return disabled;
 }
 
-function recordAppliedToggle(moduleName: string, componentType: string, name: string, enabled: boolean): void {
+function recordAppliedToggle(moduleName: string, componentType: ComponentType, name: string, enabled: boolean): void {
+  const key = componentKey(moduleName, componentType, name);
   if (componentType === 'command') {
     const current = getLastAppliedDisabledCommands();
     if (!current) return;
     const next = new Set(current);
-    if (enabled) next.delete(name); else next.add(name);
+    if (enabled) next.delete(key); else next.add(key);
     setLastAppliedDisabledCommands(next);
     return;
   }
-  const key = `${moduleName}:${componentType}:${name}`;
   if (appliedDisabled && isEventOrPanel(key)) appliedDisabled = withKey(appliedDisabled, key, enabled);
   if (!lastAppliedDisabled) return;
   lastAppliedDisabled = withKey(lastAppliedDisabled, key, enabled);
@@ -108,25 +111,16 @@ export function reapplyComponentToggles(): Promise<void> {
   for (const key of [...new Set([...Object.keys(before), ...Object.keys(now)])]) {
     const enabled = !(key in now);
     if (enabled === !(key in before)) continue;
-    const [moduleName, componentType, ...rest] = key.split(':');
-    const name = rest.join(':');
+    const { module: moduleName, type: componentType, name } = parseComponentKey(key)!;
     runs.push(chainToggle(key, async () => {
       const result = componentType === 'event' ? await toggleEvent(moduleName, name, enabled) : await togglePanel(moduleName, name, enabled);
       // A toggle that did not switch leaves the key as it was applied, so the next hook tries it again.
       // With its module gone there is nothing to switch on, and the module's next load reads the file.
-      const gone = enabled && moduleName !== '_internal' && !getModuleRegistry().getModule(moduleName);
+      const gone = enabled && moduleName !== INTERNAL_MODULE && !getModuleRegistry().getModule(moduleName);
       if ((result.success || result.switched || gone) && appliedDisabled) appliedDisabled = withKey(appliedDisabled, key, enabled);
     }));
   }
   return Promise.all(runs).then(() => undefined);
-}
-
-/**
- * Find a command definition by name from loaded modules + internal commands.
- */
-function findCommandDef(commandName: string): any | null {
-  const allCommands = getLocalCommands();
-  return allCommands.find((c: any) => c.name === commandName) || null;
 }
 
 // ─── Toggle Handlers ───
@@ -141,14 +135,52 @@ function skippedByRegistration(commandName: string): { success: true; message: s
   return { success: true, message: `Command "${commandName}" is switched off; registration skips it, so it has no Discord entry of its own` };
 }
 
+type CommandToggleResult = { success: boolean; error?: string; message?: string };
+
+function kindOfCommand(command: any): string {
+  const kind = command.type === ApplicationCommandType.User ? 'Right-click command on members'
+    : command.type === ApplicationCommandType.Message ? 'Right-click command on messages' : 'Slash command';
+  return command.testOnly ? `${kind} in the test server` : kind;
+}
+
+/** Switches every command the key names: a module can have a slash and a right-click command of one name. */
 export async function toggleCommand(
   client: Client,
+  moduleName: string,
   commandName: string,
   enabled: boolean
-): Promise<{ success: boolean; error?: string }> {
+): Promise<CommandToggleResult> {
+  try {
+    const { entryOf } = await import('../events/clientReady/registerCommands');
+    const localCommands = getLocalCommands();
+    const named = localCommands.filter((c: any) => commandKey(c) === componentKey(moduleName, 'command', commandName));
+    const commandDefs = named.filter((c: any, i: number) => named.findIndex((o: any) => entryOf(o) === entryOf(c)) === i);
+    if (commandDefs.length < 2) return await toggleOneCommand(client, moduleName, commandName, commandDefs[0] ?? null, localCommands, enabled);
+
+    const failures: string[] = [];
+    const messages: string[] = [];
+    for (const commandDef of commandDefs) {
+      const result = await toggleOneCommand(client, moduleName, commandName, commandDef, localCommands, enabled);
+      if (!result.success) failures.push(`${kindOfCommand(commandDef)}: ${result.error}`);
+      else if (result.message) messages.push(`${kindOfCommand(commandDef)}: ${result.message}`);
+    }
+    if (failures.length > 0) return { success: false, error: [...failures, ...messages].join('; ') };
+    return messages.length > 0 ? { success: true, message: messages.join('; ') } : { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message || String(error) };
+  }
+}
+
+async function toggleOneCommand(
+  client: Client,
+  moduleName: string,
+  commandName: string,
+  commandDef: any,
+  localCommands: any[],
+  enabled: boolean
+): Promise<CommandToggleResult> {
   try {
     const guildId = process.env.GUILD_ID;
-    const commandDef = findCommandDef(commandName);
     // Test commands go through the application-commands REST API scoped to
     // guildId, NOT a cached Guild object: the test guild may be absent from the
     // cache, and a cache lookup here would silently fall back to
@@ -158,7 +190,7 @@ export async function toggleCommand(
 
     if (isStaffTool(commandDef)) {
       const { syncModTools } = await import('../events/clientReady/registerCommands');
-      const synced = await syncModTools(client, commandDef.type, { name: commandName, enabled });
+      const synced = await syncModTools(client, commandDef.type, commandDef, enabled);
       if (!synced.ok) {
         return { success: false, error: synced.error ?? `The Mod Tools entry on Discord was not updated for "${commandName}" (see the bot log)` };
       }
@@ -166,24 +198,48 @@ export async function toggleCommand(
       return { success: true };
     }
 
+    const isOff = (c: any): boolean => {
+      const gate = isCommandRunnable(c);
+      return !gate.runnable && gate.reason === 'disabled';
+    };
+
     if (enabled) {
       // RE-REGISTER with Discord
       if (!commandDef) {
         return { success: false, error: `Command definition not found for "${commandName}"` };
       }
 
-      const { registerOneCommand, testModeLeavesGlobal } = await import('../events/clientReady/registerCommands');
+      const { otherHolderOfEntry, registerOneCommand, skipCommand, testModeLeavesGlobal } = await import('../events/clientReady/registerCommands');
       if (testModeLeavesGlobal(commandDef)) return leftInTestMode(commandName, true);
+      const other = otherHolderOfEntry(commandDef, localCommands, isOff);
+      if (other && !skipCommand(commandDef) && localCommands.indexOf(other) < localCommands.indexOf(commandDef)) {
+        const kept = await registerOneCommand(client, other);
+        if (!kept.success) return kept;
+        const message = `Command "${commandName}" of ${ownerText(moduleName)} is switched on, but ${ownerText(moduleOfCommand(other))} has a command of that name that is on too, and that one runs`;
+        console.log(`[Toggle] ${message}`);
+        return { success: true, message };
+      }
       const registered = await registerOneCommand(client, commandDef);
       if (!registered.success) return registered;
       console.log(`[Toggle] Registered command: ${commandName}`);
       return { success: true };
     } else {
       // UNREGISTER from Discord
-      const { testModeLeavesGlobal, skipCommand } = await import('../events/clientReady/registerCommands');
+      const { otherHolderOfEntry, registerOneCommand, testModeLeavesGlobal, skipCommand } = await import('../events/clientReady/registerCommands');
       if (testModeLeavesGlobal(commandDef)) return leftInTestMode(commandName, false);
       if (commandDef && skipCommand(commandDef)) {
         return skippedByRegistration(commandName);
+      }
+      const other = otherHolderOfEntry(commandDef ?? { name: commandName, _moduleName: moduleName }, localCommands, isOff);
+      if (other) {
+        const owner = ownerText(moduleOfCommand(other));
+        const kept = await registerOneCommand(client, other);
+        if (!kept.success) {
+          return { success: false, error: `Command "${commandName}" of ${ownerText(moduleName)} is stored as switched off, but its entry on Discord was not changed to the command of that name of ${owner}: ${kept.error}` };
+        }
+        const message = `Command "${commandName}" of ${ownerText(moduleName)} is switched off; its entry on Discord stays for the command of that name of ${owner}`;
+        console.log(`[Toggle] ${message}`);
+        return { success: true, message };
       }
       const commandType = commandDef?.type ?? 1; // ChatInput default
       const isTestOnly = commandDef?.testOnly === true;
@@ -252,12 +308,19 @@ async function toggleEvent(
   }
 }
 
-// Disabled panel definitions (so they can be re-registered on enable), each with its module's copy at the switch-off; the framework's have none
-const disabledPanelCache: Map<string, { panel: any; owner: string; copy: LoadedModule | undefined }> = new Map();
+// Disabled panel definitions by key (so they can be re-registered on enable), each with its module's copy at the switch-off; the framework's have none
+const disabledPanelCache: Map<string, { panel: any; copy: LoadedModule | undefined }> = new Map();
 
-function cacheDisabledPanel(moduleName: string, panel: any): void {
-  const owner = panel._moduleName ?? moduleName;
-  disabledPanelCache.set(panel.id, { panel, owner, copy: getModuleRegistry().getModule(owner) });
+const moduleOfPanel = (panel: any): string => extractModuleNameFromPanel(panel) ?? INTERNAL_MODULE;
+
+/** Unregisters the module's panel and keeps its definition; false when it is not registered. Another module's panel of the same id stays. */
+function takePanelOff(moduleName: string, panelId: string): boolean {
+  const panelManager = getPanelManager();
+  const panel = panelManager.getPanel(panelId);
+  if (!panel || moduleOfPanel(panel) !== moduleName) return false;
+  disabledPanelCache.set(componentKey(moduleName, 'panel', panelId), { panel, copy: getModuleRegistry().getModule(moduleName) });
+  panelManager.unregisterPanel(panelId);
+  return true;
 }
 
 const PANEL_START_LIMIT_MS = 5_000;
@@ -293,10 +356,15 @@ async function togglePanel(
 ): Promise<ToggleResult> {
   if (enabled) {
     const registry = getModuleRegistry();
+    const standing: any = getPanelManager()?.getPanel(panelId);
+    if (standing && moduleOfPanel(standing) !== moduleName) {
+      return { success: false, error: `Panel ${panelId} of ${ownerText(moduleName)} was not registered: ${ownerText(moduleOfPanel(standing))} has a panel with that id` };
+    }
     // Try the disabled cache first (works for both internal and module panels), unless its module was unloaded or reloaded since
-    const cached = disabledPanelCache.get(panelId);
-    disabledPanelCache.delete(panelId);
-    if (cached && registry.getModule(cached.owner) === cached.copy) {
+    const key = componentKey(moduleName, 'panel', panelId);
+    const cached = disabledPanelCache.get(key);
+    disabledPanelCache.delete(key);
+    if (cached && registry.getModule(moduleName) === cached.copy) {
       return switchPanelOn(cached.panel, ' (from cache)');
     }
 
@@ -310,22 +378,18 @@ async function togglePanel(
     }
 
     // A settings panel is not among its module's panels; the reload of the module registered a new one
-    const standing: any = getPanelManager()?.getPanel(panelId);
-    if (standing && (standing._moduleName ?? moduleName) === moduleName) {
+    if (standing) {
       console.log(`[Toggle] Panel ${panelId} is already registered`);
       return answerStart(standing, startOfPanel(standing));
     }
 
     return { success: false, error: `Panel ${panelId} definition not found` };
   } else {
-    // Cache the panel definition before removing it
+    let removed = false;
     try {
-      const panelManager = getPanelManager();
-      const panelDef = panelManager.getPanel(panelId);
-      if (panelDef) cacheDisabledPanel(moduleName, panelDef);
-      panelManager.unregisterPanel(panelId);
+      removed = takePanelOff(moduleName, panelId);
     } catch { /* panelManager may not exist */ }
-    console.log(`[Toggle] Unregistered panel: ${panelId}`);
+    console.log(`[Toggle] ${removed ? 'Unregistered panel' : 'Switched off a panel that was not registered'}: ${panelId}`);
     return { success: true };
   }
 }
@@ -360,7 +424,7 @@ export function setupToggleIPCHandlers(client: Client): void {
       return;
     }
 
-    void chainToggle(`${data?.module}:${data?.componentType}:${data?.name}`, () => applyToggle(requestId, data));
+    void chainToggle(data?.componentType === 'command' ? `command:${data.name}` : componentKey(data?.module, data?.componentType, data?.name), () => applyToggle(requestId, data));
   });
 }
 
@@ -381,7 +445,7 @@ async function applyToggle(requestId: string, data: any): Promise<void> {
 
       switch (componentType) {
         case 'command':
-          response = await toggleCommand(clientRef, name, enabled);
+          response = await toggleCommand(clientRef, moduleName, name, enabled);
           break;
         case 'event':
           response = await toggleEvent(moduleName, name, enabled);
@@ -418,34 +482,25 @@ export async function applyComponentToggleState(
   const moduleName = module.manifest.name;
   // A load follows the file, whatever was switched while the module had no loaded copy.
   if (appliedDisabled) {
-    const own = (key: string) => key.startsWith(`${moduleName}:`);
+    const own = (key: string) => parseComponentKey(key)?.module === moduleName;
     appliedDisabled = Object.fromEntries([
       ...Object.entries(appliedDisabled).filter(([key]) => !own(key)), ...Object.entries(eventAndPanelKeys(disabled)).filter(([key]) => own(key)),
     ]);
   }
 
   for (const key of Object.keys(disabled)) {
-    const parts = key.split(':');
-    if (parts.length < 3) continue;
+    const part = parseComponentKey(key);
+    if (!part || part.module !== moduleName) continue;
+    const keyName = part.name;
 
-    const keyModule = parts[0];
-    const keyType = parts[1];
-    const keyName = parts.slice(2).join(':');
-
-    if (keyModule !== moduleName) continue;
-
-    switch (keyType) {
+    switch (part.type) {
       case 'event':
         getModuleEventManager().removeEventListeners(moduleName, keyName);
         console.log(`[Toggle] Re-applied disabled state for event ${moduleName}:${keyName}`);
         break;
       case 'panel':
         try {
-          const pm = getPanelManager();
-          const panelDef = pm.getPanel(keyName);
-          if (panelDef) cacheDisabledPanel(moduleName, panelDef);
-          pm.unregisterPanel(keyName);
-          console.log(`[Toggle] Re-applied disabled state for panel ${keyName}`);
+          if (takePanelOff(moduleName, keyName)) console.log(`[Toggle] Re-applied disabled state for panel ${keyName}`);
         } catch { /* ignore */ }
         break;
       // Commands handled by registerCommands; no action needed here
@@ -464,17 +519,14 @@ export function applyAllDisabledStatesOnBoot(): void {
   let count = 0;
 
   for (const key of Object.keys(disabled)) {
-    const parts = key.split(':');
-    if (parts.length < 3) continue;
+    const part = parseComponentKey(key);
+    if (!part) continue;
+    const { module: moduleName, name: keyName } = part;
 
-    const moduleName = parts[0];
-    const keyType = parts[1];
-    const keyName = parts.slice(2).join(':');
-
-    switch (keyType) {
+    switch (part.type) {
       case 'event':
         // Only works for module events (tracked by moduleEventManager)
-        if (moduleName !== '_internal') {
+        if (moduleName !== INTERNAL_MODULE) {
           const removed = getModuleEventManager().removeEventListeners(moduleName, keyName);
           if (removed > 0) count++;
         }
@@ -482,13 +534,7 @@ export function applyAllDisabledStatesOnBoot(): void {
       case 'panel':
         // Works for all panels (internal + module)
         try {
-          const pm = getPanelManager();
-          const panelDef = pm.getPanel(keyName);
-          if (panelDef) {
-            cacheDisabledPanel(moduleName, panelDef);
-            pm.unregisterPanel(keyName);
-            count++;
-          }
+          if (takePanelOff(moduleName, keyName)) count++;
         } catch { /* ignore */ }
         break;
     }

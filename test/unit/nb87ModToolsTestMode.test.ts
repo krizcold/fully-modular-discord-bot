@@ -95,7 +95,7 @@ describe('the toggle in testMode', () => {
   it('a global command switched off then on: no Discord delete or create, refused while off, runs when on', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const hits: string[] = [];
-    h.local = [{ name: 'Bonk User', type: ApplicationCommandType.User, callback: () => { hits.push('ran'); } }];
+    h.local = [{ name: 'Bonk User', _moduleName: 'examples', type: ApplicationCommandType.User, callback: () => { hits.push('ran'); } }];
     const { client, log, lists } = fakeApp({ global: [{ id: 'bonk', name: 'Bonk User', type: ApplicationCommandType.User }] });
     const file = componentConfigPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -107,14 +107,14 @@ describe('the toggle in testMode', () => {
     } as any);
     try {
       fs.writeFileSync(file, JSON.stringify({ 'examples:command:Bonk User': false }));
-      const off = await toggleCommand(client, 'Bonk User', false);
+      const off = await toggleCommand(client, 'examples', 'Bonk User', false);
       expect(off.success).toBe(true);
       expect((off as any).message).toContain('left for the next registration outside test mode');
       await press();
       expect(hits).toEqual([]);
       expect(replies).toEqual(['This command is switched off.']);
       fs.writeFileSync(file, JSON.stringify({}));
-      const on = await toggleCommand(client, 'Bonk User', true);
+      const on = await toggleCommand(client, 'examples', 'Bonk User', true);
       expect(on.success).toBe(true);
       await press();
       expect(hits).toEqual(['ran']);

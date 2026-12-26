@@ -43,6 +43,7 @@ function fakeRes(): any {
 }
 const makeBot = (opts: { running?: boolean; cleanupRunning?: boolean } = {}) => ({
   isRunning: () => opts.running ?? true,
+  listModuleParts: async () => ({ modules: [{ name: 'mod', commands: [{ name: 'beta' }], events: [{ name: 'ping' }], panels: [] }] }),
   toggleComponent: vi.fn(async () => undefined),
   startCommandCleanup: vi.fn(() => undefined),
   getCommandCleanupStatus: () => ({ running: opts.cleanupRunning ?? false }),
@@ -73,8 +74,8 @@ describe('sa16 the component toggle whose store folder sync fails', () => {
   it('sa16 logs the can not confirm text under its [AppStore] tag', async () => {
     h.fail.add(STORE);
     const res = fakeRes();
-    await route(createAppStoreRoutes(makeBot({ running: false }) as never), 'put', '/components/:module/:type/:name')(
-      { params: { module: 'mod', type: 'command', name: 'beta' }, body: { enabled: false } }, res);
+    await route(createAppStoreRoutes(makeBot({ running: false }) as never), 'put', '/components')(
+      { params: {}, body: { module: 'mod', type: 'command', name: 'beta', enabled: false } }, res);
     const text = `The component setting can't be confirmed as saved: ${T1(COMPONENTS)}`;
     expect(res.statusCode).toBe(500);
     expect(res.body.error).toBe(text);

@@ -36,6 +36,14 @@ async function answer(g: Globals, url: string, value: unknown): Promise<void> {
   await settle();
 }
 
+/** Answers the switch the page asked for, whose body is exactly `body`. */
+async function switched(g: Globals, body: object): Promise<void> {
+  const call = g.held.calls.find(c => c.method === 'PUT' && c.url === '/appstore/components' && !c.done)!;
+  expect(call.body).toEqual(body);
+  call.answer({ success: true });
+  await settle();
+}
+
 const asked = (g: Globals, url: string) => g.held.calls.filter(c => c.url === url).length;
 
 it.each([
@@ -173,16 +181,15 @@ describe("NB133: a switch in the Components list", () => {
     await answer(g, '/appstore/components', COMPONENTS);
     view.all(el => el.type === 'div' && typeof el.props.onClick === 'function')[0].props.onClick();
     await settle();
-    const url = `/appstore/components/mod/${type}/${name}`;
     const press = async (outcome: unknown) => {
       said.length = 0;
       view.all(el => el.type === 'input')[at as number].props.onChange();
-      await answer(g, url, { success: true });
+      await switched(g, { module: 'mod', type, name, enabled: false });
       // NB141: told before the list is read again, which waits for the bot.
       expect(said).toEqual([`ok ${name} disabled`]);
       await answer(g, '/appstore/components', COMPONENTS);
       expect(said).toEqual([`ok ${name} disabled`]);
-      await answer(g, `${url}/switch`, outcome);
+      await answer(g, `/appstore/components/switch?module=mod&type=${type}&name=${name}`, outcome);
     };
     await press({ success: false, error: 'Module mod not loaded' });
     expect(said).toEqual([`ok ${name} disabled`, 'error Module mod not loaded']);
@@ -237,7 +244,7 @@ describe('NB141: the Components list and a bot that gives no list', () => {
     view.all(el => el.type === 'div' && typeof el.props.onClick === 'function')[1].props.onClick();
     await settle();
     view.all(el => el.type === 'input')[1].props.onChange();
-    g.held.calls.find(c => c.url === '/appstore/components/mod/command/mod-cmd' && !c.done)!.fail('Failed to fetch');
+    g.held.calls.find(c => c.method === 'PUT' && c.url === '/appstore/components' && !c.done)!.fail('Failed to fetch');
     await settle();
     await answer(g, '/appstore/components', again);
     expect(told).toEqual([line]);
@@ -248,15 +255,17 @@ describe('NB141: the Components list and a bot that gives no list', () => {
     ['Report #1', 'Report%20%231'],
     ['In/Out', 'In%2FOut'],
     ['100% sure', '100%25%20sure'],
+    ['Back\\slash & more', 'Back%5Cslash%20%26%20more'],
+    ['Report: spam', 'Report%3A%20spam'],
   ])('the switch of a command named %s asks for that name whole, and so does the read of its outcome', async (name, sent) => {
     const list = { success: true, modules: [{ ...part('my mod'), commands: [{ name, enabled: true }] }], notLoaded: [] };
     const { g, view } = await open(list);
     view.all(el => el.type === 'div' && typeof el.props.onClick === 'function')[0].props.onClick();
     await settle();
     view.all(el => el.type === 'input')[0].props.onChange();
-    await answer(g, `/appstore/components/my%20mod/command/${sent}`, { success: true });
+    await switched(g, { module: 'my mod', type: 'command', name, enabled: false });
     await answer(g, '/appstore/components', list);
-    expect(asked(g, `/appstore/components/my%20mod/command/${sent}/switch`)).toBe(1);
+    expect(asked(g, `/appstore/components/switch?module=my%20mod&type=command&name=${sent}`)).toBe(1);
   });
 });
 

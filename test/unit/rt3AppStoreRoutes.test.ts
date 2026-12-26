@@ -185,9 +185,9 @@ describe('rt3 a Postgres bot whose App Store docs cannot be brought up answers t
     expect(await run(bot, 'get', '/components')).toEqual(refusedAnswer);
   });
 
-  it('rt3 PUT /components/:module/:type/:name', async () => {
+  it('rt3 PUT /components', async () => {
     setBackendKind('postgres');
-    const sent = await run(refusingBot(), 'put', '/components/:module/:type/:name', { module: 'm', type: 'bogus', name: 'n' }, { enabled: true });
+    const sent = await run(refusingBot(), 'put', '/components', {}, { module: 'm', type: 'bogus', name: 'n', enabled: true });
     expect(sent).toEqual(refusedAnswer);
   });
 
@@ -222,10 +222,10 @@ describe('rt3 a StoreWriteError from the settings write is answered with its sta
     h.writeConfig = async () => { throw new StoreWriteError(409, 'appstore/rt3 was changed on BRAVO; nothing was saved', 'BRAVO'); };
   };
 
-  it('rt3 PUT /components/:module/:type/:name', async () => {
+  it('rt3 PUT /components', async () => {
     setBackendKind('file');
     conflict();
-    const sent = await run(makeBot(), 'put', '/components/:module/:type/:name', { module: 'm', type: 'command', name: 'n' }, { enabled: false });
+    const sent = await run(makeBot({ listModuleParts: async () => ({ modules: [{ name: 'm', commands: [{ name: 'n' }], events: [], panels: [] }] }) }), 'put', '/components', {}, { module: 'm', type: 'command', name: 'n', enabled: false });
     expect(sent).toEqual([{ status: 409, body: { success: false, error: 'appstore/rt3 was changed on BRAVO; nothing was saved' } }]);
   });
 

@@ -10,7 +10,7 @@ import getLocalCommands from './getLocalCommands';
 import { getPanelManager } from './panelManager';
 import { buildConsoleInteraction } from './consoleInteraction';
 import { admitGuildAction, ENTRY_WAIT_MS, gateConsoleText, servedElsewhere } from './dataBackends/boot';
-import { isCommandRunnable } from './commandGate';
+import { commandToRun, isCommandRunnable } from './commandGate';
 import { runSealed } from './dataBackends/writeLedger';
 import { ranTruthText, verdictOf } from './dataBackends/replyGate';
 import { maintenanceIpcRefusal } from './maintenance';
@@ -28,18 +28,24 @@ interface InvokePayload {
   force?: boolean;
 }
 
-/** A command looked up once for an invoke; command is undefined when no such command exists. */
-export interface CommandLookup {
-  command: { name?: string; devOnly?: boolean } | undefined;
+interface LocalCommand {
+  name?: string;
+  devOnly?: boolean;
+  _moduleName?: string;
 }
 
-export function findLocalCommand(name: string): { name?: string; devOnly?: boolean } | undefined {
-  const flat: Array<{ name?: string; devOnly?: boolean }> = [];
+/** A command looked up once for an invoke; command is undefined when no such command exists. */
+export interface CommandLookup {
+  command: LocalCommand | undefined;
+}
+
+export function findLocalCommand(name: string): LocalCommand | undefined {
+  const flat: LocalCommand[] = [];
   for (const s of getLocalCommands() as unknown[]) {
     if (Array.isArray(s)) flat.push(...s);
-    else flat.push(s as { name?: string });
+    else flat.push(s as LocalCommand);
   }
-  return flat.find((c) => c && c.name === name);
+  return commandToRun(flat.filter((c) => c && c.name === name));
 }
 
 /** Every answer given before the command's callback started carries ran: false; every other answer ran: true. */
@@ -50,9 +56,10 @@ export async function handleInvoke(data: InvokePayload, lookup?: CommandLookup):
   const client = getPanelManager().getClient() as Client | undefined;
   if (!client || !client.isReady()) return { success: false, ran: false, error: 'bot client not ready' };
 
-  if (!(lookup ? lookup.command : findLocalCommand(command))) return { success: false, ran: false, error: `no such command: ${command}` };
+  const found = lookup ? lookup.command : findLocalCommand(command);
+  if (!found) return { success: false, ran: false, error: `no such command: ${command}` };
 
-  const gate = isCommandRunnable(command);
+  const gate = isCommandRunnable(found);
   if (!gate.runnable) {
     return gate.reason === 'disabled'
       ? { success: false, ran: false, error: `${command} is disabled in Components` }
