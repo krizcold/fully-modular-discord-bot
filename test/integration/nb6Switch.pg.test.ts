@@ -117,7 +117,10 @@ describe('rows 18 and 40: the move with the listener up', () => {
     expect(rowTicketState(queued.ticket)).toBe('refused');
     expect(queued.ticket.op.refusal?.cause).toBe('changed-elsewhere');
 
-    await until(() => read() === OLD, 20_000);
+    await until(() => {
+      const landed = readDocRecord();
+      return read() === OLD && landed.ok && landed.record.docs[KEY]?.main === '2:BRAVO';
+    }, 20_000);
     expect(superseded()).toContain(NEW);
     const record = readDocRecord();
     expect(record.ok && record.record.docs[KEY]).toMatchObject({ sha: sha(OLD), main: '2:BRAVO' });
