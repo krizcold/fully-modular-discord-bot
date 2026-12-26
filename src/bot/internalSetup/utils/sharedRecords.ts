@@ -77,7 +77,7 @@ export const bothFailed = (error: string, previous: string): string => `${error}
 export function inPlaceFailure(entry: ModuleEntry, error: string): { sha: string; error: string } {
   const { failure, waiting } = entry;
   if (failure) return { sha: failure.sha, error: noneRuns(bothFailed(failure.error, error)) };
-  // The reason it waits stays whole at the start: the App Store tab knows a version that waits by it (waitsForRestart).
+  // The reason it waits stays whole at the start: the web page knows a version that waits by it (waitsForRestart).
   if (waiting?.error !== undefined && waiting.sha !== entry.sha) return { sha: waiting.sha, error: noneRuns(`${waiting.error} The previous version did not load either (${error})`) };
   return { sha: entry.sha, error: noneRuns(error) };
 }
