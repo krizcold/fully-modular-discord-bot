@@ -122,7 +122,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     expect(rig.loaded()).toEqual([]);
     expect(rig.requested).not.toContain(MessageContent);
     expect(linesWith('is not loaded')).toEqual([`[Shared] m 1.0.0 from ALPHA is not loaded on this machine yet: ${OFF}`]);
-    expect(row()).toEqual([['failed', u, OFF]]);
+    expect(row()).toEqual([['failed', u, `${OFF} No version of it runs there.`]]);
     expect(waitsForRestart(OFF)).toBe(true);
     expect(rig.apply.entry('m')).toMatchObject({ sha: 'absent', failedSha: null, retryAt: null, applying: null });
     expect(saysFailed()).toEqual([]);
@@ -149,12 +149,12 @@ describe('a start that logs in, with a module whose privileged intent is switche
     expect(rig.requested).toEqual([]);
     expect(rig.apply.live('m')).toEqual(needing('1.0.0'));
     expect(linesWith('is not loaded')).toEqual([`[ModuleLoader] m 1.0.0 is not loaded on this machine yet: ${OFF}`]);
-    expect(row()).toEqual([['failed', s, OFF]]);
+    expect(row()).toEqual([['failed', s, `${OFF} No version of it runs there.`]]);
     expect(leftOutModules().modules).toEqual(['m']);
     // The orphan command sweep refuses to run while a module is recorded here.
     expect(getLoadFailures()).toEqual(['m']);
     await rig.apply.pass();
-    expect(row()).toEqual([['failed', s, OFF]]);
+    expect(row()).toEqual([['failed', s, `${OFF} No version of it runs there.`]]);
 
     switches(F.GatewayMessageContent);
     await restart();
@@ -189,10 +189,10 @@ describe('a start that logs in, with a module whose privileged intent is switche
   it("a version that waited for the restart is told the switch's reason at a start that finds it off", async () => {
     const u = await rig.publish('m', '1.0.0', needing('1.0.0'));
     await rig.apply.apply('m', u);
-    expect(row()).toEqual([['failed', u, NEEDS]]);
+    expect(row()).toEqual([['failed', u, `${NEEDS} No version of it runs there.`]]);
     await restart();
     expect(rig.loaded()).toEqual([]);
-    expect(row()).toEqual([['failed', u, OFF]]);
+    expect(row()).toEqual([['failed', u, `${OFF} No version of it runs there.`]]);
   });
 
   it('a version set aside whose previous version was changed by hand takes the whole way again', async () => {
@@ -212,7 +212,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     await restart();
     expect(rig.loaded()).toEqual([]);
     expect(rig.requested).toEqual([]);
-    const both = `index.js threw: boom; the previous version did not load either (${OFF})`;
+    const both = `index.js threw: boom; the previous version did not load either (${OFF}); no version of it runs there`;
     expect(row()).toEqual([['failed', u, both]]);
     expect(leftOutModules().modules).toEqual(['m']);
     for (let i = 0; i < more; i++) {
@@ -253,13 +253,13 @@ describe('a start that logs in, with a module whose privileged intent is switche
     expect(before[0].slice(0, 2)).toEqual(['failed', u]);
     await restart();
     expect(rig.loaded()).toEqual([]);
-    expect(row()).toEqual([['failed', u, `${before[0][2]}; the previous version did not load either (${OFF})`]]);
+    expect(row()).toEqual([['failed', u, `${before[0][2]}; the previous version did not load either (${OFF}); no version of it runs there`]]);
     expect(linesWith('[ModuleLoader] m 1.0.0 is not loaded on this machine yet')).toHaveLength(1);
 
     switches(F.GatewayMessageContent);
     rig.code.set('m@1.0.0', { loadThrows: new Error('index.js threw: bang') });
     await restart();
-    expect(row()).toEqual([['failed', u, `${before[0][2]}; the previous version did not load either (index.js threw: bang)`]]);
+    expect(row()).toEqual([['failed', u, `${before[0][2]}; the previous version did not load either (index.js threw: bang); no version of it runs there`]]);
     rig.code.clear();
     await restart();
     expect(rig.loaded()).toEqual(['m@1.0.0']);
@@ -275,7 +275,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     await rig.apply.unpublish('m');
     expect(await rig.publish('m', '1.0.0', needing('1.0.0'))).toBe(s);
     await restart();
-    expect(row()).toEqual([['failed', s, OFF]]);
+    expect(row()).toEqual([['failed', s, `${OFF} No version of it runs there.`]]);
     switches(F.GatewayMessageContent);
     await restart();
     expect(rig.loaded()).toEqual(['m@1.0.0']);
@@ -288,20 +288,35 @@ describe('a start that logs in, with a module whose privileged intent is switche
     switches(F.GatewayMessageContent);
     rig.code.set('m@1.0.0', { loadThrows: new Error('index.js threw: boom') });
     await restart();
-    expect(row()).toEqual([['failed', s, 'index.js threw: boom']]);
+    expect(row()).toEqual([['failed', s, 'index.js threw: boom; no version of it runs there']]);
     rig.code.clear();
     await restart();
     expect(row()).toEqual([['applied', s, null]]);
   });
 
+  it('the row names the version whose code each start loaded: the one put back after an update that failed there, and none when it is left out', async () => {
+    const s = await inPlaceNeeding('1.0.0');
+    const u = await rig.publish('m', '2.0.0');
+    rig.compiles.results = [ownError('m')];
+    switches(F.GatewayMessageContent);
+    await restart();
+    expect(rig.loaded()).toEqual(['m@1.0.0']);
+    const says = () => rig.apply.status('m').map(r => [r.state, r.sha, r.running]);
+    expect(says()).toEqual([['failed', u, s]]);
+    switches(0);
+    await restart();
+    expect(rig.loaded()).toEqual([]);
+    expect(says()).toEqual([['failed', u, null]]);
+  });
+
   it('a version held back in place keeps that reason', async () => {
     const s = await inPlaceNeeding('1.0.0');
-    changeEntry(entry => ({ ...entry, heldSha: s }));
+    changeEntry(entry => ({ ...entry, heldSha: s, notLoaded: 'the bot stopped twice while it was starting it (boom)' }));
     await restart();
     expect(rig.loaded()).toEqual([]);
     expect(linesWith('holds it back')).toHaveLength(1);
     expect(linesWith('switched off')).toEqual([]);
-    expect(row()).toEqual([['applied', s, null]]);
+    expect(row()).toEqual([['failed', s, 'the bot stopped twice while it was starting it (boom); no version of it runs there']]);
   });
 
   it('a store record that cannot be written costs the row only: the module is left out and the others load', async () => {
@@ -314,6 +329,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     fs.writeFileSync(storeRecordPath(), 'not a record');
     await loadModules();
     expect(rig.loaded()).toEqual(['n@1.0.0']);
+    expect(linesWith('Error loading modules')).toEqual([]);
     expect(row()).toEqual(before);
     expect(linesWith('Could not record why m is not loaded on this machine')).toHaveLength(1);
   });
@@ -344,7 +360,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     const u = await rig.publish('m', '1.0.0', needing('1.0.0', ['Guilds', 'GuildMembers', 'GuildPresences', 'MessageContent']));
     await restart();
     const both = 'Needs the GuildPresences and MessageContent gateway intents, which are switched off for the application in the Discord Developer Portal; switch on Presence Intent and Message Content Intent there, then restart the bot to load the module.';
-    expect(row()).toEqual([['failed', u, both]]);
+    expect(row()).toEqual([['failed', u, `${both} No version of it runs there.`]]);
     expect(waitsForRestart(both)).toBe(true);
     switches(F.GatewayGuildMembersLimited | F.GatewayPresenceLimited | F.GatewayMessageContent);
     await restart();
@@ -432,7 +448,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
   it('a new version whose manifest cannot be read fails its load, as before, and does not wait', async () => {
     const u = await rig.publish('m', '1.0.0', { ...moduleFiles('m', '1.0.0'), 'module.json': 'not json' });
     await restart();
-    expect(row()).toEqual([['failed', u, 'm recorded a load failure']]);
+    expect(row()).toEqual([['failed', u, 'm recorded a load failure; no version of it runs there']]);
     expect(rig.apply.entry('m')).toMatchObject({ sha: 'absent', failedSha: u });
   });
 
@@ -459,10 +475,10 @@ describe('a start that logs in, with a module whose privileged intent is switche
   it('a pass of a running bot whose start could not apply judges a version set aside by its session', async () => {
     const u = await rig.publish('m', '1.0.0', needing('1.0.0'));
     await restart();
-    expect(row()).toEqual([['failed', u, OFF]]);
+    expect(row()).toEqual([['failed', u, `${OFF} No version of it runs there.`]]);
     h.process += 1;
     await rig.apply.pass();
-    expect(row()).toEqual([['failed', u, NEEDS]]);
+    expect(row()).toEqual([['failed', u, `${NEEDS} No version of it runs there.`]]);
   });
 
   it('a version that was set aside, then failed once its switch was on, keeps that failure when the switch goes off again', async () => {
@@ -493,7 +509,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     for (let i = 0; i < 2; i++) {
       await restart();
       expect(linesWith('is not loaded')).toEqual([`[ModuleLoader] m 1.0.0 is not loaded on this machine yet: ${OFF}`]);
-      expect(row()).toEqual([['failed', u, OFF]]);
+      expect(row()).toEqual([['failed', u, `${OFF} No version of it runs there.`]]);
     }
   });
 
@@ -528,25 +544,61 @@ describe('a start that logs in, with a module whose privileged intent is switche
     expect(linesWith('Could not record why')).toEqual([]);
   });
 
-  it('an update that waits keeps the row when the version in place is left out too', async () => {
+  it('an update that waits keeps the row when the version in place is left out too, and the row says that nothing runs', async () => {
     await inPlaceNeeding('1.0.0');
     const u = await rig.publish('m', '2.0.0', needing('2.0.0', ['GuildPresences']));
     await restart();
     expect(rig.loaded()).toEqual([]);
     const presence = OFF.replace('MessageContent', 'GuildPresences').replace('Message Content', 'Presence');
-    expect(row()).toEqual([['failed', u, presence]]);
+    expect(row()).toEqual([['failed', u, `${presence} The previous version did not load either (${OFF}); no version of it runs there`]]);
+    expect(waitsForRestart(row()[0][2] as string)).toBe(true);
     expect(rig.apply.entry('m')).toMatchObject({ waiting: { sha: u } });
   });
 
-  it('a version in place that was never left out keeps its row when its start fails', async () => {
+  it('NB145: a version in place that fails to load has that error in its row, and the next start that works clears it', async () => {
     const s = await rig.inPlace('m', '1.0.0');
     rig.code.set('m@1.0.0', { loadThrows: new Error('index.js threw: boom') });
     await restart();
     expect(rig.loaded()).toEqual([]);
+    expect(row()).toEqual([['failed', s, 'index.js threw: boom; no version of it runs there']]);
+    rig.code.delete('m@1.0.0');
+    await restart();
+    expect(rig.loaded()).toEqual(['m@1.0.0']);
     expect(row()).toEqual([['applied', s, null]]);
   });
 
-  it('a previous version that fails for another cause is neither marked nor reported with an intent', async () => {
+  it('NB145: a version in place that does not compile while an update waits: the row of each start says that nothing runs, until it loads', async () => {
+    await rig.inPlace('m', '1.0.0');
+    const u = await rig.publish('m', '2.0.0', needing('2.0.0'));
+    rig.compiles.results = [ownError('m')];
+    await restart();
+    expect(rig.loaded()).toEqual([]);
+    expect(row()).toEqual([['failed', u, expect.stringMatching(/^Needs the MessageContent .+ The previous version did not load either \(.+\); no version of it runs there$/)]]);
+    expect(rig.apply.entry('m')).toMatchObject({ waiting: { sha: u } });
+    await restart();
+    expect(rig.loaded()).toEqual([]);
+    expect(rig.compiles.calls).toEqual([]);
+    expect(row()).toEqual([['failed', u, `${OFF} No version of it runs there.`]]);
+    changeEntry(entry => ({ ...entry, noCompile: null }));
+    await restart();
+    expect(rig.loaded()).toEqual(['m@1.0.0']);
+    expect(row()).toEqual([['failed', u, OFF]]);
+  });
+
+  it('NB145: an update that waits at each start: no row says that nothing runs while the version in place starts, and one says so once it fails', async () => {
+    await rig.inPlace('m', '1.0.0');
+    const u = await rig.publish('m', '2.0.0', needing('2.0.0'));
+    h.process += 1;
+    await rig.boot();
+    expect(row()).toEqual([['failed', u, OFF]]);
+    await rig.turns();
+    rig.code.set('m@1.0.0', { loadThrows: new Error('index.js threw: boom') });
+    await restart();
+    expect(rig.loaded()).toEqual([]);
+    expect(row()).toEqual([['failed', u, `${OFF} The previous version did not load either (index.js threw: boom); no version of it runs there`]]);
+  });
+
+  it('a previous version that fails for another cause is marked for its next start, and reported with no intent', async () => {
     await rig.inPlace('m', '1.0.0');
     await restart();
     const u = await rig.publish('m', '2.0.0');
@@ -554,10 +606,10 @@ describe('a start that logs in, with a module whose privileged intent is switche
     rig.code.set('m@1.0.0', { loadThrows: new Error('index.js threw: bang') });
     expect(await rig.apply.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'failed-too', previousError: 'index.js threw: bang' });
     expect(leftOutModules()).toEqual({ modules: ['m'], partOf: [] });
-    expect(rig.apply.entry('m')!.waiting).toBeUndefined();
+    expect(rig.apply.entry('m')).toMatchObject({ waiting: { sha: rig.apply.entry('m')!.sha } });
   });
 
-  it('a change that could not be put in place leaves the row to the update that failed before it', async () => {
+  it('a change that could not be put in place after an update that failed: the row is that change\'s, with its reason', async () => {
     const s = await inPlaceNeeding('1.0.0');
     const u = await rig.publish('m', '2.0.0');
     rig.compiles.results = [ownError('m')];
@@ -569,9 +621,9 @@ describe('a start that logs in, with a module whose privileged intent is switche
       status: { state: 'failed', sha: u, error, at: new Date().toISOString(), seq: 1 },
       applying: { from: s, to: v, backup: null, displaced: 'backups', tag: '1:ALPHA', version: '3.0.0', updatedBy: null },
     }));
-    restoreModule('m', 'swap', null);
+    restoreModule('m', 'swap', 'EBUSY');
     await restart();
-    expect(row()).toEqual([['failed', u, `${error}; the previous version did not load either (${OFF})`]]);
+    expect(row()).toEqual([['failed', v, `EBUSY; the previous version did not load either (${OFF}); no version of it runs there`]]);
   });
 
   it('a first install that failed, put back by hand and later left out, has only the reason in its row', async () => {
@@ -579,7 +631,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     const u = await rig.publish('m', '1.0.0', needing('1.0.0'));
     rig.code.set('m@1.0.0', { loadThrows: new Error('index.js threw: boom') });
     await restart();
-    expect(row()).toEqual([['failed', u, 'index.js threw: boom']]);
+    expect(row()).toEqual([['failed', u, 'index.js threw: boom; no version of it runs there']]);
     rig.apply.writeTree(path.join(rig.apply.state.source, 'm'), needing('1.0.0'));
     await rig.apply.pass();
     expect(rig.apply.entry('m')).toMatchObject({ sha: u });
@@ -587,7 +639,7 @@ describe('a start that logs in, with a module whose privileged intent is switche
     switches(0);
     await restart();
     await restart();
-    expect(row()).toEqual([['failed', u, OFF]]);
+    expect(row()).toEqual([['failed', u, `${OFF} No version of it runs there.`]]);
   });
 
   it('an update that waited ends what the row says of the failed one before it', async () => {
@@ -598,9 +650,9 @@ describe('a start that logs in, with a module whose privileged intent is switche
     expect(await rig.apply.apply('m', await rig.publish('m', '3.0.0', needing('3.0.0', ['GuildVoiceStates'])))).toMatchObject({ reason: 'waiting' });
     const w = await rig.publish('m', '4.0.0');
     changeEntry(entry => ({ ...entry, applying: { from: s, to: w, backup: null, displaced: 'backups', tag: '1:ALPHA', version: '4.0.0', updatedBy: null } }));
-    restoreModule('m', 'swap', null);
+    restoreModule('m', 'swap', 'EBUSY');
     await restart();
-    expect(row()).toEqual([['failed', s, OFF]]);
+    expect(row()).toEqual([['failed', w, `EBUSY; the previous version did not load either (${OFF}); no version of it runs there`]]);
   });
 
   it('a failed update taken back while the previous version is left out: the row is that version\'s once it loads', async () => {
@@ -648,7 +700,7 @@ describe('a start that adopts a session', () => {
     const u = await rig.publish('m', '1.0.0', needing('1.0.0'));
     await handOver();
     expect(rig.loaded()).toEqual([]);
-    expect(row()).toEqual([['failed', u, NEEDS]]);
+    expect(row()).toEqual([['failed', u, `${NEEDS} No version of it runs there.`]]);
     expect(rig.apply.entry('m')).toMatchObject({ sha: 'absent', failedSha: null, waiting: { sha: u } });
     expect(linesWith('is not loaded')).toEqual([`[Shared] m 1.0.0 from ALPHA is not loaded on this machine yet: ${NEEDS}`]);
     expect(leftOutModules()).toEqual({ modules: ['m'], partOf: [], reasons: [`m: ${NEEDS.slice(0, -1)}`] });
@@ -696,7 +748,7 @@ describe('a start that adopts a session', () => {
     await restart();
     await handOver();
     expect(rig.loaded()).toEqual([]);
-    expect(row()).toEqual([['failed', s, NEEDS]]);
+    expect(row()).toEqual([['failed', s, `${NEEDS} No version of it runs there.`]]);
     expect(linesWith('[ModuleLoader] m 1.0.0 is not loaded on this machine yet')).toHaveLength(1);
   });
 
@@ -704,7 +756,7 @@ describe('a start that adopts a session', () => {
     const u = await rig.publish('m', '1.0.0', needing('1.0.0', ['GuildVoiceStates']));
     await handOver();
     expect(rig.loaded()).toEqual([]);
-    expect(row()).toEqual([['failed', u, 'Needs the GuildVoiceStates gateway intent this session did not request; restart the bot to load it.']]);
+    expect(row()).toEqual([['failed', u, 'Needs the GuildVoiceStates gateway intent this session did not request; restart the bot to load it. No version of it runs there.']]);
   });
 });
 

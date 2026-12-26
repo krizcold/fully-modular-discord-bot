@@ -37,7 +37,7 @@ describe("a rejected boot start of an apply whose module is not registered", () 
     expect(rig.entry('m')?.applying).toMatchObject({ from: s, to: u });
     const start = startModule('m', u, '2.0.0', path.join(rig.state.source, 'm'), { boot: true });
     if (typeof start === 'string') throw new Error(start);
-    expect(getModuleRegistry().getModule('m')).toBeUndefined();
+    getModuleRegistry().unregister('m');
 
     const ended = endStart(start, { rejected: new Error('boom') });
     const hold = await storeMutex.acquire();

@@ -134,7 +134,7 @@ describe('the swap, the compile and the load', () => {
     expect(fakeLoader.unloads).toEqual(['m']);
     expect(rig.entry('m')).toMatchObject({ sha: s, failedSha: u, built: null });
     const second = 'build/bot/modules/m/index.ts:3 the old version no longer compiles';
-    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: `index.js threw: boom; the previous version did not load either (${second})` })]);
+    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: `index.js threw: boom; the previous version did not load either (${second}); no version of it runs there` })]);
     expect(shared()).toEqual([`[Shared] m 2.0.0 from BRAVO failed to load on this machine (index.js threw: boom), and the previous version did not load either (${second}); this machine runs without m until a version loads`]);
   });
 

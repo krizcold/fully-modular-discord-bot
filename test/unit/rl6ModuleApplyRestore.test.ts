@@ -130,7 +130,7 @@ describe('the previous version after a failed apply', () => {
     const result = await rig.apply('m', u);
     expect(result).toMatchObject({ outcome: 'failed', kept: 'failed-too', previousError: 'the load failed' });
     expect(rig.entry('m')).toMatchObject({ sha: s, built: null });
-    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: 'index.js threw: boom; the previous version did not load either (the load failed)' })]);
+    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: 'index.js threw: boom; the previous version did not load either (the load failed); no version of it runs there' })]);
   });
 
   it('an entry dropped while the previous version compiles is not written back by the both-failed step', async () => {
@@ -352,7 +352,7 @@ describe("an apply's start that ends after its turn", () => {
       return compile(opts);
     };
     await endStart(start, { rejected: new Error('boom') });
-    expect(getModuleRegistry().getModule('m')).toBeUndefined();
+    expect(getModuleRegistry().getModule('m')?.sha).toBe(s);
     expect(rig.state.lines).toContain('[ModuleRegistry] Unloading module: m');
     expect(marks).toEqual([true]);
     expect(isReloading('m')).toBe(false);

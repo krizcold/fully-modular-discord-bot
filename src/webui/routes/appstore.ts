@@ -313,7 +313,7 @@ export interface ModuleFailure {
   version: string;
   machine: string;
   error: string;
-  /** It did not fail: the next start of that machine's bot loads it. */
+  /** It did not fail: that machine loads it later, at the next start of its bot or once it can fetch the files. */
   waiting?: true;
 }
 

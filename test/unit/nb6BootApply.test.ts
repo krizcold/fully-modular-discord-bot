@@ -181,8 +181,27 @@ describe('row 212: after a new build, a module not applied this boot no longer c
     expect(rig.loaded()).toEqual([]);
     const error = "build/bot/modules/m/index.ts:3 Type 'string' is not assignable to type 'number'.; 1 errors in its files";
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, built: null });
-    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: s, error })]);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: s, error: `${error}; no version of it runs there` })]);
     expect(shared()).toContain(`[Shared] m 1.0.0 does not compile with this bot's version (${error}); this machine does not load it until it is updated or the bot's version changes`);
+    fs.writeFileSync(BUILD_FILE(), 'image-3');
+    await rig.boot();
+    await rig.turns();
+    expect(rig.loaded()).toEqual(['m@1.0.0']);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'applied', sha: s, error: null })]);
+  });
+
+  it('NB145: a version kept after an update failed: the row names both errors under the update', async () => {
+    await rig.inPlace('m', '1.0.0');
+    const u = await rig.publish('m', '2.0.0');
+    rig.compiles.results = [ownError('m', 'new')];
+    expect(await rig.apply.apply('m', u)).toMatchObject({ outcome: 'failed', kept: 'previous' });
+    fs.writeFileSync(BUILD_FILE(), 'image-2');
+    rig.compiles.results = [ownError('m', 'old')];
+    await rig.boot();
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({
+      state: 'failed', sha: u,
+      error: 'build/bot/modules/m/index.ts:3 new; the previous version did not load either (build/bot/modules/m/index.ts:3 old; 1 errors in its files); no version of it runs there',
+    })]);
   });
 });
 
@@ -199,13 +218,16 @@ describe('row 265: the compile after a safe-mode build fails naming no file', ()
     expect(rig.apply.dist('a')).toBeNull();
     expect(rig.apply.built('a')).toEqual(moduleFiles('a', '1.0.0'));
     expect(rig.apply.entry('a')).toMatchObject({ built: null, retryAt: null });
-    expect(rig.apply.status('a')).toEqual([expect.objectContaining({ state: 'failed', error })]);
+    expect(rig.apply.status('a')).toEqual([expect.objectContaining({ state: 'failed', error: `${error}; no version of it runs there` })]);
     expect(shared()).toContain(`[Shared] a 1.0.0 could not be compiled on this machine at this start (${error}); this machine does not load it, and compiles it again at the next start`);
     expect(rig.apply.entry('b')).toMatchObject({ sha: b1, failedSha: null, applying: null });
     expect(rig.apply.entry('b')?.retryAt).toBeGreaterThan(Date.now());
     expect(rig.apply.status('b')).toEqual([expect.objectContaining({ state: 'failed', sha: b2 })]);
     expect(shared().some(l => l.startsWith(`[Shared] b 2.0.0 could not be compiled on this machine (${error}), and the previous version did not load either (${error}); this machine runs without b and tries again after `))).toBe(true);
     expect(rig.loaded()).toEqual([]);
+    await rig.boot();
+    await rig.turns();
+    expect(rig.apply.status('a')).toEqual([expect.objectContaining({ state: 'applied', error: null })]);
   });
 });
 
@@ -235,7 +257,7 @@ describe('rows 308 and 309: the boot compile bound (81)', () => {
     await booted;
     expect(shared()).toContain('[Shared] The boot compile of App Store modules failed (it did not finish within 10 minutes)');
     expect(shared()).toContain('[Shared] m 1.0.0 could not be compiled on this machine at this start (it did not finish within 10 minutes); this machine does not load it, and compiles it again at the next start');
-    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: 'it did not finish within 10 minutes' })]);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: 'it did not finish within 10 minutes; no version of it runs there' })]);
     expect(rig.loaded()).toEqual([]);
     expect(getLoadFailures()).toEqual([]);
   });
@@ -278,7 +300,7 @@ describe("a restoreModule throw at boot (decision 102's rule, rows 354 and 359):
   it.each([
     ['the boot compile (own-file errors)', () => { rig.compiles.results = [ownError('m')]; }],
     ['the load check (a failed load)', () => { rig.code.set('m@2.0.0', { loadThrows: new Error('index.js threw: boom') }); }],
-  ])('in %s: T33 with its tail, no reject, nothing more written, m not loaded; the next boot recovers the entry', async (_where, arrange) => {
+  ])('in %s: T33 with its tail, no reject, m not loaded and its row says why; the next boot recovers the entry', async (_where, arrange) => {
     const s = await rig.inPlace('m', '1.0.0');
     const u = await rig.publish('m', '2.0.0');
     arrange();
@@ -288,7 +310,7 @@ describe("a restoreModule throw at boot (decision 102's rule, rows 354 and 359):
     expect(rig.apply.state.lines).toContain(T33);
     expect(rig.apply.entry('m')?.applying).toMatchObject({ from: s, to: u });
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, failedSha: null });
-    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'applied', sha: s })]);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, running: null, error: 'finishing its last change failed; the bot finishes it at its next start; no version of it runs there' })]);
     expect(rig.loaded()).toEqual([]);
     await rig.turns();
     expect(rig.apply.entry('m')?.applying).toMatchObject({ from: s, to: u });

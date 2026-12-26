@@ -230,7 +230,7 @@ describe('lane C finding 2: the main database changed during the store docs pass
 
 describe('lane C finding 5: the status read fails', () => {
   const status = (module: string, node: string, sha: string, error: string): [string, unknown[]] =>
-    [MODULE_STATUS_SQL, [module, `id-${node}`, node, sha, 'failed', error, '2026-11-08T04:01:00.000Z', `p-${node}`, 1]];
+    [MODULE_STATUS_SQL, [module, `id-${node}`, node, sha, 'failed', error, '2026-11-08T04:01:00.000Z', `p-${node}`, 1, null]];
 
   it('the list answers moduleFailuresUnread with the cause, and the tab shows the line', async () => {
     await committed(status('m', 'BRAVO', 'b'.repeat(64), 'boom'));

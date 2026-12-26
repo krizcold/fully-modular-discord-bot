@@ -834,7 +834,7 @@ function appStoreInstallToast(job) {
   return { text: `${job.moduleName} installed, but the bot could not confirm it loaded. Check the bot is running, or restart it to load the module.`, kind: 'warning' };
 }
 
-// On a database bot: one line per machine where a module's version failed to load or waits for the bot's restart, until
+// On a database bot: one line per machine where a module's version failed to load or is not loaded yet, until
 // a version loads there, or the cause when the machines' statuses could not be read.
 function appStoreFailureLines(failures, unread) {
   if (typeof unread === 'string') return [`Can't read which machines failed to load a module (${unread}).`];

@@ -93,7 +93,7 @@ async function installed(): Promise<any> {
 }
 
 const status = (module: string, node: string, sha: string, state: string, error: string | null, seq: number) =>
-  rig.direct.query(MODULE_STATUS_SQL, [module, `id-${node}`, node, sha, state, error, `2026-11-08T04:0${seq}:00.000Z`, `p-${node}`, seq]);
+  rig.direct.query(MODULE_STATUS_SQL, [module, `id-${node}`, node, sha, state, error, `2026-11-08T04:0${seq}:00.000Z`, `p-${node}`, seq, null]);
 
 describe('the App Store tab line on real Postgres', () => {
   it("lists each machine whose row says failed, with the module row's version or the sha, until a version loads there", async () => {

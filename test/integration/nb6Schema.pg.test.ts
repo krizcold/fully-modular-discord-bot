@@ -21,9 +21,9 @@ const columns = async (table: string) => (await rig.direct.query(
   .map(r => `${r.column_name} ${r.data_type}${r.is_nullable === 'NO' ? ' not null' : ''}${r.has_default ? ' default' : ''}`);
 
 describe('a store provisioned at version 9', () => {
-  it('holds {"v":10}, the six shared tables with their columns, the sequence and the lines index', async () => {
-    expect(SCHEMA_VERSION).toBe(10);
-    expect((await rig.direct.query(`SELECT value FROM smdb_data.meta WHERE key = 'schema_version'`)).rows[0].value).toBe('{"v":10}');
+  it('holds {"v":11}, the six shared tables with their columns, the sequence and the lines index', async () => {
+    expect(SCHEMA_VERSION).toBe(11);
+    expect((await rig.direct.query(`SELECT value FROM smdb_data.meta WHERE key = 'schema_version'`)).rows[0].value).toBe('{"v":11}');
     const tables = (await rig.direct.query(
       `SELECT table_name FROM information_schema.tables WHERE table_schema = 'smdb_data' AND table_name LIKE 'shared%' ORDER BY table_name`)).rows.map(r => r.table_name);
     expect(tables).toEqual(['shared_docs', 'shared_lines', 'shared_module_files', 'shared_module_status', 'shared_modules', 'shared_ops']);
@@ -42,7 +42,7 @@ describe('a store provisioned at version 9', () => {
     expect(await columns('shared_module_files')).toEqual(['module text not null', 'rel text not null', 'bytes bytea not null', 'mode integer not null']);
     expect(await columns('shared_module_status')).toEqual([
       'module text not null', 'node_id text not null', 'node_name text not null', 'sha text not null', 'state text not null',
-      'error text', 'at timestamp with time zone not null default', 'process_id text not null', 'seq bigint not null',
+      'error text', 'running text', 'at timestamp with time zone not null default', 'process_id text not null', 'seq bigint not null',
     ]);
     expect(await columns('shared_ops')).toEqual(['id uuid not null', 'at timestamp with time zone not null default']);
     expect((await rig.direct.query(`SELECT 1 FROM information_schema.sequences WHERE sequence_schema = 'smdb_data' AND sequence_name = 'shared_rev_seq'`)).rowCount).toBe(1);
@@ -107,7 +107,7 @@ describe('a store at version 8', () => {
       expect(await second.provisionVerdict()).toEqual({ state: 'mismatch', found: '{"v":8}' });
       const until = Date.now() + 30_000;
       while (!lines.some(l => l.includes('schema-mismatch')) && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 100); });
-      expect(lines).toContain('[PostgresBackend] schema-mismatch: smdb_data.meta schema_version is {"v":8}, expected {"v":10}; refusing to serve');
+      expect(lines).toContain('[PostgresBackend] schema-mismatch: smdb_data.meta schema_version is {"v":8}, expected {"v":11}; refusing to serve');
       expect(second.servesData()).toBe(false);
     } finally {
       await second.stop();

@@ -132,7 +132,7 @@ describe('the restored version does not load either after a failed load at boot'
     expect(rig.apply.built('m')).toBeNull();
     expect(rig.apply.dist('m')).toBeNull();
     expect(rig.apply.entry('m')).toMatchObject({ sha: s, built: null, failedSha: u, applying: null });
-    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: `index.js threw: boom; the previous version did not load either (${second})` }]);
+    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: `index.js threw: boom; the previous version did not load either (${second}); no version of it runs there` }]);
     expect(shared().some(l => /^\[Shared\] m 2\.0\.0 from .+ failed to load on this machine \(index\.js threw: boom\), and the previous version did not load either \(build\/bot\/modules\/m\/index\.ts:3 restored bad\); this machine runs without m until a version loads$/.test(l))).toBe(true);
   });
 
@@ -150,7 +150,7 @@ describe('the restored version does not load either after a failed load at boot'
   it('a compile that fails with no file and no error text: the status names the compile failed', async () => {
     const { u } = await bothFail({ success: false, duration: 0, diagnostics: [] });
     expect(rig.loaded()).toEqual([]);
-    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: 'index.js threw: boom; the previous version did not load either (the compile failed)' }]);
+    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: 'index.js threw: boom; the previous version did not load either (the compile failed); no version of it runs there' }]);
   });
 
   it('an entry removed while the restored version loads is not written again', async () => {
@@ -177,7 +177,7 @@ describe('the restored version does not load either after a failed load at boot'
     await rig.boot();
     expect(loadsOf).toEqual(['m@2.0.0']);
     expect(getLoadFailures()).toContain('m');
-    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: 'm recorded a load failure; the previous version did not load either (Module manifest not found)' }]);
+    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: 'm recorded a load failure; the previous version did not load either (Module manifest not found); no version of it runs there' }]);
     expect(rig.loaded()).toEqual([]);
   });
 
@@ -196,7 +196,7 @@ describe('the restored version does not load either after a failed load at boot'
     await rig.boot();
     expect(calls).toBe(2);
     expect(loadsOf).toEqual(['m@2.0.0']);
-    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: 'index.js threw: boom; the previous version did not load either (m was not loaded)' }]);
+    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: 'index.js threw: boom; the previous version did not load either (m was not loaded); no version of it runs there' }]);
   });
 
   it("the restored version's load throws: logged, recorded, its start ended failed with that error", async () => {
@@ -210,7 +210,7 @@ describe('the restored version does not load either after a failed load at boot'
     expect(getLoadFailures()).toContain('m');
     expect(openStarts.has('m')).toBe(false);
     expect(startFailureOf('m')).toBe('v1 boom');
-    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: 'm recorded a load failure; the previous version did not load either (v1 boom)' }]);
+    expect(statusOf('m')).toEqual([{ state: 'failed', sha: u, error: 'm recorded a load failure; the previous version did not load either (v1 boom); no version of it runs there' }]);
     expect(rig.loaded()).toEqual([]);
   });
 

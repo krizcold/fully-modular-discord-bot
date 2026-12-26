@@ -183,7 +183,7 @@ interface InstalledAnswer {
   moduleFailuresUnread?: string;
 }
 
-/** The installed table, then each machine where a module failed to load or waits for a restart, as the App Store list names them. */
+/** The installed table, then each machine where a module failed to load or is not loaded yet, as the App Store list names them. */
 function installedHuman(b: unknown): void {
   const answer = b as InstalledAnswer;
   const rows = (answer.modules || []).map(m => ({ ...m, loaded: typeof m.loaded === 'boolean' ? m.loaded : "can't confirm" }));

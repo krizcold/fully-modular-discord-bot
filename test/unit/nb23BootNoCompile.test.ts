@@ -67,6 +67,21 @@ describe('T19 is recorded with the build it failed on', () => {
     expect(rig.loaded()).toEqual([]);
   });
 
+  it('NB145: an update that failed is taken back while the bot is down: the boot writes the row of the version that does not compile', async () => {
+    const s = await failsOnNewBuild();
+    const u = await rig.publish('m', '2.0.0');
+    rig.compiles.results = [ownError('m'), ownError('m')];
+    await rig.boot();
+    rig.compiles.results = [ownError('m')];
+    await rig.boot();
+    expect(rig.apply.entry('m')).toMatchObject({ sha: s, failedSha: u, noCompile: { sha: s } });
+    expect(await rig.publish('m', '1.0.0')).toBe(s);
+    await rig.boot();
+    expect(rig.compiles.calls).toEqual([]);
+    expect(rig.loaded()).toEqual([]);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: s, running: null, error: `${ERROR}; no version of it runs there` })]);
+  });
+
   it('a compile run for another module judges it again: still failing, T19 and no load', async () => {
     await failsOnNewBuild();
     await rig.publish('n', '1.0.0');

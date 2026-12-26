@@ -22,20 +22,23 @@ import {
   type StartState,
 } from './moduleCrashes';
 import { dropModuleFiles } from './moduleFileCache';
-import { filesThatDidNotLoad, ModuleLoader, startRefusal } from './moduleLoader';
+import { CHANGE_UNFINISHED, FETCH_FAILED, FETCH_NEEDS_RESTART, filesThatDidNotLoad, ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
   commandsOf, filesText, heldBackText, isReloading, keepForLater, loadModuleUnmarked, markReloading, notInDistText, notWrittenText, recompileTypeScript, removeDeadCommands,
-  unloadModuleUnmarked, unmarkReloading, type CapturedCommand, type CompileResult,
+  removeUnservedCommands, unloadModuleUnmarked, unmarkReloading, type CapturedCommand, type CompileResult,
 } from './moduleReloader';
 import { takenBuildMark } from './buildMark';
 import { distDropped } from './compileRecord';
-import { forgetIntentLeftOut, noteIntentLeftOut } from './privilegedIntents';
+import { forgetIntentLeftOut, namesOf, noteIntentLeftOut } from './privilegedIntents';
+import { runningHere, runsOn, tellRunning } from './moduleMachines';
 import { findModuleManifests, getBuildModulesDir, getModulesDir, getSourceModulesDir } from './pathHelpers';
 import { stoppedServing } from './servingGate';
 import { setSharedModulePassStep } from './sharedMirror';
 import { fetchModule, INSTALLED_KEY, moduleShaOf, readModuleFolder } from './sharedModules';
-import { readStoreRecord, writeStoreRecord, type ApplyingIntent, type ModuleEntry, type PendingStatus, type StoreRecord } from './sharedRecords';
+import {
+  bothFailed, inPlaceFailure, noneRuns, readStoreRecord, writeStoreRecord, type ApplyingIntent, type ModuleEntry, type PendingStatus, type StoreRecord,
+} from './sharedRecords';
 import { nodeOf, rowBackend, shaOf } from './sharedStore';
 
 // ============================================================================
@@ -74,6 +77,8 @@ export interface ApplyResult {
   kept?: 'previous' | 'held' | 'none' | 'failed-too';
   /** 'failed-too': why the previous version did not load either. */
   previousError?: string;
+  /** A failed apply after which this machine (`here`) runs no version: the other machines that run the module. */
+  elsewhere?: { here: string; runs: string[] };
   /** 'held' after a compile that failed: from when on this machine tries the version again. */
   retryAt?: number;
   /** An uninstall whose unload failed: the module keeps running until the bot restarts. */
@@ -103,14 +108,17 @@ const STARTING_REASONS: Record<'a' | 'c' | 'd', (module: string) => string> = {
   d: module => `it is loading ${module} right now`,
 };
 
-/** When this machine next tries a module whose apply threw: after the bot's next start (state (e)), after `retryAt`, or at the next pass. */
-export type ApplyLater = { kind: 'start' } | { kind: 'after'; at: number } | { kind: 'pass' };
+/** When this machine next tries version `sha` of a module whose apply threw: after the bot's next start (state (e), or a version that waits for it), not again once it failed to load, after `retryAt`, or at the next pass. */
+export type ApplyLater = { kind: 'start' } | { kind: 'failed' } | { kind: 'after'; at: number } | { kind: 'pass' };
 
-export function applyLaterOf(module: string): ApplyLater {
+export function applyLaterOf(module: string, sha?: string): ApplyLater {
   if (startStateOf(module) === 'e') return { kind: 'start' };
-  const read = readStoreRecord();
-  const retryAt = read.ok ? read.record.modules[module]?.retryAt ?? null : null;
-  return retryAt !== null && retryAt > Date.now() ? { kind: 'after', at: retryAt } : { kind: 'pass' };
+  const entry = entryOf(module);
+  if (sha !== undefined && entry?.failedSha === sha) return { kind: 'failed' };
+  if (sha !== undefined && entry?.waiting?.sha === sha && entry.sha !== sha && entry.waiting.processId === processId()) return { kind: 'start' };
+  const retryAt = entry?.retryAt ?? null;
+  const ofThis = sha === undefined || (entry?.failure?.sha ?? sha) === sha;
+  return ofThis && retryAt !== null && retryAt > Date.now() ? { kind: 'after', at: retryAt } : { kind: 'pass' };
 }
 
 const waitingText = (error: string | null, previousRuns: boolean): string =>
@@ -188,7 +196,8 @@ export function publisherAnswer(operation: Operation, module: string, version: s
     case 'applied':
       return answer(result.note === undefined ? null : `${module} ${version} was ${done} and loaded on this machine. ${result.note}`);
     case 'failed': {
-      const tail = 'The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
+      const where = result.elsewhere ? `${module} runs on ${namesOf(result.elsewhere.runs)} and not on this machine (${result.elsewhere.here}). ` : '';
+      const tail = where + 'The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
       if (result.kept === 'failed-too') {
         return answer(`${module} ${version} was ${done}, but it failed to load on this machine (${result.error}), and the previous version did not load either (${result.previousError ?? "see the bot's log"}), so this machine runs without ${module} until a version loads. ${tail}`);
       }
@@ -388,14 +397,27 @@ function emptyEntry(): ModuleEntry {
   return { sha: 'absent', stamp: null, files: {}, main: null, built: null, failedSha: null, retryAt: null, heldSha: null, status: null, applying: null };
 }
 
-const bothFailed = (error: string, previous: string): string => `${error}; the previous version did not load either (${previous})`;
+/** The version that waits for the bot's restart while another one is in place. */
+const waitingUpdate = (entry: ModuleEntry): ModuleEntry['waiting'] => (entry.waiting && entry.waiting.sha !== entry.sha ? entry.waiting : undefined);
 
-/** The entry's fields once the previous version did not load either; one kept out by an intent alone is marked, so a later start of it corrects the row. */
-function previousFailed(record: StoreRecord, entry: ModuleEntry, sha: string, error: string, previous: string, forIntent: boolean): ModuleEntry {
-  return {
-    ...entry, built: null, status: nextStatus(record, 'failed', sha, bothFailed(error, previous)),
-    ...(forIntent ? { waiting: { sha: entry.sha, processId: processId() } } : {}),
-  };
+/** The version in place is not loaded: a later start of it corrects this machine's row. The mark of an update that waits stays, and does the same. */
+const notLoaded = (entry: ModuleEntry, error: string | undefined): Pick<ModuleEntry, 'waiting' | 'notLoaded'> =>
+  ({ waiting: waitingUpdate(entry) ?? { sha: entry.sha, processId: processId() }, ...(error === undefined ? {} : { notLoaded: error }) });
+
+/** The entry once `sha`, or nothing, is in place by no apply: what it said of the version that was there goes. */
+function placed(entry: ModuleEntry, sha: string): ModuleEntry {
+  const { notLoaded: _reason, waiting, ...rest } = entry;
+  return { ...rest, sha, stamp: null, built: null, applying: null, ...(waiting && (waiting.sha === sha || waiting.sha !== entry.sha) ? { waiting } : {}) };
+}
+
+function inPlaceFailed(record: StoreRecord, entry: ModuleEntry, error: string): PendingStatus {
+  const said = inPlaceFailure(entry, error);
+  return nextStatus(record, 'failed', said.sha, said.error);
+}
+
+/** The entry's fields once the previous version did not load either. */
+function previousFailed(record: StoreRecord, entry: ModuleEntry, sha: string, error: string, previous: string): ModuleEntry {
+  return { ...entry, built: null, status: nextStatus(record, 'failed', sha, noneRuns(bothFailed(error, previous))), ...notLoaded(entry, previous) };
 }
 
 function nextStatus(record: StoreRecord, state: PendingStatus['state'], sha: string, error: string | null): PendingStatus {
@@ -408,13 +430,13 @@ function nextStatus(record: StoreRecord, state: PendingStatus['state'], sha: str
 // THE STATUS ROWS (decisions 58, 70 and 83)
 // ============================================================================
 
-export const MODULE_STATUS_SQL = `INSERT INTO smdb_data.shared_module_status (module, node_id, node_name, sha, state, error, at, process_id, seq)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+export const MODULE_STATUS_SQL = `INSERT INTO smdb_data.shared_module_status (module, node_id, node_name, sha, state, error, at, process_id, seq, running)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
   ON CONFLICT (module, node_id) DO UPDATE SET node_name = EXCLUDED.node_name, sha = EXCLUDED.sha, state = EXCLUDED.state,
-    error = EXCLUDED.error, at = EXCLUDED.at, process_id = EXCLUDED.process_id, seq = EXCLUDED.seq
+    error = EXCLUDED.error, at = EXCLUDED.at, process_id = EXCLUDED.process_id, seq = EXCLUDED.seq, running = EXCLUDED.running
   WHERE smdb_data.shared_module_status.process_id <> EXCLUDED.process_id OR smdb_data.shared_module_status.seq < EXCLUDED.seq`;
 
-/** One upsert of this machine's row; an answer clears the entry's status when it still holds the one sent. */
+/** One upsert of this machine's row, with the version it runs at this moment; an answer clears the entry's status when it still holds the one sent. */
 async function sendStatus(module: string, status: PendingStatus): Promise<boolean> {
   const backend = rowBackend();
   if (!backend) return false;
@@ -424,7 +446,7 @@ async function sendStatus(module: string, status: PendingStatus): Promise<boolea
       check: null,
       statements: () => [{
         text: MODULE_STATUS_SQL,
-        values: [module, getNodeId(), getNodeName(), status.sha, status.state, status.error, status.at, processId(), status.seq],
+        values: [module, getNodeId(), getNodeName(), status.sha, status.state, status.error, status.at, processId(), status.seq, runningHere(module)],
       }],
     });
     answered = out.kind === 'committed';
@@ -453,6 +475,102 @@ async function statusAfterWrite(module: string): Promise<void> {
   const entry = read.ok ? read.record.modules[module] : undefined;
   if (!entry?.status || entry.main !== mainTag()) return;
   await sendStatus(module, entry.status);
+}
+
+/** Each module the database lists, with this machine's row for it. */
+export const OWN_ROWS_SQL = `SELECT m.module, m.sha AS listed, s.sha, s.state, s.error, s.running
+  FROM smdb_data.shared_modules m LEFT JOIN smdb_data.shared_module_status s ON s.module = m.module AND s.node_id = $1`;
+
+/** The version of each module whose last fetch failed in this process, and why. */
+const unfetched = new Map<string, { sha: string; error: string }>();
+const isFetchText = (error: string | null): boolean => [FETCH_NEEDS_RESTART, FETCH_FAILED].some(text => error?.startsWith(text));
+
+function noteUnfetched(change: ModuleChange, cause: string, restart: boolean): void {
+  const error = restart ? `${FETCH_NEEDS_RESTART} (${cause})` : `${FETCH_FAILED} (${cause}); the machine tries again at every check`;
+  const last = unfetched.get(change.module);
+  if (last?.sha === change.to && last.error === error) return;
+  unfetched.set(change.module, { sha: change.to, error });
+  console.error(`[Shared] ${change.module} ${change.version ?? change.to} is not loaded on this machine yet: ${error}`);
+}
+
+/**
+ * What this machine's row has to say of the listed version. Null while the version is still to be tried, while a start,
+ * an apply or a reload of the module has not ended, and when the version of the copy that runs is not known.
+ */
+function standingOf(module: string, entry: ModuleEntry, listed: string): Pick<PendingStatus, 'state' | 'sha' | 'error'> | null {
+  const start = startStateOf(module);
+  if ((start && start !== 'e') || stoppedServing()) return null;
+  const copy = getModuleRegistry().getModule(module);
+  if (copy && !copy.sha) return null;
+  if (start === 'e') {
+    if (copy?.sha === listed) return { state: 'applied', sha: listed, error: null };
+    return { state: 'failed', sha: listed, error: copy ? CHANGE_UNFINISHED : noneRuns(CHANGE_UNFINISHED) };
+  }
+  // The version in place is still to start; bootLoadCheck looks again once the boot has loaded what it can.
+  if (bootSwaps && entry.sha !== 'absent' && entry.heldSha !== entry.sha) return null;
+  const why = entry.notLoaded ?? 'it is not loaded';
+  if (entry.sha === listed) {
+    if (copy?.sha === listed) return { state: 'applied', sha: listed, error: null };
+    return { state: 'failed', sha: listed, error: copy ? why : noneRuns(why) };
+  }
+  const blocked = unfetched.get(module);
+  const waits = blocked?.sha !== listed && entry.waiting?.sha === listed && entry.waiting.error !== undefined;
+  const error = blocked?.sha === listed ? blocked.error
+    : entry.failure?.sha === listed ? entry.failure.error
+      : waits ? entry.waiting!.error!
+        : entry.failedSha === listed ? 'it failed to load on this machine before' : null;
+  if (error === null) return null;
+  if (copy) return { state: 'failed', sha: listed, error };
+  if (entry.sha === 'absent') return { state: 'failed', sha: listed, error: noneRuns(error) };
+  return { state: 'failed', ...inPlaceFailure({ ...entry, failure: waits ? undefined : { sha: listed, error } }, why) };
+}
+
+/**
+ * The end of every pass and of a boot's load: this machine's row for each module the database lists is compared with
+ * what stands here, and only a difference is written. A read or a write that fails is left to the next pass.
+ */
+async function correctRows(): Promise<void> {
+  const backend = rowBackend();
+  const tag = mainTag();
+  if (!backend?.sharedSelect || tag === null) return;
+  let rows: Array<{ module: string; listed: string; sha: string | null; state: string | null; error: string | null; running: string | null }>;
+  try {
+    rows = (await backend.sharedSelect(OWN_ROWS_SQL, [getNodeId()], READ_BOUND_MS)).rows;
+  } catch {
+    return;
+  }
+  for (const { module, listed, sha, state, error, running } of rows) {
+    if (isReloading(module)) continue;
+    const now = runningHere(module);
+    let said: PendingStatus | 'unsaid' | null;
+    try {
+      said = withStoreLock(() => {
+        const record = readRecord();
+        const blocked = unfetched.get(module)?.sha === listed;
+        const entry = record.modules[module] ?? (blocked ? emptyEntry() : undefined);
+        const old = entry !== undefined && entry.main !== tag && entry.sha !== 'absent';
+        if (!entry || mainTag() !== tag || (old && !blocked && startStateOf(module) !== 'e')) return null;
+        const stands = standingOf(module, entry, listed);
+        if (!stands) return 'unsaid';
+        // A failure said of the version that runs is that of its start-up code.
+        const states = state === stands.state || (state === 'failed' && entry.waiting?.sha === entry.sha);
+        // Why a fetch fails can change from one pass to the next, and its text ends with the fetch that works.
+        const told = error === stands.error || !(isFetchText(error) || isFetchText(stands.error));
+        if (sha === listed && states && running === now && told) return null;
+        const unsent = entry.status?.sha === listed && entry.status.state === stands.state ? entry.status : null;
+        const pending = unsent && (unsent.error === stands.error || !isFetchText(unsent.error)) ? unsent : null;
+        const status = pending ?? nextStatus(record, stands.state, stands.sha, stands.error);
+        // The pass sets the folder of another main's version aside by this tag.
+        record.modules[module] = { ...entry, main: old ? entry.main : tag, status };
+        writeStoreRecord(record);
+        return status;
+      });
+    } catch {
+      return;
+    }
+    if (said === null || (said === 'unsaid' && (sha === null || running === now))) continue;
+    if (said === 'unsaid' ? (await tellRunning(module)) !== null : !(await sendStatus(module, said))) return;
+  }
 }
 
 // ============================================================================
@@ -515,7 +633,7 @@ function t11KeepTail(module: string, keep: 'failed' | 'retry', version: string, 
 // ============================================================================
 
 /**
- * 'swap': the apply's own swap threw; a change to a version waits 10 minutes (`retryAt`), no status or hold is written and nothing is logged (its caller answers).
+ * 'swap': the apply's own swap threw; a change to a version waits 10 minutes (`retryAt`), no hold is written, the end of the pass writes the status and nothing is logged (its caller answers).
  * 'waiting': this process does not try the version again, and nothing in the entry keeps the bot's next start from it.
  */
 export type RestoreWhy = 'failed' | 'retry' | 'interrupted' | 'swap' | 'waiting';
@@ -535,9 +653,10 @@ const RETRY_MS = 10 * 60_000;
 /**
  * Steps a to e of 58 under the store lock in one synchronous block: the compiled folders emptied, the live folder kept
  * or set aside, the previous version put back, the build folder filled, the entry written without `applying`. For
- * 'interrupted' it logs T4 or T5 (66's table), and T1's crash form at a second count.
+ * 'interrupted' it logs T4 or T5 (66's table), and T1's crash form at a second count. `runs`: a copy of the module runs
+ * on in this process whatever is put back.
  */
-export function restoreModule(module: string, why: RestoreWhy, error: string | null): Restored {
+export function restoreModule(module: string, why: RestoreWhy, error: string | null, runs = false): Restored {
   return withStoreLock(() => {
     const d = dirs();
     const record = readRecord();
@@ -576,30 +695,38 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
     let status: PendingStatus | null = entry.status ?? null;
     let failure = entry.failure;
     let line: ReturnType<typeof crashLineOf> = null;
+    const failed = (said: string | null): PendingStatus => {
+      // A running bot does not load the previous version in the place of one that waits; at a boot its start comes later.
+      const none = !runs && (version === 'absent' || entry.heldSha === version || (why === 'waiting' && !bootSwaps));
+      if (said !== null) failure = { sha: A.to, error: said };
+      return nextStatus(record, 'failed', A.to, none && said !== null ? noneRuns(said) : said);
+    };
     if (why === 'failed') {
       failedSha = A.to;
-      status = nextStatus(record, 'failed', A.to, error);
+      status = failed(error);
     } else if (why === 'retry') {
       retryAt = at + RETRY_MS;
       // The pass skips a version that failed to load before it looks at retryAt.
       if (failedSha === A.to) failedSha = null;
-      status = nextStatus(record, 'failed', A.to, error);
+      status = failed(error);
     } else if (why === 'swap') {
-      if (A.to !== 'absent') retryAt = at + RETRY_MS;
+      if (A.to !== 'absent') {
+        retryAt = at + RETRY_MS;
+        failure = { sha: A.to, error: error ?? 'its files could not be put in place' };
+      }
     } else if (why === 'waiting') {
       failedSha = null;
       retryAt = null;
-      status = nextStatus(record, 'failed', A.to, error);
+      status = failed(error);
     } else if (why === 'interrupted') {
       line = crashLineOf(module);
       if (line && line.sha !== A.to) line = null;
       if (line && line.n >= 2) {
         failedSha = A.to;
-        status = nextStatus(record, 'failed', A.to, `the bot stopped twice while it was starting it (${line.error})`);
+        status = failed(`the bot stopped twice while it was starting it (${line.error})`);
       }
     }
-    if (why === 'waiting' || version === 'absent') failure = undefined;
-    else if (status && status !== entry.status && status.error !== null) failure = { sha: A.to, error: status.error };
+    if (why === 'waiting') failure = undefined;
     const next: ModuleEntry = {
       sha: version,
       stamp: null,
@@ -611,8 +738,9 @@ export function restoreModule(module: string, why: RestoreWhy, error: string | n
       heldSha: entry.heldSha ?? null,
       status,
       applying: null,
-      ...(why === 'waiting' ? { waiting: { sha: A.to, processId: processId() } } : {}),
+      ...(why === 'waiting' ? { waiting: { sha: A.to, processId: processId(), ...(error === null ? {} : { error }) } } : {}),
       ...(failure ? { failure } : {}),
+      ...(entry.notLoaded !== undefined && version !== 'absent' && entry.heldSha === version ? { notLoaded: entry.notLoaded } : {}),
     };
     if (next.sha === 'absent' && next.failedSha === null && next.retryAt === null && next.status === null) delete record.modules[module];
     else record.modules[module] = next;
@@ -707,22 +835,13 @@ const bootApplied = new Map<string, Swapped>();
 /** This boot applies the database's modules; a boot that does not writes nothing about a module it leaves out. */
 let bootAppliesBegan = false;
 
-/** Commands of the copies a failed update unloaded before the previous version came back; see settleCommands. */
-const leftOnDiscord = new Map<string, CapturedCommand[]>();
-
-function takeLeftOnDiscord(module: string): CapturedCommand[] {
-  const commands = leftOnDiscord.get(module) ?? [];
-  leftOnDiscord.delete(module);
-  return commands;
-}
-
 /**
  * After a failed update. The application's commands on Discord are the same for every machine, and the others may run
- * the version that failed here, so once the previous version is back that version's commands stay until this machine
- * runs another one or removes the module.
+ * the version that failed here, so once the previous version is back that version's commands wait for the look of
+ * removeUnservedCommands.
  */
 async function settleCommands(module: string, kept: string, commands: CapturedCommand[]): Promise<void> {
-  if (kept === 'previous') leftOnDiscord.set(module, [...takeLeftOnDiscord(module), ...commands]);
+  if (kept === 'previous') keepForLater(module, commands);
   else if (applyClient) await removeDeadCommands(applyClient, module, commands);
 }
 
@@ -825,11 +944,18 @@ async function run(change: ModuleChange): Promise<ApplyResult> {
       const fetched = await fetchModule(module, into);
       if (!fetched.ok || fetched.sha !== change.to) {
         fs.rmSync(into, { recursive: true, force: true });
-        if (fetched.ok) return deferred('changed');
-        return fetched.restart ? { ...deferred('fetch', fetched.cause), restart: true } : deferred('fetch', fetched.cause);
+        if (fetched.ok) {
+          unfetched.delete(module);
+          return deferred('changed');
+        }
+        // A disk error names the folder, this fetch's or an earlier one's; with the time in it every pass would have a new cause.
+        const cause = fetched.cause.replace(/(\.incoming-[^\\/]+)-\d{13}(?!\d)/g, '$1');
+        noteUnfetched(change, cause, fetched.restart === true);
+        return { ...deferred('fetch', cause), ...(fetched.restart ? { restart: true as const } : {}) };
       }
       incoming = into;
     }
+    unfetched.delete(module);
   }
   const refusal = bootSwaps && incoming ? await refusalOf(module, incoming) : null;
 
@@ -882,7 +1008,7 @@ async function run(change: ModuleChange): Promise<ApplyResult> {
         else if (incoming && incoming !== change.source) fs.rmSync(incoming, { recursive: true, force: true });
       } catch { /* restoreModule sets a folder left in place aside */ }
       try {
-        restoreModule(module, 'swap', null);
+        restoreModule(module, 'swap', messageOf(error));
       } catch (again) {
         startEndFailed({ module }, again);
       }
@@ -893,14 +1019,17 @@ async function run(change: ModuleChange): Promise<ApplyResult> {
 
   // The reason was the version's that is now out of place.
   if (!bootSwaps) forgetIntentLeftOut(module);
-  if (change.to === 'absent') return removal(change, swapped);
-  if (refusal !== null) return waitForStart(module, swapped, refusal);
-  if (bootSwaps) {
-    // 45 step (3): swapped only; the boot compile and the load check take it from here.
-    bootApplied.set(module, swapped);
-    return { outcome: 'loaded', reason: null, error: null, loaded: false };
+  try {
+    if (change.to === 'absent') return await removal(change, swapped);
+    if (refusal !== null) return await waitForStart(module, swapped, refusal);
+    if (!bootSwaps) return await load(change, swapped);
+  } catch (error) {
+    if (entryOf(module)?.applying) startEndFailed({ module }, error);
+    throw error;
   }
-  return load(change, swapped);
+  // 45 step (3): swapped only; the boot compile and the load check take it from here.
+  bootApplied.set(module, swapped);
+  return { outcome: 'loaded', reason: null, error: null, loaded: false };
 }
 
 /** 43's removal: the module unloaded (T6 when that fails), the entry dropped last; the backup stays. */
@@ -909,17 +1038,20 @@ async function removal(change: ModuleChange, swapped: Swapped): Promise<ApplyRes
   const { intent } = swapped;
   let unloadError: string | null = null;
   if (applyClient) {
-    keepForLater(module, takeLeftOnDiscord(module));
     const out = await unloadModuleUnmarked(applyClient, module);
     if (!out.success) unloadError = out.error ?? 'the unload failed';
   }
   withStoreLock(() => {
     const record = readRecord();
     const entry = record.modules[module];
-    if (change.keep && entry) record.modules[module] = { ...entry, sha: 'absent', stamp: null, files: {}, built: null, applying: null };
-    else delete record.modules[module];
+    if (change.keep && entry) {
+      const { failure } = entry;
+      const status = failure && unloadError === null ? { status: nextStatus(record, 'failed', failure.sha, noneRuns(failure.error)) } : {};
+      record.modules[module] = { ...placed(entry, 'absent'), files: {}, ...status };
+    } else delete record.modules[module];
     writeStoreRecord(record);
   });
+  if (change.keep) await statusAfterWrite(module);
   if (unloadError !== null) {
     console.error(`[Shared] ${module} was removed from this machine's files, but unloading it failed (${unloadError}); it keeps running until the bot restarts`);
   }
@@ -973,12 +1105,12 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
   if (loaded.late) {
     // The previous version can still come back, with its commands: onApplyStartEnded removes those that are gone.
     keepForLater(module, loaded.unloaded ?? []);
-    if (!entryOf(module)?.applying) await removeDeadCommands(applyClient, module, takeLeftOnDiscord(module));
+    if (!entryOf(module)?.applying) await removeDeadCommands(applyClient, module, []);
     logAside(swapped, T11_WRITTEN);
     return { outcome: 'loaded', reason: null, error: null, loaded: true, ...note };
   }
   await finishApply(module);
-  await removeDeadCommands(applyClient, module, [...takeLeftOnDiscord(module), ...(loaded.unloaded ?? [])]);
+  await removeDeadCommands(applyClient, module, loaded.unloaded ?? []);
   logAside(swapped, T11_WRITTEN);
   return { outcome: 'applied', reason: null, error: null, loaded: true, ...note };
 }
@@ -1014,11 +1146,15 @@ export async function finishApply(module: string): Promise<void> {
   });
   if (!intent) return;
   await statusAfterWrite(module);
-  withStoreLock(() => {
-    if (intent.backup && intent.from !== 'absent' && exists(intent.backup) && folderSha(intent.backup) === intent.from) {
-      fs.rmSync(intent.backup, { recursive: true, force: true });
-    }
-  });
+  try {
+    withStoreLock(() => {
+      if (intent.backup && intent.from !== 'absent' && exists(intent.backup) && folderSha(intent.backup) === intent.from) {
+        fs.rmSync(intent.backup, { recursive: true, force: true });
+      }
+    });
+  } catch (error) {
+    console.error(`[Shared] ${module} was applied; the backup of the version before it stays in ${intent.backup}, because it could not be deleted (${messageOf(error)})`);
+  }
 }
 
 /** Why this start leaves the version in `folder` out for an intent; null when it may load. */
@@ -1034,7 +1170,7 @@ async function refusalOf(module: string, folder: string): Promise<string | null>
   return refusal;
 }
 
-/** The loader left out the version in place for an intent: this machine's row says why, beside the failure of an update it speaks of, unless another version waits. */
+/** The loader left out the version in place for an intent: this machine's row says why, beside the update that failed or waits there. */
 export async function noteLeftOutInPlace(module: string, reason: string): Promise<void> {
   if (!bootAppliesBegan) return;
   try {
@@ -1042,11 +1178,7 @@ export async function noteLeftOutInPlace(module: string, reason: string): Promis
       const record = readRecord();
       const entry = record.modules[module];
       if (!entry || entry.applying) return false;
-      if (entry.waiting && entry.waiting.sha !== entry.sha) return false;
-      const status = entry.failure
-        ? nextStatus(record, 'failed', entry.failure.sha, bothFailed(entry.failure.error, reason))
-        : nextStatus(record, 'failed', entry.sha, reason);
-      record.modules[module] = { ...entry, waiting: { sha: entry.sha, processId: processId() }, status };
+      record.modules[module] = { ...entry, ...notLoaded(entry, reason), status: inPlaceFailed(record, entry, reason) };
       writeStoreRecord(record);
       return true;
     });
@@ -1056,19 +1188,40 @@ export async function noteLeftOutInPlace(module: string, reason: string): Promis
   }
 }
 
-/** The end of a start of a version in place that an earlier start left out: its row says how it ended, or keeps only the failure of the update it speaks of. */
-async function onLeftOutStartEnded(start: ModuleStart, result: StartResult): Promise<void> {
-  if (result === 'replaced' || result === 'unloaded' || start.sha === null || entryOf(start.module)?.waiting?.sha !== start.sha) return;
+/**
+ * The end of a start of the version in place, when an earlier start left it out or this one did not load it: its row says
+ * how the start ended, or speaks only of the update that failed or waits.
+ */
+async function onInPlaceStartEnded(start: ModuleStart, result: StartResult): Promise<void> {
+  if (result === 'replaced' || result === 'unloaded' || start.sha === null) return;
+  const unloaded = typeof result === 'object' && 'failed' in result;
+  if (unloaded && stoppedServing()) return;
+  if (!unloaded && !entryOf(start.module)?.waiting) return;
   const error = typeof result === 'object' ? messageOf('rejected' in result ? result.rejected : result.failed) : null;
   const written = withStoreLock(() => {
     const record = readRecord();
     const entry = record.modules[start.module];
-    if (!entry || entry.applying || entry.sha !== start.sha || entry.waiting?.sha !== start.sha) return false;
+    if (!entry || entry.applying || entry.sha !== start.sha || (!unloaded && !entry.waiting)) return false;
+    if (unloaded) {
+      record.modules[start.module] = { ...entry, ...notLoaded(entry, error!), status: inPlaceFailed(record, entry, error!) };
+      writeStoreRecord(record);
+      return true;
+    }
+    const update = waitingUpdate(entry);
+    if (update) {
+      if (update.error === undefined) return false;
+      record.modules[start.module] = { ...entry, status: nextStatus(record, 'failed', update.sha, update.error) };
+      writeStoreRecord(record);
+      return true;
+    }
     const status = entry.failure
       ? nextStatus(record, 'failed', entry.failure.sha, error === null ? entry.failure.error : bothFailed(entry.failure.error, error))
       : nextStatus(record, error === null ? 'applied' : 'failed', entry.sha, error);
     const next: ModuleEntry = { ...entry, status };
-    if (error === null) delete next.waiting;
+    if (error === null) {
+      delete next.waiting;
+      delete next.notLoaded;
+    }
     record.modules[start.module] = next;
     writeStoreRecord(record);
     return true;
@@ -1083,7 +1236,7 @@ async function onLeftOutStartEnded(start: ModuleStart, result: StartResult): Pro
  * compile makes them.
  */
 async function waitForStart(module: string, swapped: Swapped, error: string): Promise<ApplyResult> {
-  const { intent, version } = restoreModule(module, 'waiting', error);
+  const { intent, version } = restoreModule(module, 'waiting', error, !!getModuleRegistry().getModule(module));
   noteIntentLeftOut(module, error, null);
   if (version !== 'absent' && !bootSwaps) {
     const compile = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
@@ -1104,14 +1257,16 @@ async function waitForStart(module: string, swapped: Swapped, error: string): Pr
  * `failedCopy` the copy it left registered.
  */
 async function failurePath(module: string, swapped: Swapped, why: 'failed' | 'retry', error: string, unloaded: CapturedCommand[] = [], failedCopy?: LoadedModule): Promise<ApplyResult> {
-  const restored = restoreModule(module, why, error);
+  const copy = getModuleRegistry().getModule(module);
+  const restored = restoreModule(module, why, error, !!copy && copy !== failedCopy);
   const { kept, second, unloaded: later = [] } = await afterRestore(module, restored, why, error, failedCopy);
   if (kept === 'stopped') return deferred('stopped-serving');
   logAside(swapped, T11_APPLY_FAILED);
   await statusAfterWrite(module);
   await settleCommands(module, kept, [...unloaded, ...later]);
   const again = kept === 'held' && why === 'retry' && restored.retryAt ? { retryAt: restored.retryAt } : {};
-  return { outcome: 'failed', reason: null, error, loaded: false, kept, ...(second === undefined ? {} : { previousError: second }), ...again };
+  const runs = kept === 'previous' || getModuleRegistry().getModule(module) ? [] : await runsOn(module);
+  return { outcome: 'failed', reason: null, error, loaded: false, kept, ...(second === undefined ? {} : { previousError: second }), ...again, ...(runs.length > 0 ? { elsewhere: { here: getNodeName(), runs } } : {}) };
 }
 
 /** 58 f in a running bot. When no previous version is loaded in its place, `failedCopy` is unloaded; any other registered copy stays. */
@@ -1170,7 +1325,7 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
     const record = readRecord();
     const entry = record.modules[module];
     if (!entry) return;
-    record.modules[module] = previousFailed(record, entry, A.to, error, previous, forIntent);
+    record.modules[module] = previousFailed(record, entry, A.to, error, previous);
     writeStoreRecord(record);
   });
   if (why === 'failed') logBothFailed(module, A, error, second);
@@ -1214,7 +1369,7 @@ async function onApplyStartEnded(start: ModuleStart, result: StartResult): Promi
   if (!start.boot && !start.late) return;
   if (result === 'ok' || result === 'bound' || result === 'unserved' || result === 'unloaded') {
     await finishApply(start.module);
-    if (applyClient) await removeDeadCommands(applyClient, start.module, takeLeftOnDiscord(start.module));
+    if (applyClient) await removeDeadCommands(applyClient, start.module, []);
     return;
   }
   const error = messageOf((result as { rejected: unknown }).rejected);
@@ -1236,7 +1391,7 @@ async function onApplyStartEnded(start: ModuleStart, result: StartResult): Promi
 
 // First of the two: the failure path takes the store mutex in the tick the start ends.
 onStartEnded(onApplyStartEnded);
-onStartEnded(onLeftOutStartEnded);
+onStartEnded(onInPlaceStartEnded);
 
 // ============================================================================
 // THE PASS'S MODULE STEP (decision 49 for modules, with 58's step 0 and 80's step 7)
@@ -1288,11 +1443,14 @@ function sourceFolders(): string[] {
 
 const passStopped = (): boolean => isStopping();
 
-/** The row is the version this machine has in place, and the version that waited for the restart, or failed, is no longer the row's. */
+/** The row is the version this machine has in place, and the version that waited for the restart, waits for its next try or failed is no longer the row's. */
 const marksAnother = (entry: ModuleEntry, row: ModuleRowSeen | undefined): boolean =>
-  !!row && entry.sha === row.sha && ((!!entry.waiting && entry.waiting.sha !== row.sha) || (!!entry.failure && entry.failure.sha !== row.sha));
+  !!row && entry.sha === row.sha && (entry.retryAt !== null || [entry.waiting?.sha, entry.failure?.sha, entry.failedSha].some(sha => !!sha && sha !== row.sha));
 
-/** Drops the marks whose version is no longer the row's. The pass's listing can be older than the mark, so the row is read again. */
+/**
+ * Drops the marks whose version is no longer the row's, so that version is tried again when it is published again. The
+ * pass's listing can be older than the mark, so the row is read again.
+ */
 async function dropOldMarks(module: string): Promise<void> {
   let row: ModuleRowSeen | undefined;
   try {
@@ -1304,8 +1462,12 @@ async function dropOldMarks(module: string): Promise<void> {
     const record = readRecord();
     const now = record.modules[module];
     if (!now || !marksAnother(now, row)) return;
-    if (now.waiting?.sha !== now.sha) delete now.waiting;
     delete now.failure;
+    if (now.failedSha !== now.sha) now.failedSha = null;
+    now.retryAt = null;
+    if (waitingUpdate(now)) delete now.waiting;
+    if (runningHere(module) === now.sha) delete now.waiting;
+    else if (!getModuleRegistry().getModule(module)) Object.assign(now, notLoaded(now, now.notLoaded));
     writeStoreRecord(record);
   });
 }
@@ -1320,7 +1482,8 @@ async function waitsOn(module: string, entry: ModuleEntry, row: ModuleRowSeen, t
     const record = readRecord();
     const now = record.modules[module];
     if (!now) return;
-    record.modules[module] = { ...now, main: tag0, waiting: { sha: row.sha, processId: processId() }, status: nextStatus(record, 'failed', row.sha, refusal) };
+    const none = now.sha === 'absent' || now.heldSha === now.sha || noCompileCurrent(now);
+    record.modules[module] = { ...now, main: tag0, waiting: { sha: row.sha, processId: processId(), error: refusal }, status: nextStatus(record, 'failed', row.sha, none ? noneRuns(refusal) : refusal) };
     writeStoreRecord(record);
   });
   console.error(`[Shared] ${module} ${row.version ?? row.sha} from ${nodeOf(row.updatedBy ?? '')} ${waitingText(refusal, false)}`);
@@ -1353,9 +1516,11 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
   } else if (row && c === row.sha) {
     withStoreLock(() => {
       const record = readRecord();
-      record.modules[module] = { ...(record.modules[module] ?? emptyEntry()), sha: row.sha, stamp: null, main: tag0, built: null, applying: null };
+      record.modules[module] = { ...placed(record.modules[module] ?? emptyEntry(), row.sha), main: tag0 };
+      delete record.modules[module].failure;
       writeStoreRecord(record);
     });
+    unfetched.delete(module);
     return;
   } else {
     // A folder with no entry is not moved aside here: with a row the apply sets it aside, with none it is an orphan (33).
@@ -1380,7 +1545,7 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
     if (marksAnother(entry, row)) await dropOldMarks(module);
   }
   const keep: 'failed' | 'retry' | null = row && entry
-    ? row.sha === entry.failedSha ? 'failed' : entry.retryAt !== null && entry.retryAt > Date.now() ? 'retry' : null
+    ? row.sha === entry.failedSha ? 'failed' : entry.retryAt !== null && entry.retryAt > Date.now() && (entry.failure?.sha ?? row.sha) === row.sha ? 'retry' : null
     : null;
   if (keep) {
     if (aside) {
@@ -1531,13 +1696,17 @@ export async function modulePassStep(pass: { tag0: string | null; modules?: stri
     try {
       await passModule(module, rows.get(module), pass.tag0, installed);
     } catch (error) {
-      const later = applyLaterOf(module);
+      const row = rows.get(module);
+      const later = applyLaterOf(module, row?.sha);
       const tail = later.kind === 'start'
         ? `this machine applies the database's current version of ${module} after the bot's next start`
+        : later.kind === 'failed' ? `this machine does not try ${row?.version ?? row?.sha} again until ${module} is updated, or uninstalled and installed again`
         : later.kind === 'after' && rows.has(module) ? `this machine tries again after ${new Date(later.at).toISOString()}` : 'the next pass tries again';
       console.error(`[Shared] Could not bring the module ${module} up to date (${messageOf(error)}); ${tail}`);
     }
   }
+  await correctRows();
+  if (applyClient) await removeUnservedCommands(applyClient);
   if (mainTag() === pass.tag0) {
     const after = readStoreRecord();
     pruneCrashLines(module => {
@@ -1615,7 +1784,7 @@ function notCompiledAtBoot(module: string, error: string): void {
     const entry = record.modules[module];
     if (!entry) return;
     dropDist(module);
-    record.modules[module] = { ...entry, built: null, status: nextStatus(record, 'failed', entry.sha, error) };
+    record.modules[module] = { ...entry, ...notLoaded(entry, error), built: null, status: inPlaceFailed(record, entry, error) };
     writeStoreRecord(record);
   });
   console.error(`[Shared] ${module} ${manifestVersion(module) ?? entryOf(module)?.sha ?? ''} could not be compiled on this machine at this start (${error}); this machine does not load it, and compiles it again at the next start`);
@@ -1631,7 +1800,7 @@ function doesNotCompile(module: string, own: CompileResult['diagnostics']): void
     if (!entry) return;
     clearCompiled(module);
     record.modules[module] = {
-      ...entry, built: null, noCompile: exists(safeModeMarker()) ? null : { sha: entry.sha, buildId: noCompileBuild(), error }, status: nextStatus(record, 'failed', entry.sha, error),
+      ...entry, ...notLoaded(entry, error), built: null, noCompile: exists(safeModeMarker()) ? null : { sha: entry.sha, buildId: noCompileBuild(), error }, status: inPlaceFailed(record, entry, error),
     };
     writeStoreRecord(record);
   });
@@ -1844,13 +2013,10 @@ async function restoredOne(
     return;
   }
   let second: string | null = compiled ? null : own.length > 0 ? diagnosticText(own[0]) : missing ?? compile.error ?? 'the compile failed';
-  let forIntent = false;
   if (second === null && load) {
     const out = await load(module);
-    if ('error' in out) {
-      second = out.error;
-      forIntent = out.refused === 'intent';
-    } else loaded.set(module, out);
+    if ('error' in out) second = out.error;
+    else loaded.set(module, out);
   }
   if (second === null) {
     setBuilt(module, r.restored.version);
@@ -1862,7 +2028,7 @@ async function restoredOne(
       const entry = record.modules[module];
       if (!entry) return;
       clearCompiled(module);
-      record.modules[module] = previousFailed(record, entry, A.to, error, previous, forIntent);
+      record.modules[module] = previousFailed(record, entry, A.to, error, previous);
       writeStoreRecord(record);
     });
     if (why === 'failed') logBothFailed(module, A, error, second);
@@ -1921,9 +2087,15 @@ async function loadRestoredAtBoot(module: string): Promise<{ module: LoadedModul
  * or a path under its dist folder. A success writes nothing here (its start's end does, 78). A failure: unregistered,
  * its start ended `{ failed }`, put back, one compile for all of them, and the restored version loaded in its place
  * (f), its start handed to its turn. Answers the loaded modules with each failed one replaced. No hook has run yet, so
- * the failed version leaves nothing behind.
+ * the failed version leaves nothing behind. Before the login registers any command, the rows say what stands here.
  */
 export async function bootLoadCheck(loaded: LoadedModule[]): Promise<LoadedModule[]> {
+  const out = await checkBootApplied(loaded);
+  if (bootAppliesBegan) await correctRows();
+  return out;
+}
+
+async function checkBootApplied(loaded: LoadedModule[]): Promise<LoadedModule[]> {
   const applied = takeBootApplied();
   bootApplied.clear();
   if (applied.length === 0) return loaded;
@@ -1972,8 +2144,8 @@ export async function bootLoadCheck(loaded: LoadedModule[]): Promise<LoadedModul
 export function _resetModuleApply(): void {
   applyRuns.clear();
   applyCalls.clear();
-  leftOnDiscord.clear();
   listedOnce.clear();
+  unfetched.clear();
   prunedAt = -Infinity;
   applyClient = null;
   bootSwaps = false;

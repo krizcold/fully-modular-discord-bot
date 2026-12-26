@@ -200,6 +200,9 @@ export interface LoadedModule {
   /** Absolute path to module directory */
   path: string;
 
+  /** The store entry's version this copy was loaded as; null for a module that is not from the store. */
+  sha?: string | null;
+
   /** Loaded commands from this module */
   commands: any[];
 

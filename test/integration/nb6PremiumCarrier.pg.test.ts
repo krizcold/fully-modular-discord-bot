@@ -141,7 +141,7 @@ describe('row 189: a no-change write', () => {
 // replaces the row.
 describe('the module status upsert (rows 266, 311, 312)', () => {
   const row = (state: string, seq: number, at: string, processId = 'p-alpha') =>
-    ['m', 'node-a', 'ALPHA', 'f'.repeat(64), state, state === 'failed' ? 'it failed' : null, at, processId, seq];
+    ['m', 'node-a', 'ALPHA', 'f'.repeat(64), state, state === 'failed' ? 'it failed' : null, at, processId, seq, null];
   const stored = async () => (await rig.direct.query("SELECT state, seq::int AS seq, process_id FROM smdb_data.shared_module_status WHERE module = 'm'")).rows;
 
   beforeEach(async () => {

@@ -93,13 +93,13 @@ export function moduleShaOf(files: Array<{ rel: string; sha: string }>): string 
 
 export type ModuleOperation = 'install' | 'update' | 'uninstall';
 
-/** T35's <cause> form, which a publish's or an uninstall's refusal carries. */
-export function moduleTimeoutCause(t: SharedTimeout): string {
+/** T35's <cause> form, which a publish's or an uninstall's refusal carries; a fetch's, which is compared from pass to pass, leaves the measured time out. */
+export function moduleTimeoutCause(t: SharedTimeout, measured = true): string {
   const kib = Math.ceil(t.bytes / 1024);
   const bound = Math.round(t.boundMs / 1000);
   return t.atBound
     ? `a statement of ${kib} KiB did not finish within the ${bound} s bound (SQLSTATE 57014)`
-    : `a statement of ${kib} KiB was cancelled after ${(t.elapsedMs / 1000).toFixed(1)} s, before the ${bound} s bound (SQLSTATE 57014)`;
+    : `a statement of ${kib} KiB was cancelled ${measured ? `after ${(t.elapsedMs / 1000).toFixed(1)} s, ` : ''}before the ${bound} s bound (SQLSTATE 57014)`;
 }
 
 /** T35's module forms: the job ends, nothing saved. */
@@ -392,7 +392,7 @@ export async function fetchModule(name: string, into: string): Promise<ModuleFet
   const read = async (text: string, values: unknown[]): Promise<any[]> => {
     const out = await backend.sharedRead!(text, values);
     if (out.kind === 'read') return out.rows;
-    throw new FetchStop(out.kind === 'failed' && out.timeout ? moduleTimeoutCause(out.timeout) : out.detail);
+    throw new FetchStop(out.kind === 'failed' && out.timeout ? moduleTimeoutCause(out.timeout, false) : out.detail);
   };
   try {
     const listed = (await read(LIST_SQL, [name])).map(row => ({ rel: String(row.rel), mode: Number(row.mode), size: Number(row.size) }));

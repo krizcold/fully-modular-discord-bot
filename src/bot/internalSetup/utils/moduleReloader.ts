@@ -20,6 +20,7 @@ import { filesThatDidNotLoad, foldersOnOldMain, lastLoadedBefore, ModuleLoader, 
 import { outsideModules, runAsModule } from './moduleHandlers';
 import { beginHotLoad, endHotLoad } from './moduleHooks';
 import type { LeftOut } from '../fleet/discordState';
+import { getNodeName } from '../fleet/nodeName';
 import { dataPath } from '../../../utils/dataRoot';
 import { LoadedModule, ModuleManifest } from '../../types/moduleTypes';
 import { getPanelManager } from './panelManager';
@@ -45,6 +46,7 @@ import { compileEnded, compileStarted } from './compileRecord';
 import { dropCompiledNotes, endedChangeNotes } from './moduleChangeNote';
 import { dropPreviousVersion, previousVersionOf } from './previousVersion';
 import { forgetIntentLeftOut, intentLeftOut, namesOf } from './privilegedIntents';
+import { keptText, otherMachines, runningHere, runsOn, tellRunning } from './moduleMachines';
 import {
   applyOfStart, applyTails, closeWindow, endStart, INITIALIZER_LATE_MS, INITIALIZER_WAIT_MS, markLate, openWindow, startEndFailed, startModule,
   startFailureOf, startShaOf, startStateOf, type ModuleStart, type StartResult, type StartState,
@@ -91,8 +93,9 @@ function unfinishedChange(module: string): string | null {
   return state === 'e' || state === 'f' ? reloadRefusedText(module, state) : null;
 }
 
-/** A hot load that failed after the module's copy was unloaded. */
-export function notRunningText(module: string, error: string): string {
+/** A hot load that failed after the module's copy was unloaded; `elsewhere` names the other machines that run the module. */
+export function notRunningText(module: string, error: string, elsewhere: string[] = []): string {
+  if (elsewhere.length > 0) return `${module} does not run on this machine (${getNodeName()}) now, because it failed to load (${error}). It runs on ${namesOf(elsewhere)}. Reload it, update it or restart this machine's bot to try again.`;
   return `${module} does not run now, because it failed to load (${error}). Reload it, update it or restart the bot to try again.`;
 }
 
@@ -775,6 +778,37 @@ export function keepForLater(moduleName: string, commands: CapturedCommand[]): v
   if (commands.length > 0) undecided.set(moduleName, [...(undecided.get(moduleName) ?? []), ...commands]);
 }
 
+/** The reason last logged for each module whose commands another machine keeps on Discord. */
+const keptLogged = new Map<string, string>();
+
+/**
+ * Deletes commands that this machine no longer has from Discord, where every machine of the bot shares them. While
+ * another machine runs a version of the module that this one does not, or may run one, or while that cannot be read,
+ * they wait for removeUnservedCommands. Answers whether they were dealt with.
+ */
+async function deleteUnserved(client: Client, moduleName: string, commands: CapturedCommand[]): Promise<boolean> {
+  const standing = isAutoCleanupEnabled() ? withoutOwner(commands) : [];
+  const others = standing.length > 0 ? await otherMachines(moduleName) : null;
+  if (others) {
+    keepForLater(moduleName, standing);
+    const why = keptText(moduleName, others, !!getModuleRegistry().getModule(moduleName));
+    if (keptLogged.get(moduleName) !== why) console.log(`[Reloader] Kept the commands of ${moduleName} on Discord (${standing.map(c => c.name).join(', ')}): ${why}`);
+    keptLogged.set(moduleName, why);
+    return false;
+  }
+  keptLogged.delete(moduleName);
+  await deleteModuleCommandsFromDiscord(client, commands);
+  return true;
+}
+
+/** The pass's look at the commands that deleteUnserved left on Discord. */
+export async function removeUnservedCommands(client: Client): Promise<void> {
+  for (const moduleName of [...undecided.keys()]) {
+    if (isReloading(moduleName) || startStateOf(moduleName)) continue;
+    await removeDeadCommands(client, moduleName, []);
+  }
+}
+
 function takeUndecided(moduleName: string): CapturedCommand[] {
   const commands = undecided.get(moduleName) ?? [];
   undecided.delete(moduleName);
@@ -785,7 +819,7 @@ function takeUndecided(moduleName: string): CapturedCommand[] {
  * Removes the commands of unloaded copies from Discord, as at an uninstall, except those that a registered module has.
  * An apply calls it only once the previous version had its turn: Discord keeps a command's permissions under its id, and
  * a command that is deleted and created again gets a new one. A copy whose command file did not load, or that says its commands
- * are unknown, does not tell which it has, so there they wait for its next load.
+ * are unknown, does not tell which it has, so there they wait for its next load. Commands another machine may serve wait too.
  */
 export async function removeDeadCommands(client: Client, moduleName: string, commands: CapturedCommand[]): Promise<void> {
   if (stoppedServing()) return;
@@ -797,11 +831,20 @@ export async function removeDeadCommands(client: Client, moduleName: string, com
     return;
   }
   try {
-    await deleteModuleCommandsFromDiscord(client, dead);
-    if (!registered) await reRegisterSlashCommands(client, { runOrphanCleanup: false });
+    if (await deleteUnserved(client, moduleName, dead) && !registered) await reRegisterSlashCommands(client, { runOrphanCleanup: false });
   } catch (error) {
     console.error(`[Reloader] Could not remove the commands of ${moduleName} from Discord:`, error);
   }
+}
+
+/**
+ * Before a registration: a machine on another version deletes commands that no row speaks for. `ran` is the version that
+ * ran before the load.
+ */
+async function tellVersion(moduleName: string, ran: string | null): Promise<void> {
+  if (runningHere(moduleName) === ran) return;
+  const why = await tellRunning(moduleName);
+  if (why !== null) console.error(`[Reloader] Could not record in the database which version of ${moduleName} runs on this machine (${why}); a later check tries again, and until then another machine may delete the commands of this version from Discord`);
 }
 
 /** A load of one module and its outcome; `start` and `late` when a start was opened (decision 91). */
@@ -854,6 +897,7 @@ export async function loadModuleUnmarked(client: Client, moduleName: string): Pr
       closeWindow(start);
     }
 
+    await tellVersion(moduleName, existingModule?.sha ?? null);
     await reRegisterSlashCommands(client, { runOrphanCleanup: false });
 
     const action = existingModule ? 'Reloaded' : 'Loaded';
@@ -880,7 +924,7 @@ export async function unloadModuleUnmarked(client: Client, moduleName: string): 
   const existingModule = registry.getModule(moduleName);
 
   if (!existingModule) {
-    await deleteModuleCommandsFromDiscord(client, takeUndecided(moduleName));
+    await deleteUnserved(client, moduleName, takeUndecided(moduleName));
     return { success: true, moduleName, duration: Date.now() - start };
   }
 
@@ -889,8 +933,7 @@ export async function unloadModuleUnmarked(client: Client, moduleName: string): 
   try {
     await registry.unloadModule(moduleName);
     getMetricsCollector().dropModule(moduleName);
-    await deleteModuleCommandsFromDiscord(client, capturedCommands);
-    await reRegisterSlashCommands(client, { runOrphanCleanup: false });
+    if (await deleteUnserved(client, moduleName, capturedCommands)) await reRegisterSlashCommands(client, { runOrphanCleanup: false });
 
     console.log(`[Reloader] Unloaded: ${moduleName} (${Date.now() - start}ms)`);
     return { success: true, moduleName, duration: Date.now() - start };
@@ -985,7 +1028,7 @@ async function loadCompiled(client: Client, moduleName: string, compile: Compile
     success: loaded.success && failed === null, unloaded: loaded.unloaded ?? [],
     // A load that threw with its copy registered failed at Discord's command list.
     ownFiles: failed !== null || loaded.unloaded === undefined || loaded.notRunning === true,
-    ...(loaded.error === undefined ? {} : { error: loaded.notRunning ? notRunningText(moduleName, loaded.error) : loaded.error, cause: loaded.error }),
+    ...(loaded.error === undefined ? {} : { error: loaded.notRunning ? notRunningText(moduleName, loaded.error, await runsOn(moduleName)) : loaded.error, cause: loaded.error }),
     ...(failed ? { ...failed, inPart: true as const } : {}),
     ...(registered && registered !== running ? { failedCopy: registered } : {}),
     ...(loaded.note === undefined ? {} : { note: loaded.note }),
@@ -1194,6 +1237,7 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
 
     // 2. Unload only the accepted modules, all before the first load: one may import another's files
     const before = new Map(accepted.map(name => [name, recordedBefore(name)]));
+    const ran = new Map(accepted.map(name => [name, runningHere(name)]));
     for (const name of accepted) unloaded.set(name, await clearForLoad(name, targets.get(name)!.modulePath));
 
     // 3. Reload each module via ModuleLoader
@@ -1222,7 +1266,7 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
         recordLoadFailure(name);
         const cause = error?.message || String(error);
         const notRunning = await clearFailedLoad(name, unloaded.get(name)!);
-        const failure = fail(name, notRunning ? notRunningText(name, cause) : cause);
+        const failure = fail(name, notRunning ? notRunningText(name, cause, await runsOn(name)) : cause);
         failedUpdates.push(() => putBack(failure, cause, true));
         if (!begun.late) await endStart(begun, { failed: error });
       }
@@ -1240,6 +1284,7 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
     }
 
     // Discord is asked only now: the modules after a failed one are unloaded until their own load.
+    for (const [name, sha] of ran) await tellVersion(name, sha);
     for (const [name, commands] of unloaded) await removeDeadCommands(client, name, commands);
     if (result.reloaded.length > 0) {
       await reRegisterSlashCommands(client, { runOrphanCleanup: false });

@@ -43,6 +43,8 @@ export interface StatusRow {
   at: string;
   process_id: string;
   seq: number;
+  /** The version whose code the machine runs. */
+  running?: string | null;
 }
 
 export interface ModuleFileRow {
@@ -63,6 +65,8 @@ export function sharedRows() {
   const ops = new Map<string, Date>();
   /** NB4's shard_nodes as the liveness test of a journal line's writer reads it, by process id. */
   const nodes = new Map<string, { takeoverSeconds: number; live: boolean }>();
+  /** The machines of shard_nodes as MACHINES_SQL reads them, by node id. */
+  const machines = new Map<string, { name: string; live: boolean }>();
   const notices: string[] = [];
   /** The database's now() at each prune of shared_ops the pass sent. */
   const prunes: Date[] = [];
@@ -83,8 +87,9 @@ export function sharedRows() {
     files: Map<string, Map<string, ModuleFileRow>>;
     status: Set<string>;
     upserts: Array<{ module: string; node: string; row: StatusRow }>;
+    running: Array<{ module: string; node: string; running: string | null }>;
   };
-  const newTx = (): Tx => ({ docs: new Map(), ops: [], notices: [], lines: [], modules: new Map(), files: new Map(), status: new Set(), upserts: [] });
+  const newTx = (): Tx => ({ docs: new Map(), ops: [], notices: [], lines: [], modules: new Map(), files: new Map(), status: new Set(), upserts: [], running: [] });
   const txs = new Map<number, Tx>();
   const state = { fault: undefined as ((sql: string, params: unknown[] | undefined, client: number) => Fault | Promise<Fault | void>) | undefined };
 
@@ -118,6 +123,10 @@ export function sharedRows() {
       // decision 83's WHERE: another process's row is replaced; within one process only by a higher seq.
       if (!old || old.process_id !== u.row.process_id || old.seq < u.row.seq) rows.set(u.node, u.row);
       moduleStatus.set(u.module, rows);
+    }
+    for (const u of tx.running) {
+      const row = moduleStatus.get(u.module)?.get(u.node);
+      if (row) moduleStatus.get(u.module)!.set(u.node, { ...row, running: u.running });
     }
     for (const w of tx.lines) {
       if (w.kind === 'insert') {
@@ -188,6 +197,10 @@ export function sharedRows() {
       txOf(client).modules.set(String(p[0]), null);
       return row ? { rows: [{ rev: row.rev }], rowCount: 1 } : { rows: [], rowCount: 0 };
     }
+    if (sql === 'SELECT module, sha FROM smdb_data.shared_modules') {
+      const rows = [...modules].map(([module, row]) => ({ module, sha: row.sha }));
+      return { rows, rowCount: rows.length };
+    }
     if (sql === 'SELECT module, sha, version, updated_by FROM smdb_data.shared_modules') {
       const rows = [...modules].map(([module, row]) => ({ module, sha: row.sha, version: row.version, updated_by: row.updated_by }));
       return { rows, rowCount: rows.length };
@@ -202,7 +215,7 @@ export function sharedRows() {
       txOf(client).upserts.push({
         module: String(p[0]),
         node: String(p[1]),
-        row: { node_name: String(p[2]), sha: String(p[3]), state: String(p[4]), error: p[5] === null ? null : String(p[5]), at: String(p[6]), process_id: String(p[7]), seq: Number(p[8]) },
+        row: { node_name: String(p[2]), sha: String(p[3]), state: String(p[4]), error: p[5] === null ? null : String(p[5]), at: String(p[6]), process_id: String(p[7]), seq: Number(p[8]), running: p[9] == null ? null : String(p[9]) },
       });
       return { rows: [], rowCount: 1 };
     }
@@ -212,6 +225,25 @@ export function sharedRows() {
         .map(row => ({ module, node_name: row.node_name, sha: row.sha, error: row.error, version: modules.get(module)?.sha === row.sha ? modules.get(module)!.version : null })))
         .sort((a, b) => (a.module < b.module ? -1 : a.module > b.module ? 1 : a.node_name < b.node_name ? -1 : a.node_name > b.node_name ? 1 : 0));
       return { rows, rowCount: rows.length };
+    }
+    if (sql.startsWith('SELECT m.module, n.node_name, s.running, s.sha = m.sha AS current')) {
+      const rows = [...modules].filter(([module]) => p[0] === null || module === p[0]).flatMap(([module, row]) =>
+        [...machines].filter(([id, m]) => id !== p[1] && m.live).map(([id, m]) => {
+          const s = moduleStatus.get(module)?.get(id);
+          return { module, node_name: m.name, running: s?.running ?? null, current: s ? s.sha === row.sha : null };
+        }));
+      return { rows, rowCount: rows.length };
+    }
+    if (sql.startsWith('SELECT m.module, m.sha AS listed, s.sha, s.state, s.error, s.running')) {
+      const rows = [...modules].map(([module, row]) => {
+        const s = moduleStatus.get(module)?.get(String(p[0]));
+        return { module, listed: row.sha, sha: s?.sha ?? null, state: s?.state ?? null, error: s?.error ?? null, running: s?.running ?? null };
+      });
+      return { rows, rowCount: rows.length };
+    }
+    if (sql === 'UPDATE smdb_data.shared_module_status SET running = $3 WHERE module = $1 AND node_id = $2') {
+      txOf(client).running.push({ module: String(p[0]), node: String(p[1]), running: p[2] == null ? null : String(p[2]) });
+      return { rows: [], rowCount: moduleStatus.get(String(p[0]))?.has(String(p[1])) ? 1 : 0 };
     }
     if (sql === 'DELETE FROM smdb_data.shared_module_status WHERE module = $1') {
       txOf(client).status.add(String(p[0]));
@@ -340,6 +372,7 @@ export function sharedRows() {
     lines,
     lineLog,
     nodes,
+    machines,
     ops,
     notices,
     prunes,

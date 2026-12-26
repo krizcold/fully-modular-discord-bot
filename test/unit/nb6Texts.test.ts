@@ -43,6 +43,7 @@ describe('T35, the module forms', () => {
   it("the <cause> form a publish's refusal carries", async () => {
     const { moduleTimeoutCause } = await import('../../src/bot/internalSetup/utils/sharedModules');
     expect(moduleTimeoutCause(at)).toBe('a statement of 4096 KiB did not finish within the 671 s bound (SQLSTATE 57014)');
+    expect(moduleTimeoutCause(before)).toBe('a statement of 3 KiB was cancelled after 2.5 s, before the 31 s bound (SQLSTATE 57014)');
   });
 });
 

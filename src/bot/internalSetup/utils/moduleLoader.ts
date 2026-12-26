@@ -374,6 +374,7 @@ export class ModuleLoader {
     const module: LoadedModule = {
       manifest,
       path: modulePath,
+      sha: startShaOf(manifest.name),
       commands: [],
       events: new Map(),
       panels: [],
@@ -630,7 +631,16 @@ function sessionLacks(manifest: ModuleManifest, session: IntentsBitField): strin
   return `${needs} ${missing.length > 1 ? privileged[0] : 'It'} is a privileged intent, so it must also be enabled in the Discord Developer Portal.`;
 }
 
-/** Whether a refusal, or a `shared_module_status` row's error, is hotLoadRefusal's or startRefusal's for an intent: a later start of the bot loads the module. */
+/** How a `shared_module_status` row's error begins when the version was not tried: its files did not arrive, or the machine's last change of the module is not finished. */
+export const FETCH_NEEDS_RESTART = "it can't be applied until the machine is restarted";
+export const FETCH_FAILED = 'its files could not be fetched from the database';
+export const CHANGE_UNFINISHED = 'finishing its last change failed; the bot finishes it at its next start';
+
+/**
+ * Whether a refusal, or a `shared_module_status` row's error, says that the version is only not loaded yet: it is
+ * hotLoadRefusal's or startRefusal's for an intent, which a later start of the bot settles, or begins as one of the above.
+ */
 export function waitsForRestart(error: string): boolean {
+  if ([FETCH_NEEDS_RESTART, FETCH_FAILED, CHANGE_UNFINISHED].some(text => error.startsWith(text))) return true;
   return /^Needs the \w+(?:(?:, \w+)* and \w+)? gateway intents?(?: this session did not request; restart the bot to load it\.|, which (?:is|are) switched off for the application in the Discord Developer Portal; switch on [\w ,]+ there, then restart the bot to load the module\.)/.test(error);
 }

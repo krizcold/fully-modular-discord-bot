@@ -753,15 +753,16 @@ function notAppliedYet(operation: ModuleOperation, module: string, version: stri
   } else {
     const when = later.kind === 'start'
       ? `it applies the database's current version of ${module} after the bot's next start`
+      : later.kind === 'failed' ? `it does not try ${version} again until ${module} is updated, or uninstalled and installed again`
       : later.kind === 'after' ? `it tries again after ${new Date(later.at).toISOString()}` : 'it tries again at the next pass';
     text = `${module} ${version} is saved for every machine, but this machine could not apply it yet (${cause}); ${when}.`;
   }
   return { outcome: 'deferred', reason: null, error: cause, loaded: false, text };
 }
 
-async function applyLaterHere(module: string): Promise<ApplyLater> {
+async function applyLaterHere(module: string, sha: string): Promise<ApplyLater> {
   try {
-    return (await import('./moduleApply')).applyLaterOf(module);
+    return (await import('./moduleApply')).applyLaterOf(module, sha);
   } catch {
     return { kind: 'pass' };
   }
@@ -2213,7 +2214,7 @@ export class AppStoreManager {
       }, hold);
       change.applied = publisherAnswer(operation, moduleName, version ?? '', result);
     } catch (error) {
-      change.applied = notAppliedYet(operation, moduleName, version ?? '', error, await applyLaterHere(moduleName));
+      change.applied = notAppliedYet(operation, moduleName, version ?? '', error, await applyLaterHere(moduleName, answer.sha));
     } finally {
       if (s) dropStaged(s.dir);
       change.staged = null;

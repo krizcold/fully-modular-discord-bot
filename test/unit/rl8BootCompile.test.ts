@@ -261,7 +261,7 @@ describe('NB127: a boot compile that could not copy a file of a module', () => {
     expect(shared()).toEqual([`[Shared] m 1.0.0 could not be compiled on this machine at this start (${notCopiedError('m')}); this machine does not load it, and compiles it again at the next start`]);
     expect(rig.entry('m')).toMatchObject({ sha: s, built: null });
     expect(rig.entry('m')!.noCompile ?? null).toBeNull();
-    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: notCopiedError('m') })]);
+    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: `${notCopiedError('m')}; no version of it runs there` })]);
     expect(rig.entry('n')).toMatchObject({ built: { buildId: 'image-2' } });
   });
 
@@ -308,7 +308,7 @@ describe('NB131: a boot compile whose compiler could not write a file of a modul
     expect(shared()).toEqual([leftOut('m')]);
     expect(rig.dist('m')).toBeNull();
     expect(rig.entry('m')).toMatchObject({ sha: s, built: null });
-    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: notWrittenError('m') })]);
+    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', error: `${notWrittenError('m')}; no version of it runs there` })]);
     expect(rig.entry('n')).toMatchObject({ built: { buildId: 'image-2' } });
   });
 
@@ -325,7 +325,7 @@ describe('NB131: a boot compile whose compiler could not write a file of a modul
     expect(shared()).toEqual([leftOut('n')]);
     expect(rig.dist('n')).toBeNull();
     expect(rig.entry('n')).toMatchObject({ built: null });
-    expect(rig.status('n')).toEqual([expect.objectContaining({ state: 'failed', error: notWrittenError('n') })]);
+    expect(rig.status('n')).toEqual([expect.objectContaining({ state: 'failed', error: `${notWrittenError('n')}; no version of it runs there` })]);
     expect(rig.entry('m')).toMatchObject({ built: { buildId: 'image-1' } });
   });
 

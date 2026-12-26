@@ -707,6 +707,7 @@ describe('the boot rule and 49 step 7 (part 16)', () => {
     guardUncaught(new Error(message));
     closeWindow(start);
     _resetModuleCrashes();
+    getModuleRegistry().unregister(module);
   }
 
   it('257: a version in place whose line reached 2: heldSha (failedSha unchanged), a failed status, T1 in-place once; its boot start is skipped', async () => {
@@ -716,7 +717,7 @@ describe('the boot rule and 49 step 7 (part 16)', () => {
     rig.state.lines.length = 0;
     recoverModuleApplies();
     recoverModuleApplies();
-    expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, failedSha: null, status: { state: 'failed', sha: s, error: 'the bot stopped twice while it was starting it (second stop)' } });
+    expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, failedSha: null, status: { state: 'failed', sha: s, error: 'the bot stopped twice while it was starting it (second stop); no version of it runs there' } });
     expect(shared()).toEqual(['[Shared] The bot stopped twice while it was starting m 1.0.0 on this machine (the error at the second stop: second stop); this machine does not load m until it is updated, or uninstalled and installed again']);
     expect(onModuleCode({ name: 'm', path: path.join(rig.state.source, 'm'), version: '1.0.0' })).toBe('skip');
     expect(rig.live('m')).toEqual(S_FILES);
@@ -747,7 +748,7 @@ describe('the boot rule and 49 step 7 (part 16)', () => {
     crashedStart('m', s, '1.0.0', 'second stop');
     rig.state.lines.length = 0;
     recoverModuleApplies();
-    expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, failedSha: t });
+    expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, failedSha: t, status: { state: 'failed', sha: t, error: expect.stringMatching(/; the previous version did not load either \(the bot stopped twice while it was starting it \(second stop\)\); no version of it runs there$/) } });
     expect(shared()).toEqual(['[Shared] The bot stopped twice while it was starting m 1.0.0 on this machine (the error at the second stop: second stop); this machine does not load m until it is updated, or uninstalled and installed again']);
     fakeLoader.loads = [];
     await rig.pass();

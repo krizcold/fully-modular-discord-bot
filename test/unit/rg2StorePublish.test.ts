@@ -55,13 +55,14 @@ vi.mock('../../src/bot/internalSetup/utils/moduleApply', async orig => {
   return {
     ...real,
     applyModuleChange: (...args: unknown[]) => (h.applyFails ? Promise.reject(h.applyFails) : real.applyModuleChange(...args)),
-    applyLaterOf: (module: string) => h.later ?? real.applyLaterOf(module),
+    applyLaterOf: (module: string, sha?: string) => h.later ?? real.applyLaterOf(module, sha),
   };
 });
 
 import fs from 'fs';
 import { dataPath } from '../../src/utils/dataRoot';
 import { AppStoreManager, StoreWriteError, stagedHeld, type PublishedChange } from '../../src/bot/internalSetup/utils/appStoreManager';
+import { readStoreRecord, writeStoreRecord } from '../../src/bot/internalSetup/utils/sharedRecords';
 import { moduleRelRefusal } from '../../src/bot/internalSetup/utils/sharedModules';
 import { applyRig, moduleShaOfFiles } from '../helpers/nb6ApplyRig';
 
@@ -192,6 +193,20 @@ describe("decision 42's texts for a publish that stored nothing", () => {
     expect(error.message).toBe('This data was deleted after your change read it, so your change was not saved. Reload to see the current values, then try again.');
     expect(error.by).toBeUndefined();
     expect(staged()).toEqual([]);
+  });
+});
+
+describe('E1: an install stored, whose apply here threw', () => {
+  it('names no next try for a version that failed to load here', async () => {
+    clone(V1);
+    const m = new AppStoreManager();
+    const read = readStoreRecord();
+    if (!read.ok) throw new Error(read.reason);
+    read.record.modules.m = { sha: 'absent', stamp: null, files: {}, main: null, built: null, failedSha: moduleShaOfFiles(V1), retryAt: null, heldSha: null, status: null, applying: null };
+    writeStoreRecord(read.record);
+    h.applyFails = new Error('injected apply failure');
+    const change = await m.installModule('m', REPO) as PublishedChange;
+    expect(change.applied?.text).toBe('m 1.0.0 is saved for every machine, but this machine could not apply it yet (injected apply failure); it does not try 1.0.0 again until m is updated, or uninstalled and installed again.');
   });
 });
 

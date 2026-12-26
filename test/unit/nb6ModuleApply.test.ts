@@ -113,7 +113,7 @@ describe('the apply', () => {
     const v = await rig.publish('m', { ...U_FILES, 'v3.js': '3' }, '3.0.0');
     const record = readStoreRecord();
     if (!record.ok) throw new Error(record.reason);
-    record.record.modules.m = { ...record.record.modules.m, retryAt: Date.now() + 60_000 };
+    record.record.modules.m = { ...record.record.modules.m, retryAt: Date.now() + 60_000, failure: { sha: v, error: 'the compile failed' } };
     writeStoreRecord(record.record);
     await rig.pass();
     expect(fakeLoader.loads).toEqual([]);
@@ -226,21 +226,22 @@ describe('the status rows', () => {
     expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'applied', sha: v, error: null })]);
   });
 
-  it('row 267: step 0 drops a status whose entry main is not tag0 and sends nothing', async () => {
+  it('row 267: step 0 drops a status whose entry main is not tag0, and the end of the pass writes the row from what stands here', async () => {
     const s = await rig.publish('m', S_FILES);
     rig.state.rows.fault = sql => (sql.startsWith('INSERT INTO smdb_data.shared_module_status') ? pgError('40P01', 'deadlock detected') : undefined);
     await rig.apply('m', s);
     rig.state.rows.fault = undefined;
     const record = readStoreRecord();
     if (!record.ok) throw new Error(record.reason);
+    const dropped = record.record.modules.m.status!;
     record.record.modules.m = { ...record.record.modules.m, main: '0' };
     writeStoreRecord(record.record);
     const sent = () => rig.state.pg.sent.filter(q => q.sql.startsWith('INSERT INTO smdb_data.shared_module_status')).length;
     const before = sent();
     await rig.pass();
-    expect(sent()).toBe(before);
-    expect(rig.status('m')).toEqual([]);
-    expect(rig.entry('m')?.status).toBeNull();
+    expect(sent()).toBe(before + 1);
+    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'applied', sha: s, seq: dropped.seq + 1 })]);
+    expect(rig.entry('m')).toMatchObject({ main: '1:ALPHA', status: null });
   });
 
   it('row 311: a clock stepped back between two status writes of one process: the later status carries the higher seq and wins', async () => {
@@ -291,8 +292,8 @@ describe('a held version', () => {
     expect(rig.live('m')).toEqual(S_FILES);
     expect(fakeLoader.loads).toEqual([{ module: 'm', sha: u }]);
     expect(fakeLoader.compileCalls).toBe(compiles + 2);
-    expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, failedSha: u, built: { sha: s, buildId: null } });
-    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, error: 'index.js threw: boom' })]);
+    expect(rig.entry('m')).toMatchObject({ sha: s, heldSha: s, failedSha: u, built: { sha: s, buildId: null }, failure: { sha: u, error: 'index.js threw: boom' } });
+    expect(rig.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, error: 'index.js threw: boom; no version of it runs there' })]);
     expect(rig.state.lines).toContain('[Reloader] m 1.0.0 was not loaded: this machine holds it back after the bot stopped twice while it was starting it (see smdb appstore installed)');
     expect(shared()).toEqual([
       '[Shared] m 2.0.0 from BRAVO failed to load on this machine (index.js threw: boom); this machine does not try 2.0.0 again until m is updated, or uninstalled and installed again. It keeps the previous version on disk but does not load it: that version is held back after the bot stopped twice while it was starting it',

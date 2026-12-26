@@ -27,7 +27,7 @@ import { endStart, markLate, startModule, type ModuleStart } from '../../src/bot
 import { clearLoadFailures, recordLoadFailure } from '../../src/bot/internalSetup/utils/loadFailures';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
-import { commandsOf, removeDeadCommands, type CapturedCommand } from '../../src/bot/internalSetup/utils/moduleReloader';
+import { commandsOf, removeDeadCommands, removeUnservedCommands, type CapturedCommand } from '../../src/bot/internalSetup/utils/moduleReloader';
 
 const rig = applyRig();
 const files = (version: string) => ({ 'module.json': JSON.stringify({ name: 'm', version }) });
@@ -63,6 +63,7 @@ beforeEach(async () => {
   vi.spyOn(registry, 'getAllModules').mockImplementation(() => (h.running ? [h.running as any] : []));
   vi.spyOn(registry, 'unloadModule').mockImplementation(async () => { h.running = null; return true; });
   h.running = null;
+  await removeUnservedCommands({} as any);
   h.onDiscord = ['kept', 'dropped', 'added', 'other'].map(name => ({ id: name, name, type: 1 }));
   h.deleted = [];
   starts = [];
@@ -94,11 +95,15 @@ describe('the commands on Discord after an apply', () => {
     reloaderFakes.loadModuleUnmarked = load;
   }
 
-  it('an update that fails: nothing is deleted, also when the version put back is reloaded; the next version that loads deletes what it does not have', async () => {
+  it('an update that fails: nothing is deleted at once; on the only machine a reload of the version put back deletes what only the failed one had', async () => {
     await failsHere(await versionOneRuns());
     expect(h.deleted).toEqual([]);
     await removeDeadCommands({} as any, 'm', commandsOf(module(...V1)));
-    expect(h.deleted).toEqual([]);
+    expect(h.deleted).toEqual(['added']);
+  });
+
+  it('an update that fails, then a version that loads: what that version does not have is deleted', async () => {
+    await failsHere(await versionOneRuns());
     expect(await rig.apply('m', await rig.publish('m', files('3.0.0'), '3.0.0'))).toMatchObject({ outcome: 'applied' });
     expect(h.deleted.sort()).toEqual(['added', 'dropped']);
   });

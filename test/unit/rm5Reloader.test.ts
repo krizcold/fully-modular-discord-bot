@@ -26,6 +26,9 @@ const h = vi.hoisted(() => ({
   slashThrow: null as null | Error,
   notLoaded: [] as Array<{ file: string; error: string }>,
   oldMains: [] as string[],
+  others: null as null | { runs: string[]; unreported: string[] },
+  /** What the write of the running version answers. */
+  tellFails: null as null | string,
 }));
 
 vi.mock('child_process', async orig => {
@@ -63,12 +66,19 @@ vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({
     }
   },
 }));
+vi.mock('../../src/bot/internalSetup/utils/moduleMachines', async orig => ({
+  ...(await orig<any>()),
+  otherMachines: async () => h.others,
+  tellRunning: async (name: string) => { h.order.push(`tell ${name} ${h.modules.get(name)?.sha}`); return h.tellFails; },
+  runsOn: async () => h.others?.runs ?? [],
+}));
 vi.mock('../../src/bot/internalSetup/utils/moduleEventManager', () => ({ getModuleEventManager: () => ({ registerListener: () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({ getPanelManager: () => ({ registerPanel: () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/ipcToggleHandler', () => ({ applyComponentToggleState: async () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({
   reRegisterSlashCommands: async () => {
     h.registrations += 1;
+    if (h.tellFails !== null || h.order.some(step => step.startsWith('tell'))) h.order.push('register');
     if (h.slashThrow) throw h.slashThrow;
   },
 }));
@@ -86,6 +96,7 @@ vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({
 }));
 
 import { dataPath } from '../../src/utils/dataRoot';
+import { getNodeName } from '../../src/bot/internalSetup/fleet/nodeName';
 import { storeRecordPath } from '../../src/bot/internalSetup/utils/sharedRecords';
 import { setStoppedServingHook, STOPPED_SERVING_TEXT } from '../../src/bot/internalSetup/utils/servingGate';
 import { clearLoadFailures, getLoadFailures } from '../../src/bot/internalSetup/utils/loadFailures';
@@ -93,7 +104,7 @@ import {
   _resetModuleCrashes, lateStarts, openStarts, startFailureOf, starting, startModule,
 } from '../../src/bot/internalSetup/utils/moduleCrashes';
 import {
-  isReloading, loadModuleUnmarked, markReloading, reloadModule, reloadModules, reloadRefusedText, removeDeadCommands, unloadModuleFromMemory, unmarkReloading,
+  isReloading, loadModuleUnmarked, markReloading, reloadModule, reloadModules, reloadRefusedText, removeDeadCommands, removeUnservedCommands, unloadModuleFromMemory, unmarkReloading,
 } from '../../src/bot/internalSetup/utils/moduleReloader';
 
 const client = {} as any;
@@ -152,6 +163,8 @@ beforeEach(() => {
   h.slashThrow = null;
   h.notLoaded = [];
   h.oldMains = [];
+  h.others = null;
+  h.tellFails = null;
   h.load = async manifest => fakeModule(manifest.name);
   h.compile = cb => cb(null, '', '');
   _resetModuleCrashes();
@@ -696,5 +709,120 @@ describe('NB133: a process that stopped serving while it compiled', () => {
     expect(result.error).toBe(STOPPED_SERVING_TEXT);
     expect(h.order).toEqual([]);
     expect(h.modules.get('m')).toBe(old);
+  });
+});
+
+describe('NB145: a module that another machine of the bot runs', () => {
+  const HERE = getNodeName();
+  const onDiscord = (...names: string[]) => { h.onDiscord = names.map(name => ({ id: name, name, type: 1 })); };
+  beforeEach(() => {
+    h.cleanup = true;
+    onDiscord('m-cmd', 'n-cmd');
+    h.others = { runs: ['BRAVO'], unreported: [] };
+    for (const name of ['m', 'n']) {
+      manifestOf(name);
+      h.modules.set(name, fakeModule(name, () => undefined));
+    }
+    h.load = async () => { throw new Error('boom'); };
+  });
+  afterEach(async () => {
+    h.others = null;
+    h.modules.clear();
+    await removeUnservedCommands(client);
+  });
+  const NOT_HERE = (name: string) => `${name} does not run on this machine (${HERE}) now, because it failed to load (boom). It runs on BRAVO. Reload it, update it or restart this machine's bot to try again.`;
+
+  it('a reload that fails: its commands stay, and the answer names where it runs and where not', async () => {
+    expect((await reloadModule(client, 'm')).error).toBe(NOT_HERE('m'));
+    expect(h.deleted).toEqual([]);
+    expect(h.registrations).toBe(0);
+    expect(logs).toContain('[Reloader] Kept the commands of m on Discord (m-cmd): m runs on BRAVO');
+  });
+
+  it('a bulk reload that fails: the same for each module', async () => {
+    const result = await reloadModules(client, ['m', 'n']);
+    expect(result.failed).toEqual(['m', 'n'].map(moduleName => ({ moduleName, error: NOT_HERE(moduleName) })));
+    expect(h.deleted).toEqual([]);
+  });
+
+  it('an unload: its commands stay until no other machine runs it', async () => {
+    expect(await unloadModuleFromMemory(client, 'm')).toMatchObject({ success: true });
+    expect(h.deleted).toEqual([]);
+    expect(h.registrations).toBe(0);
+    expect(await unloadModuleFromMemory(client, 'm')).toMatchObject({ success: true });
+    expect(h.deleted).toEqual([]);
+    await removeUnservedCommands(client);
+    expect(h.deleted).toEqual([]);
+    h.others = null;
+    await removeUnservedCommands(client);
+    expect(h.deleted).toEqual(['m-cmd']);
+  });
+
+  it('the look at the kept commands leaves a module alone that is starting, being reloaded or runs here again', async () => {
+    await unloadModuleFromMemory(client, 'm');
+    h.others = null;
+    markReloading('m');
+    await removeUnservedCommands(client);
+    unmarkReloading('m');
+    expect(h.deleted).toEqual([]);
+    startModule('m', 's1', '1.0.0', dataPath('rm5mods', 'm'));
+    await removeUnservedCommands(client);
+    expect(h.deleted).toEqual([]);
+    _resetModuleCrashes();
+    h.modules.set('m', fakeModule('m', () => undefined));
+    await removeUnservedCommands(client);
+    expect(h.deleted).toEqual([]);
+  });
+
+  it('a reload whose new copy lacks a command that another machine serves: it stays until no other version runs there', async () => {
+    h.load = async () => fakeModule('m');
+    expect(await reloadModule(client, 'm')).toMatchObject({ success: true });
+    expect(h.deleted).toEqual([]);
+    expect(logs).toContain('[Reloader] Kept the commands of m on Discord (m-cmd): another version of m runs on BRAVO');
+    h.others = null;
+    await removeUnservedCommands(client);
+    expect(h.deleted).toEqual(['m-cmd']);
+  });
+
+  it.each([[null], ['connect ECONNREFUSED']])('a load of another version: the row names it before its commands are registered (the write answers %s)', async fails => {
+    h.tellFails = fails;
+    h.modules.set('m', { ...fakeModule('m'), sha: 's1' });
+    h.load = async () => ({ ...fakeModule('m'), sha: 's2' });
+    expect(await loadModuleUnmarked(client, 'm')).toMatchObject({ success: true });
+    expect(h.order).toEqual(['unload m', 'load m', 'tell m s2', 'register']);
+    expect(errors).toEqual(fails === null ? [] : ['[Reloader] Could not record in the database which version of m runs on this machine (connect ECONNREFUSED); a later check tries again, and until then another machine may delete the commands of this version from Discord']);
+  });
+
+  it('a load of the version that ran writes no row', async () => {
+    h.modules.set('m', { ...fakeModule('m'), sha: 's1' });
+    h.load = async () => ({ ...fakeModule('m'), sha: 's1' });
+    await loadModuleUnmarked(client, 'm');
+    expect(h.order).toEqual(['unload m', 'load m']);
+  });
+
+  it.each([[null], ['connect ECONNREFUSED']])('a bulk reload: the row of each module whose running version changed is corrected before any registration (the write answers %s)', async fails => {
+    h.tellFails = fails;
+    h.others = null;
+    manifestOf('o');
+    h.modules.delete('m');
+    for (const name of ['n', 'o']) h.modules.set(name, { ...fakeModule(name), sha: 's1' });
+    h.load = async ({ name }) => {
+      if (name === 'n') throw new Error('boom');
+      return { ...fakeModule(name), sha: name === 'm' ? 's2' : 's1' };
+    };
+    h.modules.get('n').commands = [{ name: 'n-cmd' }];
+    expect(await reloadModules(client, ['m', 'n', 'o'])).toMatchObject({ reloaded: ['m', 'o'] });
+    expect(h.order.filter(step => /^(tell|register)/.test(step))).toEqual(['tell m s2', 'tell n undefined', 'register', 'register']);
+    const failed = (name: string) => `[Reloader] Could not record in the database which version of ${name} runs on this machine (connect ECONNREFUSED); a later check tries again, and until then another machine may delete the commands of this version from Discord`;
+    expect(errors.filter(line => line.includes('Could not record'))).toEqual(fails === null ? [] : ['m', 'n'].map(failed));
+  });
+
+  it('with Auto Cleanup off nothing is kept for later', async () => {
+    h.cleanup = false;
+    await unloadModuleFromMemory(client, 'm');
+    h.cleanup = true;
+    h.others = null;
+    await removeUnservedCommands(client);
+    expect(h.deleted).toEqual([]);
   });
 });

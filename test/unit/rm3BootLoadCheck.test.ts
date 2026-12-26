@@ -214,7 +214,7 @@ describe('the status rows the load check sends', () => {
     expect(rig.apply.status('n')).toEqual([expect.objectContaining({ state: 'failed', sha: nu, error: 'n threw' })]);
   });
 
-  it('rm3 put-back threw: a module whose put-back threw writes nothing more, its pending status is not sent', async () => {
+  it('rm3 put-back threw: a module whose put-back threw keeps its open change, its pending status is not sent and its row says why it is not loaded', async () => {
     const ms = await rig.inPlace('m', '1.0.0');
     await rig.inPlace('n', '1.0.0');
     const mu = await rig.publish('m', '2.0.0');
@@ -245,8 +245,8 @@ describe('the status rows the load check sends', () => {
     expect(rig.apply.state.lines).toContain('[Error] m: finishing its start failed (EPERM: injected, rename); the bot finishes it at its next start, and until then this machine applies no change of m');
     expect(rig.loaded()).toEqual(['n@1.0.0']);
     expect(pendingSeq).toBeGreaterThan(0);
-    expect(rig.apply.entry('m')).toMatchObject({ applying: { from: ms, to: mu }, status: { seq: pendingSeq } });
-    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'applied', sha: ms })]);
+    expect(rig.apply.entry('m')).toMatchObject({ applying: { from: ms, to: mu }, status: null });
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: mu, running: null, error: 'finishing its last change failed; the bot finishes it at its next start; no version of it runs there' })]);
     expect(rig.apply.status('m').some(row => (row as { seq?: number }).seq === pendingSeq)).toBe(false);
   });
 });

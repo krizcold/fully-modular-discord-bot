@@ -34,6 +34,7 @@ import * as dm from '../../src/bot/internalSetup/utils/dataManager';
 import { _resetRowQueue, useWebuiSessions } from '../../src/bot/internalSetup/utils/sharedStore';
 import { _resetSharedMirror } from '../../src/bot/internalSetup/utils/sharedMirror';
 import { MODULE_STATUS_SQL } from '../../src/bot/internalSetup/utils/moduleApply';
+import { CHANGE_UNFINISHED, FETCH_FAILED, FETCH_NEEDS_RESTART } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { BotManager, inLocalOp } from '../../src/webui/botManager';
 import { createAppStoreRoutes } from '../../src/webui/routes/appstore';
 import { forks } from '../helpers/forkMock';
@@ -122,7 +123,7 @@ async function committed(...statements: Array<[string, unknown[]]>): Promise<voi
 
 /** The status upsert a machine's applyModuleChange sends (moduleApply.ts sendStatus's values). */
 const status = (module: string, node: string, sha: string, state: 'applied' | 'failed', error: string | null, seq: number, processId = `p-${node}`): [string, unknown[]] =>
-  [MODULE_STATUS_SQL, [module, `id-${node}`, node, sha, state, error, `2026-11-08T04:0${seq}:00.000Z`, processId, seq]];
+  [MODULE_STATUS_SQL, [module, `id-${node}`, node, sha, state, error, `2026-11-08T04:0${seq}:00.000Z`, processId, seq, null]];
 
 /** The module row publishModule's manifest upsert stores (helpers/sharedRows.ts's model of it). */
 const moduleRow = (module: string, sha: string, version: string | null): [string, unknown[]] =>
@@ -176,6 +177,16 @@ describe("row 63: a version that failed to load on a machine (test 10)", () => {
       `m 2.0.0 is not loaded on BRAVO yet: ${needs}`,
       `m 2.0.0 failed to load on CHARLIE: boom: ${needs}`,
     ]);
+  });
+
+  it.each([
+    [FETCH_NEEDS_RESTART, ' (EIO)'], [FETCH_FAILED, ' (timeout); the machine tries again at every check'], [CHANGE_UNFINISHED, '; no version of it runs there'],
+  ])('NB145: a version that was not tried is not said to have failed (%s)', async (reason, rest) => {
+    await committed(moduleRow('m', SHA_2, '2.0.0'));
+    await committed(status('m', 'BRAVO', SHA_2, 'failed', reason + rest, 1));
+    const { moduleFailures } = (await route('/bundle')).body;
+    expect(moduleFailures).toEqual([{ module: 'm', version: '2.0.0', machine: 'BRAVO', error: reason + rest, waiting: true }]);
+    expect(panel().appStoreFailureLines(moduleFailures)).toEqual([`m 2.0.0 is not loaded on BRAVO yet: ${reason}${rest}`]);
   });
 
   it('no failure, no line (guard)', () => {

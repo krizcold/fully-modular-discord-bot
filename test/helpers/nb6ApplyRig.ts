@@ -14,6 +14,7 @@ import { publishModule, unpublishModule } from '../../src/bot/internalSetup/util
 import {
   _resetModuleApply, _setModuleDirs, applyModuleChange, modulePassStep, setModuleApplyClient, type ApplyResult, type ModuleChange,
 } from '../../src/bot/internalSetup/utils/moduleApply';
+import { resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { _resetModuleCrashes } from '../../src/bot/internalSetup/utils/moduleCrashes';
 import { setBackendKind } from './backendKind';
 import { setView } from './nb6Mirror';
@@ -106,6 +107,7 @@ export function applyRig() {
       for (const dir of [state.source, state.build, state.dist]) fs.mkdirSync(dir, { recursive: true });
       _setModuleDirs({ source: state.source, build: state.build, dist: state.dist, backups: state.backups, buildFile: path.join(state.root, 'dist', '.build-complete') });
       fakeLoader.reset(state.source);
+      resetModuleRegistry();
       setModuleApplyClient({} as Client);
     },
     async teardown(): Promise<void> {

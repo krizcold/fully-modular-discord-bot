@@ -58,12 +58,28 @@ export interface ModuleEntry {
   retryAt: number | null;
   /** Decision 80: a version held back in place after it stopped the bot twice while it started. */
   heldSha?: string | null;
-  /** A version that process did not load only because of an intent it could not have; the next start tries it. The entry's own `sha` when that version is in place. */
-  waiting?: { sha: string; processId: string };
+  /** A version that process did not load only because of an intent it could not have; the next start tries it. The entry's own `sha` when that version is in place. `error`: why another version than the one in place waits. */
+  waiting?: { sha: string; processId: string; error?: string };
+  /** Why the version in place is not loaded, as its last failed start, its hold or the reason that left it out says. */
+  notLoaded?: string;
   /** The version whose failure this machine's row speaks of while another one is in place, and that failure without what the row says of the one in place. */
   failure?: { sha: string; error: string };
   status?: PendingStatus | null;
   applying?: ApplyingIntent | null;
+}
+
+/** What the 'failed' row of a machine that runs no version of the module says to a reader; the bot itself reads the row's `running`. */
+export const noneRuns = (error: string): string => (error.endsWith('.') ? `${error} No version of it runs there.` : `${error}; no version of it runs there`);
+
+export const bothFailed = (error: string, previous: string): string => `${error}; the previous version did not load either (${previous})`;
+
+/** What the row of a machine whose version in place is not loaded says, beside the update that failed or waits there. */
+export function inPlaceFailure(entry: ModuleEntry, error: string): { sha: string; error: string } {
+  const { failure, waiting } = entry;
+  if (failure) return { sha: failure.sha, error: noneRuns(bothFailed(failure.error, error)) };
+  // The reason it waits stays whole at the start: the App Store tab knows a version that waits by it (waitsForRestart).
+  if (waiting?.error !== undefined && waiting.sha !== entry.sha) return { sha: waiting.sha, error: noneRuns(`${waiting.error} The previous version did not load either (${error})`) };
+  return { sha: entry.sha, error: noneRuns(error) };
 }
 
 export interface DocRecord {

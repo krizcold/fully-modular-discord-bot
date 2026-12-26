@@ -87,7 +87,7 @@ describe('a first install whose intent the session did not request', () => {
     expect(rig.loaded()).toEqual([]);
     expect(rig.apply.live('m')).toBeNull();
     expect(rig.apply.entry('m')).toMatchObject({ sha: 'absent', failedSha: null, retryAt: null, applying: null });
-    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ sha: u, error: NEEDS })]);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ sha: u, error: `${NEEDS} No version of it runs there.` })]);
     expect(rig.apply.backupsOf('m')).toEqual([expect.stringMatching(/^m-\d+-waiting$/)]);
     expect(shared()).toEqual([`[Shared] m 1.0.0 from BRAVO is not loaded on this machine yet: ${NEEDS}`]);
     expect(saysFailed()).toEqual([]);
@@ -96,7 +96,7 @@ describe('a first install whose intent the session did not request', () => {
     await rig.apply.pass();
     expect(rig.compiles.calls).toEqual([]);
     expect(rig.apply.live('m')).toBeNull();
-    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ sha: u, error: NEEDS })]);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ sha: u, error: `${NEEDS} No version of it runs there.` })]);
   });
 
   it('the restart loads it with its intent requested and its commands started; the row is replaced and nothing says it failed', async () => {
@@ -154,7 +154,7 @@ describe('a first install whose intent the session did not request', () => {
     expect(rig.apply.status('m')).toEqual([]);
     expect(await rig.publish('m', '1.0.0', needing('1.0.0'))).toBe(u);
     await rig.apply.pass();
-    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ sha: u, error: NEEDS })]);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ sha: u, error: `${NEEDS} No version of it runs there.` })]);
     await restart();
     expect(rig.loaded()).toEqual(['m@1.0.0']);
   });
@@ -188,19 +188,18 @@ describe('an update whose new version needs an intent the session did not reques
   it.each([
     ['the main database is the same', 1],
     ['the main database changed', 2],
-  ])('the row goes back to the version that runs (%s): the pass drops the waiting mark and does nothing else', async (_what, epoch) => {
+  ])('the row goes back to the version that runs (%s): the pass drops the waiting mark, writes the row of that version and does nothing else', async (_what, epoch) => {
     const s = await rig.inPlace('m', '1.0.0');
     await rig.apply.apply('m', await rig.publish('m', '2.0.0', needing('2.0.0')));
     const { waiting, ...rest } = rig.apply.entry('m')!;
     expect(waiting).toBeDefined();
     await rig.apply.unpublish('m');
     expect(await rig.publish('m', '1.0.0')).toBe(s);
-    const status = rig.apply.status('m').map(row => ({ ...row }));
     rig.compiles.calls = [];
     setView(epoch, 'ALPHA');
     await modulePassStep({ tag0: `${epoch}:ALPHA` });
     expect(rig.apply.entry('m')).toEqual({ ...rest, main: `${epoch}:ALPHA` });
-    expect(rig.apply.status('m')).toEqual(status);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'applied', sha: s, error: null, running: s })]);
     expect(rig.compiles.calls).toEqual([]);
     expect(rig.loaded()).toEqual(['m@1.0.0']);
     expect(rig.apply.live('m')).toEqual(moduleFiles('m', '1.0.0'));
@@ -420,7 +419,7 @@ describe('every other refused or failed load is a failed version as before', () 
     rig.code.clear();
     await restart();
     expect(rig.loaded()).toEqual([]);
-    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, error: 'index.js threw: boom' })]);
+    expect(rig.apply.status('m')).toEqual([expect.objectContaining({ state: 'failed', sha: u, error: 'index.js threw: boom; no version of it runs there' })]);
   });
 
   it.each([
@@ -518,7 +517,7 @@ describe('two machines whose sessions differ', () => {
     session(Guilds, GuildMembers);
     await rig.apply.pass();
     expect(rig.loaded()).toEqual([]);
-    expect(rows()).toEqual({ BRAVO: ['applied', null], ALPHA: ['failed', NEEDS] });
+    expect(rows()).toEqual({ BRAVO: ['applied', null], ALPHA: ['failed', `${NEEDS} No version of it runs there.`] });
     await restart();
     expect(rig.loaded()).toEqual(['m@1.0.0']);
     expect(rows()).toEqual({ BRAVO: ['applied', null], ALPHA: ['applied', null] });

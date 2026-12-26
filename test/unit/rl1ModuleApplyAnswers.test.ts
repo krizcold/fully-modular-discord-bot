@@ -22,11 +22,11 @@ afterEach(() => rig.teardown());
 const TAIL = 'The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
 const res = (r: Partial<ApplyResult>): ApplyResult => ({ outcome: 'deferred', reason: null, error: null, loaded: false, ...r });
 
-function setEntry(module: string, fields: { retryAt?: number | null; from?: string; heldSha?: string }): void {
+function setEntry(module: string, fields: { retryAt?: number | null; failedSha?: string; from?: string; heldSha?: string; failure?: { sha: string; error: string } }): void {
   const read = readStoreRecord();
   if (!read.ok) throw new Error(read.reason);
   read.record.modules[module] = {
-    sha: 'absent', stamp: null, files: {}, main: null, built: null, failedSha: null, retryAt: fields.retryAt ?? null, heldSha: fields.heldSha ?? null,
+    sha: 'absent', stamp: null, files: {}, main: null, built: null, failedSha: fields.failedSha ?? null, retryAt: fields.retryAt ?? null, heldSha: fields.heldSha ?? null, ...(fields.failure ? { failure: fields.failure } : {}),
     ...(fields.from === undefined ? {} : { applying: { from: fields.from, to: 'x', backup: null, displaced: 'backups', tag: null, version: null, updatedBy: null } }),
   } as any;
   writeStoreRecord(read.record);
@@ -52,6 +52,21 @@ describe('rl1 applyLaterOf', () => {
     const at = Date.now() + 60_000;
     setEntry('m', { retryAt: at });
     expect(applyLaterOf('m')).toEqual({ kind: 'after', at });
+  });
+
+  it('a version that failed to load is not tried again, whatever retryAt says; another one is', () => {
+    const at = Date.now() + 60_000;
+    setEntry('m', { retryAt: at, failedSha: 'u' });
+    expect(applyLaterOf('m', 'u')).toEqual({ kind: 'failed' });
+    expect(applyLaterOf('m', 'v')).toEqual({ kind: 'after', at });
+    expect(applyLaterOf('m')).toEqual({ kind: 'after', at });
+  });
+
+  it('the wait of one version is not that of the next', () => {
+    const at = Date.now() + 60_000;
+    setEntry('m', { retryAt: at, failure: { sha: 'u', error: 'boom' } });
+    expect(applyLaterOf('m', 'u')).toEqual({ kind: 'after', at });
+    expect(applyLaterOf('m', 'v')).toEqual({ kind: 'pass' });
   });
 
   it('a retryAt equal to now is due, so it is tried at the next pass', () => {

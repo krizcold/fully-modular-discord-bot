@@ -31,6 +31,8 @@ vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', () => ({
 }));
 
 import { Client, GatewayIntentBits } from 'discord.js';
+// First: reached from inside the mocked registerCommands, it would load moduleReloader with the real one.
+import '../../src/bot/internalSetup/utils/moduleRegistry';
 import { IngestService } from '../../src/bot/internalSetup/ingest/ingestService';
 import { SubscriptionNotifier } from '../../src/bot/internalSetup/utils/subscriptionNotifier';
 import * as notifications from '../../src/bot/internalSetup/utils/premiumNotifications';

@@ -16,6 +16,7 @@ import { componentConfigPath, getLastAppliedDisabledCommands, readConfigFile, se
 import { resolveClientApplication } from '../../utils/clientApplication';
 import { getHeldBack, getLoadFailures, getReloadState } from '../../utils/loadFailures';
 import { MOD_TOOLS_NAME, isStaffTool, modToolsEntries } from '../../utils/modTools';
+import { otherVersionsReason } from '../../utils/moduleMachines';
 
 /** Check if auto-cleanup is enabled in AppStore config (default: false) */
 export function isAutoCleanupEnabled(): boolean {
@@ -458,6 +459,9 @@ export default async function registerCommands(
           `orphan sweep skipped: these installed modules are missing: ${absent.join(', ')}`,
           `Installed but missing: ${absent.join(', ')}`
         );
+      } else {
+        const reason = await otherVersionsReason();
+        if (reason !== null) skipSweep(`orphan sweep skipped: ${reason}`, `${reason[0].toUpperCase()}${reason.slice(1)}`);
       }
     }
     let halted = false;
@@ -599,7 +603,7 @@ async function keepReason(partial: PartialContext | null, noReloadSinceRead: () 
   if (failedNow.length > 0) return `these modules did not load, lack a dependency or could not be read: ${failedNow.join(', ')}`;
   if (absent === null) return 'the installed module list could not be read';
   if (absent.length > 0) return `these installed modules are missing: ${absent.join(', ')}`;
-  return null;
+  return otherVersionsReason();
 }
 
 interface LayoutState {

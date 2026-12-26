@@ -52,6 +52,8 @@ export const reloaderFakes: {
     return fakeLoader.compiles.shift() ?? { success: true, duration: 0, diagnostics: [] };
   },
   loadModuleUnmarked: async (_client: unknown, module: string) => {
+    const { getModuleRegistry } = await import('../../src/bot/internalSetup/utils/moduleRegistry');
+    const { startShaOf } = await import('../../src/bot/internalSetup/utils/moduleCrashes');
     const dir = path.join(fakeLoader.source, module);
     const files: Record<string, Buffer> = {};
     const walk = (at: string, rel: string) => {
@@ -67,12 +69,15 @@ export const reloaderFakes: {
     await fakeLoader.duringLoad?.(module);
     if (stoppedServing()) return { success: false, moduleName: module, error: STOPPED_SERVING_TEXT };
     if (!present) return { success: false, moduleName: module, error: 'Module manifest not found' };
+    getModuleRegistry().unregister(module);
     if (files['fail.txt'] !== undefined) return { success: false, moduleName: module, error: files['fail.txt'].toString('utf8') };
+    getModuleRegistry().register({ manifest: { name: module }, path: dir, sha: startShaOf(module), commands: [], events: new Map(), panels: [], exports: new Map(), initialized: false, importedFiles: [] } as any);
     return { success: true, moduleName: module, late: false };
   },
   unloadModuleUnmarked: async (_client: unknown, module: string) => {
     fakeLoader.unloads.push(module);
     if (fakeLoader.unloadFails) return { success: false, moduleName: module, error: fakeLoader.unloadFails };
+    (await import('../../src/bot/internalSetup/utils/moduleRegistry')).getModuleRegistry().unregister(module);
     return { success: true, moduleName: module };
   },
 };

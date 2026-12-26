@@ -10,7 +10,7 @@ import type { CompileResult } from '../../src/bot/internalSetup/utils/moduleRelo
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry, resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { _resetModuleApply, _setModuleDirs, beginBootApplies, bootCompileModules, recoverModuleApplies, setModuleApplyClient } from '../../src/bot/internalSetup/utils/moduleApply';
-import { _resetModuleCrashes } from '../../src/bot/internalSetup/utils/moduleCrashes';
+import { _resetModuleCrashes, startShaOf } from '../../src/bot/internalSetup/utils/moduleCrashes';
 import { beginIntents } from '../../src/bot/internalSetup/utils/privilegedIntents';
 import { _resetSharedMirror, bootShared, setSharedModulePassStep } from '../../src/bot/internalSetup/utils/sharedMirror';
 import { modulePassStep } from '../../src/bot/internalSetup/utils/moduleApply';
@@ -62,7 +62,7 @@ export function bootRig() {
       if (c.onLoad) hooks.onLoad = c.onLoad;
       if (c.onReady) hooks.onReady = c.onReady;
       return {
-        manifest, path: modulePath, events: new Map(), panels: [], exports: new Map(), initialized: false, importedFiles: [],
+        manifest, path: modulePath, sha: startShaOf(manifest.name), events: new Map(), panels: [], exports: new Map(), initialized: false, importedFiles: [],
         commands: (c.initialize ?? []).map((initialize, i) => ({ name: `${manifest.name}-cmd${i}`, initialize })),
         hooks: Object.keys(hooks).length ? hooks : undefined,
       } as any;

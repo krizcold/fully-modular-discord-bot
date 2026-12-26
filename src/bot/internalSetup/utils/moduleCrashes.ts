@@ -10,7 +10,7 @@ import { FolderSyncError, logFolderSyncError } from './folderChain';
 import { recordLoadFailure } from './loadFailures';
 import { isMaintenanceGateClosed } from './maintenanceGate';
 import { stoppedServing } from './servingGate';
-import { readStoreRecord, writeStoreRecord } from './sharedRecords';
+import { inPlaceFailure, readStoreRecord, writeStoreRecord } from './sharedRecords';
 
 /** One start of one module version: opened before its code runs, ended once. Compared by identity. */
 export interface ModuleStart {
@@ -164,8 +164,9 @@ export function applyBootRule(): void {
     if (!line || line.n < 2 || !entry || entry.sha !== line.sha || entry.heldSha === line.sha) continue;
     const seq = (record.statusSeq ?? 0) + 1;
     record.statusSeq = seq;
-    const error = `the bot stopped twice while it was starting it (${line.error})`;
-    record.modules[module] = { ...entry, heldSha: line.sha, status: { state: 'failed', sha: line.sha, error, at: new Date().toISOString(), seq } };
+    const notLoaded = `the bot stopped twice while it was starting it (${line.error})`;
+    const said = inPlaceFailure(entry, notLoaded);
+    record.modules[module] = { ...entry, heldSha: line.sha, notLoaded, status: { state: 'failed', ...said, at: new Date().toISOString(), seq } };
     held.push([module, line]);
   }
   if (held.length === 0) return;
