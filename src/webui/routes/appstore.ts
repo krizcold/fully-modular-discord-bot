@@ -8,7 +8,7 @@ import { Router, Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import { waitsForRestart } from '../../bot/internalSetup/utils/moduleLoader';
-import { getModuleRegistry } from '../../bot/internalSetup/utils/moduleRegistry';
+import { extractCommandOptions } from '../../bot/internalSetup/utils/componentList';
 import {
   getAppStoreManager,
   AppStoreManager,
@@ -2567,24 +2567,6 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
     return inStoreWrite(() => writeConfigFile(APPSTORE_CONFIG_PATH, config, base));
   }
 
-  /** Map Discord ApplicationCommandOptionType numbers to readable strings */
-  const OPTION_TYPE_NAMES: Record<number, string> = {
-    1: 'SubCommand', 2: 'SubCommandGroup', 3: 'String', 4: 'Integer',
-    5: 'Boolean', 6: 'User', 7: 'Channel', 8: 'Role', 9: 'Mentionable',
-    10: 'Number', 11: 'Attachment'
-  };
-
-  /** Extract command options metadata for API response */
-  function extractCommandOptions(cmd: any): Array<{ name: string; description: string; type: string; required: boolean }> {
-    if (!cmd.options || !Array.isArray(cmd.options)) return [];
-    return cmd.options.map((opt: any) => ({
-      name: opt.name || '',
-      description: opt.description || '',
-      type: OPTION_TYPE_NAMES[opt.type] || String(opt.type),
-      required: !!opt.required
-    }));
-  }
-
   /** Scan internalSetup directories and return an "Internal" module entry */
   function getInternalComponents(config: Record<string, boolean>) {
     const isProd = process.env.NODE_ENV !== 'development';
@@ -2669,62 +2651,37 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
 
   /**
    * GET /api/appstore/components
-   * Returns all components from loaded modules + internalSetup, grouped by module
+   * The framework's own components, then those of each module as the bot process has them loaded now, each with whether
+   * component-config.json has it switched on. `notLoaded` names the installed modules the bot has not loaded; when the
+   * bot gave no list, `modulesUnread` says why in its place.
    */
   router.get('/components', async (req: Request, res: Response) => {
     try {
       if (!(await storeFirst(res))) return;
-      const registry = getModuleRegistry();
-      const allModules = registry.getAllModules();
+      const parts = await botManager.listModuleParts();
       const config = loadComponentConfig();
-
-      const modules: any[] = [];
-
-      // Add internalSetup as the first group
-      modules.push(getInternalComponents(config));
-
-      // Add loaded AppStore/module components
-      for (const mod of allModules) {
-        const commands = (mod.commands || []).map((cmd: any) => ({
-          name: cmd.name,
-          description: cmd.description || '',
-          type: cmd.type || 'ChatInput',
-          options: extractCommandOptions(cmd),
-          testOnly: !!cmd.testOnly,
-          devOnly: !!cmd.devOnly,
-          enabled: config[`${mod.manifest.name}:command:${cmd.name}`] !== false
-        }));
-
-        const events: Array<{ name: string; handlerCount: number; handlers?: string[]; enabled: boolean }> = [];
-        if (mod.events) {
-          for (const [eventName, handlers] of mod.events.entries()) {
-            events.push({
-              name: eventName,
-              handlerCount: Array.isArray(handlers) ? handlers.length : 1,
-              enabled: config[`${mod.manifest.name}:event:${eventName}`] !== false
-            });
-          }
-        }
-
-        const panels = (mod.panels || []).map((panel: any) => ({
-          name: panel.name || panel.id,
-          id: panel.id,
-          description: panel.description || '',
-          scope: panel.panelScope || 'guild',
-          enabled: config[`${mod.manifest.name}:panel:${panel.id}`] !== false
-        }));
-
-        modules.push({
-          name: mod.manifest.name,
-          displayName: mod.manifest.displayName || mod.manifest.name,
-          category: mod.manifest.category || 'misc',
-          commands,
-          events,
-          panels
-        });
+      const internal = getInternalComponents(config);
+      if ('unread' in parts) {
+        return res.json({ success: true, modules: [internal], modulesUnread: `The commands, events and panels of the bot's modules can't be shown. ${parts.unread}` });
       }
 
-      res.json({ success: true, modules });
+      const on = (module: string, type: string, name: string) => config[`${module}:${type}:${name}`] !== false;
+      const modules = parts.modules.map(mod => ({
+        ...mod,
+        commands: mod.commands.map(cmd => ({ ...cmd, enabled: on(mod.name, 'command', cmd.name) })),
+        events: mod.events.map(evt => ({ ...evt, enabled: on(mod.name, 'event', evt.name) })),
+        panels: mod.panels.map(panel => ({ ...panel, enabled: on(mod.name, 'panel', panel.id) }))
+      }));
+
+      const loaded = new Set(parts.modules.map(mod => mod.name));
+      const manager = getAppStoreManager();
+      const notLoaded = manager.getInstalledModules().filter(entry => !loaded.has(entry.name)).map(({ name }) => ({
+        name,
+        displayName: installedManifest(name)?.displayName || name,
+        ...(manager.filesMissing(name) ? { filesMissing: true as const } : {})
+      }));
+
+      res.json({ success: true, modules: [internal, ...modules], notLoaded });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({ success: false, error: msg });

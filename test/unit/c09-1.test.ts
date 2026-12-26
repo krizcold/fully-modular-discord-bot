@@ -84,10 +84,11 @@ describe('a torn component-config.json is never read as empty', () => {
 
   it('refuses the components listing instead of showing every component enabled', async () => {
     writeRaw(componentFile, TORN);
-    const router = createAppStoreRoutes(botManager);
+    const router = createAppStoreRoutes({ ...botManager, listModuleParts: async () => ({ modules: [] }) });
     const res = fakeRes();
     await route(router, 'get', '/components')({ params: {}, body: {} }, res);
     expect(res.body.success).toBe(false);
+    expect(res.body.error).toMatch(/^component-config\.json cannot be read: /);
   });
 
   it('still saves a toggle when the file is missing', async () => {

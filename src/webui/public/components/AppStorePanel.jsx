@@ -655,40 +655,47 @@ function ToggleSwitch({ checked, onChange }) {
 // Module Card Component
 function CommandsView({ showSuccess, setError }) {
   const [data, setData] = useState(null);
-  const [unread, setUnread] = useState(null); // why the last read failed
+  const [notLoaded, setNotLoaded] = useState([]); // installed modules the bot has not loaded
+  const [unread, setUnread] = useState(null); // what the last read did not give, and why
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(new Set(['_internal']));
 
   useEffect(() => { loadComponents().finally(() => setLoading(false)); }, []);
 
+  // The modules read, or null when the read failed.
   async function loadComponents() {
     try {
       const res = await api.get('/appstore/components');
       if (!res.success) throw new Error(res.error || 'no reason given');
       setData(res.modules);
-      setUnread(null);
-      return true;
+      setNotLoaded(res.notLoaded || []);
+      setUnread(res.modulesUnread || null);
+      return res.modules;
     } catch (err) {
-      setUnread(err.message);
-      return false;
+      setUnread(`The components could not be read: ${err.message}`);
+      return null;
     }
   }
 
   async function toggleComponent(moduleName, type, name, currentEnabled) {
     const wanted = !currentEnabled ? 'enabled' : 'disabled';
     try {
-      await api.put(`/appstore/components/${moduleName}/${type}/${name}`, { enabled: !currentEnabled });
+      await api.put(`/appstore/components/${encodeURIComponent(moduleName)}/${type}/${encodeURIComponent(name)}`, { enabled: !currentEnabled });
     } catch (err) {
       const readAgain = answerLost(err) && await loadComponents();
-      showChangeFailure(err, `${name} was ${wanted}`, readAgain
-        ? 'This list was read again after that: its switch shows what is stored.'
-        : 'This list could not be read again, so its switch shows the state from before. Press Try again to see what is stored.');
+      let look = 'This list could not be read again, so its switch shows the state from before. Press Try again to see what is stored.';
+      if (readAgain) {
+        look = readAgain.some(m => m.name === moduleName)
+          ? 'This list was read again after that: its switch shows what is stored.'
+          : `This list was read again after that, but without the parts of ${moduleName}, so it does not show what is stored.`;
+      }
+      showChangeFailure(err, `${name} was ${wanted}`, look);
       return;
     }
-    await loadComponents();
     showSuccess(`${name} ${wanted}`);
+    await loadComponents();
     try {
-      const answer = await api.get(`/appstore/components/${moduleName}/${type}/${name}/switch`);
+      const answer = await api.get(`/appstore/components/${encodeURIComponent(moduleName)}/${type}/${encodeURIComponent(name)}/switch`);
       if (!answer.success) setError(answer.error);
       else if (answer.message) showSuccess(answer.message);
     } catch (err) {
@@ -705,7 +712,7 @@ function CommandsView({ showSuccess, setError }) {
   }
 
   if (loading) return <div className="loading">Loading components...</div>;
-  const readFailed = unread && <ReadFailed text={`The components could not be read: ${unread}`} onRetry={loadComponents} />;
+  const readFailed = unread && <ReadFailed text={unread} onRetry={loadComponents} />;
   if (!data) return readFailed;
   if (data.length === 0) return readFailed || <p style={{ color: '#888' }}>No components found. Components appear here after the bot starts.</p>;
 
@@ -817,6 +824,12 @@ function CommandsView({ showSuccess, setError }) {
           </div>
         );
       })}
+      {notLoaded.map(mod => (
+        <div key={mod.name} style={{ background: '#2c2f33', borderRadius: '8px', marginBottom: '8px', padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <span style={{ color: '#fff', fontWeight: 600 }}>{mod.displayName}</span>
+          <span style={{ color: '#888', fontSize: '0.8rem' }}>{mod.filesMissing ? 'Installed, but its files are missing: nothing to switch' : 'Installed, but the bot has not loaded it: nothing to switch'}</span>
+        </div>
+      ))}
     </div>
   );
 }

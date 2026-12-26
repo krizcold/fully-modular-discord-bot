@@ -1,8 +1,8 @@
 /**
  * IPC Toggle Handler
  *
- * Handles component:toggle IPC messages from the web server process.
- * Immediately registers/unregisters commands, events, and panels at runtime.
+ * Handles component:toggle and component:list IPC messages from the web server process.
+ * A toggle immediately registers/unregisters commands, events, and panels at runtime.
  *
  * Also exports applyComponentToggleState() for use after hot-reload
  * to re-disable components that should stay off.
@@ -21,6 +21,7 @@ import { onSharedApplied } from './dataManager';
 import { onIpcMessage } from '../../../utils/ipcRouter';
 import { isStaffTool } from './modTools';
 import { startOfPanel, type PanelStart } from './moduleHandlers';
+import { partsOfModule } from './componentList';
 
 const componentConfigKey = 'global/appstore/component-config.json';
 
@@ -348,6 +349,10 @@ export function setupToggleIPCHandlers(client: Client): void {
     if (!clientRef) return;
 
     const { type, requestId, data } = message;
+    if (type === 'component:list' && requestId) {
+      answerList(requestId);
+      return;
+    }
     if (type !== 'component:toggle' || !requestId) return;
     const refusal = maintenanceIpcRefusal(type);
     if (refusal) {
@@ -357,6 +362,15 @@ export function setupToggleIPCHandlers(client: Client): void {
 
     void chainToggle(`${data?.module}:${data?.componentType}:${data?.name}`, () => applyToggle(requestId, data));
   });
+}
+
+/** The parts of every module this process has loaded now. */
+function answerList(requestId: string): void {
+  try {
+    process.send!({ requestId, data: { success: true, modules: getModuleRegistry().getAllModules().map(partsOfModule) } });
+  } catch (error: any) {
+    process.send!({ requestId, data: { success: false, error: error.message || String(error) } });
+  }
 }
 
 async function applyToggle(requestId: string, data: any): Promise<void> {

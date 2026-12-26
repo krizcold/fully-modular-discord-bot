@@ -37,10 +37,6 @@ vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', async orig 
   const provider = { getCredentialFields: () => h.fields, isConfigured: () => true };
   return { ...real, getPaymentRegistry: () => ({ get: (id: string) => (id === 'rt3pay' ? provider : undefined), listAll: () => [] }) };
 });
-vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', async orig => {
-  const real = await orig<typeof import('../../src/bot/internalSetup/utils/moduleRegistry')>();
-  return { ...real, getModuleRegistry: () => ({ getAllModules: () => { throw new Error('rt3 registry was read'); } }) };
-});
 vi.mock('../../src/bot/internalSetup/utils/appStoreConfigFile', async orig => {
   const real = await orig<typeof import('../../src/bot/internalSetup/utils/appStoreConfigFile')>();
   return {
@@ -185,7 +181,8 @@ const refusedAnswer = [{ status: 503, body: { success: false, error: REFUSED.err
 describe('rt3 a Postgres bot whose App Store docs cannot be brought up answers the refusal', () => {
   it('rt3 GET /components', async () => {
     setBackendKind('postgres');
-    expect(await run(refusingBot(), 'get', '/components')).toEqual(refusedAnswer);
+    const bot = { ...refusingBot(), listModuleParts: async () => { throw new Error('rt3 the bot was asked for its parts'); } };
+    expect(await run(bot, 'get', '/components')).toEqual(refusedAnswer);
   });
 
   it('rt3 PUT /components/:module/:type/:name', async () => {

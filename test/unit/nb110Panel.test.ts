@@ -178,6 +178,8 @@ describe("NB133: a switch in the Components list", () => {
       said.length = 0;
       view.all(el => el.type === 'input')[at as number].props.onChange();
       await answer(g, url, { success: true });
+      // NB141: told before the list is read again, which waits for the bot.
+      expect(said).toEqual([`ok ${name} disabled`]);
       await answer(g, '/appstore/components', COMPONENTS);
       expect(said).toEqual([`ok ${name} disabled`]);
       await answer(g, `${url}/switch`, outcome);
@@ -188,6 +190,73 @@ describe("NB133: a switch in the Components list", () => {
     expect(said).toEqual([`ok ${name} disabled`, 'ok left for the next registration']);
     await press({ success: true });
     expect(said).toEqual([`ok ${name} disabled`]);
+  });
+});
+
+describe('NB141: the Components list and a bot that gives no list', () => {
+  const part = (name: string) => ({ name, displayName: name === '_internal' ? 'Internal' : 'Mod', category: 'fun', commands: [{ name: `${name}-cmd`, enabled: true }], events: [], panels: [] });
+  const UNREAD = "The commands, events and panels of the bot's modules can't be shown. The bot is not running.";
+  const INTERNAL_ONLY = { success: true, modules: [part('_internal')], modulesUnread: UNREAD };
+  const WHOLE = { success: true, modules: [part('_internal'), part('mod')], notLoaded: [] };
+
+  async function open(first: unknown) {
+    const g = globals();
+    const told: string[] = [];
+    const view = mount(FILE, 'CommandsView', { showSuccess: () => undefined, setError: () => undefined }, {
+      ...g.names,
+      answerLost: () => true,
+      showChangeFailure: (_err: unknown, done: string, look: string) => told.push(`${done}. ${look}`),
+      ReadFailed: ({ text, onRetry }: any) => ({ type: 'button', props: { onClick: onRetry }, children: [text] }),
+    });
+    await answer(g, '/appstore/components', first);
+    return { g, told, view, text: () => view.text(view.tree!) };
+  }
+
+  it('says why, shows the internal parts, and Try again brings the modules', async () => {
+    const { g, view, text } = await open(INTERNAL_ONLY);
+    expect(view.all(el => el.props.text === UNREAD || view.text(el) === UNREAD).length).toBeGreaterThan(0);
+    expect(text()).toContain('/_internal-cmd');
+    const notice = view.all(el => typeof el.props.onRetry === 'function' || (el.type === 'button' && typeof el.props.onClick === 'function'))[0];
+    void (notice.props.onRetry ?? notice.props.onClick)();
+    await answer(g, '/appstore/components', WHOLE);
+    expect(text()).toContain('Mod');
+    expect(text()).not.toContain("can't be shown");
+  });
+
+  it('names the installed modules the bot has not loaded', async () => {
+    const { text } = await open({ ...WHOLE, notLoaded: [{ name: 'a', displayName: 'Alpha' }, { name: 'b', displayName: 'Bravo', filesMissing: true }] });
+    expect(text()).toMatch(/Alpha\s*Installed, but the bot has not loaded it: nothing to switch/);
+    expect(text()).toMatch(/Bravo\s*Installed, but its files are missing: nothing to switch/);
+  });
+
+  it.each([
+    ['without the module', INTERNAL_ONLY, 'mod-cmd was disabled. This list was read again after that, but without the parts of mod, so it does not show what is stored.'],
+    ['with it', WHOLE, 'mod-cmd was disabled. This list was read again after that: its switch shows what is stored.'],
+  ])('a switch whose answer was lost, and a list read again %s', async (_when, again, line) => {
+    const { g, told, view } = await open(WHOLE);
+    view.all(el => el.type === 'div' && typeof el.props.onClick === 'function')[1].props.onClick();
+    await settle();
+    view.all(el => el.type === 'input')[1].props.onChange();
+    g.held.calls.find(c => c.url === '/appstore/components/mod/command/mod-cmd' && !c.done)!.fail('Failed to fetch');
+    await settle();
+    await answer(g, '/appstore/components', again);
+    expect(told).toEqual([line]);
+  });
+
+  it.each([
+    ['Report?', 'Report%3F'],
+    ['Report #1', 'Report%20%231'],
+    ['In/Out', 'In%2FOut'],
+    ['100% sure', '100%25%20sure'],
+  ])('the switch of a command named %s asks for that name whole, and so does the read of its outcome', async (name, sent) => {
+    const list = { success: true, modules: [{ ...part('my mod'), commands: [{ name, enabled: true }] }], notLoaded: [] };
+    const { g, view } = await open(list);
+    view.all(el => el.type === 'div' && typeof el.props.onClick === 'function')[0].props.onClick();
+    await settle();
+    view.all(el => el.type === 'input')[0].props.onChange();
+    await answer(g, `/appstore/components/my%20mod/command/${sent}`, { success: true });
+    await answer(g, '/appstore/components', list);
+    expect(asked(g, `/appstore/components/my%20mod/command/${sent}/switch`)).toBe(1);
   });
 });
 

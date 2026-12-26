@@ -29,6 +29,7 @@ import { refreshShared, runStoreDocsPass, STORE_DOCS_TAG_CHANGED } from '../bot/
 import type { PublishedChange } from '../bot/internalSetup/utils/appStoreManager';
 import { STOPPED_SERVING_TEXT } from '../bot/internalSetup/utils/servingGate';
 import type { ApplyResult } from '../bot/internalSetup/utils/moduleApply';
+import type { ModuleParts } from '../bot/internalSetup/utils/componentList';
 import { acceptAddressList, hookListInUse } from '../utils/databaseAddress';
 import type { NotifyOutcome } from '../bot/internalSetup/utils/subscriptionNotifier';
 import type { HolderKey } from '../bot/internalSetup/utils/premiumHolder';
@@ -68,6 +69,7 @@ const ROLLBACK_EXIT_MS = 40_000;
 const MAINTENANCE_IPC_TIMEOUT_MS = 20_000;
 // The child answers maintenance:leave within its 3 s read bound and saves behind its closed gate.
 const LEAVE_IPC_TIMEOUT_MS = 5_000;
+const PARTS_IPC_MS = 15_000;
 const RESTART_QUEUE_POLL_MS = 100;
 /** A shared op sent to the child: its provider calls (30 s each) and its 8 s confirm fit inside. */
 const SHARED_OP_IPC_MS = 60_000;
@@ -3264,6 +3266,23 @@ export class BotManager {
       this.botProcess.send({ type, data });
     } catch {
       /* access logging must never affect serving */
+    }
+  }
+
+  /** The parts of every module the bot process has loaded, or a sentence that says why it gave none. */
+  async listModuleParts(): Promise<{ modules: ModuleParts[] } | { unread: string }> {
+    if (!this.isRunning() || !this.botProcess) return { unread: 'The bot is not running.' };
+    if (!this.stageReached(ipcStageOf('component:list'))) return { unread: this.notOpenText('nothing was sent to it') };
+    try {
+      const reply = await this.sendIPCMessage('component:list', {}, PARTS_IPC_MS);
+      if (reply?.success === true && Array.isArray(reply.modules)) return { modules: reply.modules };
+      const reason = typeof reply?.error === 'string' ? reply.error : 'it answered without a list';
+      return { unread: `The bot could not list them: ${reason.replace(/\.$/, '')}.` };
+    } catch (error) {
+      const cause = noAnswerOf(error);
+      if (cause === 'timeout') return { unread: `The bot did not answer within ${PARTS_IPC_MS / 1000} seconds.` };
+      if (cause === 'stopped') return { unread: 'The bot stopped before it answered.' };
+      return { unread: `The bot could not be asked: ${(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')}.` };
     }
   }
 
