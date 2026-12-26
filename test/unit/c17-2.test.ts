@@ -159,6 +159,20 @@ describe('update routes: backup ids', () => {
     expect(fs.existsSync(path.join(backupsDir(), `backup-${body.backup.timestamp}`, 'metadata.json'))).toBe(true);
     expect(shell.commands).toEqual([]);
   });
+
+  it('POST /backup that fails leaves no folder behind, and answers with the cause', async () => {
+    const folders = () => fs.readdirSync(backupsDir()).filter(name => name.startsWith('backup-'));
+    fs.mkdirSync(path.join(dataDir(), 'appstore-modules'), { recursive: true });
+    const copy = vi.spyOn(fs.promises, 'cp').mockImplementation(async (_from, to) => {
+      expect(folders()).toHaveLength(1);
+      fs.mkdirSync(String(to));
+      throw new Error('ENOSPC: no space left on device');
+    });
+    const response = await fetch(`${base}/backup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    copy.mockRestore();
+    expect([response.status, await response.json()]).toEqual([500, { success: false, error: 'ENOSPC: no space left on device' }]);
+    expect(folders()).toEqual([]);
+  });
 });
 
 describe('rollback.js CLI', () => {

@@ -705,11 +705,11 @@ export function createUpdateRouter(botManager: BotManager): Router {
    * Create a manual backup
    */
   router.post('/backup', backupCreation(async (req, res) => {
+    const timestamp = Date.now();
+    const backupName = `backup-${timestamp}`;
+    const backupPath = path.join(dataPath('backups'), backupName);
     try {
       const { description } = req.body;
-      const timestamp = Date.now();
-      const backupName = `backup-${timestamp}`;
-      const backupPath = path.join(dataPath('backups'), backupName);
 
       fs.mkdirSync(backupPath, { recursive: true });
 
@@ -754,6 +754,11 @@ export function createUpdateRouter(botManager: BotManager): Router {
         backup: metadata
       });
     } catch (error) {
+      try {
+        fs.rmSync(backupPath, { recursive: true, force: true });
+      } catch (left) {
+        console.warn(`[Update] The unfinished ${backupName} could not be removed (${left instanceof Error ? left.message : String(left)}); node rollback.js cleanup --yes removes it`);
+      }
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         success: false,

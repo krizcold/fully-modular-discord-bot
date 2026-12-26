@@ -220,6 +220,17 @@ describe('a backup whose creation did not end', () => {
     expect(vi.mocked(console.log).mock.calls.map(c => c[0])).toEqual(["These snapshots did not end, so they restore nothing; they would be removed:", '  backup-3', 'Nothing removed. Run again with --yes to remove them.']);
   });
 
+  it('may still be in the making while another process holds the lock: cleanup says so, and with --yes it removes nothing', () => {
+    heldBy(process.ppid, 'backup');
+    const SAID = ['The backups are in use now, so one of these snapshots may still be in the making. One that did not end restores nothing; they would be removed:', '  backup-3'];
+    expect(rollbackJs.main(['cleanup', '2'])).toBe(0);
+    expect(vi.mocked(console.log).mock.calls.map(c => c[0])).toEqual([...SAID, 'Nothing removed. Run again with --yes to remove them.']);
+    vi.mocked(console.log).mockClear();
+    expect(rollbackJs.main(['cleanup', '2', '--yes'])).toBe(1);
+    expect(vi.mocked(console.log).mock.calls.map(c => c[0])).toEqual(SAID);
+    expect(names()).toEqual(['backup-1', 'backup-2', 'backup-3']);
+  });
+
   it('is removed by cleanup --yes, also when nothing but its empty folder was made', () => {
     fs.mkdirSync(path.join(backups, 'backup-4'));
     expect(rollbackJs.main(['cleanup', '2', '--yes'])).toBe(0);

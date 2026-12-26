@@ -800,9 +800,12 @@ function runCommand(args) {
         console.log(`Nothing to remove: ${keepCount} or fewer backups exist`);
         return 0;
       }
-      const will = confirmed ? 'will be' : 'would be';
+      const busy = lockState().state === 'held';
+      const will = confirmed && !busy ? 'will be' : 'would be';
       if (unfinished.length > 0) {
-        console.log(`These snapshots did not end, so they restore nothing; they ${will} removed:`);
+        console.log(busy
+          ? `The backups are in use now, so one of these snapshots may still be in the making. One that did not end restores nothing; they ${will} removed:`
+          : `These snapshots did not end, so they restore nothing; they ${will} removed:`);
         for (const { name } of unfinished) console.log(`  ${name}`);
       }
       if (toDelete.length > 0) {
