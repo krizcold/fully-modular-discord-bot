@@ -459,6 +459,17 @@ describe('module panels at boot', () => {
     expect(loggedPlain()).toContain('[Bot] Registered 1 module panels');
   });
 
+  it('NB133: a module that was unloaded meanwhile registers no panel', async () => {
+    h.modules = [panelModule('gamma', 'Gamma', ['r1']), panelModule('delta', 'Delta', ['s1'])];
+    h.unloaded.add(h.modules[0]);
+    try {
+      await run();
+    } finally {
+      h.unloaded.clear();
+    }
+    expect(h.order.filter(o => /registerPanel/.test(o))).toEqual(['registerPanel s1']);
+  });
+
   it('a module the boot handed no start registers its panels with no window', async () => {
     h.modules = [panelModule('gamma', 'Gamma', ['r1'])];
     await run();

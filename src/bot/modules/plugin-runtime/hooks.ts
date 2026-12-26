@@ -3,13 +3,14 @@ import { registerButtonHandler } from '@internal/events/interactionCreate/button
 import { registerDropdownHandler } from '@internal/events/interactionCreate/dropdownHandler';
 import { registerModalHandler } from '@internal/events/interactionCreate/modalSubmitHandler';
 import { logLostAnswer } from '@internal/utils/lostAnswer';
+import { getModuleRegistry } from '@internal/utils/moduleRegistry';
 import { ModuleContext } from '../../types/moduleTypes';
 import { BUTTON_PREFIX, DRAFT_PREFIX, FORM_PREFIX, MENU_PREFIX } from './engine/limits';
 import { installCommands } from './runtime/commands';
 import { runBotStarted, runButton, runDraftButton, runForm, runMenu, runPlanned, runRound } from './runtime/dispatch';
 import { setupPluginIpc, teardownPluginIpc } from './runtime/ipc';
 import { intentsForLogin } from './runtime/intents';
-import { invalidateCache, recordsSignature } from './runtime/store';
+import { invalidateCache, MODULE_NAME, recordsSignature } from './runtime/store';
 import { dropPanels, syncPanels } from './runtime/panels';
 import { startClock, stopClock } from './runtime/timers';
 
@@ -28,6 +29,8 @@ function install(stage: string, client: Client): void {
     syncPanels(client);
   } catch (error) {
     installedFor = null;
+    const own = getModuleRegistry().getModule(MODULE_NAME);
+    if (own) own.commandsUnknown = true;
     console.error(`[PluginRuntime] ${stage}: could not read plugins:`, error);
   }
 }

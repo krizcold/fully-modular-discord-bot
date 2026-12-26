@@ -203,6 +203,9 @@ export interface LoadedModule {
   /** Loaded commands from this module */
   commands: any[];
 
+  /** Set by a module that fills `commands` itself while it could not read which it has: a reload then deletes none from Discord */
+  commandsUnknown?: boolean;
+
   /** Loaded event handlers from this module */
   events: Map<string, Function[]>;
 

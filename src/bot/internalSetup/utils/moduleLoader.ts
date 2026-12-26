@@ -12,6 +12,7 @@ import { clearLoadFailures, recordHeldBack, recordLoadFailure } from './loadFail
 import {
   closeWindow, endStart, handToBootTurn, isHeld, openWindow, startShaOf, type ModuleStart,
 } from './moduleCrashes';
+import { foldersWithOldMain } from './moduleFileCache';
 import { loadAsModule } from './moduleHandlers';
 import { adoptedSession, isPrivileged, namesOf, noteIntentLeftOut, switchedOff, switchOnStep } from './privilegedIntents';
 import {
@@ -31,12 +32,26 @@ export interface ModuleLoaderOptions {
   onLeftOut?: (name: string, reason: string) => Promise<void>;
 }
 
-const filesNotLoaded = new Map<string, string[]>();
+/** A file of a module that did not load, relative to the module's folder and '/'-separated, and the first line of its error. */
+export interface FileNotLoaded {
+  file: string;
+  error: string;
+}
+
+const filesNotLoaded = new Map<string, FileNotLoaded[]>();
+const oldMains = new Map<string, string[]>();
 
 /** The files of the module that did not load at its last load. */
-export function filesThatDidNotLoad(moduleName: string): string[] {
+export function filesThatDidNotLoad(moduleName: string): FileNotLoaded[] {
   return [...(filesNotLoaded.get(moduleName) ?? [])];
 }
+
+/** The folders of the module whose main file changed while Node keeps the earlier one, at its last load. */
+export function foldersOnOldMain(moduleName: string): string[] {
+  return [...(oldMains.get(moduleName) ?? [])];
+}
+
+type NotLoaded = (file: string, error: unknown) => void;
 
 /**
  * ModuleLoader - Discovers and loads bot modules. It has no client and runs no hook: moduleHooks.ts does.
@@ -338,7 +353,11 @@ export class ModuleLoader {
    * @returns Loaded module
    */
   async loadModule(manifest: ModuleManifest, modulePath: string): Promise<LoadedModule> {
-    return loadAsModule(manifest.name, () => this.loadModuleFiles(manifest, modulePath));
+    try {
+      return await loadAsModule(manifest.name, () => this.loadModuleFiles(manifest, modulePath));
+    } finally {
+      oldMains.set(manifest.name, foldersWithOldMain(modulePath));
+    }
   }
 
   private async loadModuleFiles(manifest: ModuleManifest, modulePath: string): Promise<LoadedModule> {
@@ -352,8 +371,12 @@ export class ModuleLoader {
       initialized: false,
       importedFiles: []
     };
-    const notLoaded: string[] = [];
-    filesNotLoaded.set(manifest.name, notLoaded);
+    const files: FileNotLoaded[] = [];
+    filesNotLoaded.set(manifest.name, files);
+    const notLoaded: NotLoaded = (file, error) => {
+      const rel = path.relative(modulePath, path.resolve(modulePath, file)).split(path.sep).join('/');
+      if (!files.some(f => f.file === rel)) files.push({ file: rel, error: String((error instanceof Error && error.message) || error).split('\n')[0] });
+    };
 
     // Load commands
     const commandsPath = path.join(modulePath, 'commands');
@@ -392,7 +415,7 @@ export class ModuleLoader {
             `[ModuleLoader] Failed to load export "${exportName}" from ${manifest.name}:`,
             error
           );
-          notLoaded.push(exportPath);
+          notLoaded(exportPath.split('#')[0], error);
         }
       }
     }
@@ -413,7 +436,7 @@ export class ModuleLoader {
         };
       } catch (error) {
         console.error(`[ModuleLoader] Failed to load hooks from ${manifest.name}:`, error);
-        notLoaded.push(hooksFile);
+        notLoaded(hooksFile, error);
       }
     }
 
@@ -426,7 +449,7 @@ export class ModuleLoader {
    * @param notLoaded - Gets each file that did not load
    * @returns Array of command definitions
    */
-  private async loadCommands(commandsPath: string, notLoaded: string[], importedFiles?: string[]): Promise<any[]> {
+  private async loadCommands(commandsPath: string, notLoaded: NotLoaded, importedFiles?: string[]): Promise<any[]> {
     const commands: any[] = [];
 
     const fileExtension = this.isProd ? '.js' : '.ts';
@@ -444,7 +467,7 @@ export class ModuleLoader {
         }
       } catch (error) {
         console.error(`[ModuleLoader] Failed to load command ${file}:`, error);
-        notLoaded.push(file);
+        notLoaded(file, error);
         recordLoadFailure(file);
       }
     }
@@ -458,7 +481,7 @@ export class ModuleLoader {
    * @param notLoaded - Gets each file that did not load
    * @returns Map of event names to handler arrays
    */
-  private async loadEvents(eventsPath: string, notLoaded: string[], importedFiles?: string[]): Promise<Map<string, Function[]>> {
+  private async loadEvents(eventsPath: string, notLoaded: NotLoaded, importedFiles?: string[]): Promise<Map<string, Function[]>> {
     const events = new Map<string, Function[]>();
 
     const eventDirs = fs
@@ -484,7 +507,7 @@ export class ModuleLoader {
           }
         } catch (error) {
           console.error(`[ModuleLoader] Failed to load event handler ${file}:`, error);
-          notLoaded.push(file);
+          notLoaded(file, error);
         }
       }
 
@@ -503,7 +526,7 @@ export class ModuleLoader {
    * @param notLoaded - Gets each file that did not load
    * @returns Array of panel definitions
    */
-  private async loadPanels(panelsPath: string, moduleName: string, notLoaded: string[], importedFiles?: string[]): Promise<any[]> {
+  private async loadPanels(panelsPath: string, moduleName: string, notLoaded: NotLoaded, importedFiles?: string[]): Promise<any[]> {
     const panels: any[] = [];
 
     const fileExtension = this.isProd ? '.js' : '.ts';
@@ -524,7 +547,7 @@ export class ModuleLoader {
         }
       } catch (error) {
         console.error(`[ModuleLoader] Failed to load panel ${file}:`, error);
-        notLoaded.push(file);
+        notLoaded(file, error);
       }
     }
 

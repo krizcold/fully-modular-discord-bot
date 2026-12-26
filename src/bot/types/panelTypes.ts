@@ -194,7 +194,7 @@ export interface PanelOptions {
   handleCommand?: (client: Client, interaction: CommandInteraction) => Promise<void>;
 
   // Callback when a persistent panel message is created (for dynamic update registration)
-  onPersistentCreated?: (client: Client, guildId: string, messageId: string, channelId: string) => void;
+  onPersistentCreated?: (client: Client, guildId: string, messageId: string, channelId: string) => void | Promise<void>;
 }
 
 // Panel manager configuration

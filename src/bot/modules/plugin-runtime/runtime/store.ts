@@ -59,11 +59,11 @@ interface GlobalVarsDoc {
   global: Record<string, string | number>;
 }
 
-let cache: { doc: PluginsDoc; at: number } | null = null;
+let cache: { doc: PluginsDoc; read: boolean; at: number } | null = null;
 
 function readDoc(): PluginsDoc {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.doc;
-  const doc = loadGlobalModuleData<PluginsDoc>(PLUGINS_FILE, MODULE_NAME, { plugins: {} });
+  const doc = loadGlobalModuleData<PluginsDoc | null>(PLUGINS_FILE, MODULE_NAME, null);
   const safe: PluginsDoc = {
     plugins: doc && typeof doc.plugins === 'object' && doc.plugins ? doc.plugins : {},
     enabledAt: doc && typeof doc.enabledAt === 'object' && doc.enabledAt ? doc.enabledAt : {},
@@ -71,7 +71,7 @@ function readDoc(): PluginsDoc {
   for (const [id, plugin] of Object.entries(safe.plugins)) {
     if ((plugin.panels ?? []).some(p => Array.isArray(p.pages))) safe.plugins[id] = validatePlugin(plugin).plugin;
   }
-  cache = { doc: safe, at: Date.now() };
+  cache = { doc: safe, read: doc !== null, at: Date.now() };
   return safe;
 }
 
@@ -85,6 +85,12 @@ export function listPlugins(): PluginDef[] {
 
 export function getPlugin(id: string): PluginDef | undefined {
   return readDoc().plugins[id];
+}
+
+/** False when the plugin list that listPlugins answers is empty because its file is absent or could not be read. */
+export function pluginListRead(): boolean {
+  readDoc();
+  return cache?.read === true;
 }
 
 /** Whether the stored plugin list was read: false while the file is absent, so an empty list may only mean not read yet. */

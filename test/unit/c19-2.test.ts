@@ -195,6 +195,15 @@ describe('an install the bot refuses to hot-load says why', () => {
     expect(job.loadError).toBe('Module is disabled (enabled: false)');
   });
 
+  it('NB133: a module that loaded in part: the job says what did not load', async () => {
+    const { InstallQueue } = await import('../../src/webui/utils/installQueue');
+    const queue = new InstallQueue();
+    queue.setBotManager({ loadModule: async () => ({ success: true, note: 'NOTE' }) } as any);
+    const done = new Promise<any>(resolve => { queue.on('completed', resolve); queue.on('failed', resolve); });
+    queue.enqueueInstall('nb133-store-mod', 'r1');
+    expect(await done).toMatchObject({ loaded: true, partly: true, message: 'nb133-store-mod installed. NOTE' });
+  });
+
   it('the toast shows the refusal, and suggests a restart only for an intent refusal', () => {
     const code = transformSync(readSourceText(__dirname, '../../src/webui/public/components/AppStorePanel.jsx'), {
       presets: [[presetReact, { runtime: 'classic' }]], babelrc: false, configFile: false,

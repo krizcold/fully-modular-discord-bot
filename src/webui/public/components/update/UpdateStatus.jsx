@@ -168,7 +168,7 @@ function UpdateStatus({ api, status, onRefresh }) {
       if (result.success) {
         const downloaded = result.download?.totalUpdated || 0;
         const reloaded = result.reload?.reloaded?.length || 0;
-        setActionMessage({ type: 'success', text: `Updated ${downloaded} module(s), hot-reloaded ${reloaded}. No restart needed.` });
+        setActionMessage({ type: 'success', text: `Updated ${downloaded} module(s), hot-reloaded ${reloaded}. ${result.note || 'No restart needed.'}` });
       } else {
         setActionMessage({ type: 'error', text: result.message || result.error || 'Failed to update modules' });
       }

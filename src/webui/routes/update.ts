@@ -149,6 +149,11 @@ function withTexts(head: string, texts: string[]): string {
   return `${head.endsWith('.') ? head : `${head}.`} ${texts.join(' ')}`;
 }
 
+const notesOf = (notes: Array<string | undefined>): string[] => notes.filter((note): note is string => typeof note === 'string');
+
+/** What the reloaded modules run without, for a page that says nothing of a plain success. */
+const noteField = (notes: Array<string | undefined>): { note?: string } => (notesOf(notes).length > 0 ? { note: notesOf(notes).join(' ') } : {});
+
 /** The bot child applies each stored update in turn (decision 44); its answers by module, for the routes' answers. */
 async function applyEach(botManager: BotManager, updated: Array<Published & { moduleName: string }>): Promise<Array<ModuleApplyAnswer & { moduleName: string }>> {
   const answers: Array<ModuleApplyAnswer & { moduleName: string }> = [];
@@ -435,9 +440,10 @@ export function createUpdateRouter(botManager: BotManager): Router {
           download,
           reload,
           apply: applies,
+          ...noteField(applies.map(a => a.note)),
           message: reload.success
-            ? describeBulkModuleUpdate(updateResult, 'reloaded the updated module(s)')
-            : withTexts(describeBulkModuleUpdate(updateResult), reload.failed.map(f => f.error))
+            ? withTexts(describeBulkModuleUpdate(updateResult, 'reloaded the updated module(s)'), notesOf(applies.map(a => a.note)))
+            : withTexts(describeBulkModuleUpdate(updateResult), [...reload.failed.map(f => f.error), ...notesOf(applies.filter(a => a.outcome === 'applied').map(a => a.note))])
         });
         return;
       }
@@ -445,14 +451,14 @@ export function createUpdateRouter(botManager: BotManager): Router {
       // Step 2: Hot-reload the updated modules
       const updatedNames = updateResult.updated.map(u => u.moduleName);
       const reloadResult = await botManager.reloadModules(updatedNames);
+      const notes: Array<string | undefined> = (reloadResult?.notes ?? []).map((n: { note?: string }) => n.note);
 
       res.json({
         success: updateResult.success && (reloadResult?.success !== false),
         download,
         reload: reloadResult,
-        message: reloadResult?.success
-          ? describeBulkModuleUpdate(updateResult, 'reloaded the updated module(s)')
-          : describeBulkModuleUpdate(updateResult, 'reload had issues')
+        ...noteField(notes),
+        message: withTexts(describeBulkModuleUpdate(updateResult, reloadResult?.success ? 'reloaded the updated module(s)' : 'reload had issues'), notesOf(notes))
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -493,7 +499,8 @@ export function createUpdateRouter(botManager: BotManager): Router {
           download,
           reload: null,
           apply: answer,
-          message: applied ? `Updated and reloaded ${name}` : answer.text,
+          ...noteField([answer.note]),
+          message: applied ? withTexts(`Updated and reloaded ${name}`, notesOf([answer.note])) : answer.text,
           ...(answer.outcome === 'failed' ? { error: answer.text } : {})
         });
         return;
@@ -516,8 +523,9 @@ export function createUpdateRouter(botManager: BotManager): Router {
         success: reloadResult?.success !== false,
         download,
         reload: reloadResult,
+        ...noteField([reloadResult?.note]),
         message: reloadResult?.success
-          ? `Updated and reloaded ${name}`
+          ? withTexts(`Updated and reloaded ${name}`, notesOf([reloadResult.note]))
           : `Updated ${name} but reload failed: ${reloadResult?.error}`
       });
     } catch (error) {

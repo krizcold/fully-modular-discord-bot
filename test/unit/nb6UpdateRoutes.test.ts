@@ -230,6 +230,21 @@ describe('row 146: POST /module-and-reload/:name on a Postgres bot', () => {
   });
 });
 
+describe('NB133: an update of which a part did not load', () => {
+  const NOTE = 'm runs without a part of it: hooks.js (boom) did not load.';
+  it('/module-and-reload/:name and /modules-and-reload: a success whose message and note name the file', async () => {
+    await childAnswering(() => ({ ...APPLIED, note: NOTE }));
+    expect(await post('/module-and-reload/:name', { name: 'm' })).toMatchObject({ success: true, note: NOTE, message: `Updated and reloaded m. ${NOTE}` });
+    clone({ ...V2, 'module.json': '{"name":"m","version":"3.0.0"}' });
+    expect(await post('/modules-and-reload')).toMatchObject({ success: true, note: NOTE, message: `Updated 1 module(s); reloaded the updated module(s). ${NOTE}` });
+  });
+
+  it('/modules/:name: the text of the apply', async () => {
+    await childAnswering(() => ({ ...APPLIED, note: NOTE }));
+    expect(await post('/modules/:name', { name: 'm' })).toMatchObject({ success: true, message: `m 2.0.0 was updated and loaded on this machine. ${NOTE}` });
+  });
+});
+
 describe("NB110: an update that waits for the bot's restart", () => {
   it('/module-and-reload/:name: not a success, the text; asked again it reloads nothing and does not say it updated', async () => {
     const { child, applies } = await childAnswering(() => WAITING);

@@ -133,7 +133,7 @@ export const ROUTE_ROWS: AccessRow[] = [
     ['GET', '/premium/migrations'], ['POST', '/premium/migrations'], ['DELETE', '/premium/migrations/:migrationId'],
     ['GET', '/premium/migration-silence-policy'], ['PUT', '/premium/migration-silence-policy'],
     ['PUT', '/premium/providers/:providerId/activation'],
-    ['GET', '/components'], ['PUT', '/components/:module/:type/:name'], ['GET', '/config'], ['PUT', '/config'],
+    ['GET', '/components'], ['PUT', '/components/:module/:type/:name'], ['GET', '/components/:module/:type/:name/switch'], ['GET', '/config'], ['PUT', '/config'],
   ]),
   ...under('/api/panels', 'dev', [
     ['GET', '/list'], ['POST', '/execute'], ['POST', '/button'], ['POST', '/dropdown'], ['POST', '/modal'], ['GET', '/roles'],

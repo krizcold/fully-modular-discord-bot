@@ -47,7 +47,8 @@ async function handleReaction(client: Client, reaction: MessageReaction | Partia
 
     // End time check: expired entries are dead by definition, drop them
     if (endTime && Date.now() > endTime) {
-        client.reactionHandlers?.delete(handlerKey);
+        // Another handler may have taken the key while a fetch waited.
+        if (client.reactionHandlers?.get(handlerKey) === reactionInfo) client.reactionHandlers.delete(handlerKey);
         return;
     }
 

@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
 vi.mock('../../src/bot/modules/plugin-runtime/runtime/store', () => ({
   MODULE_NAME: 'plugin-runtime',
   listPlugins: () => state.plugins,
+  pluginListRead: () => true,
   getPlugin: (id: string) => state.plugins.find(p => p.id === id),
   getPublished: () => state.published,
   setPublished: async (commands: any[]) => { state.saved = commands; state.published = commands; return { ok: true }; },

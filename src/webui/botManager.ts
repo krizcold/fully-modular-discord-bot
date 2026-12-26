@@ -302,6 +302,8 @@ export interface ModuleApplyAnswer {
   text: string | null;
   /** An uninstall whose unload failed in the bot: its error (the module runs until a restart). */
   unloadFailed?: string;
+  /** The version loaded without some of its files, or with a change that waits for a restart: which and why. */
+  note?: string;
 }
 
 /**
@@ -3178,7 +3180,8 @@ export class BotManager {
     }
     const answer = publisherAnswer(change.operation, change.module, version, reply as ApplyResult);
     const unloadFailed = typeof reply.unloadFailed === 'string' ? { unloadFailed: reply.unloadFailed as string } : {};
-    return { outcome: answer.outcome, loaded: answer.loaded, error: answer.error, text: answer.text, ...unloadFailed };
+    const note = typeof reply.note === 'string' ? { note: reply.note as string } : {};
+    return { outcome: answer.outcome, loaded: answer.loaded, error: answer.error, text: answer.text, ...unloadFailed, ...note };
   }
 
   /**

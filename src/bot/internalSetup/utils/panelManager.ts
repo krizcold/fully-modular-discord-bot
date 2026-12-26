@@ -2,7 +2,7 @@ import { ButtonBuilder, ButtonStyle, Client } from 'discord.js';
 import { getConfigProperty } from './configManager';
 import { getPremiumManager } from './premiumManager';
 import { userGateText } from './panel/panelUserGate';
-import { dropPanelHandlers, panelRegistered, runAsModule, startPanel, type PanelStart } from './moduleHandlers';
+import { dropPanelHandlers, mayChangePanel, panelRegistered, runAsModule, startPanel, type PanelStart } from './moduleHandlers';
 import { getModuleRegistry } from './moduleRegistry';
 import {
   PanelOptions,
@@ -155,13 +155,14 @@ export class PanelManager {
   }
 
   /**
-   * Register a panel (used for module panels). Answers why its initialize failed, or undefined, and for one that waits a promise of that; the panel is registered either way.
+   * Register a panel (used for module panels). Answers why its initialize failed, or undefined, and for one that waits a promise of that; the panel is registered either way, except by code of a module's copy that is gone.
    */
   public registerPanel(panel: PanelOptions): PanelStart {
     if (!panel || !panel.id) {
       console.error('[PanelManager] Cannot register panel: Invalid panel object');
       return 'invalid panel object';
     }
+    if (!mayChangePanel(panel.id, 'registered', panel)) return 'the module was unloaded or reloaded, or its load failed';
 
     if (this.panels.has(panel.id)) {
       console.warn(`[PanelManager] Panel '${panel.id}' already registered, overwriting`);
@@ -180,7 +181,7 @@ export class PanelManager {
    */
   public unregisterPanel(id: string): boolean {
     const panel = this.panels.get(id);
-    if (!panel) return false;
+    if (!panel || !mayChangePanel(id, 'unregistered')) return false;
     dropPanelHandlers(this.client, panel);
     return this.panels.delete(id);
   }

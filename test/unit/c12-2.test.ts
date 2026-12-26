@@ -114,6 +114,16 @@ describe('C12-2: the Update tab follows an update it started', () => {
     expect(rig.reload).not.toHaveBeenCalled();
   });
 
+  it('NB133: a module update says that no restart is needed only when nothing was left out', async () => {
+    const note = 'The main file changed, so this change needs a restart of the bot.';
+    const { server, press, message } = tab({ success: true, reload: { reloaded: ['m'] }, note });
+    await press('triggerModuleUpdate');
+    expect(message()?.text).toBe(`Updated 0 module(s), hot-reloaded 1. ${note}`);
+    server.trigger = { success: true, reload: { reloaded: ['m'] } };
+    await press('triggerModuleUpdate');
+    expect(message()?.text).toBe('Updated 0 module(s), hot-reloaded 1. No restart needed.');
+  });
+
   it('a swap takes the server down for a while, then the new process gives the updated text', async () => {
     const { server, press, message } = tab();
     await press();

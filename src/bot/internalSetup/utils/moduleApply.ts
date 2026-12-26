@@ -25,7 +25,7 @@ import { dropModuleFiles } from './moduleFileCache';
 import { ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
-  commandsOf, heldBackText, isReloading, loadModuleUnmarked, markReloading, notCopiedText, recompileTypeScript, removeDeadCommands, unloadModuleUnmarked,
+  commandsOf, filesText, heldBackText, isReloading, keepForLater, loadModuleUnmarked, markReloading, notCopiedText, recompileTypeScript, removeDeadCommands, unloadModuleUnmarked,
   unmarkReloading, type CapturedCommand, type CompileResult,
 } from './moduleReloader';
 import { takenBuildMark } from './buildMark';
@@ -78,6 +78,8 @@ export interface ApplyResult {
   retryAt?: number;
   /** An uninstall whose unload failed: the module keeps running until the bot restarts. */
   unloadFailed?: string;
+  /** The version runs on this machine without some of its files, or with a change that waits for a restart: which and why. */
+  note?: string;
   /** 'fetch': a folder sync failed in this process, so no fetch is trusted until the machine restarts. */
   restart?: true;
 }
@@ -174,7 +176,7 @@ export interface PublisherAnswer {
 const withoutHeld = (module: string): string => `runs without ${module}, because it holds the previous version back`;
 
 /**
- * Decision 61's answers for the publishing caller in the bot: 'applied' today's success (no text); 'failed' T9; 'loaded'
+ * Decision 61's answers for the publishing caller in the bot: 'applied' today's success (no text but its note); 'failed' T9; 'loaded'
  * T30; 'stopped-serving' T37; 'maintenance' T7's in-maintenance form; any other 'deferred' or 'busy' T18.
  */
 export function publisherAnswer(operation: Operation, module: string, version: string, result: ApplyResult): PublisherAnswer {
@@ -184,7 +186,7 @@ export function publisherAnswer(operation: Operation, module: string, version: s
   const done = operation === 'install' ? 'installed' : 'updated';
   switch (result.outcome) {
     case 'applied':
-      return answer(null);
+      return answer(result.note === undefined ? null : `${module} ${version} was ${done} and loaded on this machine. ${result.note}`);
     case 'failed': {
       const tail = 'The other machines try it when they apply it, and the list from smdb appstore installed names each machine where it fails.';
       if (result.kept === 'failed-too') {
@@ -201,7 +203,7 @@ export function publisherAnswer(operation: Operation, module: string, version: s
       const entry = read.ok ? read.record.modules[module] : undefined;
       const from = entry?.applying?.from;
       const then = !from || from === 'absent' ? `keeps no copy of ${module}` : entry?.heldSha === from ? withoutHeld(module) : 'keeps the previous version';
-      return answer(`${module} ${version} was ${done} and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then ${then}.`);
+      return answer(`${module} ${version} was ${done} and loaded on this machine, and its start-up code is still running. The list from smdb appstore installed names this machine if that code fails within 10 minutes; this machine then ${then}.${result.note === undefined ? '' : ` ${result.note}`}`);
     }
     default:
       break;
@@ -704,6 +706,25 @@ const bootApplied = new Map<string, Swapped>();
 /** This boot applies the database's modules; a boot that does not writes nothing about a module it leaves out. */
 let bootAppliesBegan = false;
 
+/** Commands of the copies a failed update unloaded before the previous version came back; see settleCommands. */
+const leftOnDiscord = new Map<string, CapturedCommand[]>();
+
+function takeLeftOnDiscord(module: string): CapturedCommand[] {
+  const commands = leftOnDiscord.get(module) ?? [];
+  leftOnDiscord.delete(module);
+  return commands;
+}
+
+/**
+ * After a failed update. The application's commands on Discord are the same for every machine, and the others may run
+ * the version that failed here, so once the previous version is back that version's commands stay until this machine
+ * runs another one or removes the module.
+ */
+async function settleCommands(module: string, kept: string, commands: CapturedCommand[]): Promise<void> {
+  if (kept === 'previous') leftOnDiscord.set(module, [...takeLeftOnDiscord(module), ...commands]);
+  else if (applyClient) await removeDeadCommands(applyClient, module, commands);
+}
+
 /** The bot's Discord client, for the apply's loads; set once the bot has one. */
 export function setModuleApplyClient(client: Client | null): void {
   applyClient = client;
@@ -887,6 +908,7 @@ async function removal(change: ModuleChange, swapped: Swapped): Promise<ApplyRes
   const { intent } = swapped;
   let unloadError: string | null = null;
   if (applyClient) {
+    keepForLater(module, takeLeftOnDiscord(module));
     const out = await unloadModuleUnmarked(applyClient, module);
     if (!out.success) unloadError = out.error ?? 'the unload failed';
   }
@@ -937,19 +959,24 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
   const fresh = getLoadFailures().filter(f => !before.has(f) && (f === module || path.resolve(f).startsWith(distDir + path.sep)));
   const turnFailure = loaded.success && loaded.start && !loaded.late ? startFailureOf(loaded.start) : undefined;
   if (!loaded.success || fresh.length > 0 || turnFailure !== undefined) {
-    const error = loaded.error ?? turnFailure ?? `${module} recorded a load failure`;
+    const error = loaded.error ?? turnFailure ?? filesText(module) ?? `${module} recorded a load failure`;
     // Decisions 91 and 99: a late start whose success test failed is ended here; its late task then returns at once.
     if (loaded.start && loaded.late) await endStart(loaded.start, { failed: new Error(error) });
     const registered = getModuleRegistry().getModule(module);
     return failurePath(module, swapped, 'failed', error, loaded.unloaded, registered === running ? undefined : registered);
   }
+  const note = loaded.note === undefined ? {} : { note: loaded.note };
   if (loaded.late) {
+    // The previous version can still come back, with its commands: onApplyStartEnded removes those that are gone.
+    keepForLater(module, loaded.unloaded ?? []);
+    if (!entryOf(module)?.applying) await removeDeadCommands(applyClient, module, takeLeftOnDiscord(module));
     logAside(swapped, T11_WRITTEN);
-    return { outcome: 'loaded', reason: null, error: null, loaded: true };
+    return { outcome: 'loaded', reason: null, error: null, loaded: true, ...note };
   }
   await finishApply(module);
+  await removeDeadCommands(applyClient, module, [...takeLeftOnDiscord(module), ...(loaded.unloaded ?? [])]);
   logAside(swapped, T11_WRITTEN);
-  return { outcome: 'applied', reason: null, error: null, loaded: true };
+  return { outcome: 'applied', reason: null, error: null, loaded: true, ...note };
 }
 
 function logAside(swapped: Swapped, tail: string): void {
@@ -1078,7 +1105,7 @@ async function failurePath(module: string, swapped: Swapped, why: 'failed' | 're
   if (kept === 'stopped') return deferred('stopped-serving');
   logAside(swapped, T11_APPLY_FAILED);
   await statusAfterWrite(module);
-  if (applyClient) await removeDeadCommands(applyClient, module, [...unloaded, ...later]);
+  await settleCommands(module, kept, [...unloaded, ...later]);
   const again = kept === 'held' && why === 'retry' && restored.retryAt ? { retryAt: restored.retryAt } : {};
   return { outcome: 'failed', reason: null, error, loaded: false, kept, ...(second === undefined ? {} : { previousError: second }), ...again };
 }
@@ -1130,7 +1157,7 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
     setBuilt(module, restored.version);
     if (why === 'failed') logFailed(module, A, error, 'previous');
     else logRetry(module, A, error, 'previous', restored.retryAt ?? Date.now());
-    return { kept: 'previous' };
+    return { kept: 'previous', unloaded };
   }
   if (applyClient) await unloadModuleUnmarked(applyClient, module);
   if (forIntent) noteIntentLeftOut(module, second, null);
@@ -1183,6 +1210,7 @@ async function onApplyStartEnded(start: ModuleStart, result: StartResult): Promi
   if (!start.boot && !start.late) return;
   if (result === 'ok' || result === 'bound' || result === 'unserved' || result === 'unloaded') {
     await finishApply(start.module);
+    if (applyClient) await removeDeadCommands(applyClient, start.module, takeLeftOnDiscord(start.module));
     return;
   }
   const error = messageOf((result as { rejected: unknown }).rejected);
@@ -1193,9 +1221,9 @@ async function onApplyStartEnded(start: ModuleStart, result: StartResult): Promi
   markReloading(start.module);
   try {
     const restored = restoreModule(start.module, 'failed', error);
-    const { unloaded = [] } = await afterRestore(start.module, restored, 'failed', error);
+    const { kept, unloaded = [] } = await afterRestore(start.module, restored, 'failed', error);
     await statusAfterWrite(start.module);
-    if (applyClient) await removeDeadCommands(applyClient, start.module, [...(running ? commandsOf(running) : []), ...unloaded]);
+    await settleCommands(start.module, kept, [...(running ? commandsOf(running) : []), ...unloaded]);
   } finally {
     unmarkReloading(start.module);
     hold.release();
@@ -1907,6 +1935,7 @@ export async function bootLoadCheck(loaded: LoadedModule[]): Promise<LoadedModul
 export function _resetModuleApply(): void {
   applyRuns.clear();
   applyCalls.clear();
+  leftOnDiscord.clear();
   listedOnce.clear();
   prunedAt = -Infinity;
   applyClient = null;

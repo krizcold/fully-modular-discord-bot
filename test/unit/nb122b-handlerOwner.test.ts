@@ -42,6 +42,7 @@ import { createHandlerMaps, runAsModule } from '../../src/bot/internalSetup/util
 import { noteClientReady, runReadyHooks } from '../../src/bot/internalSetup/utils/moduleHooks';
 import { getModuleRegistry, resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { loadModuleUnmarked } from '../../src/bot/internalSetup/utils/moduleReloader';
+import { setStoppedServingHook } from '../../src/bot/internalSetup/utils/servingGate';
 import { PanelLoader } from '../../src/bot/internalSetup/utils/panel/panelLoader';
 import { handlePersistentWarningButton } from '../../src/bot/internalSetup/utils/panel/persistentPanelWarning';
 import { getPanelManager } from '../../src/bot/internalSetup/utils/panelManager';
@@ -1105,4 +1106,145 @@ it('NB125: the initialize of a settings panel runs once at a hot load', async ()
   h.settingsPanel = { id: 'settings_a', name: 'a', description: 'd', callback: noop, initialize: () => { calls += 1; } };
   await hotLoad('a', {});
   expect(calls).toBe(1);
+});
+
+describe('NB133: code of a copy that is gone', () => {
+  const panels = getPanelManager;
+  const own = (label: string): any => ({ id: 'a_panel', name: label, description: 'd', callback: async () => VIEW, initialize: button(label) });
+  const CHANGES: Array<[string, (c: any) => unknown, string]> = [
+    ['registerPanel', () => panels().registerPanel(own('late')), 'registered'],
+    ['unregisterPanel', () => panels().unregisterPanel('a_panel'), 'unregistered'],
+  ];
+  const line = (done: string) => `[Modules] Panel a_panel was not ${done}: since the code of module a that asked for it began, the module was unloaded or reloaded, or its load failed`;
+
+  it.each(CHANGES)('%s after a reload: the panel of the new copy stands with its handlers', async (_what, change, done) => {
+    const wait = gate();
+    await hotLoad('a', { onLoad: c => { void wait.passed.then(() => change(c)); }, panel: {} });
+    await hotLoad('a', { onLoad: () => { panels().registerPanel(own('new')); } });
+    const standing = panels().getPanel('a_panel');
+    expect(standing?.name).toBe('new');
+    wait.open();
+    await turn();
+    expect(panels().getPanel('a_panel')).toBe(standing);
+    expect([client.buttonHandlers.has('new'), client.buttonHandlers.has('late')]).toEqual([true, false]);
+    expect(logs).toContain(line(done));
+    panels().unregisterPanel('a_panel');
+  });
+
+  it.each<[string, () => any]>([
+    ['a panel it registered itself', () => own('late')],
+    ['a panel of its panels folder', () => getModuleRegistry().getModule('a')!.panels[0]],
+  ])('a collector of the old copy that registers %s again after a reload, called in no module: the panel of the new copy stands', async (_what, panelOf) => {
+    let mine: any;
+    await hotLoad('a', { panel: {}, onLoad: () => {
+      mine = panelOf();
+      panels().registerPanel(mine);
+      events.on('collect', () => panels().registerPanel(mine));
+    } });
+    events.emit('collect');
+    expect(panels().getPanel('a_panel')).toBe(mine);
+    vi.resetModules();
+    await hotLoad('a', { panel: {}, onLoad: () => { panels().registerPanel(own('new')); } });
+    const standing = panels().getPanel('a_panel');
+    expect(standing?.name).toBe('new');
+    events.emit('collect');
+    expect(panels().getPanel('a_panel')).toBe(standing);
+    expect([client.buttonHandlers.has('new'), client.buttonHandlers.has('late')]).toEqual([true, false]);
+    expect(logs).toContain('[Modules] Panel a_panel was not registered: since it was last registered, its module was unloaded or reloaded');
+    panels().unregisterPanel('a_panel');
+  });
+
+  it('a panel object that a reload gives again stands for the new copy', async () => {
+    await hotLoad('a', { panel: {} });
+    const panel = panels().getPanel('a_panel');
+    await hotLoad('a', { panel: {} });
+    expect(getModuleRegistry().getModule('a')!.panels[0]).toBe(panel);
+    expect(panels().getPanel('a_panel')).toBe(panel);
+  });
+
+  it('registerPanel after an unload registers nothing', async () => {
+    const wait = gate();
+    await hotLoad('a', { onLoad: () => { void wait.passed.then(() => panels().registerPanel(own('late'))); } });
+    await unload('a');
+    wait.open();
+    await turn();
+    expect(panels().getPanel('a_panel')).toBeUndefined();
+  });
+
+  it.each(CHANGES)('%s by a version whose load failed, after the next good load: the panel of the good copy stands', async (_what, change) => {
+    const wait = gate();
+    code.a = { imported: () => { void wait.passed.then(() => change(client)); } };
+    folder('a');
+    fs.writeFileSync(path.join(root, 'a', 'events'), 'x');
+    expect(await loadModuleUnmarked(client, 'a')).toMatchObject({ success: false, notRunning: true });
+    fs.rmSync(path.join(root, 'a', 'events'));
+    await hotLoad('a', { onLoad: () => { panels().registerPanel(own('good')); } });
+    wait.open();
+    await turn();
+    expect(panels().getPanel('a_panel')?.name).toBe('good');
+    expect([client.buttonHandlers.has('good'), client.buttonHandlers.has('late')]).toEqual([true, false]);
+    panels().unregisterPanel('a_panel');
+  });
+
+  it('code of the copy that runs registers and unregisters a panel as before', async () => {
+    let change: (c: any) => unknown = () => undefined;
+    await hotLoad('a', { callback: c => change(c) });
+    change = CHANGES[0][1];
+    await command('a');
+    expect(panels().getPanel('a_panel')?.name).toBe('late');
+    change = CHANGES[1][1];
+    await command('a');
+    expect(panels().getPanel('a_panel')).toBeUndefined();
+  });
+
+  it('a module that reloads itself from its own command: the panel it no longer has is gone and the new one is there', async () => {
+    await hotLoad('a', { panel: {}, callback: () => hotLoad('a', { panel: { id: 'a_second' } }) });
+    vi.resetModules();
+    await command('a');
+    expect(panels().getPanel('a_panel')).toBeUndefined();
+    expect(panels().getPanel('a_second')).toBeDefined();
+  });
+
+  it('an expired reaction handler whose fetch waits across a reload: the handler of the new copy stays', async () => {
+    const wait = gate();
+    const until = (endTime: number): Register => c => registerReactionHandler(c, 'go', 'x', noop, { endTime });
+    await hotLoad('a', { initialize: until(1) });
+    const [full, user] = reaction('go');
+    const running = dispatchReaction(client, { ...full, partial: true, fetch: async () => { await wait.passed; return full; } }, user);
+    await turn();
+    await hotLoad('a', { initialize: until(Date.now() + 3_600_000) });
+    const added = client.reactionHandlers.get('go_x');
+    wait.open();
+    await running;
+    expect(added).toBeDefined();
+    expect(client.reactionHandlers.get('go_x')).toBe(added);
+    client.reactionHandlers.get('go_x').endTime = 1;
+    await dispatchReaction(client, ...reaction('go'));
+    expect(client.reactionHandlers.has('go_x')).toBe(false);
+  });
+
+  it.each<[string, () => unknown]>([['rejects', async () => { throw new Error('no owner'); }], ['throws', () => { throw new Error('no owner'); }]])('an onPersistentCreated that %s is logged with the panel', async (_how, onPersistentCreated) => {
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { errors.push(a.map(String).join(' ')); });
+    await hotLoad('a', { panel: { persistent: true, onPersistentCreated } });
+    await openPersistent();
+    await turn();
+    expect(errors).toEqual(['[PersistentPanelWarning] Error in onPersistentCreated callback for a_panel: Error: no owner']);
+  });
+
+  it('onUnload does not run in a process that stopped serving, and the module is unloaded all the same', async () => {
+    let runs = 0;
+    const parts = { onUnload: () => { runs += 1; } };
+    await hotLoad('a', parts);
+    setStoppedServingHook(() => true);
+    try {
+      expect(await unload('a')).toBe(true);
+    } finally {
+      setStoppedServingHook(null);
+    }
+    expect([runs, getModuleRegistry().getModule('a')]).toEqual([0, undefined]);
+    await hotLoad('a', parts);
+    await unload('a');
+    expect(runs).toBe(1);
+  });
 });

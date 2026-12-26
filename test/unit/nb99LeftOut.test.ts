@@ -10,13 +10,13 @@ vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({
 }));
 
 import { dataPath } from '../../src/utils/dataRoot';
-import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
+import { filesThatDidNotLoad, ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
 import { getModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import { leftOutModules, markReloading, unmarkReloading } from '../../src/bot/internalSetup/utils/moduleReloader';
 
 const INSTALLED = dataPath('global', 'appstore', 'installed.json');
 const GOOD = 'module.exports = { default: { name: "x", id: "x" } };';
-const BAD = 'throw new Error("boom");';
+const BAD = 'throw new Error("boom\\nat a line");';
 let round = 0;
 
 function install(...names: string[]): void {
@@ -59,16 +59,17 @@ describe('the modules left out', () => {
   });
 
   it.each([
-    ['a command', { 'commands/a.js': BAD }, {}],
-    ['an event handler', { 'events/clientReady/a.js': BAD }, {}],
-    ['a panel', { 'panels/a.js': BAD }, {}],
-    ['an export', { 'api.js': BAD }, { exports: { api: './api.js#api' } }],
-    ['the hooks', { 'hooks.js': BAD }, {}],
-  ])('a registered module of which %s threw at its import is named in part', async (_what, files, manifest) => {
-    write('quiz', files as unknown as Record<string, string>);
+    ['a command', 'commands/a.js', {}],
+    ['an event handler', 'events/clientReady/a.js', {}],
+    ['a panel', 'panels/a.js', {}],
+    ['an export', 'api.js', { exports: { api: './api.js#api', more: './api.js#more' } }],
+    ['the hooks', 'hooks.js', {}],
+  ])('a registered module of which %s threw at its import is named in part', async (_what, file, manifest) => {
+    write('quiz', { [file]: BAD });
     install('quiz');
     await load('quiz', manifest);
     expect(leftOutModules()).toEqual({ modules: [], partOf: ['quiz'] });
+    expect(filesThatDidNotLoad('quiz')).toEqual([{ file, error: 'boom' }]);
   });
 
   it('a later load of the module starts its list again', async () => {

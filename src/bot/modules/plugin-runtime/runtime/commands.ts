@@ -17,7 +17,7 @@ import { resolveClientApplication } from '@internal/utils/clientApplication';
 import { MOD_TOOLS_NAME, modToolsEntries } from '@internal/utils/modTools';
 import { LIMITS } from '../engine/limits';
 import { ContextMenuTrigger, OptionType, PluginDef, SlashCommandTrigger, TriggerAccess } from '../engine/types';
-import { CommandKind, getPublished, listPlugins, MODULE_NAME, PublishedCommand, setPublished } from './store';
+import { CommandKind, getPublished, listPlugins, MODULE_NAME, pluginListRead, PublishedCommand, setPublished } from './store';
 import { runContextMenu, runSlashCommand } from './dispatch';
 
 const OPTION_TYPES: Record<OptionType, ApplicationCommandOptionType> = {
@@ -180,6 +180,7 @@ export function installCommands(): { installed: BuiltCommand[]; skipped: string[
   const kept = own.commands.filter(cmd => !cmd?.[PLUGIN_MARK]);
   own.commands.length = 0;
   own.commands.push(...kept, ...installed);
+  own.commandsUnknown = !pluginListRead();
   return { installed, skipped };
 }
 

@@ -159,10 +159,12 @@ export async function handlePersistentWarningButton(
       // Call the panel's onPersistentCreated callback if defined (for dynamic update registration)
       const { guildId } = interaction;
       if (panel.onPersistentCreated && guildId) {
+        const failed = (error: unknown) => console.error(`[PersistentPanelWarning] Error in onPersistentCreated callback for ${panelId}:`, error);
         try {
-          runAsModule(extractModuleNameFromPanel(panel), () => panel.onPersistentCreated!(interaction.client, guildId, message.id, message.channelId), copy);
+          const returned = runAsModule(extractModuleNameFromPanel(panel), () => panel.onPersistentCreated!(interaction.client, guildId, message.id, message.channelId), copy);
+          void Promise.resolve(returned).catch(failed);
         } catch (error) {
-          console.error(`[PersistentPanelWarning] Error in onPersistentCreated callback for ${panelId}:`, error);
+          failed(error);
         }
       }
 

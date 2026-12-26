@@ -32,7 +32,7 @@ interface Turn {
   copy?: ModuleCopy;
 }
 
-const running = new AsyncLocalStorage<Turn>();
+const running = new AsyncLocalStorage<Turn | undefined>();
 
 /** The run of each registered panel's `initialize` that may still register; an earlier one, or one of a panel that was taken away, may not. */
 const panelRuns = new WeakMap<object, Turn>();
@@ -71,6 +71,11 @@ export function runAsModule<T>(module: string | null | undefined, fn: () => T, c
   return module ? running.run({ owner: { _moduleName: module }, copy }, fn) : fn();
 }
 
+/** Runs the framework's own work outside the module whose code asked for it, such as a module's command that reloads the module. */
+export function outsideModules<T>(fn: () => T): T {
+  return running.run(undefined, fn);
+}
+
 /** Loads a module as runAsModule runs its code; what the files start belongs to the copy that is being loaded, and ends with a load that fails. */
 export async function loadAsModule<T extends object>(module: string, load: () => Promise<T>): Promise<T> {
   const copy: ModuleCopy = { ended: false };
@@ -85,10 +90,12 @@ export async function loadAsModule<T extends object>(module: string, load: () =>
 }
 
 /** The registry holds this loaded module under the name from now on; the copy before it is ended. */
-export function moduleRegistered(module: string, loaded: object): void {
+export function moduleRegistered(module: string, loaded: { panels?: object[] }): void {
   const known = copyOfLoaded.get(loaded);
   const copy = known && !known.ended ? known : { ended: false };
   copyOfLoaded.set(loaded, copy);
+  // A panel object that another module's file gives can be the one the copy before had.
+  for (const panel of loaded.panels ?? []) if (panel) panelCopies.set(panel, copy);
   if (lastCopies.get(module) !== copy) endModuleCopy(module);
   lastCopies.set(module, copy);
 }
@@ -99,9 +106,9 @@ export function endModuleCopy(module: string): void {
   if (copy) copy.ended = true;
 }
 
-/** Notes the module's copy a panel is registered with. */
+/** Notes the module's copy a panel is registered with. One that names no module is of the code that registers it, or stays with the copy it had when that runs in no module. */
 export function panelRegistered(panel: object, module: string | null | undefined): void {
-  panelCopies.set(panel, copyFor(module));
+  panelCopies.set(panel, copyFor(module || runningModule()) ?? panelCopies.get(panel));
 }
 
 /** The copy of the module the panel was registered with. */
@@ -171,6 +178,22 @@ export function handlerOwner(): HandlerOwner | null {
 /** False for code whose panel or module's copy is gone: the handlers that stand under its module's name are not its own. */
 export function mayRemoveHandlers(): boolean {
   return !turnEnded('removed');
+}
+
+/**
+ * False for code of a module's copy that is gone, also one whose load failed: the panel that stands under the id may be
+ * another copy's. Code that runs in no module, such as a collector's callback, is judged by the copy `panel` was last
+ * registered with.
+ */
+export function mayChangePanel(id: string, done: 'registered' | 'unregistered', panel?: object): boolean {
+  const turn = running.getStore();
+  if (!turn && panel && panelCopies.get(panel)?.ended) {
+    console.log(`[Modules] Panel ${id} was not ${done}: since it was last registered, its module was unloaded or reloaded`);
+    return false;
+  }
+  if (!turn?.copy?.ended) return true;
+  console.log(`[Modules] Panel ${id} was not ${done}: since the code of module ${turn.owner._moduleName} that asked for it began, the module was unloaded or reloaded, or its load failed`);
+  return false;
 }
 
 function dropHandlers(client: Client, owned: (info: HandlerOwner) => boolean): { interactions: number; reactions: number } {

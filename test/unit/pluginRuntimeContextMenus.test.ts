@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({ plugins: [] as any[], published: [] as any[], 
 vi.mock('../../src/bot/modules/plugin-runtime/runtime/store', () => ({
   MODULE_NAME: 'plugin-runtime',
   listPlugins: () => state.plugins,
+  pluginListRead: () => true,
   getPlugin: (id: string) => state.plugins.find(p => p.id === id),
   getPublished: () => state.published,
   setPublished: async () => ({ ok: true }),

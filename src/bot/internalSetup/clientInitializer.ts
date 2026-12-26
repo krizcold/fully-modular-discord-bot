@@ -750,7 +750,8 @@ export async function runBot(opts: RunBotOptions): Promise<void> {
     console.log('[Bot] Registering module panels...');
     let modulePanelCount = 0;
     for (const module of loadedModules) {
-      if (module.panels.length === 0) continue;
+      // An update that the shared pass applied meanwhile registered its own panels, and an unload took them away.
+      if (module.panels.length === 0 || getModuleRegistry().getModule(module.manifest.name) !== module) continue;
 
       const handed = bootStartOf(module.manifest.name);
       const start = handed && openStarts.get(module.manifest.name) === handed ? handed : null;

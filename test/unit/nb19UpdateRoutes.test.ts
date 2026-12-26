@@ -46,6 +46,38 @@ beforeEach(() => {
   up.bulk = bulk();
 });
 
+describe('NB133: the update routes on a bot that keeps its data in files, a part not loaded', () => {
+  const NOTE = 'alpha runs without a part of it: hooks.js (boom) did not load.';
+  it('the message and the note name the file', async () => {
+    delete up.single.listUnconfirmed;
+    delete up.bulk.updated[0].listUnconfirmed;
+    up.bulk.success = true;
+    bot.reloadModule.mockResolvedValueOnce({ success: true, note: NOTE } as never);
+    bot.reloadModules.mockResolvedValueOnce({ success: true, reloaded: ['alpha'], failed: [], notes: [{ moduleName: 'alpha', note: NOTE }] } as never);
+    const one = fakeRes();
+    await route(createUpdateRouter(bot as never), 'post', '/module-and-reload/:name')({ params: { name: 'alpha' }, body: {} }, one);
+    expect(one.body).toMatchObject({ success: true, note: NOTE, message: `Updated and reloaded alpha. ${NOTE}` });
+    const all = fakeRes();
+    await route(createUpdateRouter(bot as never), 'post', '/modules-and-reload')({ params: {}, body: {} }, all);
+    expect(all.body).toMatchObject({ success: true, note: NOTE, message: `Updated 1 module(s); reloaded the updated module(s). ${NOTE}` });
+  });
+});
+
+it('NB133: POST /modules-and-reload on a Postgres bot, one module loaded in part, one with start-up code running and one failed: the message has the texts of all three, each once', async () => {
+  const note = (name: string) => `${name} runs without a part of it: hooks.js (boom) did not load.`;
+  const answers: Record<string, object> = {
+    a: { outcome: 'applied', loaded: true, error: null, text: `a 2.0.0 was updated and loaded on this machine. ${note('a')}`, note: note('a') },
+    b: { outcome: 'loaded', loaded: true, error: null, text: `b still starts. ${note('b')}`, note: note('b') },
+    c: { outcome: 'failed', loaded: false, error: 'boom', text: 'c failed to load.' },
+  };
+  const updated = Object.keys(answers).map(moduleName => ({ moduleName, oldVersion: '1.0.0', newVersion: '2.0.0', published: { module: moduleName } }));
+  up.bulk = { ...bulk(), success: true, totalAttempted: 3, totalUpdated: 3, updated };
+  bot.applyModule.mockImplementation((async (change: { module: string }) => answers[change.module]) as never);
+  const res = fakeRes();
+  await route(createUpdateRouter(bot as never), 'post', '/modules-and-reload')({ params: {}, body: {} }, res);
+  expect(res.body).toMatchObject({ success: false, message: `Updated 3 module(s). b still starts. ${note('b')} c failed to load. ${note('a')}` });
+});
+
 describe('row 72: the update routes with T9', () => {
   it('POST /modules/:name answers success false with T9 and both versions', async () => {
     const res = fakeRes();

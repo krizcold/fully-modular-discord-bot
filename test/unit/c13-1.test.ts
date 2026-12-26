@@ -24,6 +24,7 @@ import { setupToggleIPCHandlers } from '../../src/bot/internalSetup/utils/ipcTog
 import { setupCommandIPCHandlers } from '../../src/bot/internalSetup/utils/ipcCommandHandler';
 import handleCommands from '../../src/bot/internalSetup/events/interactionCreate/handleCommands';
 import { ComponentToggleDebouncer } from '../../src/webui/utils/componentToggleDebouncer';
+import { ROUTE_ROWS } from '../../src/webui/middleware/accessTable';
 import { createAppStoreRoutes } from '../../src/webui/routes/appstore';
 
 const componentFile = dataPath('global', 'appstore', 'component-config.json');
@@ -137,6 +138,42 @@ describe('C13-1 one key\'s toggles run in order', () => {
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(log).toEqual(['off:start', 'off:end', 'on']);
+  });
+
+  it("NB133: the page asks for the bot's answer to its switch, and gets the text of the one that ran", async () => {
+    vi.useFakeTimers();
+    writeConfig({});
+    let running = true;
+    const asked: unknown[][] = [];
+    let reply: any = { success: false, error: 'Module mod not loaded' };
+    const router: any = createAppStoreRoutes({ isRunning: () => running, toggleComponent: async (...a: unknown[]) => { asked.push(a); return reply; } } as any);
+    const call = async (method: string, routePath: string, body = {}) => {
+      const layer = router.stack.find((l: any) => l.route?.path === routePath && l.route.methods[method]);
+      const res: any = { status: () => res, json: (b: any) => { res.body = b; return res; } };
+      await layer.route.stack[0].handle({ params: { module: 'mod', type: 'event', name: 'ping' }, body }, res);
+      return res.body;
+    };
+    const put = (enabled: boolean) => call('put', '/components/:module/:type/:name', { enabled });
+    const outcome = () => call('get', '/components/:module/:type/:name/switch');
+
+    expect(ROUTE_ROWS).toContainEqual(expect.objectContaining({ method: 'GET', path: '/api/appstore/components/:module/:type/:name/switch', who: ROUTE_ROWS.find(r => r.path === '/api/appstore/components/:module/:type/:name')!.who }));
+    expect(await outcome()).toEqual({ success: true });
+    await put(false);
+    const replaced = outcome();
+    await put(true);
+    const last = outcome();
+    expect(await replaced).toEqual({ success: true });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await last).toEqual({ success: false, error: 'Module mod not loaded' });
+    expect(asked).toEqual([['mod', 'event', 'ping', true]]);
+
+    reply = { success: true, message: 'left for later' };
+    await put(false);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await outcome()).toEqual({ success: true, message: 'left for later' });
+    running = false;
+    await put(true);
+    expect(await outcome()).toEqual({ success: true });
   });
 
   it('the components PUT answers already enabled when the stored state did not change', async () => {

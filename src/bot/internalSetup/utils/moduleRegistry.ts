@@ -1,13 +1,14 @@
 import { Client } from 'discord.js';
 import { LoadedModule, ModuleManifest, ModuleContext } from '../../types/moduleTypes';
 import { getModuleEventManager } from './moduleEventManager';
-import { dropModuleHandlers, endModuleCopy, moduleRegistered, runAsModule } from './moduleHandlers';
+import { dropModuleHandlers, endModuleCopy, moduleRegistered, outsideModules, runAsModule } from './moduleHandlers';
 import { dropModuleFiles } from './moduleFileCache';
 import { getModuleDataPath, toImportPath } from './pathHelpers';
 import { getPanelManager } from './panelManager';
 import { clearSchemaCache } from './settings/settingsDiscovery';
 import { setManifestReader } from './dataBackends/dataContract';
 import { clearModulePresence } from './presence';
+import { stoppedServing } from './servingGate';
 
 /**
  * ModuleRegistry - Central registry for all loaded modules
@@ -50,16 +51,20 @@ export class ModuleRegistry {
 
   /**
    * Full module unload: lifecycle hook, event listeners, panels, cache, registry.
-   * Returns true if module was found and unloaded.
+   * Returns true if module was found and unloaded. A process that stopped serving runs no onUnload.
    */
-  async unloadModule(moduleName: string): Promise<boolean> {
+  unloadModule(moduleName: string): Promise<boolean> {
+    return outsideModules(() => this.unload(moduleName));
+  }
+
+  private async unload(moduleName: string): Promise<boolean> {
     const module = this.modules.get(moduleName);
     if (!module) return false;
 
     console.log(`[ModuleRegistry] Unloading module: ${moduleName}`);
 
     // 1. Call onUnload lifecycle hook
-    if (module.hooks?.onUnload && this.client) {
+    if (module.hooks?.onUnload && this.client && !stoppedServing()) {
       try {
         const context: ModuleContext = {
           client: this.client,

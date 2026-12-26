@@ -54,7 +54,7 @@ function DevModulesPanel() {
     try {
       const res = await api.post(`/devmodules/${moduleName}/reload`);
       if (res.success) {
-        showToast(`${moduleName} reloaded successfully` + (res.duration ? ` (${(res.duration / 1000).toFixed(1)}s)` : ''), 'success');
+        showToast(`${moduleName} reloaded` + (res.note ? '' : ' successfully') + (res.duration ? ` (${(res.duration / 1000).toFixed(1)}s)` : '') + (res.note ? `. ${res.note}` : ''), res.note ? 'warning' : 'success');
         loadData();
       } else {
         showToast(`Failed to reload ${moduleName}: ${res.error || 'unknown error'}`, 'error');
@@ -75,7 +75,8 @@ function DevModulesPanel() {
           showToast(res.message, 'info');
         } else {
           const count = res.results ? res.results.filter(r => r.success).length : 0;
-          showToast(`Reloaded ${count} dev module${count !== 1 ? 's' : ''}`, 'success');
+          const notes = (res.notes || []).map(n => n.note);
+          showToast([`Reloaded ${count} dev module${count !== 1 ? 's' : ''}`, ...notes].join('. '), notes.length ? 'warning' : 'success');
         }
         loadData();
       } else {

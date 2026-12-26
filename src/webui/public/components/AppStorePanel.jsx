@@ -405,7 +405,7 @@ function ModulesView({ modules, installed, installJobs, ownJobIds, onJobQueued, 
         });
         onModuleChanged();
       }
-      if (!res.success) {
+      if (!res.success || res.note) {
         showToast(res.message || res.error || 'Module update failed', 'warning', { sticky: true });
       }
     } catch (err) {
@@ -428,7 +428,7 @@ function ModulesView({ modules, installed, installJobs, ownJobIds, onJobQueued, 
         });
         onModuleChanged();
       }
-      if (!res.success) {
+      if (!res.success || res.note) {
         showToast(res.message || res.error || 'Module update failed', 'warning', { sticky: true });
       }
     } catch (err) {
@@ -611,6 +611,9 @@ function CommandsView({ showSuccess, setError }) {
       const res = await api.get('/appstore/components');
       if (res.success) setData(res.modules);
       showSuccess(`${name} ${!currentEnabled ? 'enabled' : 'disabled'}`);
+      const answer = await api.get(`/appstore/components/${moduleName}/${type}/${name}/switch`);
+      if (!answer.success) setError(answer.error);
+      else if (answer.message) showSuccess(answer.message);
     } catch (err) {
       setError(err.message);
     }
@@ -745,7 +748,7 @@ const appStoreOwnJobIds = new Set();
 // id and an event touches only its own job. A newly queued job supersedes the module's failed ones.
 function appStoreInstallToast(job) {
   // On a database bot the job carries the bot's own answer for anything but a plain load.
-  if (job.message) return { text: job.message, kind: job.loaded === true ? 'success' : 'warning' };
+  if (job.message) return { text: job.message, kind: job.loaded === true && !job.partly ? 'success' : 'warning' };
   if (job.loaded !== false) return { text: `${job.moduleName} installed.`, kind: 'success' };
   if (job.loadError) return { text: `${job.moduleName} installed, but the bot did not load it: ${job.loadError}`, kind: 'warning' };
   return { text: `${job.moduleName} installed, but the bot could not confirm it loaded. Check the bot is running, or restart it to load the module.`, kind: 'warning' };

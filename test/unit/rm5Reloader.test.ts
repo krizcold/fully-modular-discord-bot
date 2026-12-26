@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   deleted: [] as string[],
   registrations: 0,
   slashThrow: null as null | Error,
+  notLoaded: [] as Array<{ file: string; error: string }>,
+  oldMains: [] as string[],
 }));
 
 vi.mock('child_process', async orig => {
@@ -37,6 +39,7 @@ vi.mock('child_process', async orig => {
 vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
   getModuleRegistry: () => ({
     getModule: (name: string) => h.modules.get(name),
+    getAllModules: () => [...h.modules.values()],
     register: (module: any) => { h.modules.set(module.manifest.name, module); },
     unloadModule: async (name: string) => {
       h.unloads.push(name);
@@ -50,6 +53,8 @@ vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
 }));
 vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({
   hotLoadRefusal: () => null,
+  filesThatDidNotLoad: (name: string) => (name === 'm' ? h.notLoaded : []),
+  foldersOnOldMain: (name: string) => (name === 'm' ? h.oldMains : []),
   ModuleLoader: class {
     loadModule(manifest: any, modulePath: string) {
       h.loads.push(manifest.name);
@@ -71,7 +76,7 @@ vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () =>
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsDiscovery', () => ({ clearSchemaCache: () => undefined, getModulesWithSettings: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsPanelFactory', () => ({ createAllSettingsPanels: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
-  resolveClientApplication: async () => ({ commands: { fetch: async () => h.onDiscord, delete: async (id: string) => { h.deleted.push(id); } } }),
+  resolveClientApplication: async () => ({ commands: { fetch: async () => h.onDiscord, delete: async (id: string, guild?: string) => { h.deleted.push(guild ? `${id} in ${guild}` : id); } } }),
 }));
 vi.mock('../../src/bot/internalSetup/utils/metrics/metricsCollector', () => ({ getMetricsCollector: () => ({ dropModule: (name: string) => { h.drops.push(name); } }) }));
 vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({
@@ -82,7 +87,7 @@ vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({
 
 import { dataPath } from '../../src/utils/dataRoot';
 import { storeRecordPath } from '../../src/bot/internalSetup/utils/sharedRecords';
-import { setStoppedServingHook } from '../../src/bot/internalSetup/utils/servingGate';
+import { setStoppedServingHook, STOPPED_SERVING_TEXT } from '../../src/bot/internalSetup/utils/servingGate';
 import { clearLoadFailures, getLoadFailures } from '../../src/bot/internalSetup/utils/loadFailures';
 import {
   _resetModuleCrashes, lateStarts, openStarts, startFailureOf, starting, startModule,
@@ -145,6 +150,8 @@ beforeEach(() => {
   h.deleted.length = 0;
   h.registrations = 0;
   h.slashThrow = null;
+  h.notLoaded = [];
+  h.oldMains = [];
   h.load = async manifest => fakeModule(manifest.name);
   h.compile = cb => cb(null, '', '');
   _resetModuleCrashes();
@@ -331,12 +338,18 @@ describe('removeDeadCommands', () => {
     expect(h.registrations).toBe(1);
   });
 
-  it('with a copy registered, or no command: nothing is deleted or registered', async () => {
+  it('with no command, or a copy registered that has it: nothing is deleted or registered', async () => {
     await removeDeadCommands(client, 'm', []);
-    h.modules.set('m', fakeModule('m'));
+    h.modules.set('m', { ...fakeModule('m'), commands: [{ name: 'old-cmd' }] });
     await removeDeadCommands(client, 'm', dead);
     expect(h.deleted).toEqual([]);
     expect(h.registrations).toBe(0);
+  });
+
+  it('NB133: with a copy registered that does not have it, the command is deleted', async () => {
+    h.modules.set('m', fakeModule('m'));
+    await removeDeadCommands(client, 'm', dead);
+    expect(h.deleted).toEqual(['1']);
   });
 
   it('in a process that stopped serving: nothing is deleted', async () => {
@@ -573,5 +586,115 @@ describe('reloadModules', () => {
     expect(openStarts.has('m')).toBe(false);
     expect(startFailureOf('m')).toBe('the load did not finish');
     expect(isReloading('m')).toBe(false);
+  });
+});
+
+describe('NB133: a reload that drops a command', () => {
+  const having = (name: string, ...commands: any[]) => ({ ...fakeModule(name), commands: commands.map(c => (typeof c === 'string' ? { name: c } : c)) });
+  const reload = (how: string) => (how === 'reload' ? reloadModule(client, 'm') : reloadModules(client, ['m']));
+  beforeEach(() => {
+    manifestOf('m');
+    h.cleanup = true;
+    h.onDiscord.push(...['kept', 'dropped', 'before', 'after', 'shared', 'other'].map(name => ({ id: name, name, type: 1 })), { id: 'dropped-user', name: 'dropped', type: 2 });
+    h.modules.set('m', having('m', 'kept', 'dropped', 'before', 'shared'));
+    h.modules.set('n', having('n', 'shared', 'other'));
+    h.load = async () => having('m', 'kept', 'after');
+  });
+
+  it.each(['reload', 'bulk reload'])('%s: the dropped command and the old name of a renamed one leave Discord, and those of other modules stay', async how => {
+    expect(await reload(how)).toMatchObject({ success: true });
+    expect(h.deleted).toEqual(['dropped', 'before']);
+  });
+
+  it('with Auto Cleanup off nothing is deleted, as at an unload', async () => {
+    h.cleanup = false;
+    await reload('reload');
+    expect(h.deleted).toEqual([]);
+  });
+
+  it('a command whose type changed: the entry of the old type is deleted', async () => {
+    h.load = async () => having('m', 'kept', 'before', 'shared', { name: 'dropped', type: 2 });
+    await reload('reload');
+    expect(h.deleted).toEqual(['dropped']);
+  });
+
+  it('a test-server command that became one for all servers: its test-server entry is deleted', async () => {
+    vi.stubEnv('GUILD_ID', 'test-server');
+    try {
+      h.modules.set('m', having('m', { name: 'dropped', testOnly: true }));
+      h.load = async () => having('m', 'dropped');
+      await reload('reload');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(h.deleted).toEqual(['dropped in test-server']);
+  });
+
+  it('an unload leaves the command that another module has as well', async () => {
+    await unloadModuleFromMemory(client, 'm');
+    expect(h.deleted).toEqual(['kept', 'dropped', 'before']);
+  });
+
+  it('a command file that did not load: nothing is deleted, and the next whole load deletes what it does not have', async () => {
+    h.notLoaded = [{ file: 'commands/dropped.js', error: 'boom' }];
+    h.load = async () => having('m', 'kept', 'before', 'shared');
+    await reload('reload');
+    expect(h.deleted).toEqual([]);
+    h.notLoaded = [{ file: 'events/ready/on.js', error: 'boom' }];
+    await reload('reload');
+    expect(h.deleted).toEqual(['dropped']);
+  });
+
+  it.each(['reload', 'bulk reload'])('%s: a module that could not read which commands it has: nothing is deleted, and the next load that knows deletes what it does not have', async how => {
+    h.load = async () => ({ ...having('m', 'kept'), commandsUnknown: true });
+    await reload(how);
+    expect(h.deleted).toEqual([]);
+    h.load = async () => having('m', 'kept', 'before');
+    await reload(how);
+    expect(h.deleted).toEqual(['dropped']);
+  });
+
+  it('a command file that did not load, then an unload: its command goes with the others', async () => {
+    h.notLoaded = [{ file: 'commands/dropped.js', error: 'boom' }];
+    h.load = async () => having('m', 'kept');
+    await reload('reload');
+    await unloadModuleFromMemory(client, 'm');
+    expect(h.deleted.sort()).toEqual(['before', 'dropped', 'kept']);
+  });
+});
+
+describe('NB133: a reload answers what of the module does not run', () => {
+  const FILES = 'm runs without a part of it: commands/ask.js (ask.js is broken), hooks.js (no such file) did not load.';
+  beforeEach(() => { manifestOf('m'); manifestOf('n'); });
+
+  it('names each file that did not load and why, on a success', async () => {
+    h.notLoaded = [{ file: 'commands/ask.js', error: 'ask.js is broken' }, { file: 'hooks.js', error: 'no such file' }];
+    expect(await reloadModule(client, 'm')).toEqual({ success: true, moduleName: 'm', duration: expect.any(Number), note: FILES });
+    expect(await reloadModules(client, ['m', 'n'])).toMatchObject({ success: true, reloaded: ['m', 'n'], notes: [{ moduleName: 'm', note: FILES }] });
+  });
+
+  it('says that a changed main file needs a restart', async () => {
+    h.oldMains = ['lib', ''];
+    expect((await reloadModule(client, 'm')).note).toBe('The main file in the package.json of m/lib and m changed, but Node keeps the one it read first until the bot process ends, so this change needs a restart of the bot.');
+  });
+
+  it('a module that loaded whole has no note', async () => {
+    expect('note' in await reloadModule(client, 'm')).toBe(false);
+    expect('notes' in await reloadModules(client, ['m', 'n'])).toBe(false);
+  });
+});
+
+describe('NB133: a process that stopped serving while it compiled', () => {
+  afterEach(() => setStoppedServingHook(null));
+
+  it.each(['reload', 'bulk reload'])('%s: nothing is unloaded or loaded, and the answer says why', async how => {
+    manifestOf('m');
+    const old = fakeModule('m');
+    h.modules.set('m', old);
+    h.compile = cb => { setStoppedServingHook(() => true); cb(null, '', ''); };
+    const result: any = how === 'reload' ? await reloadModule(client, 'm') : (await reloadModules(client, ['m'])).failed[0];
+    expect(result.error).toBe(STOPPED_SERVING_TEXT);
+    expect(h.order).toEqual([]);
+    expect(h.modules.get('m')).toBe(old);
   });
 });

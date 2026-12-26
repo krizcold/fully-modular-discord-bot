@@ -24,6 +24,8 @@ vi.mock('../../src/bot/internalSetup/utils/moduleRegistry', () => ({
 }));
 vi.mock('../../src/bot/internalSetup/utils/moduleLoader', () => ({
   hotLoadRefusal: () => null,
+  filesThatDidNotLoad: () => [],
+  foldersOnOldMain: () => [],
   ModuleLoader: class {
     async loadModule(manifest: any, modulePath: string) {
       return { manifest, path: modulePath, commands: [], events: new Map(), panels: [] };

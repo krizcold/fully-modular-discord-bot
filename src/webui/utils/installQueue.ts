@@ -31,6 +31,8 @@ export interface InstallJob {
   skipped?: boolean;    // idempotent no-op
   /** On a Postgres bot, the answer of the bot's apply when it is not today's success (NB6 decision 61). */
   message?: string;
+  /** The module runs, but `message` names what of it does not. */
+  partly?: boolean;
 }
 
 export type CancelResult =
@@ -233,6 +235,10 @@ export class InstallQueue extends EventEmitter {
       try {
         const loadResult = await this.botManager.loadModule(job.moduleName);
         loaded = loadResult?.success === true;
+        if (loaded && typeof loadResult.note === 'string') {
+          job.message = `${job.moduleName} installed. ${loadResult.note}`;
+          job.partly = true;
+        }
         if (!loaded && loadResult?.unconfirmed !== true && typeof loadResult?.error === 'string') loadError = loadResult.error;
       } catch {
         loaded = false;
@@ -317,6 +323,7 @@ export class InstallQueue extends EventEmitter {
       job.unloaded = answer.outcome === 'applied' && answer.unloadFailed === undefined;
     }
     if (answer.text) job.message = answer.text;
+    if (answer.note !== undefined) job.partly = true;
     job.finishedAt = Date.now();
     this.emit('completed', this.copyOf(job));
   }

@@ -68,6 +68,12 @@ describe("the Update button of a module's card", () => {
     expect(r.onModuleChanged).not.toHaveBeenCalled();
   });
 
+  it('NB133: an applied update of which a part did not load: its message in a sticky warning', async () => {
+    const r = await updated({ success: true, download: { success: true }, reload: null, message: 'Updated and reloaded m. NOTE', note: 'NOTE' });
+    expect(r.g.toasts).toEqual([['Updated and reloaded m. NOTE', 'warning', { sticky: true }]]);
+    expect(r.button).toBeUndefined();
+  });
+
   it('an applied update shows no toast, as before (guard)', async () => {
     const r = await updated({ success: true, download: { success: true }, reload: null, message: 'Updated and reloaded m' });
     expect(r.g.toasts).toEqual([]);
@@ -113,5 +119,54 @@ describe('an open tab while a version waits for the restart', () => {
     const { g } = await open([{ module: 'm', version: '2.0.0', machine: 'ALPHA', error: 'boom' }]);
     await tick();
     expect(asked(g, '/appstore/installed')).toBe(0);
+  });
+});
+
+describe("NB133: a switch in the Components list", () => {
+  const COMPONENTS = { success: true, modules: [{ name: 'mod', displayName: 'Mod', category: 'fun', commands: [{ name: 'ask', enabled: true }], events: [{ name: 'messageCreate', enabled: true, handlerCount: 1 }], panels: [{ id: 'main', name: 'Main', enabled: true }] }] };
+
+  it.each([['command', 0, 'ask'], ['event', 1, 'messageCreate'], ['panel', 2, 'main']])("shows the bot's own text for a %s: why it failed, its message, or nothing more", async (type, at, name) => {
+    const g = globals();
+    const said: string[] = [];
+    const view = mount(FILE, 'CommandsView', { showSuccess: (text: string) => said.push(`ok ${text}`), setError: (text: string) => said.push(`error ${text}`) }, g.names);
+    await answer(g, '/appstore/components', COMPONENTS);
+    view.all(el => el.type === 'div' && typeof el.props.onClick === 'function')[0].props.onClick();
+    await settle();
+    const url = `/appstore/components/mod/${type}/${name}`;
+    const press = async (outcome: unknown) => {
+      said.length = 0;
+      view.all(el => el.type === 'input')[at as number].props.onChange();
+      await answer(g, url, { success: true });
+      await answer(g, '/appstore/components', COMPONENTS);
+      expect(said).toEqual([`ok ${name} disabled`]);
+      await answer(g, `${url}/switch`, outcome);
+    };
+    await press({ success: false, error: 'Module mod not loaded' });
+    expect(said).toEqual([`ok ${name} disabled`, 'error Module mod not loaded']);
+    await press({ success: true, message: 'left for the next registration' });
+    expect(said).toEqual([`ok ${name} disabled`, 'ok left for the next registration']);
+    await press({ success: true });
+    expect(said).toEqual([`ok ${name} disabled`]);
+  });
+});
+
+describe('NB133: the Dev Modules tab', () => {
+  const DEV = path.join(__dirname, '../../src/webui/public/components/DevModulesPanel.jsx');
+
+  it('a reload with a note: a warning that carries it', async () => {
+    const g = globals();
+    const view = mount(DEV, 'DevModulesPanel', {}, g.names);
+    await answer(g, '/devmodules/list', { success: true, repos: [{ name: 'r', modules: [{ name: 'm', displayName: 'M', version: '1.0.0', loaded: true }] }] });
+    if (!view.button(/^Reload$/)) {
+      view.all(el => el.type === 'div' && typeof el.props.onClick === 'function')[0].props.onClick();
+      await settle();
+    }
+    view.button(/^Reload$/).props.onClick({ stopPropagation: () => undefined });
+    await answer(g, '/devmodules/m/reload', { success: true, moduleName: 'm', duration: 1500, note: 'NOTE.' });
+    expect(g.toasts).toEqual([['m reloaded (1.5s). NOTE.', 'warning']]);
+    view.button(/^Reload All/i).props.onClick({ stopPropagation: () => undefined });
+    await answer(g, '/devmodules/reload-all', { success: true, reloaded: ['m'], failed: [], notes: [{ moduleName: 'm', note: 'NOTE.' }] });
+    expect(g.toasts[1][0]).toMatch(/\. NOTE\.$/);
+    expect(g.toasts[1][1]).toBe('warning');
   });
 });

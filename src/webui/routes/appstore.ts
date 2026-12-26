@@ -350,6 +350,8 @@ async function moduleFailures(): Promise<{ moduleFailures: ModuleFailure[] } | {
 export function createAppStoreRoutes(botManager: BotManager): Router {
   const shared = sharedOpRunner(botManager);
   const toggleDebouncer = new ComponentToggleDebouncer(1500);
+  /** The bot's answer to the last switch of each component, for the page that asks for it. */
+  const switchAnswers = new Map<string, Promise<{ success: boolean; error?: string; message?: string } | undefined>>();
   const installQueue = getInstallQueue();
   installQueue.setBotManager(botManager);
   const router = Router();
@@ -2768,14 +2770,16 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
       }
 
       // Fire debounced runtime toggle (async, doesn't block response)
+      switchAnswers.delete(key);
       if (botManager.isRunning()) {
-        toggleDebouncer.debounce(key, enabled, async (finalEnabled) => {
+        switchAnswers.set(key, toggleDebouncer.debounce(key, enabled, async (finalEnabled) => {
           try {
-            await botManager.toggleComponent(moduleName, type as 'command' | 'event' | 'panel', name, finalEnabled);
+            return await botManager.toggleComponent(moduleName, type as 'command' | 'event' | 'panel', name, finalEnabled);
           } catch (err) {
             console.error(`[AppStore] Runtime toggle failed for ${key}:`, err);
+            return { success: false, error: err instanceof Error ? err.message : String(err) };
           }
-        });
+        }));
       }
 
       if (unconfirmed) {
@@ -2790,6 +2794,21 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
       const msg = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({ success: false, error: msg });
     }
+  });
+
+  /**
+   * GET /api/appstore/components/:module/:type/:name/switch
+   * Waits for the running bot's answer to the last switch of the component: why it failed, or its message. With no
+   * running bot, or once a later switch replaced it, there is nothing to say.
+   */
+  router.get('/components/:module/:type/:name/switch', async (req: Request, res: Response) => {
+    const { module: moduleName, type, name } = req.params;
+    const answer = await switchAnswers.get(`${moduleName}:${type}:${name}`);
+    res.json({
+      success: answer?.success !== false,
+      ...(typeof answer?.error === 'string' ? { error: answer.error } : {}),
+      ...(typeof answer?.message === 'string' ? { message: answer.message } : {})
+    });
   });
 
   // ─── AppStore Config (cleanup toggle, etc.) ───

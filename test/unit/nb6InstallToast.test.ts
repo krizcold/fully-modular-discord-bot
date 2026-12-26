@@ -23,6 +23,10 @@ describe("the install toast of a job that carries the bot's answer", () => {
     expect(panel().appStoreInstallToast({ moduleName: 'm', loaded: false, message: text })).toEqual({ text, kind: 'warning' });
   });
 
+  it('NB133: a module that runs in part is a warning', () => {
+    expect(panel().appStoreInstallToast({ moduleName: 'm', loaded: true, partly: true, message: 'm installed. NOTE' })).toEqual({ text: 'm installed. NOTE', kind: 'warning' });
+  });
+
   it('a job without one keeps the install text (guard)', () => {
     expect(panel().appStoreInstallToast({ moduleName: 'm', loaded: true })).toEqual({ text: 'm installed.', kind: 'success' });
   });
