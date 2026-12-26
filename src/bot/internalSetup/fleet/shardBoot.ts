@@ -7,8 +7,8 @@ import { getWorkingSet } from '../utils/dataBackends/workingSet';
 import { cleanOrphanTmpFiles, setGuildViewCache } from '../utils/dataBackends/fileBackend';
 import { isMaintenanceGateClosed } from '../utils/maintenanceGate';
 import {
-  attachSaveOrderSource, canRestart, dropSaveOrderRead, leaveRestartAsked, maintenanceUnfit, noteClaimsLapsed, noteSaveOrder, requestRestart,
-  restartForShards, startLeave,
+  attachSaveOrderSource, canRestart, dropSaveOrderRead, leaveRestartAsked, maintenanceUnfit, noteClaimsLapsed, noteSaveOrder, recordHoldsReshard,
+  recordHoldsRestart, requestRestart, restartForShards, startLeave,
 } from '../utils/maintenance';
 import { setStoppedServingHook } from '../utils/servingGate';
 import { reshardOverlap, resolveDataBackend, shardCapacity, shardReturnEnabled, takeoverSeconds } from '../../../utils/envLoader';
@@ -296,7 +296,8 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     // D4: L33 first, the release's own lines next, then the restart ask; this boot never resolves.
     console.error(L33_LINE);
     await standby!.release();
-    requestRestart(L33_RESTART_REASON);
+    if (recordHoldsRestart() === null) requestRestart(L33_RESTART_REASON);
+    else startLeave(L33_RESTART_REASON);
     return never();
   }
   if (verdict === 'refused') return refusedBoot();
@@ -349,7 +350,7 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
     const health = getBackendHealth().state;
     if (health !== 'healthy') return `the data backend is ${health}`;
     if ((getWorkingSet()?.heldGuilds() ?? []).some(g => g.reason !== null)) return 'a save is failing';
-    return null;
+    return recordHoldsRestart();
   };
   let shardCount = 0;
   let servedIds: number[] | null = null;
@@ -428,6 +429,7 @@ async function runBoot(given: StandbyTaken | JsonTaken | null): Promise<ShardBoo
       withWorkClient: work,
       me: { nodeId, nodeName },
       fitness,
+      recordHeld: () => recordHoldsReshard(nodeName),
       restartable: canRestart(),
       startLeave,
       send: process.send ? (message: object) => { try { process.send!(message); } catch { /* the parent is gone */ } } : null,

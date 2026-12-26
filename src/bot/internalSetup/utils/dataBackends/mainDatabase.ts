@@ -7,8 +7,8 @@ import { machineList, sortedMachines, type NoticeRead } from '../../../../utils/
 import { SAVE_ORDER_READ_SQL, saveOrderOf, type SaveOrderRow } from '../../fleet/saveOrderSql';
 import { lineageOf } from './storeLineage';
 import {
-  heldBack, memoryTieFile, recordsOf, sameServer, servers, TIE_FILE_SHOWN, TieKeeper, writable,
-  type KeptPass, type StandingSide, type TieRecord, type Ties,
+  heldBack, memoryTieFile, recordsOf, replacedBy, sameServer, SEEN_FILE_SHOWN, seenOf, servers, TIE_FILE_SHOWN, TieKeeper, unaccounted, writable,
+  type KeptPass, type Seen, type SeenMain, type StandingSide, type TieRecord, type Ties,
 } from './tieRecord';
 
 export type { SaveOrderRow };
@@ -76,6 +76,8 @@ export interface DecideOptions {
   caller?: 'process' | 'webui';
   /** NB103: the recorded ties after this pass, or why they cannot be read; absent, no record. */
   ties?: Ties;
+  /** NB130: the newest mains seen, this pass included, or why they cannot be read; absent, none. */
+  seen?: Seen;
 }
 
 /** NB62: whether a store answered continues the marker's store through a migration. */
@@ -214,8 +216,8 @@ export function decideMain(probes: Probe[], notice: NoticeRead | undefined, opts
     }
   }
   const pick = (): Decision => {
-    const held = tieHolds(opts.ties, chosen, opts.markerStoreId, probes);
-    return held !== null ? wait('tie', held) : { outcome: 'chosen', chosen, generation: top, machine: chosen.machine, logs };
+    const held = recordHolds(opts, chosen, opts.markerStoreId, probes);
+    return held !== null ? wait(held.outcome, held.reason) : { outcome: 'chosen', chosen, generation: top, machine: chosen.machine, logs };
   };
   if (top === 0) return pick();
   if (notice === undefined) return { outcome: 'needs-notice', chosen, generation: top, logs };
@@ -251,6 +253,59 @@ function tieHolds(ties: Ties | undefined, chosen: AnsweredProbe, markerStoreId: 
   return held && tieStandsText(held.record, held.standing);
 }
 
+/** Why the records keep this database from being the main in this pass: a tie (NB103), then a newer main seen (NB130). */
+function recordHolds(records: Pick<DecideOptions, 'ties' | 'seen'>, chosen: AnsweredProbe, markerStoreId: string | null, answers: Probe[]): { outcome: WaitOutcome; reason: string } | null {
+  const tie = tieHolds(records.ties, chosen, markerStoreId, answers);
+  if (tie !== null) return { outcome: 'tie', reason: tie };
+  if (records.seen === undefined) return null;
+  if (records.seen.kind === 'unreadable') return { outcome: 'no-main', reason: seenUnreadableText(records.seen.cause) };
+  const newer = replacedBy(records.seen.mains, chosen, markerStoreId, answers);
+  return newer && { outcome: 'replaced', reason: newerSeenText(newer, chosen, answers, records.seen.unwritten) };
+}
+
+/** What the recorded main's address shows in this pass. */
+function newerNow(at: string[], answers: Probe[]): string {
+  const p = answers.find(a => at.includes(a.address));
+  if (!p) return `${at[0]} is not in DATA_BACKEND_URL`;
+  if (p.kind === 'failed') return `${p.address} could not be checked (${p.cause})`;
+  if (p.kind === 'refused') return `${p.address} refuses the bot's login (SQLSTATE 28000)`;
+  return `${p.address} now holds generation ${p.generation}`;
+}
+
+/** The end of the wait that the recorded addresses bring; after a tie, each one this pass does not account for has to answer as a copy. */
+function copyEnd(others: string[], missing: string[]): string {
+  if (missing.length > 1) return `once a single check finds ${machineList(missing)} as its live copies`;
+  return `once ${missing[0] ?? others.join(' or ')} answers as its live copy`;
+}
+
+/** NB130: a database is held back because the bot has seen a newer main; `unwritten` says why no file holds that main. */
+export function newerSeenText(seen: SeenMain, chosen: AnsweredProbe, answers: Probe[], unwritten?: string): string {
+  const { generation, addresses } = seen;
+  const mine = addressesOf(answers, chosen);
+  const others = addresses.filter(a => !mine.includes(a));
+  const missing = seen.machine === null ? unaccounted(seen, chosen, answers) : others.slice(0, 1);
+  const now = seen.machine === null ? (missing.length > 0 ? missing : others).map(a => newerNow([a], answers)).join(', ') : newerNow(others, answers);
+  const about = [seen.machine, seen.since && `since ${seen.since}`, addresses.length > 0 && `at ${machineList(addresses)}`].filter(Boolean).join(', ');
+  const ends = [`once the newer main answers at generation ${generation} or above`, `once ${chosen.address} holds a generation above ${generation}`,
+    ...(others.length > 0 ? [copyEnd(others, missing)] : [])];
+  return `can't confirm that ${withMachine(chosen.address, chosen.machine)} is the main: it holds generation ${chosen.generation}, and the bot has seen main generation ${generation}${about && ` (${about})`}${others.length > 0 ? `; ${now}` : ''}. The bot stays stopped. It goes on ${ends.slice(0, -1).join(', ')}, or ${ends[ends.length - 1]}. To use ${chosen.address} instead, open the Database screen of its machine in the Bot Manager and press Keep this machine as the main; press it again while the generation it names is not above ${generation}. When no Bot Manager runs that database, make sure that no newer one runs, then delete ${SEEN_FILE_SHOWN}, which the bot reads at every check${unwritten === undefined ? '' : `. ${SEEN_FILE_SHOWN} ${unwritten}, so a restart before it is written forgets that newer main`}`;
+}
+
+/** NB130: a restart the bot process would ask for by itself waits, because the newest main it has seen is not on file. */
+export function restartWaitsText(why: string): string {
+  return `${SEEN_FILE_SHOWN} ${why}, so it does not hold the newest main database this bot process has seen, and a restart would forget that main. The process does not restart or stop by itself until the file holds it, and tries again at every check. Repair the disk or the file; a restart by hand ends the wait without that record`;
+}
+
+/** NB130: no change of the shard count starts or goes on while the newest main this machine's bot process has seen is not on file. */
+export function reshardWaitsText(node: string, why: string): string {
+  return `${SEEN_FILE_SHOWN} on ${node} ${why}, so a restart there would forget the newest main database its bot process has seen; repair the disk or the file, which the bot tries to write again at every check`;
+}
+
+/** NB130: the file of the newest main cannot be read, so nothing is chosen. */
+export function seenUnreadableText(cause: string): string {
+  return `${SEEN_FILE_SHOWN} cannot be read (${cause}), so the bot can't confirm whether it has seen a newer main; it chooses no database and reads that file again at every check. Repair the file, or delete it once no database runs but the main of this bot`;
+}
+
 const countOf = (sides: unknown[]) => (sides.length === 2 ? 'two' : String(sides.length));
 
 /** T1: a record keeps a database from being chosen, or a hold from ending. */
@@ -267,14 +322,16 @@ export function tieUnreadableText(cause: string): string {
   return `${tieUnreadable(cause)}; it chooses no database and reads that file again at every check. Repair the file, or delete it once only one database of this bot runs`;
 }
 
-/** Whether T1 or T2 refused a choice: no retry gets past either, and both end with the way out. */
-export const refusedByTie = (reason: string): boolean => reason.includes(TIE_FILE_SHOWN);
+const refusedBySeen = (reason: string): boolean => reason.includes(SEEN_FILE_SHOWN);
+
+/** Whether a record of a tie or of a newer main refused a choice: no retry gets past either, and both texts end with the way out. */
+export const refusedByRecord = (reason: string): boolean => reason.includes(TIE_FILE_SHOWN) || refusedBySeen(reason);
 
 export const READER_ERROR = 'data backend unreachable';
 
-/** The answer to a read or a save that a tie on record refuses; null for any other cause. */
-export function tieRefusalText(cause: string, what: string, nothing: string): string | null {
-  if (!refusedByTie(cause)) return null;
+/** The answer to a read or a save that a record of a tie or of a newer main refuses; null for any other cause. */
+export function recordRefusalText(cause: string, what: string, nothing: string): string | null {
+  if (!refusedByRecord(cause)) return null;
   const why = cause.startsWith(`${READER_ERROR} (`) ? cause.slice(READER_ERROR.length + 2, -1) : cause;
   return `Can't read ${what} from the database; ${nothing}. ${why[0].toUpperCase()}${why.slice(1)}.`;
 }
@@ -294,6 +351,9 @@ export function tieText(generation: number, first: string, second: string): stri
 export function replacedText(address: string, generation: number, machine: string | null, newMachine: string | null, date: string | null, newGeneration: number): string {
   return `The database at ${address} (generation ${generation}, ${machine ?? 'no machine named'}) was replaced by ${newMachine ?? 'another machine'} on ${date ?? 'an unknown date'} (generation ${newGeneration}); the bot stays stopped. If that database is on this machine, rejoin it as a live copy in the Bot Manager; otherwise join the new main's code, or add its address to DATA_BACKEND_URL`;
 }
+
+const wasReplacedText = (address: string, generation: number, machine: string | null, date: string | null, newGeneration: number) =>
+  `This bot process's database ${address} (generation ${generation}) was replaced by ${machine ?? 'another machine'} on ${date ?? 'an unknown date'} (generation ${newGeneration})`;
 
 /** The machines a notice read names, its own machine when the read gave none. */
 export function machinesOf(notice: { machine: string; machines?: string[] }): string[] {
@@ -646,7 +706,7 @@ export class MainChooser implements DatabaseChooser {
   /** NB62: the store this boot chose through its lineage, which the marker adopts before the bot serves. */
   private following: string | null = null;
   private readonly keeper: TieKeeper;
-  /** While latched: why the last pass moved to no database, when a recorded tie is the cause. */
+  /** While latched: why the last pass moved to no database, when a record is the cause. */
   private notMoving: string | null = null;
   /** The records T4 was logged for, while they stand. */
   private toldTies: string[] = [];
@@ -695,6 +755,14 @@ export class MainChooser implements DatabaseChooser {
     this.backend = backend;
     this.hooks = hooks;
     if (this.choice !== null) this.schedule(WATCH_PASS_MS);
+  }
+
+  /**
+   * NB130: the file this process must write before it restarts by itself, since the next one could take a replaced
+   * database without it. Every check tries that write again.
+   */
+  heldFiles(): string[] {
+    return this.keeper.unwritten() === null ? [] : [SEEN_FILE_SHOWN];
   }
 
   /** The exit drain began: a pass that finds a main starts no move (decision 10). */
@@ -758,8 +826,8 @@ export class MainChooser implements DatabaseChooser {
     }
   }
 
-  private options(markerStoreId: string | null, ties: Ties): DecideOptions {
-    return { markerStoreId, noticeCheckOff: this.deps.noticeCheckOff(), ties };
+  private options(markerStoreId: string | null, { after, seen }: KeptPass): DecideOptions {
+    return { markerStoreId, noticeCheckOff: this.deps.noticeCheckOff(), ties: after, seen };
   }
 
   /** Decision 7: a pass in which any address took the login is never a refused login. */
@@ -780,7 +848,8 @@ export class MainChooser implements DatabaseChooser {
     let dmSent = false;
     while (!this.stopped) {
       const started = Date.now();
-      const { answers, after } = await this.keeper.pass(() => this.deps.probe(this.deps.entries()));
+      const pass = await this.keeper.pass(() => this.deps.probe(this.deps.entries()));
+      const { answers } = pass;
       this.lastPass = { answers, at: Date.now() };
       if (this.stopped) break;
       const marker = this.readMarker();
@@ -792,7 +861,7 @@ export class MainChooser implements DatabaseChooser {
         await this.pause(started + BOOT_PASS_MS - Date.now());
         continue;
       }
-      const options = { ...this.options(marker.id, after), follow: true };
+      const options = { ...this.options(marker.id, pass), follow: true };
       let decision = decideMain(answers, undefined, options);
       let tokenRefused = false;
       if (decision.outcome === 'needs-notice') {
@@ -811,7 +880,7 @@ export class MainChooser implements DatabaseChooser {
         this.noteLogin(answers);
         this.lastWait = { outcome: decision.outcome, reason: decision.reason };
         this.wait(decision.reason, tokenRefused);
-        if (decision.outcome === 'cant-check' && !tokenRefused && !dmSent) {
+        if (((decision.outcome === 'cant-check' && !tokenRefused) || refusedBySeen(decision.reason)) && !dmSent) {
           dmSent = true;
           const text = `The bot on ${this.deps.nodeName()} cannot confirm which database is its main: ${decision.reason}. It stays stopped and checks the databases and the switch notices again every 10 seconds.`;
           void this.deps.sendWaitDm(text).then(sent => {
@@ -1023,15 +1092,21 @@ export class MainChooser implements DatabaseChooser {
           markerTexts.step(address, this.generation, higher.address, standing, higher.generation, unknownWhy));
         return;
       } else if (higher) {
-        const machine = higher.machine ?? 'another machine';
-        this.step({ kind: 'replaced', machine, generation: higher.generation },
-          `This bot process's database ${address} (generation ${this.generation}) was replaced by ${machine} on ${higher.since ?? 'an unknown date'} (generation ${higher.generation})`);
+        this.step({ kind: 'replaced', machine: higher.machine ?? 'another machine', generation: higher.generation },
+          wasReplacedText(address, this.generation, higher.machine, higher.since, higher.generation));
         return;
       } else {
         this.step({ kind: 'behind-notice', machine: noticeAbove!.machine, generation: noticeAbove!.generation, machines: [...noticeAbove!.machines] },
           behindNoticeText(address, this.generation, this.machine, noticeAbove!));
         return;
       }
+    }
+    const newer = mineOwn && !mine.inRecovery
+      ? replacedBy(seenOf(pass.seen), { ...mine, generation: this.generation, machine: this.machine }, marker, answers) : null;
+    if (newer && newer.generation > this.generation) {
+      this.step({ kind: 'replaced', machine: newer.machine ?? 'another machine', generation: newer.generation },
+        wasReplacedText(address, this.generation, newer.machine, newer.since, newer.generation));
+      return;
     }
     let rival: AnsweredProbe | null = null;
     if (mineOwn && writable(mine)) {
@@ -1113,7 +1188,7 @@ export class MainChooser implements DatabaseChooser {
       } else if (rival) {
         cause = `two addresses answered as different servers at generation ${this.generation} in one check: ${address} and ${rival.address}; checking again`;
       } else {
-        cause = tieHolds(pass.after, answer, marker.id, pass.answers);
+        cause = recordHolds({ ties: pass.after, seen: pass.seen }, answer, marker.id, pass.answers)?.reason ?? null;
       }
     }
     if (cause !== null) {
@@ -1159,7 +1234,8 @@ export class MainChooser implements DatabaseChooser {
   }
 
   /** While latched: a pass that finds one main moves to it (decision 11), unless the exit drain began. */
-  private async seekMain({ answers, after }: KeptPass): Promise<void> {
+  private async seekMain(pass: KeptPass): Promise<void> {
+    const { answers, after } = pass;
     const backend = this.backend!;
     if (this.generation >= 1 && this.noticeDue()) await this.readNotice('watch');
     if (this.stopped || this.draining) return;
@@ -1169,11 +1245,12 @@ export class MainChooser implements DatabaseChooser {
       this.noteNotMoving(null);
       return;
     }
-    const decision = decideMain(answers, this.noticeHeld(), this.options(marker.id, after));
+    const decision = decideMain(answers, this.noticeHeld(), this.options(marker.id, pass));
     this.logOnce(decision.outcome === 'chosen' ? 'warn' : 'error', decision.logs);
     if (decision.outcome !== 'chosen') {
-      const byTie = decision.outcome === 'tie' && (after.kind === 'unreadable' || after.records.length > 0);
-      const reason = byTie ? decision.reason : null;
+      const byRecord = decision.outcome !== 'needs-notice'
+        && ((decision.outcome === 'tie' && (after.kind === 'unreadable' || after.records.length > 0)) || refusedBySeen(decision.reason));
+      const reason = byRecord ? decision.reason : null;
       if (reason !== null) {
         this.logOnce('error', [after.kind === 'unreadable' && reason === tieUnreadableText(after.cause)
           ? `[Database] Not moving yet: ${tieUnreadable(after.cause)}; this process keeps its unsaved changes and stays stopped`
@@ -1194,7 +1271,7 @@ export class MainChooser implements DatabaseChooser {
     }
   }
 
-  /** NB103: the view's reason while latched under a recorded tie; the web UI hears each change, null being the latch's own words. */
+  /** The view's reason while latched under a record of a tie (NB103) or of a newer main (NB130); the web UI hears each change, null being the latch's own words. */
   private noteNotMoving(reason: string | null): void {
     if (reason === this.notMoving) return;
     this.notMoving = reason;
@@ -1205,7 +1282,7 @@ export class MainChooser implements DatabaseChooser {
 }
 
 /** Every address that reached this database's server in the pass. */
-const addressesOf = (answers: ProbeAnswer[], p: AnsweredProbe): string[] =>
+const addressesOf = (answers: Probe[], p: AnsweredProbe): string[] =>
   answers.filter(a => a.kind === 'answered' && sameServer(a, p)).map(a => a.address);
 
 /** Whether a record held both servers of this tied pass, as two sides, at its generation. */

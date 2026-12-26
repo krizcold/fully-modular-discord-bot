@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   decideMain, type AnsweredProbe, type DecideOptions, type Decision, type NoticeRead, type Probe,
 } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
-import type { TieRecord, TieSide } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
+import { seenAfter, type SeenMain, type TieRecord, type TieSide } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
 
-// NB103 section 9: the rule of a recorded tie in decideMain, and how one pass changes the records (tieAfter).
+// NB103 section 9: the rule of a recorded tie in decideMain, and how one pass changes the records (tieAfter). NB130: the
+// same two for the newest main seen (seenAfter).
 
 const S = 'store-s';
 const S2 = 'store-s2';
@@ -393,6 +394,251 @@ describe('NB103 U17: decideMain property', () => {
     }), { numRuns: 3_000 });
     expect(held).toBeGreaterThan(20);
     expect(free).toBeGreaterThan(20);
+  });
+});
+
+// ============================================================================
+// NB130: the newest main seen
+// ============================================================================
+
+const seen = (address: string, generation: number, over: Partial<SeenMain> = {}): SeenMain =>
+  ({ storeId: S, generation, machine: MACHINE[address], since: DATE, addresses: [address], ...over });
+const decideSeen = (mains: SeenMain[], probes: Probe[], read: NoticeRead = NONE, over: Over = {}, ties: TieRecord[] = []): Decision =>
+  decideMain(probes, read, { markerStoreId: S, noticeCheckOff: false, ...over, ties: { kind: 'read', records: ties }, seen: { kind: 'read', mains } });
+const NEWER = (clause: string) =>
+  `can't confirm that a:5432/bot (M) is the main: it holds generation 2, and the bot has seen main generation 3 (N, since ${DATE}, at b:5432/bot); ${clause}. The bot stays stopped. It goes on once the newer main answers at generation 3 or above, once a:5432/bot holds a generation above 3, or once b:5432/bot answers as its live copy. To use a:5432/bot instead, open the Database screen of its machine in the Bot Manager and press Keep this machine as the main; press it again while the generation it names is not above 3. When no Bot Manager runs that database, make sure that no newer one runs, then delete /data/.main-seen.json, which the bot reads at every check`;
+
+describe('NB130 decideMain with W seen as the main at 3', () => {
+  const W_AT_3 = [seen(W, 3)];
+
+  it.each<[string, Probe[], string]>([
+    ['silent', [silent(W)], 'b:5432/bot could not be checked (a timeout)'],
+    ['refusing the login', [refused(W)], "b:5432/bot refuses the bot's login (SQLSTATE 28000)"],
+    ['no longer in the list', [], 'b:5432/bot is not in DATA_BACKEND_URL'],
+    ['restored to an older generation by hand', [db(W, 1)], 'b:5432/bot now holds generation 1'],
+  ])('A at 2 is held back with W %s, the text whole', (_name, w, clause) => {
+    expect(said(decideSeen(W_AT_3, [db(A, 2), ...w]))).toEqual(waits('replaced', NEWER(clause)));
+  });
+
+  it('A at 0 is held back, and so is C, which no pass has seen beside W', () => {
+    expect(decideSeen(W_AT_3, [db(A, 0), silent(W)]).outcome).toBe('replaced');
+    expect(decideSeen(W_AT_3, [silent(A), silent(W), db(C, 2)]).outcome).toBe('replaced');
+  });
+
+  it("no notice lets A at 2 through: its own at 2, none, and one that could not be read with the check off", () => {
+    for (const read of [NONE, notice(2, 'M'), { kind: 'failed', cause: 'timeout' } as NoticeRead]) {
+      expect(decideSeen(W_AT_3, [db(A, 2), silent(W)], read, { noticeCheckOff: true }).outcome).toBe('replaced');
+    }
+  });
+
+  it('A above 3 is chosen; A at 3 under its own machine name is not, and a database at 3 that names N is', () => {
+    expect(said(decideSeen(W_AT_3, [db(A, 4), silent(W)]))).toEqual(chose(A));
+    expect(decideSeen(W_AT_3, [db(A, 3), silent(W)]).outcome).toBe('replaced');
+    expect(said(decideSeen(W_AT_3, [db(C, 3, { machine: 'N' }), silent(W)]))).toEqual(chose(C));
+  });
+
+  it("W itself is chosen at 3, restored to 1 under N's name, and made anew at 0; a database of another machine at its address is not", () => {
+    for (const w of [db(W, 3), db(W, 1), db(W, 0)]) expect(said(decideSeen(W_AT_3, [silent(A), w]))).toEqual(chose(W));
+    expect(decideSeen(W_AT_3, [silent(A), db(W, 2, { machine: 'M' })]).outcome).toBe('replaced');
+  });
+
+  it('a record of another store holds nothing back, one that names no store does; a database that names no store is weighed by the marker', () => {
+    expect(said(decideSeen([seen(W, 3, { storeId: T })], [db(A, 2)]))).toEqual(chose(A));
+    expect(decideSeen([seen(W, 3, { storeId: null })], [db(A, 2)]).outcome).toBe('replaced');
+    expect(decideSeen(W_AT_3, [db(A, 2, { storeId: null })]).outcome).toBe('replaced');
+    const moved = db(C, 1, { storeId: S2, lineage: [S] });
+    expect(said(decideSeen(W_AT_3, [silent(A), silent(W), moved], NONE, { follow: true }))).toEqual(chose(C));
+  });
+
+  it('a tie on record that holds the database back is named first', () => {
+    const held = record(S, 3, [side(A), side(W)]);
+    expect(decideSeen([seen(W, 4)], [db(A, 3), silent(W)], NONE, {}, [held]).outcome).toBe('tie');
+  });
+});
+
+describe('NB130 seenAfter', () => {
+  const W_AT_3 = seen(W, 3);
+
+  it.each<[string, Probe[], SeenMain[]]>([
+    ['a main above an old one', [db(A, 2), db(W, 3)], [W_AT_3]],
+    ['a main whose other address is silent', [silent(A), db(W, 3)], [W_AT_3]],
+    ['a main under two addresses', [db(A, 3), db(A2, 3, { started: `start-${A}` })], [seen(A, 3, { addresses: [A, A2] })]],
+    ['a read-only main', [db(A, 2), readOnly(W, 3)], [W_AT_3]],
+    ['a live copy above an old main: its generation and machine, and no address', [db(A, 2), copy(C, 3, { machine: 'N' })], [seen(W, 3, { addresses: [] })]],
+    ['two mains at one generation: no machine', [db(A, 3), db(W, 3)], [seen(A, 3, { machine: null, addresses: [A, W] })]],
+    ['one address in the list', [db(A, 3)], []],
+    ['generation 0', [db(A, 0), silent(W)], []],
+    ['nothing that answers', [silent(A), refused(W)], []],
+    ['mains of two stores', [db(A, 2), db(C, 5, { storeId: T })], [seen(A, 2), seen(C, 5, { storeId: T })]],
+  ])('recorded from %s', (_name, answers, held) => {
+    expect(seenAfter([], answers)).toEqual(held);
+  });
+
+  it.each<[string, Probe[]]>([
+    ['A at 2 with W silent', [db(A, 2), silent(W)]],
+    ['A at 2 with W restored to 1', [db(A, 2), db(W, 1)]],
+    ['A at 3 with W silent', [db(A, 3), silent(W)]],
+    ['W as a copy with no main in the pass', [silent(A), copy(W, 2)]],
+    ['W as a copy of another store', [db(A, 2), copy(W, 2, { storeId: T })]],
+    ['only A in the list', [db(A, 2)]],
+  ])('kept by a pass that finds %s', (_name, answers) => {
+    expect(seenAfter([W_AT_3], answers).filter(m => m.storeId === S)).toEqual([W_AT_3]);
+  });
+
+  it('replaced by a higher generation, also with one address in the list, and by the main that has W as its copy', () => {
+    expect(seenAfter([W_AT_3], [db(A, 4)])).toEqual([seen(A, 4)]);
+    expect(seenAfter([W_AT_3], [db(A, 2), copy(W, 2)])).toEqual([seen(A, 2)]);
+    expect(seenAfter([W_AT_3], [db(A, 2), copy(W, 2)], () => false)).toEqual([W_AT_3]);
+  });
+
+  it('with a record there, a pass over one address records a higher main that names no store, and it holds A back', () => {
+    const mains = seenAfter([seen(A, 2)], [db(W, 3, { storeId: null })]);
+    expect(mains).toEqual([seen(A, 2), seen(W, 3, { storeId: null })]);
+    expect(decideSeen(mains, [db(A, 2)]).outcome).toBe('replaced');
+  });
+
+  it('a new address of the same main joins; a tie at its generation leaves no machine, so the tie record alone weighs the two', () => {
+    expect(seenAfter([W_AT_3], [silent(W), db(C, 3, { machine: 'N' })])).toEqual([seen(W, 3, { addresses: [W, C] })]);
+    const tied = seenAfter([W_AT_3], [db(A, 3), db(W, 3)]);
+    expect(tied).toEqual([seen(W, 3, { machine: null, addresses: [A, W] })]);
+    for (const alone of [[db(A, 3), silent(W)], [silent(A), db(W, 3)]]) {
+      expect(seenAfter(tied, alone)).toEqual(tied);
+      expect(decideSeen(tied, alone).outcome).toBe('chosen');
+    }
+    expect(decideSeen(tied, [silent(A), silent(W), db(C, 2)]).outcome).toBe('replaced');
+  });
+
+  describe('after a tie of A and W at 3', () => {
+    const TIED = [seen(W, 3, { machine: null, addresses: [A, W] })];
+
+    it.each<[string, Probe]>([
+      ['A restored to 2', db(A, 2)],
+      ['A at 0', db(A, 0)],
+    ])('%s with W the one main at 3: W alone is on record, and A is held back once W is silent', (_name, a) => {
+      const settled = seenAfter(TIED, [a, db(W, 3)]);
+      expect(settled).toEqual([W_AT_3]);
+      expect(decideSeen(settled, [a, silent(W)]).outcome).toBe('replaced');
+    });
+
+    it('A at 2 with W silent, the text whole; W itself at 2 is held back too, and A at 3 and 4 is left to the tie record', () => {
+      expect(said(decideSeen(TIED, [db(A, 2), silent(W)]))).toEqual(waits('replaced',
+        NEWER('b:5432/bot could not be checked (a timeout)').replace(`(N, since ${DATE}, at b:5432/bot)`, `(since ${DATE}, at a:5432/bot and b:5432/bot)`)));
+      expect(decideSeen(TIED, [silent(A), db(W, 2)]).outcome).toBe('replaced');
+      for (const generation of [3, 4]) expect(said(decideSeen(TIED, [db(A, generation), silent(W)]))).toEqual(chose(A));
+    });
+
+    it.each<[string, Probe[], string, string]>([
+      ['W answering as a copy and C silent: C alone is named', [db(A, 2), copy(W, 2), silent(C)],
+        'c:5432/bot could not be checked (a timeout)', 'once c:5432/bot answers as its live copy'],
+      ['W restored below A and C silent: C alone is named', [db(A, 2), db(W, 1), silent(C)],
+        'c:5432/bot could not be checked (a timeout)', 'once c:5432/bot answers as its live copy'],
+      ['W and C silent: both are named', [db(A, 2), silent(W), refused(C)],
+        "b:5432/bot could not be checked (a timeout), c:5432/bot refuses the bot's login (SQLSTATE 28000)", 'once a single check finds b:5432/bot and c:5432/bot as its live copies'],
+      ['W and C restored below A: a copy of either ends it', [db(A, 2), db(W, 1), db(C, 0)],
+        'b:5432/bot now holds generation 1, c:5432/bot now holds generation 0', 'once b:5432/bot or c:5432/bot answers as its live copy'],
+      ['W a copy and C with the store of another bot: C is named', [db(A, 2), copy(W, 2), db(C, 1, { storeId: T })],
+        'c:5432/bot now holds generation 1', 'once c:5432/bot answers as its live copy'],
+    ])('three tied at 3, A at 2, %s, the text whole', (_name, probes, now, end) => {
+      for (const storeId of [S, null]) {
+        const three = [{ ...TIED[0], storeId, addresses: [A, W, C] }];
+        expect(seenAfter(three, probes).filter(m => m.storeId === storeId)).toEqual(three);
+        expect(said(decideSeen(three, probes))).toEqual(waits('replaced', NEWER(now)
+          .replace(`(N, since ${DATE}, at b:5432/bot)`, `(since ${DATE}, at a:5432/bot, b:5432/bot and c:5432/bot)`)
+          .replace('once b:5432/bot answers as its live copy', end)));
+      }
+    });
+
+    it.each<[string, Probe[], ((main: SeenMain) => boolean)?]>([
+      ['A silent', [silent(A), db(W, 3)]],
+      ['A read-only at 3', [readOnly(A, 3), db(W, 3)]],
+      ['A with the store of another bot', [db(A, 2, { storeId: T }), db(W, 3)]],
+      ['A out of the list', [db(W, 3), silent(C)]],
+      ['W read-only', [db(A, 2), readOnly(W, 3)]],
+      ['both restored below it, neither a copy of the other', [db(A, 2), db(W, 1)]],
+      ['the tie recorded by another process during the pass', [db(A, 2), db(W, 3)], () => false],
+    ])('a pass that finds %s settles nothing', (_name, answers, mayRelease) => {
+      expect(seenAfter(TIED, answers, mayRelease).filter(m => m.storeId === S)).toEqual(TIED);
+    });
+
+    it('a third one that ties with them and falls silent keeps the record open, so it is chosen once the others answer below it', () => {
+      const three = seenAfter([], [db(A, 3), db(W, 3), db(C, 3)]);
+      const open = seenAfter(three, [db(A, 2), db(W, 3), silent(C)]);
+      expect(open).toEqual(three);
+      const last = [db(A, 2), db(W, 2), db(C, 3)];
+      const settled = seenAfter(open, last);
+      expect(settled).toEqual([seen(C, 3)]);
+      expect(said(decideSeen(settled, last))).toEqual(chose(C));
+    });
+
+    it('a third one that ties with A in a later pass, W silent, joins: W as a copy of A settles nothing while C is silent, and C is chosen once A answers below it', () => {
+      const joined = seenAfter(TIED, [db(A, 3), silent(W), db(C, 3)]);
+      expect(joined).toEqual([{ ...TIED[0], addresses: [A, W, C] }]);
+      const open = seenAfter(joined, [db(A, 3), copy(W, 3), silent(C)]);
+      expect(open).toEqual(joined);
+      const last = [db(A, 2), copy(W, 2), db(C, 3)];
+      const settled = seenAfter(open, last);
+      expect(settled).toEqual([seen(C, 3)]);
+      expect(said(decideSeen(settled, last))).toEqual(chose(C));
+    });
+
+    it('a third one at 3 that a later pass finds alone joins too, and all of them answering settle the record', () => {
+      const joined = seenAfter(TIED, [silent(A), silent(W), db(C, 3)]);
+      expect(joined).toEqual([{ ...TIED[0], addresses: [A, W, C] }]);
+      expect(seenAfter(joined, [db(A, 3), copy(W, 3), db(C, 2)])).toEqual([seen(A, 3)]);
+      expect(seenAfter(joined, [db(A, 3), copy(W, 3), copy(C, 3)])).toEqual([seen(A, 3)]);
+    });
+
+    it('W on record as the one main at 3, then A and C tied at 3 with W silent: W stays among them', () => {
+      expect(seenAfter([W_AT_3], [db(A, 3), silent(W), db(C, 3)])).toEqual([seen(A, 3, { machine: null, addresses: [A, C, W] })]);
+    });
+
+    it('below 3, A as the main with W its copy settles it, and not while C, which held 3 too, is silent', () => {
+      const pass = [db(A, 2), copy(W, 2), silent(C)];
+      expect(seenAfter(TIED, pass)).toEqual([seen(A, 2)]);
+      const three = [{ ...TIED[0], addresses: [A, W, C] }];
+      expect(seenAfter(three, pass)).toEqual(three);
+      expect(seenAfter(three, [db(A, 2), copy(W, 2), copy(C, 2)])).toEqual([seen(A, 2)]);
+    });
+  });
+
+  it('one server alone is held by none of this: under one address nothing is recorded, and under two a restart between them settles at the next pass', () => {
+    expect(seenAfter([], [db(A, 3)])).toEqual([]);
+    const restarting = seenAfter([], [db(A, 3), db(A2, 3)]);
+    expect(restarting).toEqual([seen(A, 3, { machine: null, addresses: [A, A2] })]);
+    const one = [db(A, 3), db(A2, 3, { started: `start-${A}` })];
+    const settled = seenAfter(restarting, one);
+    expect(settled).toEqual([seen(A, 3, { addresses: [A, A2] })]);
+    for (const generation of [3, 1]) {
+      const later = one.map(p => ({ ...p, generation }));
+      expect(said(decideSeen(seenAfter(settled, later), later))).toEqual(chose(A));
+    }
+  });
+
+  it('a record that names no store becomes the record of S once its database names S', () => {
+    expect(seenAfter([seen(W, 3, { storeId: null })], [silent(A), db(W, 3)])).toEqual([W_AT_3]);
+  });
+
+  it('property: over any passes of a list of two or more, a database is chosen only at the highest generation seen, unless it is the recorded main itself or that main became a copy', () => {
+    let held = 0;
+    fc.assert(fc.property(fc.array(passArb, { minLength: 2, maxLength: 5 }), passes => {
+      let mains: SeenMain[] = [];
+      let highest = 0;
+      for (const pass of passes) {
+        const before = mains;
+        const ofS = pass.filter(p => p.kind !== 'answered' || p.storeId !== 's2');
+        mains = seenAfter(mains, ofS);
+        const top = Math.max(0, ...ofS.map(p => (p.kind === 'answered' ? p.generation : 0)));
+        if (new Set(ofS.map(p => p.address)).size >= 2 || before.length > 0) highest = Math.max(highest, top);
+        const atRecorded = ofS.filter((p): p is AnsweredProbe => p.kind === 'answered' && before.some(m => m.addresses.includes(p.address)));
+        if (atRecorded.some(p => p.inRecovery)) highest = Math.max(0, ...mains.map(m => m.generation));
+        const d = decideMain(ofS, NONE, { markerStoreId: 's1', noticeCheckOff: false, seen: { kind: 'read', mains } });
+        if (d.outcome === 'replaced') held++;
+        if (d.outcome !== 'chosen' || d.generation >= highest) continue;
+        expect(atRecorded.some(p => p.started === d.chosen.started)).toBe(true);
+        expect(mains.some(m => m.machine !== null && m.generation > d.generation)).toBe(true);
+      }
+    }), { numRuns: 3_000 });
+    expect(held).toBeGreaterThan(20);
   });
 });
 

@@ -7,7 +7,7 @@ import { BotManager, ROUTE_TEXT } from '../botManager';
 import { resolveDataBackend } from '../../utils/envLoader';
 import { listGraveyardEntries, restoreNoAnswerEnding } from '../../bot/internalSetup/utils/dataManager';
 import { readFileMarker, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
-import { refusedByTie } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { refusedByRecord } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { getWebuiDataReader, isDataBackendUnreachable, noRetryText, NoStoreRead, unreachableText } from '../utils/webuiDataReader';
 import { hopFailure } from './hopFailure';
 import { planGuildChange, remoteRestoreNoAnswerCause, sendGuildChange } from '../utils/guildRequests';
@@ -86,7 +86,7 @@ function listUnread(error: unknown): { success: false; error: string; code?: 'no
   const cause = error instanceof Error ? error.message : String(error);
   const text = noRetryText(cause, what, 'nothing was changed');
   if (text === null) return { success: false, error: unreachableText(error, what) };
-  return { success: false, error: text, code: error instanceof NoStoreRead ? 'no-store' : refusedByTie(cause) ? 'tie' : 'no-token' };
+  return { success: false, error: text, code: error instanceof NoStoreRead ? 'no-store' : refusedByRecord(cause) ? 'tie' : 'no-token' };
 }
 
 export function createGraveyardRoutes(botManager: BotManager): Router {

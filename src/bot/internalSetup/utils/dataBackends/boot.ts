@@ -18,7 +18,7 @@ import { recoverGraveyardRestores } from './fileBackend';
 import type { DataUnavailableCause } from './workingSet';
 import { initDataReadiness, getDataReadiness, DataReadinessDriver } from './dataReadiness';
 import { evaluateRecognitionGuard, verifyStoreIdentity, readFileMarker, readMarkerStoreId, GuardVerdict } from './recognitionGuard';
-import { setGuildDataBackend, isClosedForExit, closeGuildWrites, noteGuildDataServing, guildDataOpOf, bufferRestoreEvent, retiresToSettle, settledRetire } from '../dataManager';
+import { addHeldSaver, setGuildDataBackend, isClosedForExit, closeGuildWrites, noteGuildDataServing, guildDataOpOf, bufferRestoreEvent, retiresToSettle, settledRetire } from '../dataManager';
 import { getConfigProperty } from '../configManager';
 import { ACK_MS, sweepLateWrites } from './replyGate';
 import { logLostAnswer } from '../lostAnswer';
@@ -213,6 +213,7 @@ function wireDatabaseSteps(backend: PostgresBackend, chooser: MainChooser, ws: W
     startLeave: reason => stepLayers.startLeave(reason),
     mainChanged: reportMainChanged,
   });
+  addHeldSaver({ resaveHeld: () => undefined, heldFiles: () => chooser.heldFiles() });
   backend.setMoveSteps({
     checkTarget: entry => checkMoveTarget(entry, readMarkerStoreId),
     exitBegan: () => chooser.exitDrainBegan(),

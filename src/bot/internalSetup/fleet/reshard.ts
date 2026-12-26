@@ -45,6 +45,8 @@ export interface ReshardDeps {
   me: { nodeId: string; nodeName: string };
   /** Decision 14's fitness: null when fit. */
   fitness: () => string | null;
+  /** NB130: why this process may not restart, so no reshard starts, flips or stops its serving; null when it may. */
+  recordHeld?: () => string | null;
   /** A web UI process runs that can fork a standby (NB4 decision 10). */
   restartable: boolean;
   startLeave: (reason: string, handOver?: { attempt: string | null }) => void;
@@ -76,6 +78,7 @@ export class Reshard {
   private readonly endedCount = new Map<string, number>();
   private waitInfo: ReshardWait | null = null;
   private lastL18: { reason: string; at: number } | null = null;
+  private handOverHeld: string | null = null;
   private readonly log: Pick<Console, 'log' | 'warn' | 'error'>;
   private readonly now: () => number;
 
@@ -100,12 +103,18 @@ export class Reshard {
     const read = page.reshard;
     const { claims } = this.deps;
     const own = claims.ownCount();
+    const held = this.deps.recordHeld?.() ?? null;
     if (handOverVerdict({ granted: true, ownCount: own, metaCount: page.shardCount, heldLiveOfMeta: heldLiveOfMeta(page, claims.processId) })) {
-      this.handOver(own!, page.shardCount!, read?.attempt ?? null);
+      if (held === null) this.handOver(own!, page.shardCount!, read?.attempt ?? null);
+      else this.holdHandOver(own!, page.shardCount!, held);
       return;
     }
     if (!read) return;
     if (read.state === 'stopping' && read.attempt !== null && read.fromCount === own && read.toCount !== null) {
+      if (held !== null) {
+        await this.callOff(read.attempt, { reason: held, countsFailure: false, mayNotRestart: true });
+        return;
+      }
       // 12: the stop-serving step and NB2's leave, which ends in the restart (or NB4's stop with no web UI process).
       this.ended = true;
       claims.stopServingForReshard();
@@ -113,7 +122,11 @@ export class Reshard {
       return;
     }
     if (read.state === 'standby' && read.attempt !== null) {
-      await this.duringStandby(read.attempt);
+      if (held === null) await this.duringStandby(read.attempt);
+      else {
+        this.waitInfo = null;
+        await this.callOff(read.attempt, { reason: held, countsFailure: false, mayNotRestart: true });
+      }
       return;
     }
     if (!attemptOpen(read)) await this.maybeStart(page);
@@ -126,6 +139,13 @@ export class Reshard {
     this.deps.claims.stopServingForReshard();
     this.deps.claims.noteHandOver(from, to);
     this.deps.startLeave(l8Reason(to), { attempt });
+  }
+
+  /** NB130: the count has already changed, so nothing calls it off: the old shards go on until the file is written. */
+  private holdHandOver(from: number, to: number, held: string): void {
+    if (this.handOverHeld === held) return;
+    this.handOverHeld = held;
+    this.log.error(handOverHeldLine(from, to, held));
   }
 
   private async duringStandby(attempt: string): Promise<void> {
@@ -168,7 +188,7 @@ export class Reshard {
     if (wanted === null || wanted === n) { this.waitInfo = null; return; }
     const source: 'setting' | 'discord' = target !== null ? 'setting' : 'discord';
     const unfit = this.deps.fitness();
-    if (unfit !== null) { this.waitInfo = { wanted, source, reason: `${this.deps.me.nodeName} is not healthy` }; return; }
+    if (unfit !== null) { this.waitInfo = { wanted, source, reason: this.deps.recordHeld?.() ?? `${this.deps.me.nodeName} is not healthy` }; return; }
     const facts = await this.deps.withWorkClient('the reshard check', client => readFacts(client));
     const reason = this.startWaits(facts, n, wanted);
     // The read shows an attempt or a count the page read did not: the next page read decides.
@@ -458,6 +478,10 @@ export function l4bLine(reason: string): string {
 /** L8, NB2's leave reason at a hand-over. */
 export function l8Reason(w: number): string {
   return `Resharding to ${w} shards: this process hands its shards to the new ones`;
+}
+
+export function handOverHeldLine(n: number, w: number, held: string): string {
+  return `[Shards] The bot's shard count is now ${w}, but this process goes on serving its shards of ${n}: ${held}. This process hands them over once the file is written`;
 }
 
 export function l18Line(r: number, n: number, reason: string, json: boolean): string {

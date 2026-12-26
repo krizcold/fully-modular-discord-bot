@@ -2,10 +2,11 @@ import * as fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataPath } from '../../src/utils/dataRoot';
 import type { AnsweredProbe, Probe, ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
-import { tieAfter, TieKeeper, tieKeeper, type TieRecord, type TieSide } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
-import { fakeTieFile } from '../helpers/nb103TieFile';
+import { SeenKeeper, tieAfter, TieKeeper, tieKeeper, type TieRecord, type TieSide } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
+import { fakeTieFile, type FakeTieFile } from '../helpers/nb103TieFile';
 
-// NB103 section 3, "When the file fails" and "How a pass changes it": what nb103TieWatch.test.ts leaves to the keeper.
+// NB103 section 3, "When the file fails" and "How a pass changes it": what nb103TieWatch.test.ts leaves to the keeper;
+// and the same for the file of the newest main (NB130).
 
 const A = 'a:5432/bot';
 const A2 = 'a2:5432/bot';
@@ -212,6 +213,95 @@ describe('NB103 the keeper when the file fails', () => {
     await expect(keeper.pass(async () => { throw new Error('no list'); })).rejects.toThrow('no list');
     expect(file.text()).toBe(text);
   });
+});
+
+describe('NB130 the newest main when its file fails', () => {
+  const seen = (address: string, generation: number) => ({ storeId: 'S', generation, machine: MACHINE[address], since: null, addresses: [address] });
+  const at = (address: string, generation: number) => up(address, { generation });
+  const textOf = (...mains: object[]) => JSON.stringify({ mains });
+  const keeperOver = (file: FakeTieFile['file']) => new TieKeeper(fakeTieFile().file, new SeenKeeper(file));
+  const mains = async (keeper: TieKeeper, ...answers: ProbeAnswer[]) => (await pass(keeper, ...answers)).seen;
+  const read = (...held: object[]) => ({ kind: 'read', mains: held });
+
+  it('a record that stays the same is written once', async () => {
+    const file = fakeTieFile();
+    const keeper = keeperOver(file.file);
+    expect(await mains(keeper, at(A, 2), at(W, 3))).toEqual(read(seen(W, 3)));
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(W, 3)));
+    expect(JSON.parse(file.text()!)).toEqual({ mains: [seen(W, 3)] });
+    expect(file.writes).toBe(1);
+  });
+
+  it('while the file cannot be read, what the process has seen counts, and it is written once the file reads again', async () => {
+    const file = fakeTieFile();
+    const keeper = keeperOver(file.file);
+    await mains(keeper, at(A, 2), silent(W));
+    file.failRead = 'EMFILE: too many open files';
+    expect(await mains(keeper, at(A, 2), at(W, 3))).toEqual({ kind: 'unreadable', cause: 'EMFILE: too many open files', own: [seen(W, 3)] });
+    expect(file.writes).toBe(1);
+    file.failRead = null;
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(W, 3)));
+    expect(JSON.parse(file.text()!)).toEqual({ mains: [seen(W, 3)] });
+  });
+
+  it('a read that failed with no file there: the main seen meanwhile stays', async () => {
+    const file = fakeTieFile();
+    const keeper = keeperOver({ ...file.file, there: () => file.text() !== null });
+    file.failRead = 'EMFILE: too many open files';
+    await mains(keeper, at(A, 2), at(W, 3));
+    file.failRead = null;
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(W, 3)));
+  });
+
+  it.each<[string, (file: FakeTieFile) => void]>([
+    ['could not be parsed', file => file.set('{')],
+    ['could not be written', file => { file.failWrite = 'EACCES: permission denied'; }],
+  ])('a file that %s and is then deleted by hand takes what the process has seen with it', async (_what, fail) => {
+    const file = fakeTieFile(textOf(seen(A, 2)));
+    const keeper = keeperOver(file.file);
+    fail(file);
+    await mains(keeper, at(A, 2), at(W, 3));
+    file.failWrite = null;
+    file.set(null);
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(A, 2)));
+  });
+
+  it('a write that failed, then a newer main that another process recorded: the newer one stands', async () => {
+    const file = fakeTieFile();
+    const keeper = keeperOver(file.file);
+    file.failWrite = 'EACCES: permission denied';
+    await mains(keeper, at(A, 2), at(W, 3));
+    file.failWrite = null;
+    file.set(textOf(seen(C, 4)));
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(C, 4)));
+    file.set(textOf(seen(A, 2)));
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(A, 2)));
+  });
+
+  it('a write that failed, then an older main that another process recorded: what this process has seen stands', async () => {
+    const file = fakeTieFile();
+    const keeper = keeperOver(file.file);
+    file.failWrite = 'EACCES: permission denied';
+    await mains(keeper, at(A, 2), at(W, 3));
+    file.failWrite = null;
+    file.set(textOf(seen(A, 2)));
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(W, 3)));
+  });
+
+  it('a main that another process records during a pass which found its database as a copy stays', async () => {
+    const file = fakeTieFile(textOf(seen(A, 2)));
+    const keeper = keeperOver(file.file);
+    const answers = [at(A, 2), up(W, { inRecovery: true, generation: 2 })];
+    const { seen: after } = await keeper.pass(async () => { file.set(textOf(seen(W, 3))); return answers; });
+    expect(after).toEqual(read(seen(W, 3)));
+  });
+
+  it.each(['[]', '{}', '{"mains": [{"storeId": "S", "generation": 0, "machine": null, "since": null, "addresses": []}]}', '{"mains": [{"storeId": "S", "generation": 2, "machine": "N", "since": null}]}'])(
+    'JSON that holds no newest main cannot be read: %s', async text => {
+      const file = fakeTieFile(text);
+      expect(await mains(keeperOver(file.file))).toEqual({ kind: 'unreadable', cause: 'it does not hold the newest main in the form the bot writes', own: [] });
+      expect(file.text()).toBe(text);
+    });
 });
 
 describe('NB103 sides whose addresses now reach other servers', () => {

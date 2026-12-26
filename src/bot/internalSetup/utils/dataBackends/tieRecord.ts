@@ -166,6 +166,96 @@ export function tieAfter(records: TieRecord[], answers: ProbeAnswer[]): TieRecor
   return nextRecords(records, answers, () => true);
 }
 
+// ============================================================================
+// THE NEWEST MAIN SEEN (NB130)
+// ============================================================================
+
+/**
+ * NB130: the newest main of a store that a pass has seen, kept in /data/.main-seen.json. A database below its generation
+ * was replaced, so none is chosen there, whether the newer main answers or not. `machine` is null when two databases
+ * accepted writes at that generation and no pass has settled which is the main: the tie's own record weighs those at that
+ * generation, and below it neither passes. `addresses` is empty when only a live copy showed it.
+ */
+export interface SeenMain { storeId: string | null; generation: number; machine: string | null; since: string | null; addresses: string[] }
+
+/**
+ * The newest main of each store, or why the file cannot be read; `own` holds what this process knows while it cannot, and
+ * `unwritten` says why the file does not hold these mains.
+ */
+export type Seen = { kind: 'read'; mains: SeenMain[]; unwritten?: string } | { kind: 'unreadable'; cause: string; own: SeenMain[] };
+
+export const SEEN_FILE_SHOWN = `${CONTAINER_DATA_ROOT}/.main-seen.json`;
+
+export const seenOf = (seen: Seen): SeenMain[] => (seen.kind === 'read' ? seen.mains : seen.own);
+
+const addressesAt = (answers: Probe[], p: AnsweredProbe): string[] =>
+  [...new Set(answers.filter(isAnswered).filter(a => sameServer(a, p)).map(a => a.address))];
+const sharesAddress = (main: SeenMain, addresses: string[]) => main.addresses.some(a => addresses.includes(a));
+
+/** The main on record that keeps this database from being the main; null when none does. */
+export function replacedBy(mains: SeenMain[], chosen: AnsweredProbe, markerStoreId: string | null, answers: Probe[]): SeenMain | null {
+  const store = chosen.storeId ?? markerStoreId;
+  return mains.find(m => {
+    if (m.storeId !== null && store !== null && m.storeId !== store) return false;
+    const sameMachine = m.machine === null || chosen.machine === m.machine;
+    if (m.generation < chosen.generation || (m.generation === chosen.generation && sameMachine)) return false;
+    // The recorded main itself, restored to an older generation or made anew; after a tie no address tells which one it is.
+    return m.machine === null || !((sameMachine || chosen.machine === null) && sharesAddress(m, addressesAt(answers, chosen)));
+  }) ?? null;
+}
+
+/** A tie keeps the address of every server that held its generation, so one that joins or falls silent later still counts. */
+function sameGeneration(held: SeenMain, found: SeenMain): SeenMain {
+  if (held.machine !== null && found.machine !== null && held.machine !== found.machine) return held;
+  const [first, second] = held.machine !== null && found.machine === null ? [found, held] : [held, found];
+  return { ...first, storeId: found.storeId, addresses: [...new Set([...first.addresses, ...second.addresses])] };
+}
+
+/** The recorded addresses that reach neither this main nor a live copy nor an older generation in this pass. */
+export function unaccounted(held: SeenMain, main: AnsweredProbe, answers: Probe[]): string[] {
+  const store = main.storeId ?? held.storeId;
+  const members = answers.filter(isAnswered).filter(p => store === null || p.storeId === null || p.storeId === store);
+  return held.addresses.filter(address =>
+    !members.some(p => p.address === address && (p.inRecovery || p.generation < main.generation || sameServer(p, main))));
+}
+
+/**
+ * Whether a pass with one main ends the record. A named main is released once it answers as a live copy; a tie once each
+ * recorded address reaches the main, a live copy or an older generation, below the tie's generation only with a copy.
+ */
+function released(held: SeenMain, main: AnsweredProbe, members: AnsweredProbe[]): boolean {
+  const copied = members.some(p => p.inRecovery && held.addresses.includes(p.address));
+  if (held.machine !== null) return copied;
+  return (copied || main.generation === held.generation) && unaccounted(held, main, members).length === 0;
+}
+
+/** The newest mains after one pass. With none on record a pass over one address starts none: a bot with one database has no other to weigh it against. */
+export function seenAfter(mains: SeenMain[], answers: Probe[], mayRelease: (main: SeenMain) => boolean = () => true): SeenMain[] {
+  const answered = answers.filter(isAnswered);
+  const listed = new Set(answers.map(a => a.address)).size;
+  const named = [...new Set(answered.map(p => p.storeId).filter((id): id is string => id !== null))];
+  let next = mains;
+  for (const storeId of named.length > 0 ? named : [null]) {
+    const members = answered.filter(p => storeId === null || p.storeId === storeId || p.storeId === null);
+    const top = Math.max(0, ...members.map(p => p.generation));
+    if (top === 0) continue;
+    const atTop = members.filter(p => p.generation === top);
+    const open = servers(atTop.filter(writable));
+    const holders = open.length > 0 ? open.map(server => server[0]) : atTop.filter(p => !p.inRecovery).slice(0, 1);
+    const row = holders[0] ?? atTop[0];
+    const found: SeenMain = {
+      storeId, generation: top, machine: holders.length >= 2 ? null : row.machine, since: row.since, addresses: holders.flatMap(p => addressesAt(answers, p)),
+    };
+    const mine = next.filter(m => m.storeId === storeId || (m.storeId === null && sharesAddress(m, found.addresses)));
+    const held = mine.sort((a, b) => b.generation - a.generation)[0];
+    if (mains.length === 0 && listed < 2) continue;
+    const ends = held !== undefined && open.length === 1 && mayRelease(held) && released(held, open[0][0], members);
+    const kept = !held || top > held.generation || ends ? found : top === held.generation ? sameGeneration(held, found) : held;
+    next = [...next.filter(m => !mine.includes(m)), kept];
+  }
+  return next;
+}
+
 function parseTies(text: string): TieRecord[] {
   const ties = (JSON.parse(text) as { ties?: unknown } | null)?.ties;
   const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
@@ -191,7 +281,91 @@ const notRecordedText = (cause: string) =>
 const notRemovedText = (cause: string) =>
   `[Database] A tie that a check settled could not be removed from ${TIE_FILE_SHOWN} (${cause}); this process ignores it and tries again at every check, but after a restart it counts again until a check settles it`;
 
-export interface KeptPass { answers: ProbeAnswer[]; before: Ties; after: Ties }
+function parseSeen(text: string): SeenMain[] {
+  const mains = (JSON.parse(text) as { mains?: unknown } | null)?.mains;
+  const isText = (v: unknown) => v === null || typeof v === 'string';
+  const isMain = (m: any) => isText(m?.storeId) && Number.isSafeInteger(m.generation) && m.generation >= 1 && isText(m.machine) && isText(m.since)
+    && Array.isArray(m.addresses) && m.addresses.every((a: unknown) => typeof a === 'string');
+  if (!Array.isArray(mains) || !mains.every(isMain)) throw new Error('it does not hold the newest main in the form the bot writes');
+  return mains.map(({ storeId, generation, machine, since, addresses }): SeenMain => ({ storeId, generation, machine, since, addresses }));
+}
+
+const notKeptText = (cause: string) =>
+  `[Database] The newest main the bot has seen could not be recorded in ${SEEN_FILE_SHOWN} (${cause}); this process keeps it in memory and tries again at every check, but a restart before that forgets it`;
+
+/** The mains that no main on file of the same store reaches in generation. */
+const notOnFile = (held: SeenMain[], onFile: SeenMain[]) =>
+  held.filter(m => !onFile.some(f => f.storeId === m.storeId && f.generation >= m.generation));
+
+/** The newest mains on file, with what this process knows while the file does not hold it. */
+export class SeenKeeper {
+  /** What the last pass made of the records. */
+  private held: SeenMain[] = [];
+  /** `held` is not on file: why, the text a failed write left there (undefined while it cannot be read), whether a file was there, and what it holds. */
+  private owed: { why: string; text?: string | null; there: boolean; onFile: SeenMain[] } | null = null;
+  private readonly told = new Set<string>();
+
+  constructor(private readonly file: TieFile) {}
+
+  look(): Seen {
+    return this.read().seen;
+  }
+
+  /** Why the file does not hold what the last pass made of the records, which a restart would forget; null when it does. */
+  unwritten(): string | null {
+    const { owed } = this;
+    return owed && this.held.some(m => !owed.onFile.some(f => same(f, m))) ? owed.why : null;
+  }
+
+  /** The records after a pass, written before they are answered; `before` is what stood when the pass began. */
+  after(answers: ProbeAnswer[], before: Seen): Seen {
+    const { seen, text, there, onFile } = this.read();
+    const known = seenOf(before);
+    const mains = seenAfter(seenOf(seen), answers, main => known.some(m => same(m, main)));
+    this.held = mains;
+    if (seen.kind === 'unreadable') {
+      this.owed = { why: `cannot be read (${seen.cause})`, there, onFile };
+      return { ...seen, own: mains };
+    }
+    this.owed = null;
+    if (same(mains, onFile)) return { kind: 'read', mains };
+    try {
+      this.file.write(`${JSON.stringify({ mains }, null, 2)}\n`);
+      this.told.clear();
+    } catch (error) {
+      const cause = causeOf(error);
+      const why = `could not be written (${cause})`;
+      this.owed = { why, text, there, onFile };
+      const line = notKeptText(cause);
+      if (!this.told.has(line)) console.error(line);
+      this.told.add(line);
+      return { kind: 'read', mains, unwritten: why };
+    }
+    return { kind: 'read', mains };
+  }
+
+  private read(): { seen: Seen; text: string | null; there: boolean; onFile: SeenMain[] } {
+    let text: string | null = null;
+    let onFile: SeenMain[] = [];
+    let read = false;
+    try {
+      text = this.file.read();
+      read = true;
+      if (text !== null) onFile = parseSeen(text);
+    } catch (error) {
+      return { seen: { kind: 'unreadable', cause: causeOf(error), own: this.held }, text, there: read || (this.file.there?.() ?? true), onFile };
+    }
+    let mains = onFile;
+    // A file that was there and is gone was deleted by hand, and that settles the wait.
+    if (this.owed && !(text === null && this.owed.there)) {
+      const newer = notOnFile(this.held, onFile);
+      mains = this.owed.text === text ? this.held : [...onFile.filter(f => !newer.some(m => m.storeId === f.storeId)), ...newer];
+    }
+    return { seen: { kind: 'read', mains }, text, there: text !== null, onFile };
+  }
+}
+
+export interface KeptPass { answers: ProbeAnswer[]; before: Ties; after: Ties; seen: Seen }
 
 /** Every pass over the address list of a process goes through one keeper, which updates the record before it answers. */
 export class TieKeeper {
@@ -207,12 +381,14 @@ export class TieKeeper {
   private broken = false;
   private readonly told = new Set<string>();
 
-  constructor(private readonly file: TieFile) {}
+  constructor(private readonly file: TieFile, private readonly newest: SeenKeeper = new SeenKeeper(memoryTieFile())) {}
 
   async pass(probe: () => Promise<ProbeAnswer[]>): Promise<KeptPass> {
+    const seenBefore = this.newest.look();
     const before = this.look().ties;
     const known = [...recordsOf(before), ...this.found];
     const answers = await probe();
+    const seen = this.newest.after(answers, seenBefore);
     // From here on nothing awaits: another process can change the file only within these few steps.
     const now = this.look();
     const mayClear = (record: TieRecord) => known.some(r => same(r, record));
@@ -220,12 +396,17 @@ export class TieKeeper {
       this.found = nextRecords(this.found, answers, mayClear);
       this.held = nextRecords(this.held, answers, mayClear);
       if (this.stale) this.stale.records = this.held;
-      return { answers, before, after: { ...now.ties, own: this.held } };
+      return { answers, before, after: { ...now.ties, own: this.held }, seen };
     }
     const records = nextRecords(now.ties.records, answers, mayClear);
     this.held = records;
     this.settle(now.text, now.onFile, records);
-    return { answers, before, after: { kind: 'read', records } };
+    return { answers, before, after: { kind: 'read', records }, seen };
+  }
+
+  /** NB130: why /data/.main-seen.json does not hold the newest main this process has seen; null when it does. */
+  unwritten(): string | null {
+    return this.newest.unwritten();
   }
 
   private look(): { ties: Ties; text: string | null; onFile: TieRecord[] } {
@@ -286,28 +467,26 @@ export function memoryTieFile(): TieFile {
   return { read: () => held, write: text => { held = text; }, remove: () => { held = null; } };
 }
 
-const tieFilePath = () => dataPath('.main-tie.json');
-
-const realTieFile: TieFile = {
+const realFile = (at: () => string): TieFile => ({
   read: () => {
     try {
-      return fs.readFileSync(tieFilePath(), 'utf8');
+      return fs.readFileSync(at(), 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     }
   },
-  write: text => atomicWriteFileSync(tieFilePath(), text),
+  write: text => atomicWriteFileSync(at(), text),
   remove: () => {
-    fs.rmSync(tieFilePath(), { force: true });
-    syncFolderSync(path.dirname(tieFilePath()));
+    fs.rmSync(at(), { force: true });
+    syncFolderSync(path.dirname(at()));
   },
-  there: () => fs.existsSync(tieFilePath()),
-};
+  there: () => fs.existsSync(at()),
+});
 
-const processKeeper = new TieKeeper(realTieFile);
+const processKeeper = new TieKeeper(realFile(() => dataPath('.main-tie.json')), new SeenKeeper(realFile(() => dataPath('.main-seen.json'))));
 
-/** The process's one keeper over /data/.main-tie.json. */
+/** The process's one keeper over /data/.main-tie.json and /data/.main-seen.json. */
 export function tieKeeper(): TieKeeper {
   return processKeeper;
 }

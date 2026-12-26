@@ -267,7 +267,12 @@ describe('callOffVerdict, 11, 32, 33, 66', () => {
     ['stopping: an old machine unfit is no reason', facts({ row: rrow({ state: 'stopping', method: 'stop-start' }), rows: [frow(2, 0)], nodes: [node('n1', { fit: false })] }), undefined, null],
     ['stopping: a caller reason is no reason', facts({ row: rrow({ state: 'stopping', method: 'stop-start' }), rows: [frow(2, 0)] }), { reason: 'x', countsFailure: true }, null],
     ['flipped: never', facts({ row: rrow({ state: 'flipped', untilAtMs: NOW - 1 }), metaCount: 4 }), { reason: 'x', countsFailure: true }, null],
-  ] as Array<[string, ReshardFacts, { reason: string; countsFailure: boolean } | undefined, object | null]>)('%s', (_name, f, asked, expected) => {
+    ['NB130: an asker that may not restart, before its own unfit heartbeat', facts({ nodes: [node('n1', { fit: false }), node('n2')] }), { reason: 'x', countsFailure: false, mayNotRestart: true },
+      { reason: 'x', failures: 0, retryNow: false }],
+    ['NB130: stopping, an asker that may not restart', facts({ row: rrow({ state: 'stopping', method: 'stop-start' }), rows: [frow(2, 0)] }), { reason: 'x', countsFailure: false, mayNotRestart: true },
+      { reason: 'x', failures: 0, retryNow: false }],
+    ['NB130: flipped, an asker that may not restart', facts({ row: rrow({ state: 'flipped' }), metaCount: 4 }), { reason: 'x', countsFailure: false, mayNotRestart: true }, null],
+  ] as Array<[string, ReshardFacts, { reason: string; countsFailure: boolean; mayNotRestart?: true } | undefined, object | null]>)('%s', (_name, f, asked, expected) => {
     expect(callOffVerdict(f, asked)).toEqual(expected);
   });
 });

@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   builders: [] as any[],
   layers: null as any,
   leaves: [] as string[],
+  recordHeld: null as string | null,
 }));
 
 vi.mock('../../src/bot/internalSetup/fleet/placement', async orig => ({
@@ -57,6 +58,8 @@ vi.mock('../../src/bot/internalSetup/utils/maintenance', async orig => ({
   restartForShards: () => false,
   startLeave: (reason: string) => { h.leaves.push(reason); },
   noteClaimsLapsed: () => undefined,
+  recordHoldsRestart: () => h.recordHeld,
+  recordHoldsReshard: (node: string) => h.recordHeld && `${h.recordHeld} on ${node}`,
 }));
 vi.mock('../../src/bot/internalSetup/fleet/shardRecord', async orig => ({
   ...(await orig<any>()),
@@ -140,7 +143,7 @@ beforeEach(() => {
   vi.resetModules();
   Object.assign(h, {
     gateway: { info: { recommendedShards: 4, sessionStartLimit: null }, error: null }, dataState: 'serving', stopping: false,
-    kind: 'postgres', backend: null, ingest: fakeIngest(), ws: workingSet(), builders: [], layers: null, leaves: [],
+    kind: 'postgres', backend: null, ingest: fakeIngest(), ws: workingSet(), builders: [], layers: null, leaves: [], recordHeld: null,
   });
   delete process.env.FLEET_SHARD_CAPACITY;
   delete process.env.FLEET_SHARD_COUNT;
@@ -349,6 +352,18 @@ describe('what the claims are handed', () => {
 });
 
 describe('the reshard driver', () => {
+  it('NB130: while the record of the newest main is not on file, the process is unfit with that reason, in its heartbeat too, and the driver gets it with the machine', async () => {
+    h.backend = await pgBackend();
+    const { mod, ready } = await boot();
+    await ready;
+    const claims = mod.getShardClaims() as any;
+    const { fitness, recordHeld } = (mod.getReshard() as any).deps;
+    expect([fitness(), claims.deps.fitness(), recordHeld(), claims.heartbeat().fit]).toEqual([null, null, null, true]);
+    h.recordHeld = 'the file is not written';
+    expect([fitness(), claims.deps.fitness(), recordHeld(), claims.heartbeat().fit])
+      .toEqual(['the file is not written', 'the file is not written', 'the file is not written on A', false]);
+  });
+
   it('is built over a store with a work client, and its wait shows in the fleet view', async () => {
     const { mod, ready } = await boot();
     await ready;

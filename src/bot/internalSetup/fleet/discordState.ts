@@ -52,12 +52,15 @@ interface Facts {
   bootWait: { since: number; cause: string } | null;
   latchReason: () => string | null;
   loginRefused: () => boolean;
+  /** Why the leave under way does not restart the process yet (NB130); null when nothing but its saves holds it. */
+  restartHeld: () => string | null;
   leftOut: () => LeftOut | null;
 }
 
 const noFacts = (): Facts => ({
   tokenRefused: false, dataRefusal: null, databaseStop: null, emptyPlan: null, bootEnded: false, client: null,
-  closed: new Map(), intentsRefused: null, bootWait: null, latchReason: () => null, loginRefused: () => false, leftOut: () => null,
+  closed: new Map(), intentsRefused: null, bootWait: null, latchReason: () => null, loginRefused: () => false,
+  restartHeld: () => null, leftOut: () => null,
 });
 
 let facts = noFacts();
@@ -91,10 +94,12 @@ export function discordState(): DiscordState {
   if (facts.dataRefusal !== null) return { state: 'held', detail: facts.dataRefusal };
 
   const stopped = facts.latchReason() ?? facts.databaseStop ?? (stoppedServing() ? STOPPED_SERVING_DETAIL : null);
-  if (stopped !== null) return { state: 'waiting', detail: stopped };
-  if (facts.loginRefused()) return { state: 'waiting', detail: LOGIN_REFUSED_DETAIL };
+  const held = facts.restartHeld();
+  const waits = (detail: string): DiscordState => ({ state: 'waiting', detail: held === null ? detail : `${detail}. ${held}` });
+  if (stopped !== null) return waits(stopped);
+  if (facts.loginRefused()) return waits(LOGIN_REFUSED_DETAIL);
 
-  if (isMaintenanceBoot() || isMaintenanceGateClosed()) return { state: 'waiting', detail: MAINTENANCE_DETAIL };
+  if (isMaintenanceBoot() || isMaintenanceGateClosed()) return waits(MAINTENANCE_DETAIL);
 
   const ready = shardsOf(facts.client).some(shard => shard.status === Status.Ready);
   if (ready || (facts.emptyPlan !== null && facts.bootEnded)) {
@@ -205,9 +210,10 @@ export function endBootWait(): void {
 }
 
 /** The database's side, read at each pass. */
-export function setDatabaseStateSource(source: { latchReason: () => string | null; loginRefused: () => boolean }): void {
+export function setDatabaseStateSource(source: { latchReason: () => string | null; loginRefused: () => boolean; restartHeld: () => string | null }): void {
   facts.latchReason = source.latchReason;
   facts.loginRefused = source.loginRefused;
+  facts.restartHeld = source.restartHeld;
 }
 
 export function setLeftOutSource(source: () => LeftOut | null): void {

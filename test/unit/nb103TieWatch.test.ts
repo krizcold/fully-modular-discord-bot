@@ -52,8 +52,9 @@ const textOf = (...ties: TieRecord[]) => JSON.stringify({ ties });
 const parsed = (text: string | null) => (text === null ? null : JSON.parse(text));
 
 // Loaded per call: the cases that use no keeper do not need the module.
-async function keeperOver(file: TieFile): Promise<TieKeeper> {
-  return new (await import('../../src/bot/internalSetup/utils/dataBackends/tieRecord')).TieKeeper(file);
+async function keeperOver(file: TieFile, seen?: TieFile): Promise<TieKeeper> {
+  const { SeenKeeper, TieKeeper: Keeper } = await import('../../src/bot/internalSetup/utils/dataBackends/tieRecord');
+  return seen ? new Keeper(file, new SeenKeeper(seen)) : new Keeper(file);
 }
 /** Why the file cannot be read, in the keeper's own words. */
 async function causeOf(fake: FakeTieFile): Promise<string> {
@@ -130,13 +131,15 @@ interface World {
   /** Runs once inside the next pass, after the addresses answered. */
   during: (() => void) | null;
   passes: number;
+  /** The messages the boot wait sent to the owner. */
+  dms: string[];
 }
 
 async function boot(opts: BootOptions): Promise<World> {
   const held = new Map<string, ProbeAnswer>();
   const w = {
     chosen: undefined, list: opts.list ?? [A, B], notice: opts.notice ?? { kind: 'none' }, marker: opts.marker === undefined ? 'S' : opts.marker,
-    markerWhy: null, during: null, passes: 0, set: (...answers: ProbeAnswer[]) => { for (const a of answers) held.set(a.entry, a); },
+    markerWhy: null, during: null, passes: 0, dms: [], set: (...answers: ProbeAnswer[]) => { for (const a of answers) held.set(a.entry, a); },
   } as unknown as World;
   w.set(...opts.answers);
   const deps: ChooserDeps = {
@@ -150,7 +153,7 @@ async function boot(opts: BootOptions): Promise<World> {
       return answers;
     },
     readNotice: async () => w.notice,
-    sendWaitDm: async () => ({ ok: true }),
+    sendWaitDm: async text => { w.dms.push(text); return { ok: true }; },
     markerStoreId: () => {
       if (w.markerWhy !== null) throw Object.assign(new Error(w.markerWhy), { why: w.markerWhy });
       return w.marker;
@@ -666,6 +669,302 @@ describe('NB103: the boot wait', () => {
     w.chooser.attach(backend as any, { stopServing: vi.fn(), report: vi.fn(), markForResave: vi.fn(), startLeave: vi.fn() });
     await tick(30 * SECOND);
     expect(backend.calls).toEqual(['confirmed']);
+  });
+});
+
+/** Why A is held back once B was seen as the main at `generation`; the clause says what B answers now. */
+const HELD = (clause: string, { generation = 2, held = 1, machine = ' (M)' } = {}) =>
+  `can't confirm that a:5432/bot${machine} is the main: it holds generation ${held}, and the bot has seen main generation ${generation} (N, since 2026-11-01, at b:5432/bot); ${clause}. The bot stays stopped. It goes on once the newer main answers at generation ${generation} or above, once a:5432/bot holds a generation above ${generation}, or once b:5432/bot answers as its live copy. To use a:5432/bot instead, open the Database screen of its machine in the Bot Manager and press Keep this machine as the main; press it again while the generation it names is not above ${generation}. When no Bot Manager runs that database, make sure that no newer one runs, then delete /data/.main-seen.json, which the bot reads at every check`;
+const UNWRITTEN = '. /data/.main-seen.json could not be written (ENOSPC: no space left on device), so a restart before it is written forgets that newer main';
+const AT_2 = { generation: 2 };
+const SEEN_B = { storeId: 'S', generation: 2, machine: 'N', since: '2026-11-01', addresses: ['b:5432/bot'] };
+const SEEN_A = { storeId: 'S', generation: 1, machine: 'M', since: '2026-11-01', addresses: ['a:5432/bot'] };
+const seenText = (...mains: object[]) => JSON.stringify({ mains });
+
+describe('NB130: a newer main that falls silent', () => {
+  /** A process on A that latched on B at 2, and then finds B as given. */
+  async function replaced(seen: FakeTieFile, then: ProbeAnswer, opts: Partial<BootOptions> = {}): Promise<Serving> {
+    const w = await serve({ keeper: await keeperOver(fakeTieFile().file, seen.file), ...opts });
+    w.set(up(B, AT_2));
+    await tick(30 * SECOND);
+    expect(w.backend.calls).toEqual(['latch:replaced']);
+    w.set(then);
+    return w;
+  }
+
+  it.each([
+    ['silent', timeout(B), B_TIMEOUT],
+    ['refusing the login', refused(B), "b:5432/bot refuses the bot's login (SQLSTATE 28000)"],
+  ])("latched on 'replaced', then B %s: no move back to A, and the view, one report and one log line say why; B answers again: the move to B", async (_what, away, clause) => {
+    const w = await replaced(fakeTieFile(), away);
+    w.hooks.report.mockClear();
+    await tick(60 * SECOND);
+    expect(w.backend.useDatabase).not.toHaveBeenCalled();
+    expect(waiting(w)).toEqual({ chosen: A, state: 'latched', reason: HELD(clause) });
+    expect(w.hooks.report.mock.calls).toEqual([[{ url: null, choosing: true, reason: HELD(clause) }]]);
+    expect(count(lines('error'), `[Database] Not moving: ${HELD(clause)}`)).toBe(1);
+    w.set(up(B, AT_2));
+    await tick(5 * SECOND);
+    expect(w.backend.useDatabase.mock.calls).toEqual([[B]]);
+  });
+
+  it("latched on 'replaced' at generation 0, then B silent: no move back to A", async () => {
+    const w = await serve({ answers: [up(A, { generation: 0, machine: null }), timeout(B)] });
+    w.set(up(B));
+    await tick(30 * SECOND);
+    expect(w.backend.calls).toEqual(['latch:replaced']);
+    w.set(timeout(B));
+    await tick(60 * SECOND);
+    expect(w.backend.useDatabase).not.toHaveBeenCalled();
+    expect(w.chooser.view().reason).toBe(HELD(B_TIMEOUT, { generation: 1, held: 0, machine: '' }));
+  });
+
+  it('latched by a live copy at 2 whose main never answered, then the copy silent: no move back to A', async () => {
+    const w = await serve();
+    w.set(copy(B, { ...AT_2, machine: 'O' }));
+    await tick(30 * SECOND);
+    expect(w.backend.calls).toEqual(['latch:replaced']);
+    w.set(timeout(B));
+    await tick(60 * SECOND);
+    expect(w.backend.useDatabase).not.toHaveBeenCalled();
+    expect(w.chooser.view().reason).toMatch(/^can't confirm that a:5432\/bot \(M\) is the main: it holds generation 1, and the bot has seen main generation 2 \(O, since 2026-11-01\)\. The bot stays stopped\. It goes on once the newer main answers at generation 2 or above, or once a:5432\/bot holds a generation above 2\. /);
+  });
+
+  it('the process that starts after the latch waits, tells the owner once, and takes B once it answers', async () => {
+    const seen = fakeTieFile();
+    const w = await replaced(seen, timeout(B));
+    expect(parsed(seen.text())).toEqual({ mains: [SEEN_B] });
+    w.chooser.stop();
+    const next = await boot({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A), timeout(B)] });
+    await tick(60 * SECOND);
+    expect(waiting(next)).toEqual({ chosen: undefined, state: 'replaced', reason: HELD(B_TIMEOUT) });
+    expect(next.dms).toEqual([`The bot on M cannot confirm which database is its main: ${HELD(B_TIMEOUT)}. It stays stopped and checks the databases and the switch notices again every 10 seconds.`]);
+    expect(next.dms[0].length).toBeLessThan(2_000);
+    next.set(up(B, AT_2));
+    await tick(10 * SECOND);
+    expect(next.chosen).toBe(B);
+  });
+
+  it('a process that ran on B and never saw A, then a start that finds only A: waits', async () => {
+    const seen = fakeTieFile();
+    const w = await boot({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [timeout(A), up(B, AT_2)] });
+    expect(w.chosen).toBe(B);
+    w.chooser.stop();
+    const next = await boot({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A)] });
+    await tick(60 * SECOND);
+    expect(waiting(next)).toEqual({ chosen: undefined, state: 'replaced', reason: HELD(B_TIMEOUT) });
+  });
+
+  it('A raised by Keep: at 2 it still waits, at 3 it is used, latched and at a start', async () => {
+    const seen = fakeTieFile();
+    const w = await replaced(seen, timeout(B));
+    w.set(up(A, AT_2));
+    await tick(30 * SECOND);
+    expect(w.backend.useDatabase).not.toHaveBeenCalled();
+    expect(w.chooser.view().reason).toBe(HELD(B_TIMEOUT, { held: 2 }));
+    const next = await boot({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A, AT_2)] });
+    expect(next.chosen).toBeUndefined();
+    next.set(up(A, { generation: 3 }));
+    await tick(10 * SECOND);
+    expect(next.chosen).toBe(A);
+    w.set(up(A, { generation: 3 }));
+    await tick(5 * SECOND);
+    expect(w.backend.useDatabase.mock.calls).toEqual([[A]]);
+    expect(parsed(seen.text())).toEqual({ mains: [{ ...SEEN_A, generation: 3 }] });
+  });
+
+  it('B made a live copy of A: A is used, and still is once B is silent again and the bot restarts', async () => {
+    const seen = fakeTieFile();
+    const w = await replaced(seen, copy(B, { machine: 'M' }));
+    await tick(5 * SECOND);
+    expect(w.backend.useDatabase.mock.calls).toEqual([[A]]);
+    w.chooser.stop();
+    const next = await boot({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A), timeout(B)] });
+    expect(next.chosen).toBe(A);
+  });
+
+  it('the file deleted by hand: a latched process and a waiting boot use A at the next check', async () => {
+    const seen = fakeTieFile();
+    const w = await replaced(seen, timeout(B));
+    const next = await boot({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A)] });
+    await tick(30 * SECOND);
+    expect([w.backend.useDatabase.mock.calls, next.chosen]).toEqual([[], undefined]);
+    seen.set(null);
+    await tick(10 * SECOND);
+    expect([w.backend.useDatabase.mock.calls, next.chosen]).toEqual([[[A]], A]);
+  });
+
+  it('the file cannot be parsed: a boot chooses nothing and says so, a running bot goes on, and nothing writes over it; repaired: chosen', async () => {
+    const seen = fakeTieFile();
+    const w = await serve({ keeper: await keeperOver(fakeTieFile().file, seen.file) });
+    const good = seen.text();
+    seen.set('{"mains": [');
+    await tick(60 * SECOND);
+    expect(w.backend.calls).toEqual([]);
+    const next = await boot({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A)] });
+    expect(next.chosen).toBeUndefined();
+    expect(next.chooser.view().reason).toMatch(/^\/data\/\.main-seen\.json cannot be read \(.+\), so the bot can't confirm whether it has seen a newer main; it chooses no database and reads that file again at every check\. Repair the file, or delete it once no database runs but the main of this bot$/);
+    expect(seen.text()).toBe('{"mains": [');
+    seen.set(good);
+    await tick(10 * SECOND);
+    expect(next.chosen).toBe(A);
+  });
+
+  it('the file cannot be written: this process holds A back from memory, says so once, and writes the record once it can', async () => {
+    const seen = fakeTieFile();
+    const keeper = await keeperOver(fakeTieFile().file, seen.file);
+    const w = await serve({ keeper });
+    const before = seen.text();
+    seen.failWrite = 'ENOSPC: no space left on device';
+    w.set(up(B, AT_2));
+    await tick(30 * SECOND);
+    w.set(timeout(B));
+    await tick(60 * SECOND);
+    expect(w.backend.useDatabase).not.toHaveBeenCalled();
+    expect(w.chooser.view().reason).toBe(HELD(B_TIMEOUT) + UNWRITTEN);
+    expect(seen.text()).toBe(before);
+    expect(lines('error').filter(l => l.includes('.main-seen.json (')))
+      .toEqual(['[Database] The newest main the bot has seen could not be recorded in /data/.main-seen.json (ENOSPC: no space left on device); this process keeps it in memory and tries again at every check, but a restart before that forgets it']);
+    seen.failWrite = null;
+    await tick(5 * SECOND);
+    expect(parsed(seen.text())).toEqual({ mains: [SEEN_B] });
+    await tick(5 * SECOND);
+    expect(w.chooser.view().reason).toBe(HELD(B_TIMEOUT));
+  });
+
+  it('the file cannot be written while a boot waits: the state and the message to the owner name it', async () => {
+    const seen = fakeTieFile();
+    seen.failWrite = 'ENOSPC: no space left on device';
+    const keeper = await keeperOver(fakeTieFile().file, seen.file);
+    await keeper.pass(async () => [up(A), up(B, AT_2)]);
+    const w = await boot({ keeper, answers: [up(A), timeout(B)] });
+    await tick(30 * SECOND);
+    expect(waiting(w)).toEqual({ chosen: undefined, state: 'replaced', reason: HELD(B_TIMEOUT) + UNWRITTEN });
+    expect(w.dms).toEqual([`The bot on M cannot confirm which database is its main: ${HELD(B_TIMEOUT)}${UNWRITTEN}. It stays stopped and checks the databases and the switch notices again every 10 seconds.`]);
+    expect(w.dms[0].length).toBeLessThan(2_000);
+  });
+
+  it('the file cannot be written: a process that serves B and never stopped names it as held until a check writes it, also with B silent', async () => {
+    const seen = fakeTieFile();
+    seen.failWrite = 'ENOSPC: no space left on device';
+    const w = await boot({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A), up(B, AT_2)] });
+    expect(w.chosen).toBe(B);
+    const backend = new FakeBackend(B);
+    w.chooser.attach(backend as any, { stopServing: vi.fn(), report: vi.fn(), markForResave: vi.fn(), startLeave: vi.fn() });
+    expect(w.chooser.heldFiles()).toEqual(['/data/.main-seen.json']);
+    w.set(timeout(B));
+    await tick(60 * SECOND);
+    expect(w.chooser.heldFiles()).toEqual(['/data/.main-seen.json']);
+    seen.failWrite = null;
+    await tick(30 * SECOND);
+    expect(parsed(seen.text())).toEqual({ mains: [SEEN_B] });
+    expect(w.chooser.heldFiles()).toEqual([]);
+    expect(backend.calls).toEqual([]);
+  });
+
+  it('a list of one address with a /data that takes no write names no file as held', async () => {
+    const seen = fakeTieFile();
+    seen.failWrite = 'ENOSPC: no space left on device';
+    const w = await serve({ list: [A], keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A)] });
+    await tick(60 * SECOND);
+    w.set(up(A, AT_2));
+    await tick(60 * SECOND);
+    expect(w.chooser.heldFiles()).toEqual([]);
+    expect(lines('error')).toEqual([]);
+  });
+
+  it('the file cannot be written: the stopped process names it as held until it is written, also after the move to B', async () => {
+    const seen = fakeTieFile();
+    seen.failWrite = 'ENOSPC: no space left on device';
+    const w = await serve({ keeper: await keeperOver(fakeTieFile().file, seen.file) });
+    w.set(up(B, AT_2));
+    expect(seen.text()).toBeNull();
+    let atLeave: string[] = [];
+    w.hooks.startLeave.mockImplementation(() => { atLeave = w.chooser.heldFiles(); });
+    await tick(30 * SECOND);
+    expect(w.hooks.startLeave).toHaveBeenCalledTimes(1);
+    expect(atLeave).toEqual(['/data/.main-seen.json']);
+    await tick(10 * SECOND);
+    expect(w.backend.useDatabase.mock.calls).toEqual([[B]]);
+    expect(w.chooser.heldFiles()).toEqual(['/data/.main-seen.json']);
+    seen.failWrite = null;
+    await tick(30 * SECOND);
+    expect(parsed(seen.text())).toEqual({ mains: [SEEN_B] });
+    expect(w.chooser.heldFiles()).toEqual([]);
+  });
+
+  it('the file cannot be read: the stopped process names it as held until it is repaired or deleted', async () => {
+    for (const repaired of [seenText(SEEN_A), null]) {
+      const seen = fakeTieFile();
+      const w = await serve({ keeper: await keeperOver(fakeTieFile().file, seen.file) });
+      seen.set('{"mains": [');
+      w.set(up(B, AT_2));
+      await tick(30 * SECOND);
+      expect(w.backend.calls).toEqual(['latch:replaced']);
+      expect(w.chooser.heldFiles()).toEqual(['/data/.main-seen.json']);
+      seen.set(repaired);
+      await tick(5 * SECOND);
+      expect(w.chooser.heldFiles()).toEqual([]);
+      w.chooser.stop();
+    }
+  });
+
+  it('a process stopped by a tie at its own generation names the file as held too, since a restart would forget that generation', async () => {
+    const seen = fakeTieFile();
+    seen.failWrite = 'ENOSPC: no space left on device';
+    const w = await serve({ keeper: await keeperOver(fakeTieFile().file, seen.file) });
+    w.set(up(B));
+    await tick(60 * SECOND);
+    expect(w.backend.calls).toEqual(['latch:tie']);
+    expect(w.chooser.heldFiles()).toEqual(['/data/.main-seen.json']);
+  });
+
+  it('a tie at 3 that ends with A restored to 2: B is used, and the next process waits while B is silent', async () => {
+    const [ties, seen] = [fakeTieFile(), fakeTieFile()];
+    const AT_3 = { generation: 3 };
+    const w = await boot({ keeper: await keeperOver(ties.file, seen.file), answers: [up(A, AT_3), up(B, AT_3)] });
+    expect(waiting(w).state).toBe('tie');
+    w.set(up(A, AT_2));
+    await tick(10 * SECOND);
+    expect(w.chosen).toBe(B);
+    expect(ties.text()).toBeNull();
+    w.chooser.stop();
+    const next = await boot({ keeper: await keeperOver(ties.file, seen.file), answers: [up(A, AT_2), timeout(B)] });
+    await tick(60 * SECOND);
+    expect(waiting(next)).toEqual({ chosen: undefined, state: 'replaced', reason: HELD(B_TIMEOUT, { generation: 3, held: 2 }) });
+  });
+
+  it('another process of this machine recorded B while this one runs on A with B silent: it stops writing to A at its next check', async () => {
+    const seen = fakeTieFile();
+    const w = await serve({ keeper: await keeperOver(fakeTieFile().file, seen.file) });
+    seen.set(seenText(SEEN_B));
+    await tick(30 * SECOND);
+    expect(w.backend.calls).toEqual(['latch:replaced']);
+    expect(w.hooks.startLeave).toHaveBeenCalledWith("This bot process's database a:5432/bot (generation 1) was replaced by N on 2026-11-01 (generation 2)");
+    await tick(30 * SECOND);
+    expect(w.backend.useDatabase).not.toHaveBeenCalled();
+  });
+
+  it('a hold on A at the generation of another main on record does not end while that one is silent', async () => {
+    const seen = fakeTieFile();
+    const w = await serve({ keeper: await keeperOver(fakeTieFile().file, seen.file), answers: [up(A, AT_2), timeout(B)] });
+    w.set(timeout(A));
+    await tick(30 * SECOND);
+    seen.set(seenText(SEEN_B));
+    w.set(up(A, AT_2));
+    await tick(30 * SECOND);
+    expect(w.backend.state).toBe('confirming');
+    expect(new Set(w.backend.calls)).toEqual(new Set([`cause:${HELD(B_TIMEOUT, { held: 2 })}`]));
+  });
+
+  it('a list of one address keeps no record: its database restored to an older generation, made anew or moved to another address is used', async () => {
+    const seen = fakeTieFile();
+    const start = async (...answers: ProbeAnswer[]) =>
+      boot({ list: answers.map(a => a.entry), keeper: await keeperOver(fakeTieFile().file, seen.file), answers });
+    for (const answer of [up(A, { generation: 3 }), up(A), up(A, { generation: 0, machine: null }), up(B)]) {
+      expect((await start(answer)).chosen).toBe(answer.entry);
+    }
+    expect([seen.text(), seen.writes]).toEqual([null, 0]);
   });
 });
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PageRead, PageRow, WorkClient } from '../../src/bot/internalSetup/fleet/claimStore';
 import type { GateRead } from '../../src/bot/internalSetup/fleet/reshardRules';
-import { JsonReshard, Reshard, l18Line, l26Reason, l3Line, l8Reason } from '../../src/bot/internalSetup/fleet/reshard';
+import { JsonReshard, Reshard, handOverHeldLine, l18Line, l26Reason, l3Line, l8Reason } from '../../src/bot/internalSetup/fleet/reshard';
 import { l11Line, l7Line } from '../../src/bot/internalSetup/fleet/shardClaims';
 
 const NOW = Date.UTC(2026, 10, 11, 9, 0, 0);
@@ -52,13 +52,14 @@ interface RigOptions {
   facts?: FactSpec;
   own?: number | null;
   fitness?: string | null;
+  recordHeld?: () => string | null;
   restartable?: boolean;
   send?: boolean;
 }
 
 function rig(o: RigOptions = {}) {
   const h = {
-    whats: [] as string[], queries: [] as string[], sent: [] as any[], logs: [] as string[], warns: [] as string[],
+    whats: [] as string[], queries: [] as string[], sent: [] as any[], logs: [] as string[], warns: [] as string[], errors: [] as string[],
     leaves: [] as { reason: string; handOver?: { attempt: string | null } }[], stops: 0, notes: [] as [number, number][],
   };
   const own = o.own === undefined ? 2 : o.own;
@@ -73,6 +74,7 @@ function rig(o: RigOptions = {}) {
     withWorkClient: async (what, fn) => { h.whats.push(what); return fn(fakeClient(facts, h.queries)); },
     me: { nodeId: 'n1', nodeName: 'alpha' },
     fitness: () => (o.fitness === undefined ? null : o.fitness),
+    recordHeld: o.recordHeld,
     restartable: o.restartable ?? true,
     startLeave: (reason, handOver) => { h.leaves.push({ reason, handOver }); },
     send: o.send === false ? null : (m => { h.sent.push(m); }),
@@ -82,7 +84,7 @@ function rig(o: RigOptions = {}) {
     budget: () => null,
     recommendation: () => null,
     newAttempt: () => 'new-attempt',
-    log: { log: l => { h.logs.push(String(l)); }, warn: l => { h.warns.push(String(l)); }, error: () => undefined },
+    log: { log: l => { h.logs.push(String(l)); }, warn: l => { h.warns.push(String(l)); }, error: l => { h.errors.push(String(l)); } },
     now: () => NOW,
   });
   return { h, reshard };
@@ -240,6 +242,52 @@ describe('ra23 during a standby attempt (decisions 8, 11 and the ask)', () => {
     await reshard.onPage(page(2, standbyA));
     expect(h.sent).toEqual([]);
     expect(h.logs).toEqual([]);
+  });
+});
+
+describe('NB130: while the newest main this process has seen is not on file', () => {
+  const HELD = '/data/.main-seen.json on alpha could not be written (ENOSPC: no space left on device), so a restart there would forget the newest main database its bot process has seen; repair the disk or the file, which the bot tries to write again at every check';
+  const allReady: RowSpec[] = [...oldRows, ...[0, 1, 2, 3].map(id => ({ count: 4, id, process: 'p2' }))];
+  const stopping = gate({ attempt: 'a', state: 'stopping', fromCount: 2, toCount: 4, metaCount: 2 });
+
+  it('no reshard starts, and the wait names the file', async () => {
+    const { h, reshard } = rig({ fitness: 'any key', recordHeld: () => HELD });
+    await reshard.onPage(page(2, gate({ attempt: 'old', state: 'done', fromCount: 1, toCount: 2, metaCount: 2, target: 4 })));
+    expect(reshard.wait()).toEqual({ wanted: 4, source: 'setting', reason: HELD });
+    expect(h.whats).toEqual([]);
+  });
+
+  it('a hand-over whose new shards are all connected is called off with the reason, also when the heartbeat says unfit, and nothing flips or stops', async () => {
+    for (const fit of [true, false]) {
+      const { h, reshard } = rig({ facts: waiting({ rows: allReady, nodes: [{ ...nodes[0], fit }] }), recordHeld: () => HELD });
+      await reshard.onPage(page(2, standbyA));
+      expect(h.whats).toEqual(['the call-off']);
+      expect(h.queries.some(q => q.includes('UPDATE smdb_data.meta SET value'))).toBe(false);
+      expect(h.warns).toEqual([l11Line(4, HELD, 2, NOW + 900_000)]);
+      expect([h.stops, h.leaves, h.sent]).toEqual([0, [], []]);
+    }
+  });
+
+  it('a stop-start is called off with the reason before this process stops serving', async () => {
+    const { h, reshard } = rig({ facts: waiting({ state: 'stopping' }), recordHeld: () => HELD });
+    await reshard.onPage(page(2, stopping));
+    expect(h.whats).toEqual(['the call-off']);
+    expect(h.warns).toEqual([l11Line(4, HELD, 2, NOW + 900_000)]);
+    expect([h.stops, h.leaves, reshard.handedOver()]).toEqual([0, [], false]);
+  });
+
+  it('after a switch that came before the write failed, it goes on serving, logs why once, and hands over once the file is written', async () => {
+    let held: string | null = HELD;
+    const { h, reshard } = rig({ own: 2, recordHeld: () => held });
+    await reshard.onPage(page(4, flippedTo4));
+    await reshard.onPage(page(4, flippedTo4));
+    expect([h.stops, h.leaves, reshard.handedOver()]).toEqual([0, [], false]);
+    expect(h.errors).toEqual([handOverHeldLine(2, 4, HELD)]);
+    expect(h.errors[0]).toBe(`[Shards] The bot's shard count is now 4, but this process goes on serving its shards of 2: ${HELD}. This process hands them over once the file is written`);
+    held = null;
+    await reshard.onPage(page(4, flippedTo4));
+    expect(h.stops).toBe(1);
+    expect(h.leaves).toEqual([{ reason: l8Reason(4), handOver: { attempt: 'a' } }]);
   });
 });
 

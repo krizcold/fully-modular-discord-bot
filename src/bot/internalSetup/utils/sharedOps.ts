@@ -12,7 +12,7 @@ import { maintenanceIpcRefusal } from './maintenance';
 import { isMaintenanceBoot, isMaintenanceGateClosed, maintenanceText, orderRefusesSharedOps, runAcceptedOp } from './maintenanceGate';
 import { carryWrites, currentLedger, landed, markPaymentLedger, NO_WRITES, runSealed, writesOf, type OpWrites, type WriteLedger } from './dataBackends/writeLedger';
 import { truthText, verdictOf, type TruthAnswer } from './dataBackends/replyGate';
-import { tieRefusalText } from './dataBackends/mainDatabase';
+import { recordRefusalText } from './dataBackends/mainDatabase';
 import { checkWriterLock, deposedText } from './writerLock';
 export { deposedText } from './writerLock';
 import { notHolderText, parseHolder, type HolderKey } from './premiumHolder';
@@ -429,7 +429,7 @@ export function partialText(text: string, ledger: WriteLedger): string {
 const PREMIUM_KEYS = ['global/premium-tiers.json', 'global/payment-providers/dummy/state.json', 'global/payment-providers/stripe/customers.json'];
 
 const unreachableText = (cause: string): string =>
-  tieRefusalText(cause, 'the current premium settings', 'nothing was saved') ?? `Can't reach the database to read the current premium settings (${cause}); nothing was saved. Try again in a moment.`;
+  recordRefusalText(cause, 'the current premium settings', 'nothing was saved') ?? `Can't reach the database to read the current premium settings (${cause}); nothing was saved. Try again in a moment.`;
 const localWriteText = (cause: string): string =>
   `This machine could not write its copy of the current premium settings (${cause}), so nothing was saved. Check this machine's disk, then try again.`;
 

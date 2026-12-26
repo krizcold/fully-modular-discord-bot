@@ -19,8 +19,8 @@ import {
 import { readMaintenanceFile } from '../../../utils/maintenanceFile';
 import { loadCredentials, resolveDataBackend } from '../../../utils/envLoader';
 import { addStopStep, exitProcess, hasHeldWrites, heldElsewhere, isExitDraining, openWorkElsewhere, resaveTarget, saveHeldWrites, stopProcess, unansweredRowOps, unsavedRowPaths } from './dataManager';
-import { PASS_BOUND_MS, probePass, setStepLayers, stepLayers, writableAnswer, connectCause, type ProbeAnswer, type SaveOrderRow } from './dataBackends/mainDatabase';
-import { tieKeeper } from './dataBackends/tieRecord';
+import { PASS_BOUND_MS, probePass, reshardWaitsText, restartWaitsText, setStepLayers, stepLayers, writableAnswer, connectCause, type ProbeAnswer, type SaveOrderRow } from './dataBackends/mainDatabase';
+import { SEEN_FILE_SHOWN, tieKeeper } from './dataBackends/tieRecord';
 import type { SaveAck } from '../fleet/claimStore';
 import { addressListInUse, parseAddressList, showEntry } from '../../../utils/databaseAddress';
 import { heldClauses, type HeldCounts } from './heldWords';
@@ -41,6 +41,9 @@ import { getPremiumManager } from './premiumManager';
 import { getSubscriptionNotifier } from './subscriptionNotifier';
 import { getMetricsCollector } from './metrics/metricsCollector';
 import { readShardRecord, type ShardRecord } from '../fleet/shardRecord';
+import { getNodeName } from '../fleet/nodeName';
+import { processId } from '../fleet/processId';
+import { hashNonce, sendOwnerDm } from '../../../utils/ownerMessages';
 import { onIpcMessage } from '../../../utils/ipcRouter';
 import { watchShards as watchGatewayShards, writePresence } from './gatewayPresence';
 import { discordFactChanged, noteClient, noteTokenRefused, setDatabaseStateSource } from '../fleet/discordState';
@@ -607,14 +610,23 @@ function runningWork(): string | null {
   return parts.length > 0 ? parts.join('; ') : null;
 }
 
+/**
+ * Saves what this process holds and answers what is left. A maintenance boot holds no writes to save, only the record of
+ * the newest main its passes have seen (NB130): while that is not on file, a pass tries its write again.
+ */
+async function saveHeld(boundMs: number): Promise<HeldCounts> {
+  if (!isMaintenanceBoot()) return saveHeldWrites(boundMs);
+  if (tieKeeper().unwritten() !== null) {
+    await readPass(Math.min(PASS_BOUND_MS, boundMs), false).catch(error => console.error('[Maintenance] The check of the databases failed:', error));
+  }
+  return { unsavedGuilds: 0, unsavedFiles: tieKeeper().unwritten() === null ? 0 : 1, unansweredGuilds: 0, unconfirmedFiles: 0 };
+}
+
 async function saveForAnswer(handlerWaitMs: number, saveBoundMs: number): Promise<SaveAnswer> {
   const waitUntil = Date.now() + handlerWaitMs;
   while ((handlersInFlight() > 0 || runningWork() !== null) && Date.now() < waitUntil) await new Promise<void>(resolve => { setTimeout(resolve, 20); });
   if (handlersInFlight() > 0) console.warn(`[Maintenance] ${handlersInFlight()} handler(s) still run; any write they make from now on is refused`);
-  // A maintenance boot holds no writes to save, but it runs accepted work (shared:op, premium's held saver).
-  const left: HeldCounts = isMaintenanceBoot()
-    ? { unsavedGuilds: 0, unsavedFiles: 0, unansweredGuilds: 0, unconfirmedFiles: 0 }
-    : await saveHeldWrites(saveBoundMs);
+  const left = await saveHeld(saveBoundMs);
   const resave = left.resaveGuilds ?? 0;
   const unansweredFiles = left.unansweredFiles ?? 0;
   // Work accepted before the refusal that still runs can write after this answer.
@@ -730,13 +742,25 @@ export function retireForReshard(attempt: string | null, reason: string): void {
   });
 }
 
+/** NB130: why a restart this process asks for by itself waits for /data/.main-seen.json; null when it does not. */
+export function recordHoldsRestart(): string | null {
+  const why = tieKeeper().unwritten();
+  return why === null ? null : restartWaitsText(why);
+}
+
+/** NB130: why no change of the shard count starts, flips or stops this process's serving; null when nothing holds it. */
+export function recordHoldsReshard(node: string): string | null {
+  const why = tieKeeper().unwritten();
+  return why === null ? null : reshardWaitsText(node, why);
+}
+
 /**
  * NB4 decision 15: a restart for a gain, a return or a move, asked only while the process is fit (checked right before
- * the request) and only with a web UI process to ask. True once the request is sent.
+ * the request), holds no unwritten record of a main, and only with a web UI process to ask. True once the request is sent.
  */
 export function restartForShards(reason: string, fitness: () => string | null): boolean {
   if (restartRequested) return true;
-  if (!canRestart() || fitness() !== null) return false;
+  if (!canRestart() || fitness() !== null || recordHoldsRestart() !== null) return false;
   requestRestart(reason, true);
   return true;
 }
@@ -781,7 +805,8 @@ export function maintenanceUnfit(): string | null {
 function heldNames(unansweredOnly: string[]): string {
   const guilds = (getWorkingSet()?.heldGuilds() ?? []).filter(g => !unansweredOnly.includes(g.guildId))
     .map(g => `guild ${g.guildId} (${g.reason ?? 'no save tried yet'})`);
-  const files = [...unsavedFilePaths(), ...unsavedRowPaths(), ...heldElsewhere()].map(file => `file ${file}`);
+  const record = isMaintenanceBoot() && tieKeeper().unwritten() !== null ? [SEEN_FILE_SHOWN] : [];
+  const files = [...unsavedFilePaths(), ...unsavedRowPaths(), ...heldElsewhere(), ...record].map(file => `file ${file}`);
   return [...guilds, ...files].join('; ');
 }
 
@@ -807,6 +832,15 @@ function standing(): string {
   if (outageDisconnected) return isMaintenanceGateClosed() ? 'the bot process stays off Discord (in maintenance)' : 'the bot process stays off Discord';
   if (isMaintenanceGateClosed()) return 'the bot process stays in maintenance';
   return 'the bot process keeps running';
+}
+
+/** NB130: the state's words while the leave waits for the record of the newest main. */
+const leaveHeldByRecord = (): string | null => (leaving && !restartRequested ? recordHoldsRestart() : null);
+
+function tellOwnerOfRecord(text: string): void {
+  void sendOwnerDm(`The bot on ${getNodeName()} is waiting: ${text}. Until then ${standing()}.`, hashNonce(`record:${processId()}`)).then(sent => {
+    if (!sent.ok) console.error(`[Maintenance] The message to the owner could not be sent (${sent.cause})`);
+  });
 }
 
 /**
@@ -848,8 +882,9 @@ export function startLeave(reason: string, handOver?: { attempt: string | null }
     let runningLogged: string | null = null;
     let refusedRunningLogged: string | null = null;
     let refusedReported: string | null = null;
+    let ownerTold = false;
     for (;;) {
-      const left = isMaintenanceBoot() ? { unsavedGuilds: 0, unsavedFiles: 0, unansweredGuilds: 0, unconfirmedFiles: 0 } : await saveHeldWrites(timing.leaveSaveBoundMs);
+      const left = await saveHeld(timing.leaveSaveBoundMs);
       if (own !== generation) return;
       // Appended lines the disk did not confirm are in their files: waiting cannot confirm them, so they never hold the leave.
       const resave = left.resaveGuilds ?? 0;
@@ -941,6 +976,11 @@ export function startLeave(reason: string, handOver?: { attempt: string | null }
                 : `${standing()} and does not stop until ${saved} or the operator stops it, ${drops}`}`);
           heldReport = held;
           reportMode('held', held);
+          const record = recordHoldsRestart();
+          if (record !== null && !ownerTold) {
+            ownerTold = true;
+            tellOwnerOfRecord(record);
+          }
         }
       }
       refusedRunningLogged = null;
@@ -1059,7 +1099,7 @@ export function watchDataBackend(
   if (!backend) return null;
   watching = true;
   watchedBackend = backend;
-  setDatabaseStateSource({ latchReason: () => backend.latchReason?.() ?? null, loginRefused: () => loginState === 'refused' });
+  setDatabaseStateSource({ latchReason: () => backend.latchReason?.() ?? null, loginRefused: () => loginState === 'refused', restartHeld: leaveHeldByRecord });
   setStepLayers({ startLeave });
   const bound = deps.probeTimeoutMs ?? WATCH_PROBE_BOUND_MS;
   let toldAnswers = false;
@@ -1176,7 +1216,7 @@ export async function runMaintenanceBoot(
     setOrderRefusal(true);
   }
   if (decision.cause === 'login-refused') loginState = 'refused';
-  setDatabaseStateSource({ latchReason: () => null, loginRefused: () => loginState === 'refused' });
+  setDatabaseStateSource({ latchReason: () => null, loginRefused: () => loginState === 'refused', restartHeld: leaveHeldByRecord });
   discordFactChanged();
   installRefusalGuard();
   // NB4 decision 16: this boot's step of the one stop (dataManager.ts, which drains and exits) is added before anything

@@ -310,6 +310,8 @@ export function closeVerdict(f: ReshardFacts, attempt: string | null): { close: 
 export interface AskedCallOff {
   reason: string;
   countsFailure: boolean;
+  /** NB130: the asker may not restart. It counts before every other reason, and calls a 'stopping' attempt off too. */
+  mayNotRestart?: true;
 }
 
 export interface CallOff {
@@ -324,6 +326,7 @@ export interface CallOff {
 export function callOffVerdict(f: ReshardFacts, asked?: AskedCallOff): CallOff | null {
   const { row } = f;
   if (row.state !== 'standby' && row.state !== 'stopping') return null;
+  if (asked?.mayNotRestart) return { reason: asked.reason, failures: asked.countsFailure ? 1 : 0, retryNow: false };
   const w = row.toCount ?? 0;
   const old = f.rows.filter(r => r.shardCount === row.fromCount);
   const liveOld = old.filter(r => liveRow(r, f.upMs));

@@ -74,6 +74,7 @@ const W = 'postgres://bot:pw-secret@w:5432/bot';
 const TOKEN = 'nb103-token';
 const DATE = '2026-12-20T10:00:00.000Z';
 const TIE_FILE = path.join(process.env.DATA_DIR!, '.main-tie.json');
+const SEEN_FILE = path.join(process.env.DATA_DIR!, '.main-seen.json');
 const MESSAGE = 'Moving the main database tonight.';
 
 const TIED = {
@@ -170,6 +171,7 @@ beforeEach(() => {
   disk.tried = 0;
   errors = [];
   fs.rmSync(TIE_FILE, { recursive: true, force: true });
+  fs.rmSync(SEEN_FILE, { recursive: true, force: true });
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
@@ -279,6 +281,62 @@ describe('U45: one file for every pass, one keeper for the passes of a process',
     const pass = vi.spyOn(tieKeeper(), 'pass');
     await p.maintenance.decideBoot();
     expect(pass).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('NB130: W seen at 2, then silent, at every door', () => {
+  const HELD = "can't confirm that a:5432/bot (M) is the main: it holds generation 1, and the bot has seen main generation 2 (N, since 2026-12-20T10:00:00.000Z, at w:5432/bot); w:5432/bot could not be checked (a timeout). The bot stays stopped. It goes on once the newer main answers at generation 2 or above, once a:5432/bot holds a generation above 2, or once w:5432/bot answers as its live copy. To use a:5432/bot instead, open the Database screen of its machine in the Bot Manager and press Keep this machine as the main; press it again while the generation it names is not above 2. When no Bot Manager runs that database, make sure that no newer one runs, then delete /data/.main-seen.json, which the bot reads at every check";
+  const SEEN = { mains: [{ storeId: 'S', generation: 2, machine: 'N', since: '2026-12-20T10:00:00.000Z', addresses: ['w:5432/bot'] }] };
+  const onFile = () => (fs.existsSync(SEEN_FILE) ? JSON.parse(fs.readFileSync(SEEN_FILE, 'utf8')) : null);
+
+  it("decideBoot records it, and it holds the web UI's choice, its writes and reads, and the boot wait of later processes", async () => {
+    fakeClock();
+    wMain({ generation: 2 });
+    await decide(await load());
+    expect(onFile()).toEqual(SEEN);
+    expect(fs.readFileSync(SEEN_FILE, 'utf8')).not.toMatch(/pw-secret|postgres:/);
+    expect(record()).toBeNull();
+    wSilent();
+    const p = await load();
+    expect((await p.reader.chooseNow()).resolution).toEqual({ refusal: HELD });
+    expect(await p.reader.webuiWriteTarget()).toEqual({ refusal: HELD, held: false });
+    expect(p.reader.noRetryText(`data backend unreachable (${HELD})`, 'the list', 'nothing was changed'))
+      .toBe(`Can't read the list from the database; nothing was changed. C${HELD.slice(1)}.`);
+    expect(await bootWait(await load(), 2)).toEqual({ chosen: undefined, waits: [HELD, HELD] });
+  });
+
+  it("the web UI records it, and it holds the web UI's own choice in a maintenance boot; while the bot process reports A, its report stands", async () => {
+    const p = await load();
+    p.reader.noteWebuiChild('maintenance-boot');
+    wMain({ generation: 2 });
+    expect((await p.reader.chooseNow()).resolution).toEqual({ entry: W, tag: '2:N' });
+    expect(onFile()).toEqual(SEEN);
+    wSilent();
+    expect((await p.reader.chooseNow()).resolution).toEqual({ refusal: HELD });
+    p.reader.setWebuiDataStoreUrl({ url: A, tag: '1:M' });
+    expect((await p.reader.chooseNow()).resolution).toEqual({ entry: A, tag: '1:M' });
+  });
+
+  it('a switch notice for A at 1 is refused, and one for A raised to 3 is posted', async () => {
+    const p = await load();
+    const app = await network(p);
+    wMain({ generation: 2 });
+    await p.reader.chooseNow();
+    wSilent();
+    expect(await app.post('M', 1)).toEqual({ status: 409, body: { success: false, error: `can't confirm the main database: ${HELD}; no notice was posted` } });
+    expect(app.posted()).toBe(0);
+    aMain({ generation: 3 });
+    expect(await app.post('M', 3)).toMatchObject({ status: 200, body: { success: true, posted: true } });
+  });
+
+  it('a bot whose DATA_BACKEND_URL names one address writes no file, and starts on its database restored to an older generation', async () => {
+    fakeClock();
+    vi.stubEnv('DATA_BACKEND_URL', A);
+    aMain({ generation: 3 });
+    expect((await bootWait(await load())).chosen).toBe(A);
+    aMain();
+    expect((await bootWait(await load())).chosen).toBe(A);
+    expect(onFile()).toBeNull();
   });
 });
 

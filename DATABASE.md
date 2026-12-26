@@ -76,6 +76,41 @@ check; a bot that is running goes on. Repair the file, or delete it once only on
 file cannot be written, the bot logs the cause, keeps the tie in memory and tries again at every check; a restart before
 that forgets the tie.
 
+When `DATA_BACKEND_URL` names two or more addresses, the bot and the web UI also record the newest main they have seen in
+`/data/.main-seen.json`: its generation, machine, date and addresses, with no user and no password. A database with a
+lower generation is not used, whether the newer main answers or not, and neither is one that another machine holds at
+the same generation. So a bot whose newer main falls silent, or that restarts in that time, does not go back to the old
+one: it stays stopped, the web UI's Shards section says what it waits for, and a bot that starts sends the owner one DM.
+A running bot that finds such a record above its own database stops as it does when it sees the newer main itself. The
+wait ends by itself once the newer main answers at the recorded generation or above, once a single check finds the old
+one as the main and the newer one as its live copy, or once the old one holds a higher generation. Two things bring the
+old one back:
+
+- Press Keep this machine as the main on the Database screen of its machine, in its Bot Manager, and again while the
+  generation it names is not above the recorded one. A restore made by the Bot Manager also raises the generation.
+- When no Bot Manager runs that database, make sure that no newer one runs, then delete `/data/.main-seen.json`. The bot
+  reads the file at every check, so it needs no restart.
+
+The recorded main itself is used at any generation: at its own address, under its machine's name or with no generation
+at all, as after a restore of an older dump or a new, empty database. When two or more databases accepted writes at the
+recorded generation, in one check or in several, none of them is used below it until a single check finds one main and
+every other one answering as a live copy or with an older generation. Below the recorded generation at least one of the
+others must also answer as a live copy; when none does, press Keep or delete the file, as above. A bot whose list has
+always named one address has no such file and never waits this way.
+
+When the file cannot be read, the bot chooses no database, says why, and reads the file again at every check; a bot that
+is running goes on. Repair the file, or delete it once no database runs but the main of this bot. When the file cannot be
+written, the bot logs the cause, keeps the record in memory and tries again at every check. While the file does not hold
+what the bot process has seen, that process does not restart or stop by itself, whatever it wants to restart for: a newer
+main, a database that answers again after an outage, or the end of maintenance. The log, the bot's state and one DM to
+the owner name the file and the cause, and the restart follows once the file is written. A restart that takes, returns or
+moves a shard waits too, while the bot goes on serving. The bot does not change its shard count in that time (see
+Resharding): no reshard starts, and one under way is called off before that machine's bot process stops serving. When
+the count changed around the moment the file failed, that process goes on serving its old shards, and hands them over once the
+file is written; until then the servers of the other machines' shards are offline, so repair the disk, or restart that
+machine's bot by hand. A restart by hand or by the Bot Manager, a crash and a power cut do not
+wait. They forget the record, and if the newer main is silent at the next start, the bot can then choose the old one.
+
 After its database did not answer, ended the bot's sessions, refused its login or sent a certificate the bot refused,
 whether the bot saw that while saving or while checking on it, the bot saves nothing there until a check made after it
 answered again shows it is still the main. The check runs every 5 seconds, and a stop or restart in that time waits up

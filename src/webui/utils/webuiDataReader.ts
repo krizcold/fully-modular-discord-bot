@@ -9,7 +9,7 @@ import { loadCredentials, validateCredentials } from '../../utils/envLoader';
 import { canonicalGuildKey } from '../../bot/internalSetup/utils/dataKeys';
 import { HOLDER_CHECK_SQL, HOLDER_MAP_SQL } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { addressListInUse, parseAddressList, pgConfig, showEntry, type ListEntry } from '../../utils/databaseAddress';
-import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, READER_ERROR, tieRefusalText, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, READER_ERROR, recordRefusalText, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { memoryTieFile, tieKeeper, TieKeeper } from '../../bot/internalSetup/utils/dataBackends/tieRecord';
 import { MarkerUnreadable, readMarkerStoreId, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { NO_STORE_MADE, noStoreRefusal, noStoreStep, readFoundList, type FoundList } from '../../bot/internalSetup/utils/dataBackends/storeShape';
@@ -86,7 +86,7 @@ export interface WebuiChoiceDeps {
   readNotice(own: boolean): Promise<NoticeRead>;
   markerStoreId(): string | null;
   noticeCheckOff(): boolean;
-  /** NB103: every pass goes through it, so a tie it finds is recorded. */
+  /** Every pass goes through it, so a tie (NB103) or a newer main (NB130) that it finds is recorded. */
   keeper: TieKeeper;
 }
 
@@ -136,16 +136,16 @@ export function _resetWebuiChoice(): void {
 /** One choice by decision 4's pass, decision 8's notice read and decideMain with the marker's store id. */
 async function choose(ownRead: boolean): Promise<WebuiResolution> {
   const deps = choiceDeps;
-  const { answers, after } = await deps.keeper.pass(() => deps.probe(deps.entries()));
+  const { answers, after, seen } = await deps.keeper.pass(() => deps.probe(deps.entries()));
   let markerStoreId: string | null;
   try {
     markerStoreId = deps.markerStoreId();
   } catch (error) {
     return { refusal: unknownStoreWords(error) };
   }
-  // A bot process that reports a database has decided under the record itself, and reportCheck refuses every other entry.
+  // A bot process that reports a database has decided under the records itself, and reportCheck refuses every other entry.
   const own = childCase.kind === 'none' || childCase.kind === 'maintenance';
-  const options: DecideOptions = { markerStoreId, noticeCheckOff: deps.noticeCheckOff(), caller: 'webui', ...(own ? { ties: after } : {}) };
+  const options: DecideOptions = { markerStoreId, noticeCheckOff: deps.noticeCheckOff(), caller: 'webui', ...(own ? { ties: after, seen } : {}) };
   let decision = decideMain(answers, undefined, options);
   if (decision.outcome === 'needs-notice') decision = decideMain(answers, await deps.readNotice(ownRead), options);
   if (decision.outcome === 'chosen') return { entry: decision.chosen.entry, tag: mainTagOf(decision.generation, decision.machine) };
@@ -342,7 +342,7 @@ function noStoreText(cause: string, what: string, nothing: string): string | nul
 /** The answer to a read or a save whose cause no retry gets past, ending with the way out; null for any other cause. */
 export function noRetryText(cause: string, what: string, nothing: string): string | null {
   // A NoStoreRead's step can hold the token's step, so it is asked first.
-  return noStoreText(cause, what, nothing) ?? noTokenText(cause, what, nothing) ?? tieRefusalText(cause, what, nothing);
+  return noStoreText(cause, what, nothing) ?? noTokenText(cause, what, nothing) ?? recordRefusalText(cause, what, nothing);
 }
 
 /** The 503 of a route whose read found no database to use, or no store in it. */

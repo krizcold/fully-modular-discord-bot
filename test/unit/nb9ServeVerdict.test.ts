@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   runtimes: 0,
   leaves: [] as string[],
   factoryCalls: 0,
+  recordHeld: null as string | null,
 }));
 
 vi.mock('../../src/bot/internalSetup/fleet/placement', async orig => ({
@@ -66,6 +67,7 @@ vi.mock('../../src/bot/internalSetup/utils/maintenance', async orig => ({
   ...(await orig<any>()),
   maintenanceUnfit: () => null,
   startLeave: (reason: string) => { h.leaves.push(reason); },
+  recordHoldsRestart: () => h.recordHeld,
 }));
 vi.mock('../../src/bot/internalSetup/fleet/shardRecord', async orig => ({
   ...(await orig<any>()),
@@ -87,7 +89,7 @@ beforeEach(() => {
   vi.resetModules();
   Object.assign(h, {
     gateway: { info: { recommendedShards: 2, sessionStartLimit: null }, error: null }, dataState: 'serving', stopping: false,
-    backend: null, kind: 'postgres', runtimes: 0, leaves: [], factoryCalls: 0,
+    backend: null, kind: 'postgres', runtimes: 0, leaves: [], factoryCalls: 0, recordHeld: null,
   });
   lines = [];
   sent = [];
@@ -217,6 +219,17 @@ describe("test 26: a promoted standby's serve (C5, D1, D2, D4, E1)", () => {
     expect(resolved).toBe(false);
     expect(p.taken.stopLanes).not.toHaveBeenCalled();
     expect(h.factoryCalls).toBe(0);
+  });
+
+  it('NB130: at the 300 s bound with the newest main not on file: the leave, which waits for the file, in place of the restart ask', async () => {
+    h.dataState = 'starting';
+    const p = await promoted();
+    h.recordHeld = '/data/.main-seen.json could not be written';
+    void p.mod.bootShards({ taken: p.taken });
+    await vi.advanceTimersByTimeAsync(301_000);
+    expect(p.taken.release).toHaveBeenCalledTimes(1);
+    expect(h.leaves).toEqual(['The database was not verified 300 s after this process was promoted to run the new shards']);
+    expect(sent.some(m => m.type === 'control:restart-bot')).toBe(false);
   });
 
   it('D2: a stop during the verdict wait, then serving: no store, no stopLanes, bootShards pending', async () => {

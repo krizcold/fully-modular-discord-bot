@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { loadCredentials, validateCredentials, BotCredentials, resolveDataBackend } from '../utils/envLoader';
 import { cancelQueued, droppedByDeposition, fileTicketFailure, fileTicketState, filesPending, queuedFilePaths } from '../bot/internalSetup/utils/dataBackends/fileBackend';
-import { refusedByTie } from '../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { refusedByRecord } from '../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { carriedWrites, landed, type LedgerTicket } from '../bot/internalSetup/utils/dataBackends/writeLedger';
 import { EXIT_DEPOSED, isSharedPath, sharedWritesSettled as rowWritesSettled } from '../bot/internalSetup/utils/dataManager';
 import { holderWords, onDeposed, probeWriterLock, readWriterHolder, releaseWriterLock, takeWriterLock, unconfirmedWords, writerLockPath } from '../bot/internalSetup/utils/writerLock';
@@ -2759,7 +2759,7 @@ export class BotManager {
       const names = [...new Set(rowCancelled.map(r => path.basename(r.path)))].join(', ');
       const causes = [...new Set(rowCancelled.map(r => r.errno).filter((e): e is string => !!e))];
       const notSaved = `your change was not saved${inPart ? ' in full' : ''}`;
-      const tie = causes.find(refusedByTie);
+      const tie = causes.find(refusedByRecord);
       if (tie) {
         return {
           ok: false, status: 503, code: 'disk',
