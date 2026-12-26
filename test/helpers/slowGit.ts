@@ -32,7 +32,7 @@ export class SlowGit {
     const bin = path.join(root, 'bin');
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(this.config, '');
-    this.saved = { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS, SMDB_SLOW_GIT: undefined, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
+    this.saved = { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS, SMDB_SLOW_GIT: undefined, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
     if (process.platform === 'win32') {
       fs.copyFileSync(process.execPath, path.join(bin, 'git.exe'));
       process.env.NODE_OPTIONS = `--require "${SCRIPT.replace(/\\/g, '/')}"`;
@@ -41,6 +41,8 @@ export class SlowGit {
     }
     process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
     process.env.SMDB_SLOW_GIT = this.plan;
+    // GitHub's runners trust every folder's owner in the system configuration.
+    process.env.GIT_CONFIG_NOSYSTEM = '1';
     process.env.GIT_CONFIG_GLOBAL = this.config;
     this.delay({});
   }
