@@ -9,6 +9,7 @@ import { devOf, type SignedDev } from '../middleware/devGate';
 import { listedDevs, type DevSite } from './devSite';
 import { sessionSaveOutcome } from './fileSessionStore';
 import { DEV_SESSION_COOKIE } from './sessionManager';
+import { fireDevSignIn } from '../utils/accessLog';
 
 const DISCORD = {
   authorize: 'https://discord.com/oauth2/authorize',
@@ -32,9 +33,10 @@ interface Account {
 }
 
 /** Called once for each accepted (`refused` null) and each refused sign-in; the account is null when Discord named none. */
-export function reportSignIn(account: Account | null, refused: Refusal | null): void {
+export function reportSignIn(account: Account | null, refused: Refusal | null, address: string): void {
   const who = account ? `${account.name} (${account.id})` : 'an account Discord did not name';
   console.log(refused === null ? `[DevSite] ${who} signed in` : `[DevSite] Sign-in refused for ${who}: ${refused}`);
+  if (account) fireDevSignIn({ account, refused, address });
 }
 
 const plain = (text: string) => text.replace(/\p{Cc}/gu, ' ').slice(0, 100);
@@ -91,7 +93,7 @@ export function createDevSignInRoutes(site: DevSite): Router {
 
   router.get('/discord/callback', (req: Request, res: Response, next) => {
     const refuse = (refused: Refusal, account: Account | null = null) => {
-      reportSignIn(account, refused);
+      reportSignIn(account, refused, req.ip ?? '');
       const answer = () => res.status(refused === 'discord' ? 502 : refused === 'unsaved' ? 500 : 403).type('html').send(refusedPage(refused));
       // An answer nobody here asked for must not end the sign-in this browser already has.
       if (account && req.session) req.session.destroy(answer);
@@ -111,7 +113,7 @@ export function createDevSignInRoutes(site: DevSite): Router {
           console.error(`[DevSite] The sign-in of ${account.name} (${account.id}) could not be saved: ${plain(String(saveError.message ?? saveError))}`);
           return refuse('unsaved', account);
         }
-        reportSignIn(account, null);
+        reportSignIn(account, null, req.ip ?? '');
         res.redirect('/');
       });
     })(req, res, next);

@@ -122,9 +122,9 @@ function answerErrors(app: Express, tooLarge: (urlPath: string, limitBytes: numb
 export async function createNetworkApp(botManager: BotManager, migration: MigrationService): Promise<Express> {
   const app = express();
 
-  // Wire the access-log dispatcher so the member page's sign-in can report to the
+  // Wire the access-log dispatcher so the member page's and the devs' site's sign-ins can report to the
   // bot child (no-op unless security.accessLog is enabled).
-  setAccessLogDispatcher((info) => botManager.postAccessLog(info));
+  setAccessLogDispatcher(botManager);
 
   // Trust only private and loopback hops, so the rate limits key on the client's own address.
   app.set('trust proxy', TRUST_PROXY);

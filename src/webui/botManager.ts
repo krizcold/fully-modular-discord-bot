@@ -39,6 +39,7 @@ import { standbyAskVerdict, untilSeconds } from '../bot/internalSetup/fleet/resh
 import { IDENTIFY_SPACING_MS } from '../bot/internalSetup/fleet/constants';
 import { isGuildWebUIEnabled } from './auth/oauthConfig';
 import { takeBackupsLock } from '../utils/backupsLock';
+import type { AccessLogInfo, DevSignInInfo } from './utils/accessLog';
 import { backupOperationRunning, rollbackRefusal, setRollbackRunning, storeOperationRunning } from './utils/rollbackGate';
 import { ChildStates, customFilesText, discordStateOf, lastErrorLine, leftOutText, type ManagerReport } from './managerReport';
 
@@ -3238,10 +3239,19 @@ export class BotManager {
    * Fire-and-forget access-log event to the bot child (a member page Discord
    * sign-in). The child posts to the configured channel when the feature is enabled.
    */
-  postAccessLog(info: Record<string, any>): void {
+  postAccessLog(info: AccessLogInfo): void {
+    this.tellAccessLog('security:access-log', info);
+  }
+
+  /** The same for a sign-in to the devs' site, accepted or refused. */
+  postDevSignIn(info: DevSignInInfo): void {
+    this.tellAccessLog('security:dev-sign-in', info);
+  }
+
+  private tellAccessLog(type: string, data: AccessLogInfo | DevSignInInfo): void {
     if (!this.isRunning() || !this.botProcess) return;
     try {
-      this.botProcess.send({ type: 'security:access-log', data: info });
+      this.botProcess.send({ type, data });
     } catch {
       /* access logging must never affect serving */
     }

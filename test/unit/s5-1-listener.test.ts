@@ -135,6 +135,22 @@ describe('test 5: when the dev port opens', () => {
   });
 });
 
+describe('S5-4: a sign-in through the real servers', () => {
+  it('reaches the manager, which tells the bot', async () => {
+    process.env.SMDB_SOCKET = testSocketPath('s5-4-told');
+    const told: unknown[] = [];
+    let l: WebUiListeners | undefined;
+    try {
+      l = await startWebUI(Object.assign(fakeManager(), { postDevSignIn: (info: unknown) => { told.push(info); } }));
+      await signIn(portOf(l.dev), discord);
+      expect(told).toEqual([{ account: { id: DEV.id, name: DEV.username }, refused: null, address: expect.stringMatching(/^203\.0\./) }]);
+    } finally {
+      process.env.SMDB_SOCKET = socketPath;
+      await closeAll(l);
+    }
+  });
+});
+
 describe('a port another process holds', () => {
   it('is said in one line, and the other listeners serve', async () => {
     const holder = net.createServer();

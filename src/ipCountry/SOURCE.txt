@@ -1,0 +1,15 @@
+dbip-country-lite.mmdb says which country an IP address is in. The bot reads it to name the country in the message
+about a sign-in to the devs' site.
+
+Data:       IP to Country Lite, by DB-IP (https://db-ip.com)
+Page:       https://db-ip.com/db/download/ip-to-country-lite
+Licence:    Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/
+Built:      2026-12-01, the release of December 2026, unchanged
+SHA-1:      4b021e5c70e810a04ef3eee0eafe85b4b232dd9c
+
+The licence asks for the line "IP Geolocation by DB-IP" with a link to https://db-ip.com where a result is shown. The
+message carries it.
+
+To replace the table: download the MMDB file of a newer release from the page above, unpack the .gz, compare its SHA-1
+with the one on the page, save it here under the same name, and change the "Built" and "SHA-1" lines. The next image
+holds the new table.

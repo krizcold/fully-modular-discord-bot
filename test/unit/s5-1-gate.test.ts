@@ -23,6 +23,7 @@ import type { BotManager } from '../../src/webui/botManager';
 import { gateProof, readDevSite, SIGN_IN_MS, type DevSite } from '../../src/webui/auth/devSite';
 import { DEV_TEXTS } from '../../src/webui/middleware/devGate';
 import { SIGN_IN_REFUSALS } from '../../src/webui/auth/devSignIn';
+import { setAccessLogDispatcher, type DevSignInInfo } from '../../src/webui/utils/accessLog';
 import { ACCESS_TEXTS, ROUTE_ROWS, accessTableFor } from '../../src/webui/middleware/accessTable';
 import { MISSING_BUILD_MESSAGE } from '../../src/webui/frontendBuild';
 import { dataPath } from '../../src/utils/dataRoot';
@@ -413,6 +414,52 @@ describe('test 6: the sign-in with Discord', () => {
     expect(errors.join('\n')).toContain('[DevSite] Discord did not confirm a sign-in: Invalid "code" in request.');
     expect(errors.concat(logs).join('\n')).not.toMatch(/discord-(access|refresh)-token|test-only-client-secret/);
     expect((await send({ url: '/api/site', headers: { cookie: signed.cookie } })).status).toBe(200);
+  });
+});
+
+describe('S5-4: what the bot is told of a sign-in', () => {
+  const told: DevSignInInfo[] = [];
+  let tell: (info: DevSignInInfo) => void;
+  beforeEach(() => {
+    told.length = 0;
+    tell = info => { told.push(info); };
+    setAccessLogDispatcher({ postAccessLog: () => undefined, postDevSignIn: info => tell(info) });
+  });
+  afterAll(() => setAccessLogDispatcher({ postAccessLog: () => undefined, postDevSignIn: () => undefined }));
+
+  async function from(address: string, account: Record<string, unknown>) {
+    discord.account = account;
+    const started = await startSignIn();
+    const state = encodeURIComponent(started.location.searchParams.get('state')!);
+    return send({ url: `/auth/discord/callback?code=c1&state=${state}`, headers: { cookie: started.cookie, 'x-forwarded-for': address } });
+  }
+
+  it('each accepted and each refused account once, with the address the gate reports, which no log line shows', async () => {
+    expect((await from('198.51.100.7', DEV)).status).toBe(302);
+    expect((await from('192.0.2.1, 2001:db8::7', STRANGER)).status).toBe(403);
+    expect((await from('198.51.100.8', { ...DEV2, mfa_enabled: false })).status).toBe(403);
+    expect(told).toEqual([
+      { account: { id: DEV.id, name: 'alice' }, refused: null, address: '198.51.100.7' },
+      { account: { id: STRANGER.id, name: 'mallory' }, refused: 'not-dev', address: '2001:db8::7' },
+      { account: { id: DEV2.id, name: 'bob' }, refused: 'no-two-factor', address: '198.51.100.8' },
+    ]);
+    expect(logs.concat(errors).join('\n')).not.toMatch(/198\.51|2001:db8/);
+  });
+
+  it('nothing of a sign-in without an account', async () => {
+    await send({ url: '/auth/discord/callback' });
+    await send({ url: '/auth/discord/callback?error=access_denied' });
+    discord.failToken = { statusCode: 400, data: '{}' };
+    expect((await finishSignIn(port, await startSignIn())).status).toBe(502);
+    expect(told).toEqual([]);
+    expect(logs.filter(line => line.startsWith('[DevSite] Sign-in refused for an account Discord did not name'))).toHaveLength(3);
+  });
+
+  it('a report that fails changes no answer', async () => {
+    tell = () => { throw new Error('the bot process is gone'); };
+    expect((await from('198.51.100.7', DEV)).status).toBe(302);
+    const refused = await from('198.51.100.7', STRANGER);
+    expect([refused.status, refused.text.includes(SIGN_IN_REFUSALS['not-dev'])]).toEqual([403, true]);
   });
 });
 
