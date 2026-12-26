@@ -25,12 +25,13 @@ function ideas(n: number): StoredRecord[] {
 }
 
 function panelHost(records: StoredRecord[]) {
-  const shown = { pages: [] as OutMessage[], lists: [] as OutList[], notices: [] as Array<{ kind: NotifyKind; text: string; title?: string }>, closed: false, opened: [] as string[] };
+  const shown = { pages: [] as OutMessage[], lists: [] as OutList[], notices: [] as Array<{ kind: NotifyKind; text: string; title?: string }>, stopped: [] as string[], closed: false, opened: [] as string[] };
   const store = { records };
   const panel: PanelOutput = {
     page: m => shown.pages.push(m),
     list: l => shown.lists.push(l),
     notify: (kind, text, title) => shown.notices.push({ kind, text, title }),
+    stopped: text => { shown.stopped.push(text); },
     close: () => { shown.closed = true; },
     buttonId: (id, value) => panelButtonCustomId('plg-suggestions-ideas', id, value),
     open: async id => { shown.opened.push(id); },
@@ -147,6 +148,30 @@ describe('plugin panels', () => {
     expect(again.store.records).toHaveLength(4);
     expect(again.shown.notices).toEqual([]);
     expect(again.shown.lists[0].items).toHaveLength(4);
+  });
+
+  it('NB144: hands a wait and a refused trigger to the panel for the member alone, and replies elsewhere as before', async () => {
+    const { h, shown } = panelHost([]);
+    const replies: OutMessage[] = [];
+    h.reply = async m => { replies.push(m); return true; };
+    h.waits = { until: async () => Date.now() + 600_000, set: async () => undefined };
+    const plugin = suggestions();
+    const add = (id: string, actions: object[], more: object = {}) => plugin.triggers.push({ id, type: 'panelButton', panelId: 'ideas', buttonId: id, actions, ...more } as any);
+    add('wait', [{ type: 'cooldown', name: 'w', duration: '1h', per: 'member' }]);
+    add('own', [{ type: 'cooldown', name: 'w', duration: '1h', per: 'member', else: [{ type: 'notify', kind: 'info', text: 'Wait' }] }]);
+    add('staff', [{ type: 'showPage', content: 'x' }], { access: { roles: ['5'] } });
+    await run(plugin, 'wait', h);
+    await run(plugin, 'own', h);
+    await run(plugin, 'staff', h);
+    const waiting = expect.stringMatching(/^You can use this again in (10|9) minutes[^<]*\.$/);
+    expect(shown.stopped).toEqual([waiting, waiting, 'You are not allowed to use this.']);
+    expect(shown.notices.map(n => n.text)).toEqual([waiting, 'Wait']);
+    expect(replies).toEqual([]);
+
+    const { panel: _drop, ...noPanel } = h;
+    await run(plugin, 'wait', noPanel as RunHost);
+    await run(plugin, 'staff', noPanel as RunHost);
+    expect(replies.map(r => r.content)).toEqual([expect.stringMatching(/^You can use this again <t:\d+:R>\.$/), 'You are not allowed to use this.']);
   });
 
   it('refuses panel blocks outside a panel, and closes or opens panels from one', async () => {

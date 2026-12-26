@@ -355,8 +355,8 @@ export async function handlePersistentPanelButton(
   response = injectReturnButtonIfNeeded(response, context);
 
   // The shared message shows the handler's writes only once they are confirmed; otherwise the member has the truth.
-  // A modal is the member's own response, not a view of the panel: it leaves the shared message as it was.
-  if (panel.persistent && !response.modal && await answerWrites(context.interaction)) {
+  // A modal and an answer for the member alone are no view of the panel: they leave the shared message as it was.
+  if (panel.persistent && !response.modal && !response.onlyPresser && await answerWrites(context.interaction)) {
     const updated = await updatePersistentPanel(
       context.client,
       panel.id,
@@ -393,7 +393,7 @@ export async function handlePersistentPanelModal(
 
   response = injectReturnButtonIfNeeded(response, context);
 
-  if (panel.persistent && await answerWrites(context.interaction)) {
+  if (panel.persistent && !response.onlyPresser && await answerWrites(context.interaction)) {
     const updated = await updatePersistentPanel(
       context.client,
       panel.id,

@@ -149,7 +149,9 @@ async function handleDropdownFromDropdownHandler(
     if (response) {
       // For a write that did not land the reply gate tells the presser, and the panel stays with its menus.
       const landed = await answerWrites(interaction);
-      if (landed) {
+      if (landed && response.onlyPresser) {
+        if (!interaction.replied && !interaction.deferred) await interaction.deferUpdate();
+      } else if (landed) {
         if (interaction.replied || interaction.deferred) await interaction.editReply(response);
         else await interaction.update(response);
       }
@@ -159,7 +161,7 @@ async function handleDropdownFromDropdownHandler(
         console.log(`[PanelDropdownHandler] Dropdown ran, but its writes are not confirmed: ${site}`);
         return;
       }
-      await tellPresser(interaction, 'PanelDropdownHandler', response.notification);
+      await tellPresser(interaction, 'PanelDropdownHandler', response.onlyPresser ?? response.notification);
 
       console.log(`[PanelDropdownHandler] Dropdown handled successfully: ${site}`);
     } else {

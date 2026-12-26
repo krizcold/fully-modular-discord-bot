@@ -112,9 +112,9 @@ function keep(interest: Interest, view: unknown): void {
   ensureNotifier();
 }
 
-/** A panel's view in an action's answer: not a modal shown over the panel and not the return to the panel list. */
+/** A panel's view in an action's answer: not a modal shown over the panel, not the return to the panel list and not a message that leaves the panel as it was. */
 export function isPanelView(data: unknown): boolean {
-  return data !== null && typeof data === 'object' && !Array.isArray(data) && !('modal' in data) && !('returnToPanelList' in data);
+  return data !== null && typeof data === 'object' && !Array.isArray(data) && !('modal' in data) && !('returnToPanelList' in data) && !('panelUnchanged' in data);
 }
 
 /** An answer's view as the panel's other viewers get it: its message is for the one who pressed. */

@@ -34,6 +34,7 @@ function host(records: StoredRecord[] = [], panelKeyName?: string) {
     page: m => { pages.push(m); },
     list: () => undefined,
     notify: (kind, text) => { notices.push({ kind, text }); },
+    stopped: () => undefined,
     close: () => undefined,
     buttonId: (id, value) => panelButtonCustomId(panelKeyName, id, value),
     open: async () => undefined,

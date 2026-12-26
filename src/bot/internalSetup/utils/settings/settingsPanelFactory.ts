@@ -20,6 +20,8 @@ import {
   handleSettingsButton,
   handleSettingsDropdown,
   handleSettingsModal,
+  settleOpenWrite,
+  withLateAnswer,
   type HandlerContext,
   type SettingsPanelState,
   type RenderFunction,
@@ -154,6 +156,13 @@ export function createSettingsPanel(options: CreatePanelOptions): PanelOptions {
     };
   };
 
+  const answered = async <T extends PanelResponse | null>(context: PanelContext, run: (ctx: HandlerContext) => Promise<T>): Promise<T> => {
+    const ctx = createHandlerCtx(context);
+    const state = ctx.getState();
+    await settleOpenWrite(state);
+    return withLateAnswer(state, await run(ctx));
+  };
+
   const panel: PanelOptions = {
     id: panelId,
     name: isSystemScope ? `${displayName} Settings (Global)` : `${displayName} Settings`,
@@ -173,20 +182,23 @@ export function createSettingsPanel(options: CreatePanelOptions): PanelOptions {
     panelScope: panelScope,
 
     callback: async (context: PanelContext): Promise<PanelResponse> => {
-      const effectiveGuildId = getEffectiveGuildId(context);
-      return createRenderFn(context)(getStoredState(effectiveGuildId, context.userId, panelId, defaultSection));
+      const state = getStoredState(getEffectiveGuildId(context), context.userId, panelId, defaultSection);
+      await settleOpenWrite(state);
+      const view = createRenderFn(context)(state);
+      // Only the web panel shows a message with a panel that opens; in Discord the next press gives it.
+      return context.accessMethod === 'web_ui' ? withLateAnswer(state, view) : view;
     },
 
     handleButton: async (context: PanelContext, buttonId: string): Promise<PanelResponse | null> => {
-      return handleSettingsButton(createHandlerCtx(context), buttonId);
+      return answered(context, ctx => handleSettingsButton(ctx, buttonId));
     },
 
     handleDropdown: async (context: PanelContext, values: string[], dropdownId?: string): Promise<PanelResponse> => {
-      return handleSettingsDropdown(createHandlerCtx(context), values, dropdownId);
+      return answered(context, ctx => handleSettingsDropdown(ctx, values, dropdownId));
     },
 
     handleModal: async (context: PanelContext, modalId: string): Promise<PanelResponse> => {
-      return handleSettingsModal(createHandlerCtx(context), modalId);
+      return answered(context, ctx => handleSettingsModal(ctx, modalId));
     },
   };
 

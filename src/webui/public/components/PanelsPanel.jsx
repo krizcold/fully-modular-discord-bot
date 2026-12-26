@@ -41,6 +41,16 @@ function PanelsPanel() {
     setServedBy(res.servedBy || null);
   }
 
+  // An answer for the presser alone: the panel under the pop-up, or the shown one, stays and gets the message
+  function keepPanel(notification) {
+    const under = preModalPanelData;
+    setPreModalPanelData(null);
+    setPanelData(shown => ({ ...(shown?.modal && under ? under : shown), notification }));
+  }
+
+  // Without its message, which a cancel would show a second time
+  const panelUnderPopUp = () => panelData && { ...panelData, notification: undefined };
+
   // A panel another machine runs stays up to date: a watch call now and every 60 s while it is shown
   useEffect(() => {
     const guildId = currentGuildId();
@@ -277,10 +287,13 @@ function PanelsPanel() {
           goBack();
           return;
         }
+        if (res.panel?.panelUnchanged) {
+          keepPanel(res.panel.notification);
+          return;
+        }
         // If the response contains a modal, save current panel state for cancel restoration
         if (res.panel?.modal) {
-          // Without its message, which a cancel would show a second time
-          setPreModalPanelData(panelData && { ...panelData, notification: undefined });
+          setPreModalPanelData(panelUnderPopUp());
         } else {
           // Clear pre-modal state when showing regular panel
           setPreModalPanelData(null);
@@ -322,6 +335,11 @@ function PanelsPanel() {
       });
 
       if (res.success) {
+        if (res.panel?.panelUnchanged) {
+          keepPanel(res.panel.notification);
+          return;
+        }
+        setPreModalPanelData(res.panel?.modal ? panelUnderPopUp() : null);
         showAnswer(res);
       } else {
         setError(res.error || 'Failed to handle dropdown');
@@ -359,6 +377,10 @@ function PanelsPanel() {
       });
 
       if (res.success) {
+        if (res.panel?.panelUnchanged) {
+          keepPanel(res.panel.notification);
+          return;
+        }
         // Check if this is a success message (title starts with ✅)
         if (res.panel?.embeds?.[0]?.title?.startsWith('✅') ||
             res.panel?.embeds?.[0]?.title?.startsWith('Config Saved')) {

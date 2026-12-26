@@ -136,6 +136,50 @@ describe('NB134: a refusal, then the pop-up, then Cancel', () => {
   });
 });
 
+describe('NB144: an answer for the presser alone', () => {
+  const VIEW = { content: 'View' };
+  const POPUP = { modal: { title: 'Form' } };
+  const told = (message: string) => ({ panelUnchanged: true, notification: { type: 'error', message } });
+
+  /** Each page at its opened panel: what the viewer shows, and the next answer of each kind of press. */
+  const PAGES = {
+    'the main web panel': async (next: () => any) => {
+      const reply = () => ({ success: true, panel: next() });
+      const r = panelsRig({ '/panels/execute': () => ({ success: true, panel: VIEW }), '/panels/button': reply, '/panels/dropdown': reply, '/panels/modal': reply });
+      await openPanel(r);
+      return () => r.viewer.props;
+    },
+    "a server's web panel": async (next: () => any) => {
+      const reply = async () => ({ success: true, panel: next() });
+      const guildApi = {
+        getPanelList: async () => ({ success: true, panels: [{ id: 'p', name: 'Panel P', scope: 'guild' }] }),
+        executePanel: async () => ({ success: true, panel: VIEW }), handleButton: reply, handleDropdown: reply, handleModal: reply,
+      };
+      const shown: { viewer: any; list: any } = { viewer: null, list: null };
+      const PanelViewer = (props: any) => { shown.viewer = props; return { type: 'panel-viewer', props: {}, children: [] }; };
+      const PanelList = (props: any) => { shown.list = props; return { type: 'panel-list', props: {}, children: [] }; };
+      mount(path.join(PUBLIC, 'assets/components/guild/GuildPanelsPanel.jsx'), 'GuildPanelsPanel', { guild: { id: TEST_GUILD, name: 'G' }, user: { id: '1' }, onBack: () => undefined }, { guildApi, PanelViewer, PanelList });
+      await settle();
+      shown.list.onSelectPanel('p');
+      await settle();
+      return () => shown.viewer;
+    },
+  };
+
+  it.each(Object.entries(PAGES))('%s keeps its panel and shows the message beside it, also after a pop-up', async (_name, open) => {
+    const answers = [told('one'), told('two'), POPUP, told('three'), POPUP, told('four')];
+    const at = await open(() => answers.shift());
+    const step = async (act: () => void) => { act(); await settle(); return at().panelData; };
+    const shows = (message: string) => ({ ...VIEW, notification: { type: 'error', message } });
+    expect(await step(() => at().onButton('b'))).toEqual(shows('one'));
+    expect(await step(() => at().onDropdown(['a'], 'd'))).toEqual(shows('two'));
+    expect(await step(() => at().onButton('b'))).toEqual(POPUP);
+    expect(await step(() => at().onModal('m', {}))).toEqual(shows('three'));
+    expect(await step(() => at().onDropdown(['a'], 'd'))).toEqual(POPUP);
+    expect(await step(() => at().onModal('m', {}))).toEqual(shows('four'));
+  });
+});
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   vi.spyOn(console, 'error').mockImplementation(() => undefined);

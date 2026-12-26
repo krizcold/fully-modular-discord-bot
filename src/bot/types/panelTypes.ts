@@ -48,6 +48,17 @@ export type PanelInteraction = ButtonInteraction | AnySelectMenuInteraction | Mo
  */
 export type V2TopLevelComponent = ContainerBuilder;
 
+/** A temporary message beside the panel. */
+export interface PanelNotification {
+  type: 'error' | 'warning' | 'success' | 'info';
+  message: string;
+  title?: string;
+  // When true, Discord will NOT show the ephemeral followUp message
+  // The panel will just close silently using defer+delete
+  // Web-UI will still show the notification popup regardless
+  silent?: boolean;
+}
+
 /**
  * Panel response structure
  *
@@ -85,15 +96,11 @@ export interface PanelResponse {
   // Notification - shows a temporary message alongside the panel
   // For Discord: sent via interaction.followUp() as ephemeral (unless silent: true)
   // For Web-UI: displayed as a toast/notification popup (always shown)
-  notification?: {
-    type: 'error' | 'warning' | 'success' | 'info';
-    message: string;
-    title?: string;
-    // When true, Discord will NOT show the ephemeral followUp message
-    // The panel will just close silently using defer+delete
-    // Web-UI will still show the notification popup regardless
-    silent?: boolean;
-  };
+  notification?: PanelNotification;
+
+  // An answer that concerns only the member who pressed: a button, menu or pop-up sends this message to that member and
+  // leaves the panel as it was for everyone. The components are shown only where no panel is open yet
+  onlyPresser?: PanelNotification;
 }
 
 /**

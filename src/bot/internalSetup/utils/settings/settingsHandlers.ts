@@ -13,7 +13,7 @@ import {
   ModalSubmitInteraction,
   MessageFlags,
 } from 'discord.js';
-import type { PanelContext, PanelResponse } from '@bot/types/panelTypes';
+import type { PanelContext, PanelNotification, PanelResponse } from '@bot/types/panelTypes';
 import type { SettingsSchema, SettingDefinition, SettingValue, SingleValidationResult, HardLimitOverride } from '@bot/types/settingsTypes';
 import { parsePageFromCustomId } from '../panel/paginationUtils';
 import { validateAndSanitizeJson } from '../json';
@@ -50,6 +50,9 @@ import {
 import { OPENING_MARK_LENGTH, PICKER_TYPES, listedOptions } from './settingComponents';
 import { DISCORD_LIMITS, cutText } from './settingsText';
 import { getPremiumManager } from '../premiumManager';
+import { confirmWrite } from '../dataManager';
+import { truthText, verdictOf } from '../dataBackends/replyGate';
+import { currentLedger, landed, ledgerKeyOf, openLedger, type WriteLedger } from '../dataBackends/writeLedger';
 import { parseSettingValue, parseWholeNumber, validateSettingValue, validateValueWithEffectiveLimits, validateHardLimits, getEffectiveLimits } from './settingsValidation';
 
 // Types duplicated here to avoid circular dependency with settingsPanelFactory
@@ -65,6 +68,24 @@ export interface SettingsPanelState {
   replacements?: Map<string, ReplaceOpening>;
   /** The unsaved changes a console upload was told it would drop */
   toldUnsaved?: Record<string, SettingValue>;
+  /** The last accepted write that the unsaved changes wait for */
+  open?: OpenWrite;
+  /** How that write ended, when the operator was told only that it was not confirmed */
+  late?: PanelNotification;
+}
+
+/** A Save, Reset All or Upload the storage accepted: the unsaved changes it takes along stay until it is confirmed. */
+export interface OpenWrite {
+  what: string;
+  ledger: WriteLedger;
+  sent: Record<string, SettingValue>;
+  /** The changes a Save left out, which only its own answer names */
+  leftOut: string[];
+  /** What was saved for each setting before and after this write and the unconfirmed ones before it; a refusal can bring an older one back */
+  around: Map<string, SettingBasis[]>;
+  /** The operator was told that the write is not confirmed */
+  doubted: boolean;
+  refused: boolean;
 }
 
 /** What was saved when a Reset All or Upload pop-up opened, and the unsaved changes the pop-up named. */
@@ -130,15 +151,17 @@ function currentValueOf(ctx: HandlerContext, state: SettingsPanelState, key: str
     : loadModuleSettings(ctx.moduleName, ctx.context.guildId)?.values[key];
 }
 
-function basisOf(ctx: HandlerContext, key: string): SettingBasis {
+function basesOf(ctx: HandlerContext, keys: string[]): Map<string, SettingBasis> {
   const { moduleName, context: { guildId } } = ctx;
   const settings = loadModuleSettings(moduleName, guildId);
-  const clamped = settings?.clamped?.[key];
-  return structuredClone({
-    saved: clamped ? clamped.stored : settings?.values[key],
-    limit: getMergedHardLimits(moduleName, guildId)[key] ?? {},
-  });
+  const limits = getMergedHardLimits(moduleName, guildId);
+  return new Map(keys.map(key => {
+    const clamped = settings?.clamped?.[key];
+    return [key, structuredClone({ saved: clamped ? clamped.stored : settings?.values[key], limit: limits[key] ?? {} })];
+  }));
 }
+
+const basisOf = (ctx: HandlerContext, key: string): SettingBasis => basesOf(ctx, [key]).get(key)!;
 
 function sameBasis(a: SettingBasis, b: SettingBasis): boolean {
   return isDeepStrictEqual(a.saved, b.saved) && sameHardLimits(a.limit, b.limit);
@@ -183,6 +206,96 @@ function clearChanges(state: SettingsPanelState): void {
   state.pendingChanges = {};
   state.bases = undefined;
   state.toldUnsaved = undefined;
+  state.open = undefined;
+}
+
+/** Forgets the unsaved changes a confirmed write took along; one changed again since then stays. */
+function closeWrite(state: SettingsPanelState, open: OpenWrite): void {
+  for (const [key, value] of Object.entries(open.sent)) {
+    if (open.doubted && open.leftOut.includes(key)) continue;
+    if (isDeepStrictEqual(state.pendingChanges[key], value)) forget(state, key);
+  }
+  state.toldUnsaved = undefined;
+  state.open = undefined;
+}
+
+/** The values the operator's own unconfirmed writes put in place; a value someone else saved in between starts them anew. */
+function ownValues(earlier: SettingBasis[] | undefined, was: SettingBasis, wrote: SettingBasis): SettingBasis[] {
+  const values = earlier?.some(value => sameBasis(value, was)) ? earlier : [was];
+  return values.some(value => sameBasis(value, wrote)) ? values : [...values, wrote];
+}
+
+const undecided = (answer: string) => answer === 'pending' || answer === 'held';
+
+/**
+ * Runs a write that takes the panel's unsaved changes along. Gives the state to draw in its answer, which is sent only
+ * once the storage confirmed the write; until then the changes stay in the panel's own state. Null when it was refused at once.
+ */
+function writeChanges(ctx: HandlerContext, state: SettingsPanelState, what: string, write: () => boolean, leftOut: string[] = []): SettingsPanelState | null {
+  const keys = Object.keys(ctx.schema.settings);
+  const was = basesOf(ctx, keys);
+  const before = currentLedger()?.tickets() ?? [];
+  if (!write()) return null;
+
+  state.late = undefined;
+  const tickets = (currentLedger()?.tickets() ?? []).map(entry => entry.ticket)
+    .filter(ticket => !landed(ticket) && !before.some(old => ledgerKeyOf(old.ticket) === ledgerKeyOf(ticket) && old.ticket.seq === ticket.seq));
+  if (tickets.length === 0) {
+    clearChanges(state);
+    ctx.setState(state);
+    return state;
+  }
+
+  const ledger = openLedger('panel');
+  for (const ticket of tickets) ledger.noteTicket(ticket, ctx.moduleName);
+  const wrote = basesOf(ctx, keys);
+  const earlier = state.open?.around;
+  const open: OpenWrite = {
+    what, ledger, sent: structuredClone(state.pendingChanges), leftOut,
+    around: new Map(keys.map(key => [key, ownValues(earlier?.get(key), was.get(key)!, wrote.get(key)!)])), doubted: false, refused: false,
+  };
+  state.open = open;
+  ctx.setState(state);
+  // The reply gate judges the same write over the same time and tells the operator what this finds.
+  void verdictOf([ledger]).then(verdict => {
+    if (state.open !== open || open.refused) return;
+    if (verdict.ok) closeWrite(state, open);
+    else if (undecided(verdict.answer)) open.doubted = true;
+    else open.refused = true;
+  });
+  return { ...state, pendingChanges: {}, bases: undefined };
+}
+
+/** Reads how the last accepted write ended, before a press uses the unsaved changes that wait for it. */
+export async function settleOpenWrite(state: SettingsPanelState): Promise<void> {
+  const open = state.open;
+  if (!open || open.refused) return;
+  const answers = await Promise.all(open.ledger.tickets().map(({ ticket }) => confirmWrite(ticket, 0).catch(() => 'unavailable' as const)));
+  if (state.open !== open || open.refused || answers.some(undecided)) return;
+  if (answers.every(answer => answer === 'ok')) {
+    if (open.doubted) state.late = { type: 'success', message: `${open.what}, which was not confirmed earlier, went through.` };
+    closeWrite(state, open);
+    return;
+  }
+  open.refused = true;
+  if (!open.doubted) return;
+  const verdict = await verdictOf([open.ledger]);
+  if (verdict.ok) return;
+  const kept = Object.keys(open.sent).some(key => Object.prototype.hasOwnProperty.call(state.pendingChanges, key));
+  state.late = {
+    type: 'error',
+    message: `${open.what}, which was not confirmed earlier: ${truthText(verdict.answer, verdict.partial, verdict.changed)}${kept ? ' The unsaved changes are still in this panel.' : ''}`,
+  };
+}
+
+/** Adds how an earlier write ended to an answer that can carry a message. */
+export function withLateAnswer<T extends PanelResponse | null>(state: SettingsPanelState, response: T): T {
+  const late = state.late;
+  if (!late || !response || response.modal) return response;
+  state.late = undefined;
+  const own = response.notification;
+  if (!own) return { ...response, notification: { ...late, message: cutText(late.message, DISCORD_LIMITS.messageContent - 2) } };
+  return { ...response, notification: { ...own, message: cutText(`${late.message}\n${own.message}`, DISCORD_LIMITS.messageContent - 2) } };
 }
 
 const NAME_LIMIT = 45;
@@ -243,8 +356,23 @@ function dropStale(ctx: HandlerContext, state: SettingsPanelState, keys: string[
   const stale = keys.filter(key => {
     if (!Object.prototype.hasOwnProperty.call(state.pendingChanges, key)) return false;
     const basis = state.bases?.get(key);
-    return !basis || !sameBasis(basis, basisOf(ctx, key));
+    if (!basis) return true;
+    const now = basisOf(ctx, key);
+    // The operator's own write put the one value in the other's place, or its refusal did.
+    const own = state.open?.around.get(key) ?? [];
+    return !sameBasis(basis, now) && !(own.some(b => sameBasis(b, basis)) && own.some(b => sameBasis(b, now)));
   });
+  const open = state.open;
+  if (open?.refused) {
+    for (const key of keys.filter(k => !stale.includes(k))) {
+      const now = basisOf(ctx, key);
+      const before = open.around.get(key)?.[0];
+      // The refused writes are undone, so from here any other value is someone else's.
+      if (!before || !sameBasis(before, now)) continue;
+      open.around.set(key, [now]);
+      if (state.bases?.has(key)) state.bases.set(key, now);
+    }
+  }
   if (stale.length === 0) return undefined;
   const names = stale.map(key => quotedName(key, ctx.schema.settings[key]));
   const lost = stale.map((key, i): [string, string] => [names[i], changeText(state.pendingChanges[key], ctx.schema.settings[key]?.type)]);
@@ -621,11 +749,12 @@ export async function handleSettingsButton(
     case 'save': {
       const before = { pendingChanges: { ...state.pendingChanges }, bases: state.bases && new Map(state.bases) };
       let dropped = dropStale(ctx, state, Object.keys(state.pendingChanges));
-      const answer = (refusal?: string) => {
+      const answer = (refusal?: string, shown = state) => {
         const reasons = [refusal, dropped].filter(Boolean);
-        return reasons.length > 0 ? withNotice(render(state), reasons.join('\n')) : render(state);
+        return reasons.length > 0 ? withNotice(render(shown), reasons.join('\n')) : render(shown);
       };
       if (Object.keys(state.pendingChanges).length === 0) {
+        if (!dropped && state.late?.type === 'success') return render(state);
         return dropped ? answer() : withNotice(render(state), 'Nothing was saved: this panel holds no unsaved changes. Changes made before the bot restarted, or left for more than 30 minutes, are forgotten.');
       }
 
@@ -656,17 +785,17 @@ export async function handleSettingsButton(
 
       if (errorMessages.length > 0) return answer(errorMessages.join('\n'));
 
-      if (Object.keys(updates).length > 0 && !saveModuleSettings(moduleName, updates, context.guildId)) {
-        // The answer to a refused write may be the data layer's reason alone, so a later Save drops and names them.
-        Object.assign(state, before);
+      // The answer to a refused write may be the data layer's reason alone, so a later Save drops and names them.
+      Object.assign(state, before);
+      const saved = writeChanges(ctx, state, `The save of ${quotedNames(ctx, Object.keys(updates))}`, () => saveModuleSettings(moduleName, updates, context.guildId),
+        Object.keys(before.pendingChanges).filter(key => !Object.prototype.hasOwnProperty.call(updates, key)));
+      if (!saved) {
         dropped = undefined;
         setState(state);
         return answer('Save not applied: the settings could not be written now (the data is not ready or the database is unavailable); your changes are kept, try again shortly.');
       }
 
-      clearChanges(state);
-      setState(state);
-      return answer();
+      return answer(undefined, saved);
     }
 
     case 'reset':
@@ -1029,13 +1158,11 @@ export async function handleSettingsModal(
       if (confirmText.toUpperCase() !== 'RESET') return refused('Reset cancelled. Type RESET to confirm.');
       const unseen = context.withoutPopUp ? undefined : unseenChange(ctx, 'reset', opening?.saved, 'this pop-up was opened');
       if (unseen) return refused(unseen);
-      const reset = context.guildId
+      const reset = writeChanges(ctx, state, 'The reset', () => (context.guildId
         ? resetAllModuleSettings(moduleName, context.guildId)
-        : getPremiumManager().setGlobalModuleConfig(moduleName, { values: {} });
+        : getPremiumManager().setGlobalModuleConfig(moduleName, { values: {} })));
       if (!reset) return refused('Reset not applied: the settings could not be deleted now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.');
-      clearChanges(state);
-      setState(state);
-      return render(state);
+      return render(reset);
     }
 
     case 'upload': {
@@ -1094,14 +1221,13 @@ export async function handleSettingsModal(
           return refused(`Upload not applied: this panel holds unsaved changes to ${quotedNames(ctx, unsaved)}, and an upload drops them. Save them first, or ${context.withoutPopUp ? 'send the upload' : 'press Upload'} again to drop them.`);
         }
 
-        if (!saveModuleSettings(moduleName, accepted, context.guildId)) {
+        const uploaded = writeChanges(ctx, state, 'The upload', () => saveModuleSettings(moduleName, accepted, context.guildId));
+        if (!uploaded) {
           return refused('Upload not applied: the settings could not be written now (the data is not ready or the database is unavailable); nothing was changed, try again shortly.');
         }
-        clearChanges(state);
-        setState(state);
         return notRestored.length > 0
-          ? refused(`Upload applied, but these keys were not restored (no matching setting, or the value is invalid): ${notRestored.join(', ')}`)
-          : render(state);
+          ? withNotice(render(uploaded), `Upload applied, but these keys were not restored (no matching setting, or the value is invalid): ${notRestored.join(', ')}`)
+          : render(uploaded);
       } catch (error) {
         console.error('[SettingsPanel] Upload error:', error);
         return refused(`Upload failed: ${error instanceof Error ? error.message : 'Unknown error'}`);

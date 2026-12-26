@@ -128,6 +128,15 @@ describe('a panel run with no write', () => {
     }
   });
 
+  it('NB144: an answer that concerns only the one who pressed carries no view and no live update; an open still shows it', async () => {
+    const answer = { ...VIEW, onlyPresser: { type: 'error', message: 'Not for you' } };
+    for (const type of ['panel:dropdown', 'panel:modal', 'panel:button'] as const) {
+      expect(await run(type, async () => answer)).toEqual({ success: true, data: { panelUnchanged: true, notification: { type: 'error', message: 'Not for you' } } });
+    }
+    expect(await run('panel:execute', async () => answer)).toEqual({ success: true, data: { content: 'View' } });
+    expect(broadcasts).toEqual([]);
+  });
+
   it('NB134: a pop-up opens only for the one who pressed: its answer carries no live update', async () => {
     for (const type of ['panel:dropdown', 'panel:modal', 'panel:button'] as const) {
       const modal = new ModalBuilder().setCustomId('panel_p_modal_f').setTitle('Form').addComponents(

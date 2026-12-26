@@ -121,6 +121,11 @@ export async function handlePersistentWarningButton(
     // Not posted until the callback's writes are confirmed; otherwise the member has the truth.
     if (!(await answerWrites(interaction))) return;
 
+    if (response.onlyPresser) {
+      await interaction.editReply(response);
+      return;
+    }
+
     const message = await channel.send({
       ...response,
       flags: MessageFlags.IsComponentsV2 as number

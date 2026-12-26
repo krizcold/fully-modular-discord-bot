@@ -3,9 +3,10 @@
 // window it had from its own start before the hold, so a press held and then admitted is acknowledged before
 // Discord's 3 s run out.
 
-import { DiscordAPIError, MessageFlags, RESTJSONErrorCodes } from 'discord.js';
+import { DiscordAPIError, MessageFlags, RESTJSONErrorCodes, TextDisplayBuilder } from 'discord.js';
 import type { PanelResponse } from '../../../types/panelTypes';
 import { ledgerOf } from '../dataBackends/writeLedger';
+import { DISCORD_LIMITS, cutText } from '../settings/settingsText';
 
 const AUTO_DEFER_MS = 2500;
 
@@ -63,8 +64,12 @@ const SIGNS = { error: '❌', warning: '⚠️', success: '✅', info: 'ℹ️' 
 export async function tellPresser(interaction: any, where: string, notification: PanelResponse['notification']): Promise<void> {
   if (!notification || notification.silent) return;
   const title = notification.title ? `**${notification.title}**\n` : '';
+  const text = `${SIGNS[notification.type] ?? SIGNS.info} ${title}${notification.message}`;
   try {
-    await interaction.followUp({ content: `${SIGNS[notification.type] ?? SIGNS.info} ${title}${notification.message}`, flags: MessageFlags.Ephemeral });
+    // A text display holds twice what a plain message does.
+    await interaction.followUp(text.length <= DISCORD_LIMITS.messageContent
+      ? { content: text, flags: MessageFlags.Ephemeral }
+      : { components: [new TextDisplayBuilder().setContent(cutText(text, DISCORD_LIMITS.textDisplay))], flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
   } catch (error) {
     console.error(`[${where}] Failed to send notification:`, error);
   }

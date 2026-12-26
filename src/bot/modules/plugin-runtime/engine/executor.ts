@@ -35,6 +35,8 @@ export interface PanelOutput {
   page(message: OutMessage): void;
   list(list: OutList): void;
   notify(kind: NotifyKind, text: string, title?: string): void;
+  /** The run stopped for the member who started it alone: the text they read when the run showed nothing itself. */
+  stopped(text: string): void;
   close(): void;
   /** The custom id of a button on a panel page. */
   buttonId(buttonId: string, value?: string): string;
@@ -986,7 +988,12 @@ class Run {
           this.data['cooldown.left'] = formatDuration(Math.ceil((until - now) / 1000));
           this.data['cooldown.ready'] = `<t:${Math.ceil(until / 1000)}:R>`;
           this.log.push(`Wait ${b.name}: ${this.data['cooldown.left']} left`);
+          // A web panel shows no Discord timestamp, so the panel's text gives the length of the wait.
+          const left = `You can use this again in ${this.data['cooldown.left']}.`;
+          // Said first: one of the author's own blocks can stop the run.
+          this.host.panel?.stopped(left);
           if (b.else?.length) await this.blocks(b.else);
+          else if (this.host.panel) this.host.panel.notify('warning', left);
           else if (!(await this.host.reply({ content: `You can use this again ${this.data['cooldown.ready']}.`, ephemeral: true }))) this.log.push('Reply skipped: this trigger has nothing to reply to');
           throw new StopRun();
         }
@@ -1173,7 +1180,8 @@ export async function runTrigger(input: RunInput, host: RunHost): Promise<RunRes
     if (why) {
       if (!QUIET_TRIGGERS.includes(input.trigger.type)) {
         const text = (await run.render(input.trigger.access?.deny)).slice(0, LIMITS.textMax) || 'You are not allowed to use this.';
-        await host.reply({ content: text, ephemeral: true });
+        if (host.panel) host.panel.stopped(text);
+        else await host.reply({ content: text, ephemeral: true });
       }
       return { ok: true, steps: 0, log: [`Not started: the member ${why}`] };
     }

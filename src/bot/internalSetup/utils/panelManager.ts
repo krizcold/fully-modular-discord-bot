@@ -80,6 +80,11 @@ function userGateRefusal(panel: PanelOptions, context: PanelContext): PanelRespo
   return text === null ? null : createPanelError('Tier Restricted', text);
 }
 
+const NO_USE = 'You do not have permission to use this panel.';
+
+/** The refusal of a press: told to the one who pressed, while the panel stays for the others. */
+const accessDenied = (): PanelResponse => ({ ...createPanelError('Access Denied', NO_USE), onlyPresser: { type: 'error', title: 'Access Denied', message: NO_USE } });
+
 /**
  * Main Panel Manager - Orchestrates panel loading, execution, and interactions
  */
@@ -269,7 +274,7 @@ export class PanelManager {
     try {
       let response = await runAsModule(extractModuleNameFromPanel(panel), () => panel.callback(context));
 
-      if (shouldBePersistent(panel, context) && context.interaction) {
+      if (shouldBePersistent(panel, context) && context.interaction && !response.onlyPresser) {
         await createPersistentPanel(context, panel, response);
       }
 
@@ -302,10 +307,7 @@ export class PanelManager {
     if (userRefusal) return userRefusal;
 
     if (!checkPanelPermissions(panel, context)) {
-      return createPanelError(
-        'Access Denied',
-        'You do not have permission to use this panel.'
-      );
+      return accessDenied();
     }
 
     try {
@@ -348,10 +350,7 @@ export class PanelManager {
     if (userRefusal) return userRefusal;
 
     if (!checkPanelPermissions(panel, context)) {
-      return createPanelError(
-        'Access Denied',
-        'You do not have permission to use this panel.'
-      );
+      return accessDenied();
     }
 
     try {
@@ -386,10 +385,7 @@ export class PanelManager {
     if (userRefusal) return userRefusal;
 
     if (!checkPanelPermissions(panel, context)) {
-      return createPanelError(
-        'Access Denied',
-        'You do not have permission to use this panel.'
-      );
+      return accessDenied();
     }
 
     try {

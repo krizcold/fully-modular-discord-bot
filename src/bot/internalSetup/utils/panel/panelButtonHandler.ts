@@ -302,13 +302,13 @@ async function handleButtonFromButtonHandler(
     if (response) {
       // For a write that did not land the reply gate tells the presser, and the panel stays with its buttons.
       const landed = await answerWrites(interaction);
-      if (landed && !isPersistent) await interaction.editReply(response);
+      if (landed && !isPersistent && !response.onlyPresser) await interaction.editReply(response);
       storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo, context.data?.state);
       if (!landed) {
         console.log(`[PanelButtonHandler] Button ran, but its writes are not confirmed: ${site}`);
         return;
       }
-      await tellPresser(interaction, 'PanelButtonHandler', response.notification);
+      await tellPresser(interaction, 'PanelButtonHandler', response.onlyPresser ?? response.notification);
 
       console.log(`[PanelButtonHandler] Button handled successfully: ${site}`);
     } else {

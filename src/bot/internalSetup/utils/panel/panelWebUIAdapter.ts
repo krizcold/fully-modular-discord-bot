@@ -2,7 +2,7 @@
 
 import { Client, ModalBuilder, ModalSubmitFields, ButtonInteraction, Guild, GuildMember, User } from 'discord.js';
 import { buildWebModalFields, isConsoleSubmit, modalPartTypes, webModalId, WebModalMismatch } from './webModalFields';
-import { PanelOptions, PanelContext } from '../../../types/panelTypes';
+import { PanelOptions, PanelContext, PanelNotification } from '../../../types/panelTypes';
 import { serializePanelResponse, SerializedPanelResponse, extractUserIdsFromResponse, resolveUsers, serializeModal } from '../panelSerializer';
 import { getAdminPanelList } from './adminPanelUI';
 import { PanelManagerConfig, PanelListItem } from '../../../types/panelTypes';
@@ -66,6 +66,11 @@ export interface WebUIResponse<T = any> {
   error?: string;
   /** The update for every viewer of the panel, broadcast by the panel IPC handler once the run's writes are confirmed; never sent over IPC. */
   liveUpdate?: { panelId: string; guildId: string | null; response: SerializedPanelResponse };
+}
+
+/** The answer to a press that concerns only the one who pressed: the page keeps the panel it shows, and no other viewer gets it. */
+function unchangedPanel(notification: PanelNotification): WebUIResponse<SerializedPanelResponse> {
+  return { success: true, data: { panelUnchanged: true, notification } as any };
 }
 
 /**
@@ -167,6 +172,7 @@ async function executeWebUIPanel(
   try {
     const response = await callback(context);
     if (response?.modal instanceof ModalBuilder) onModal?.(response.modal);
+    if (broadcast && response?.onlyPresser) return unchangedPanel(response.onlyPresser);
 
     // Check if panel should be closed (return to panel list in Web-UI)
     if (response && response.closePanel) {
@@ -390,6 +396,8 @@ export class PanelWebUIAdapter {
         // Re-execute the panel to get current state
         return await this.executePanelForWebUI(panelId, userId, guildId, navigationStack);
       }
+
+      if (response.onlyPresser) return unchangedPanel(response.onlyPresser);
 
       // Check if panel should be closed (return to panel list in Web-UI)
       if (response && response.closePanel) {

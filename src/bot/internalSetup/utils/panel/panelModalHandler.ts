@@ -100,7 +100,7 @@ async function handleModalFromModalHandler(
         }
         // For a write that did not land the reply gate tells the presser, and the panel stays with its buttons.
         const landed = await answerWrites(interaction);
-        if (landed) await interaction.editReply(response);
+        if (landed && !response.onlyPresser) await interaction.editReply(response);
         storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo);
         if (!landed) {
           console.log(`[PanelModalHandler] Modal ran, but its writes are not confirmed: ${site}`);
@@ -127,7 +127,7 @@ async function handleModalFromModalHandler(
         }
       }
 
-      await tellPresser(interaction, 'PanelModalHandler', response.notification);
+      await tellPresser(interaction, 'PanelModalHandler', (interaction.message && response.onlyPresser) || response.notification);
 
       console.log(`[PanelModalHandler] Modal handled successfully: ${site}`);
     } else {

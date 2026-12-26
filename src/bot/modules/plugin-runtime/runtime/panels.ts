@@ -17,7 +17,7 @@ import {
   StringSelectMenuInteraction,
   TextDisplayBuilder,
 } from 'discord.js';
-import { PanelContext, PanelOptions, PanelResponse } from '@bot/types/panelTypes';
+import { PanelContext, PanelNotification, PanelOptions, PanelResponse } from '@bot/types/panelTypes';
 import { createV2Response, V2Colors } from '@internal/utils/panel/v2';
 import { MEMBER_PANEL_TEXTS } from '@internal/utils/panel/panelPermissions';
 import { buildListView, createListState } from '@internal/utils/panel/listUtils';
@@ -93,6 +93,11 @@ function errorResponse(message: string): PanelResponse {
   return createV2Response([container]);
 }
 
+/** An error that concerns only the member who pressed, or tries to open the panel. */
+function refusal(message: string): PanelResponse {
+  return { ...errorResponse(message), onlyPresser: { type: 'error', message } };
+}
+
 const UNAVAILABLE = 'This panel is not available right now. Its plugin may be off or deleted.';
 const NO_SERVER = 'This panel needs a server. Open it from inside the server it is for.';
 const FAILED = 'This panel ran into a problem. The bot owner can see why in Plugin Studio.';
@@ -109,6 +114,8 @@ interface Shown {
   page?: OutMessage;
   list?: OutList;
   notice?: { kind: NotifyKind; text: string; title?: string };
+  /** What the member reads when the run stopped for them alone and showed nothing. */
+  stopped?: string;
   close?: boolean;
   modal?: OutForm;
   open?: string;
@@ -132,6 +139,7 @@ async function runOnPanel(client: Client, plugin: PluginDef, panel: PanelDef, gu
     page: message => { shown.page = message; },
     list: list => { shown.list = list; },
     notify: (kind, text, title) => { shown.notice = { kind, text, title }; },
+    stopped: text => { shown.stopped = text; },
     close: () => { shown.close = true; },
     buttonId: (buttonId, value) => panelButtonCustomId(key, buttonId, value),
     open: async panelId => { shown.open = panelId; },
@@ -195,6 +203,8 @@ export function panelParts(page: OutMessage | undefined): OutPart[] {
   return [...parts.slice(0, loose), { type: 'container', spoiler: false, parts: parts.slice(loose) }];
 }
 
+const messageOf = (notice: NonNullable<Shown['notice']>): PanelNotification => ({ type: notice.kind, message: notice.text, title: notice.title });
+
 interface ListAt { trigger: number; value?: string; page: number; view?: PanelView }
 
 const ROW_TYPE = 1;
@@ -239,7 +249,7 @@ function render(client: Client, guild: Guild, plugin: PluginDef, panel: PanelDef
     }
     response = { components: top, flags: MessageFlags.IsComponentsV2 | (ephemeral ? MessageFlags.Ephemeral : 0) };
   }
-  if (shown.notice) response.notification = { type: shown.notice.kind, message: shown.notice.text, title: shown.notice.title };
+  if (shown.notice) response.notification = messageOf(shown.notice);
   return response;
 }
 
@@ -264,12 +274,12 @@ async function roleRefusal(plugin: PluginDef, panel: PanelDef, guild: Guild, con
   try {
     member = await guild.members.fetch(context.userId);
   } catch (error) {
-    if ((error as { code?: unknown })?.code === UNKNOWN_MEMBER) return errorResponse(MEMBER_PANEL_TEXTS.notMember);
-    return errorResponse(MEMBER_PANEL_TEXTS.cantConfirm(error instanceof Error ? error.message : String(error)));
+    if ((error as { code?: unknown })?.code === UNKNOWN_MEMBER) return refusal(MEMBER_PANEL_TEXTS.notMember);
+    return refusal(MEMBER_PANEL_TEXTS.cantConfirm(error instanceof Error ? error.message : String(error)));
   }
-  if (!member) return errorResponse(MEMBER_PANEL_TEXTS.notMember);
+  if (!member) return refusal(MEMBER_PANEL_TEXTS.notMember);
   if (roles.some(r => member!.roles.cache.has(r))) return null;
-  return errorResponse('You need one of the roles this panel is for to open it.');
+  return refusal('You need one of the roles this panel is for to open it.');
 }
 
 /** Runs a trigger on the panel and draws what it showed; an Open a panel block draws that panel instead. */
@@ -277,16 +287,21 @@ async function show(client: Client, pluginId: string, panelId: string, context: 
   const found = find(pluginId, panelId);
   if (!found) return errorResponse(UNAVAILABLE);
   const guild = guildOf(client, context);
-  if (!guild) return errorResponse(NO_SERVER);
+  if (!guild) return refusal(NO_SERVER);
   const refused = await roleRefusal(found.plugin, found.panel, guild, context);
   if (refused) return refused;
   const { shown, result } = await runOnPanel(client, found.plugin, found.panel, guild, context, ask);
-  if (!result.ok && !shown.page && !shown.list) return errorResponse(FAILED);
+  if (!result.ok && !shown.page && !shown.list) return refusal(FAILED);
   if (shown.modal) return { modal: toModal(shown.modal) };
-  if (shown.close) return { closePanel: true, notification: shown.notice ? { type: shown.notice.kind, message: shown.notice.text, title: shown.notice.title } : undefined };
+  if (shown.close) return { closePanel: true, notification: shown.notice ? messageOf(shown.notice) : undefined };
   if (shown.open && depth === 0 && shown.open !== panelId) return opened(client, pluginId, shown.open, context, depth + 1);
+  const drewNothing = !shown.page && !shown.list;
+  if (drewNothing && shown.stopped !== undefined) shown.notice ??= { kind: 'warning', text: shown.stopped };
   const trigger = found.plugin.triggers.findIndex(t => t.id === ask.trigger.id);
-  return render(client, guild, found.plugin, found.panel, shown, { trigger, value: ask.value, page: ask.listAt?.page ?? 0, view: ask.listAt?.view });
+  const response = render(client, guild, found.plugin, found.panel, shown, { trigger, value: ask.value, page: ask.listAt?.page ?? 0, view: ask.listAt?.view });
+  // A notice alone is what an opening shows; a press that gives only a notice puts nothing on the panel.
+  if (drewNothing && shown.notice && (shown.stopped !== undefined || ask.trigger.type !== 'panelOpened')) response.onlyPresser = messageOf(shown.notice);
+  return response;
 }
 
 async function opened(client: Client, pluginId: string, panelId: string, context: PanelContext, depth = 0): Promise<PanelResponse> {
@@ -314,7 +329,7 @@ async function openItem(client: Client, pluginId: string, panelId: string, conte
   const trigger = found?.plugin.triggers[triggerIndex];
   if (!found || !isPanelTrigger(trigger, panelId)) return opened(client, pluginId, panelId, context);
   const guild = guildOf(client, context);
-  if (!guild) return errorResponse(NO_SERVER);
+  if (!guild) return refusal(NO_SERVER);
   const { shown } = await runOnPanel(client, found.plugin, found.panel, guild, context, { trigger, value, redraw: true });
   const item = shown.list?.items[index];
   if (shown.list?.openButton && item) return pressButton(client, pluginId, panelId, context, shown.list.openButton, String(item.id));
@@ -339,7 +354,7 @@ async function submitForm(client: Client, pluginId: string, panelId: string, con
   if (!found) return errorResponse(UNAVAILABLE);
   const formId = parseFormModal(modalId);
   const trigger = formId ? found.plugin.triggers.find(t => t.type === 'form' && t.formId === formId) : undefined;
-  if (!trigger || trigger.type !== 'form') return errorResponse('This form is not active right now.');
+  if (!trigger || trigger.type !== 'form') return refusal('This form is not active right now.');
   const interaction = context.interaction as ModalSubmitInteraction | null;
   const form = readAnswers(trigger.fields, interaction?.fields as never);
   return show(client, pluginId, panelId, context, { trigger, form });
@@ -372,7 +387,7 @@ function build(client: Client, plugin: PluginDef, panel: PanelDef): PanelOptions
       return await run();
     } catch (error) {
       console.error(`[PluginRuntime] Panel ${key} ${what} failed:`, error);
-      return errorResponse(FAILED);
+      return refusal(FAILED);
     }
   };
   const permission = panel.access?.permission ?? 'manageGuild';

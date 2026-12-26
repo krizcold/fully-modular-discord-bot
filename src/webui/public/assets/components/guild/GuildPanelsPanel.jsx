@@ -109,6 +109,16 @@ function GuildPanelsPanel({ guild, user, onBack }) {
     }
   };
 
+  // An answer for the presser alone: the panel under the pop-up, or the shown one, stays and gets the message
+  const keepPanel = (notification) => {
+    const under = preModalPanelData;
+    setPreModalPanelData(null);
+    setPanelData(shown => ({ ...(shown?.modal && under ? under : shown), notification }));
+  };
+
+  // Without its message, which a cancel would show a second time
+  const panelUnderPopUp = () => panelData && { ...panelData, notification: undefined };
+
   const handleButtonClick = async (buttonId) => {
     try {
       setLoading(true);
@@ -127,10 +137,13 @@ function GuildPanelsPanel({ guild, user, onBack }) {
           handleBackToList();
           return;
         }
+        if (result.panel?.panelUnchanged) {
+          keepPanel(result.panel.notification);
+          return;
+        }
         // If the response contains a modal, save current panel state for cancel restoration
         if (result.panel?.modal) {
-          // Without its message, which a cancel would show a second time
-          setPreModalPanelData(panelData && { ...panelData, notification: undefined });
+          setPreModalPanelData(panelUnderPopUp());
         } else {
           setPreModalPanelData(null);
         }
@@ -165,6 +178,11 @@ function GuildPanelsPanel({ guild, user, onBack }) {
           handleBackToList();
           return;
         }
+        if (result.panel?.panelUnchanged) {
+          keepPanel(result.panel.notification);
+          return;
+        }
+        setPreModalPanelData(result.panel?.modal ? panelUnderPopUp() : null);
         setPanelData(result.panel);
         setNote(result.panel ? null : result.note || null);
       } else {
@@ -194,6 +212,10 @@ function GuildPanelsPanel({ guild, user, onBack }) {
             showNotification(result.panel.notification.type, result.panel.notification.message);
           }
           handleBackToList();
+          return;
+        }
+        if (result.panel?.panelUnchanged) {
+          keepPanel(result.panel.notification);
           return;
         }
         setPanelData(result.panel);
