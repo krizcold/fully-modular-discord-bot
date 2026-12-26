@@ -60,7 +60,7 @@ export async function tellLateForm(interaction: any, where: string, site: string
 
 const SIGNS = { error: '❌', warning: '⚠️', success: '✅', info: 'ℹ️' };
 
-/** Sends an answer's message to the presser alone; a silent one is for the web panel only. */
+/** Sends an answer's message to the presser alone; a silent one is shown on the web alone. */
 export async function tellPresser(interaction: any, where: string, notification: PanelResponse['notification']): Promise<void> {
   if (!notification || notification.silent) return;
   const title = notification.title ? `**${notification.title}**\n` : '';
