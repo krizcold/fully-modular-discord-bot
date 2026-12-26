@@ -79,7 +79,7 @@ beforeAll(async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
   discord = fakeDiscord();
-  server = http.createServer(createDevApp(siteOf(), ownerApi).app);
+  server = http.createServer(createDevApp({} as BotManager, siteOf(), ownerApi).app);
   await new Promise<void>(done => server.listen(0, '127.0.0.1', () => done()));
   port = (server.address() as AddressInfo).port;
 });
@@ -104,7 +104,7 @@ describe('the values the site needs', () => {
       origin: ORIGIN, callbackUrl: `${ORIGIN}/auth/discord/callback`, clientId: VALUES.CLIENT_ID, clientSecret: VALUES.DISCORD_CLIENT_SECRET, proof: PROOF,
     });
     // The manager's tests hold the same pair (S5.md test 21).
-    expect(gateProof('test-only-manager-token')).toBe('75c21d824b72c04b8317b0ca5220dbf31e4fc4cf95dc2870221821a2f01a7d88');
+    expect(gateProof('0f8fad5b-d9cb-469f-a165-70867728950e')).toBe('4b39f0e043f895a09c0aa0f1c98beb7da98da5549dcb81dbb7f9dfa9f0fce617');
   });
 
   it('DISCORD_CLIENT_ID wins over CLIENT_ID', () => {
@@ -577,7 +577,7 @@ describe('test 11: a request that changes something', () => {
     signed = await signIn();
     other = await signIn();
   });
-  const changing = [['POST', '/api/bot/restart'], ['PUT', '/api/appstore/config'], ['DELETE', '/api/appstore/modules/x']] as const;
+  const changing = [...DEV_ROUTES, 'POST /auth/logout'].map(route => route.split(' ')).filter(([method]) => !['GET', 'WS'].includes(method)).map(([method, p]) => [method, sample(p)]);
 
   it.each([
     ['no token', () => ({ 'x-csrf-token': undefined }), 'csrf'],

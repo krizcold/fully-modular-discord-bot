@@ -182,7 +182,7 @@ export async function startWebUI(botManager: BotManager): Promise<WebUiListeners
   const devSite = readDevSite();
   let devServer: Server | null = null;
   if ('site' in devSite) {
-    const { app, upgrade } = createDevApp(devSite.site, ownerApi);
+    const { app, upgrade } = createDevApp(botManager, devSite.site, ownerApi);
     devServer = createHTTPServer(app);
     wsManager.serveDevs(devServer, upgrade);
   }

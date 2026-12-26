@@ -37,7 +37,7 @@ import oauthRoutes from './auth/oauthRoutes';
 import type { IncomingMessage, ServerResponse } from 'http';
 import type { DevSite } from './auth/devSite';
 import { createDevSignInRoutes } from './auth/devSignIn';
-import { devAccess, passedDevAccess, refuseBare, requireGate, signInCheck } from './middleware/devGate';
+import { devAccess, devOf, passedDevAccess, refuseBare, requireGate, signInCheck } from './middleware/devGate';
 import { createSiteRoutes } from './routes/site';
 import type { AuthorizeUpgrade } from './websocketManager';
 import { STORE_MAX_BYTES } from '../bot/internalSetup/utils/storableData';
@@ -273,9 +273,9 @@ export async function createNetworkApp(botManager: BotManager, migration: Migrat
 }
 
 /**
- * The owner API, the panel routes aside. The socket and the dev port mount the one instance startWebUI makes: a route
- * keeps what it has under way (a component switch, for one) in its own closure. Each app's access table decides what
- * of it answers there.
+ * The owner API without the panel routes: each app mounts its own, since the socket's act as the user its caller names
+ * and the dev port's as the signed-in dev. Both apps mount the one instance startWebUI makes: a route keeps what it has
+ * under way (a component switch, for one) in its own closure. Each app's access table decides what of it answers there.
  */
 export function createOwnerApi(botManager: BotManager, migration: MigrationService): Router {
   const api = Router();
@@ -361,7 +361,7 @@ function guardDevApp(site: DevSite, sessions: RequestHandler): Express {
  * The devs' site, on a port of its own behind the manager's gate (webui-rework S5.md section 2). `upgrade` is its /ws:
  * a request to open a websocket passes the same steps.
  */
-export function createDevApp(site: DevSite, ownerApi: Router): { app: Express; upgrade: AuthorizeUpgrade } {
+export function createDevApp(botManager: BotManager, site: DevSite, ownerApi: Router): { app: Express; upgrade: AuthorizeUpgrade } {
   const table = accessTableFor('dev', PUBLIC_DIR, BUILT_DIR);
   const sessions = session(getDevSessionOptions());
 
@@ -376,7 +376,7 @@ export function createDevApp(site: DevSite, ownerApi: Router): { app: Express; u
   app.use('/auth', createDevSignInRoutes(site));
   app.use('/api/site', createSiteRoutes());
   app.use(ownerApi);
-  // PANEL ROUTES: mounted here once a panel runs as the signed-in dev (devOf). Until then the page gets 404 for them.
+  app.use('/api/panels', createPanelRoutes(botManager, devOf));
   app.use('/api', pathMiss);
 
   for (const dir of [PUBLIC_DIR, BUILT_DIR]) app.use(express.static(dir, { index: false, redirect: false }));

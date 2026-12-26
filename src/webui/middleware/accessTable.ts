@@ -248,7 +248,7 @@ export function refuse(res: Response, status: number, error: string, extra: Reco
 
 const readJsonBody = express.json({ limit: '10kb' });
 
-/** The pop-up submit routes: the member page's and the owner socket's. */
+/** The pop-up submit routes: the member page's, and the one of the owner socket and the devs' site. */
 const PANEL_SUBMIT_PATHS = ['/guild/api/panels/modal', '/api/panels/modal'];
 
 /** A pop-up submit (an upload in it as base64) may take what a request row to another machine carries. */

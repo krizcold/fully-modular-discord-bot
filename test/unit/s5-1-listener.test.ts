@@ -21,7 +21,7 @@ import { DEV_TEXTS } from '../../src/webui/middleware/devGate';
 import { ACCESS_TEXTS, accessTableFor } from '../../src/webui/middleware/accessTable';
 import { BUILT_DIR } from '../../src/webui/frontendBuild';
 import { testSocketPath } from '../helpers/testSocket';
-import { DEV, DEV2, fakeDiscord, ORIGIN, PROOF, send, signIn, VALUES, type Discord, type Signed } from '../helpers/s5DevSite';
+import { DEV, DEV2, fakeDiscord, ORIGIN, PROOF, routesOf, send, signIn, VALUES, type Discord, type Signed } from '../helpers/s5DevSite';
 
 const PUBLIC_DIR = path.join(__dirname, '../../src/webui/public');
 const G = '700000000000000001';
@@ -29,7 +29,7 @@ const SECRET = 'test-only-s5-secret';
 
 type Control = { stop: () => void; start: () => void };
 function fakeManager() {
-  const state = { control: null as Control | null, ws: null as any, asked: 0 };
+  const state = { control: null as Control | null, ws: null as any, asked: 0, panels: [] as unknown[] };
   return {
     state,
     postAccessLog: () => undefined,
@@ -42,6 +42,7 @@ function fakeManager() {
     dispatchNotification: async () => undefined,
     emitPanelUpdate: () => undefined,
     emitPanelLiveStatus: () => undefined,
+    panelIpc: async (type: string, data: unknown) => { state.panels.push([type, data]); return { success: true, panels: [] }; },
     getFleetState: () => { state.asked += 1; return new Promise(() => undefined); },
   } as any;
 }
@@ -154,30 +155,15 @@ describe('a port another process holds', () => {
   });
 });
 
-function mountOf(layer: any): string {
-  if (layer.regexp.fast_slash) return '';
-  const m = /^\^(.*)\\\/\?\(\?=\\\/\|\$\)$/.exec(layer.regexp.source);
-  return m ? m[1].replace(/\\\//g, '/') : '';
-}
-function routesOf(stack: any[], prefix = ''): Array<{ method: string; path: string }> {
-  return stack.flatMap(layer => {
-    if (layer.route) return Object.keys(layer.route.methods).map(m => ({ method: m.toUpperCase(), path: `${prefix}${layer.route.path === '/' && prefix ? '' : layer.route.path}` }));
-    return layer.name === 'router' && layer.handle?.stack ? routesOf(layer.handle.stack, prefix + mountOf(layer)) : [];
-  });
-}
 const sample = (p: string) => (p === '*' ? '/config' : p).replace(/:guildId/g, G).replace(/:[A-Za-z]+/g, 'x1');
 
 describe('test 2: the routes of the dev app and its table', () => {
-  // The panel routes join in server.ts once a panel runs as the signed-in dev; this list goes with that change.
-  const NOT_MOUNTED_YET = ['GET /api/panels/list', 'POST /api/panels/execute', 'POST /api/panels/button', 'POST /api/panels/dropdown',
-    'POST /api/panels/modal', 'GET /api/panels/roles', 'GET /api/panels/channels', 'POST /api/panels/watch'];
-
-  it('every row has a route but the panel rows, and every other route is an operator or console row, which the table refuses', () => {
-    const routes = routesOf((listeners.dev!.listeners('request')[0] as any)._router.stack);
+  it('every row has a route, and every other route is an operator or console row, which the table refuses', () => {
+    const routes = routesOf(listeners.dev!.listeners('request')[0]);
     const table = accessTableFor('dev', PUBLIC_DIR, BUILT_DIR);
     const have = new Set(routes.map(r => `${r.method} ${r.path}`));
     const without = table.rows.filter(row => !row.served && !have.has(`${row.method} ${row.path}`)).map(row => `${row.method} ${row.path}`);
-    expect(without.sort()).toEqual([...NOT_MOUNTED_YET].sort());
+    expect(without).toEqual([]);
     const refused = routes.filter(r => table.find(r.method, sample(r.path)) === undefined);
     const kinds = new Set(refused.map(r => accessTableFor('socket', PUBLIC_DIR, BUILT_DIR).find(r.method, sample(r.path))?.who));
     expect(kinds).toEqual(new Set(['operator', 'console']));
@@ -186,13 +172,13 @@ describe('test 2: the routes of the dev app and its table', () => {
     expect(served.length).toBeGreaterThan(55);
   });
 
-  it('a panel route answers 404, not the page, and the socket keeps it', async () => {
+  it("a panel route sends the bot the devs' site's mark on the dev port and none on the socket", async () => {
     const signed = await signIn(dev(), discord);
-    for (const [method, url] of [['GET', '/api/panels/list'], ['POST', '/api/panels/execute']]) {
-      const out = await send(dev(), { method, url, headers: signed.headers });
-      expect([out.status, out.json], url).toEqual([404, { error: 'Not found' }]);
-    }
-    expect(accessTableFor('socket', PUBLIC_DIR, BUILT_DIR).find('POST', '/api/panels/execute')?.who).toBe('dev');
+    manager.state.panels.length = 0;
+    const out = await send(dev(), { url: '/api/panels/list', headers: { cookie: signed.cookie } });
+    expect([out.status, out.json]).toEqual([200, { success: true, panels: [] }]);
+    expect(await overSocket('/api/panels/list')).toBe(200);
+    expect(manager.state.panels).toEqual([['panel:list', { guildId: null, fromDevSite: true }], ['panel:list', { guildId: null }]]);
   });
 
   it('the socket and the dev port share one instance of the owner API', () => {

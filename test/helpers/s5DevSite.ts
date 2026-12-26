@@ -49,6 +49,20 @@ export function send(port: number, { method = 'GET', url, headers = {}, body }: 
   });
 }
 
+function mountOf(layer: any): string {
+  if (layer.regexp.fast_slash) return '';
+  const m = /^\^(.*)\\\/\?\(\?=\\\/\|\$\)$/.exec(layer.regexp.source);
+  return m ? m[1].replace(/\\\//g, '/') : '';
+}
+function routesIn(stack: any[], prefix: string): Array<{ method: string; path: string }> {
+  return stack.flatMap(layer => {
+    if (layer.route) return Object.keys(layer.route.methods).map(m => ({ method: m.toUpperCase(), path: `${prefix}${layer.route.path === '/' && prefix ? '' : layer.route.path}` }));
+    return layer.name === 'router' && layer.handle?.stack ? routesIn(layer.handle.stack, prefix + mountOf(layer)) : [];
+  });
+}
+/** Every route an Express app mounts, those of its routers with their prefix. */
+export const routesOf = (app: unknown) => routesIn((app as any)._router.stack, '');
+
 /** The `name=value` of the dev cookie an answer sets. */
 export const cookieOf = (answer: Answer): string | undefined => answer.headers['set-cookie']?.[0]?.split(';')[0];
 
