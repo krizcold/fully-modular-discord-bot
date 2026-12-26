@@ -412,7 +412,6 @@ describe('the header badge and the bot control texts (app.jsx)', () => {
     };
     const load = async (backups: unknown, running = true) => {
       await reply(/^\/bot\/status$/, { success: true, status: { running, uptime: 5, crashed: false, processId: 9, backups } });
-      await reply(/^\/bot\/logs/, { success: true, logs: { current: [] } });
     };
     return { app, toasts, control, section, load, reply, rejectWith };
   }
