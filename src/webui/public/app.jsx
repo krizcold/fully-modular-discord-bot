@@ -73,11 +73,11 @@ function AppSignIn({ signIn, liveDown, onSignOut }) {
 function App() {
   const [activeTab, setActiveTabState] = useState(() => tabFromPath(window.location.pathname));
   const [status, setStatus] = useState(null);
+  const [statusUnread, setStatusUnread] = useState(null);
   // { site, opener, ended } of utils/api.js. Once set it stays: an ended sign-in never takes the page away.
   const [signIn, setSignIn] = useState(null);
   const [firstError, setFirstError] = useState(null);
   const signInRef = useRef(null);
-  const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(false);
   const [containerRestarting, setContainerRestarting] = useState(false);
   const [newerBuild, setNewerBuild] = useState(null);
@@ -117,15 +117,6 @@ function App() {
     const unsubscribeStatus = wsClient.on('bot:status', (data) => {
       console.log('[WebSocket] Bot status update:', data);
       setStatus(data);
-    });
-
-    const unsubscribeLog = wsClient.on('bot:log', (data) => {
-      console.log('[WebSocket] New log:', data.line);
-      setLogs((prevLogs) => {
-        const newLogs = [...prevLogs, data.line];
-        // Keep last 50 logs to match polling behavior
-        return newLogs.slice(-50);
-      });
     });
 
     const unsubscribeStartup = wsClient.on('bot:startup', (data) => {
@@ -169,7 +160,6 @@ function App() {
       clearInterval(endCheck);
       unsubscribeSignIn();
       unsubscribeStatus();
-      unsubscribeLog();
       unsubscribeStartup();
       unsubscribeShutdown();
       unsubscribeCrash();
@@ -189,15 +179,17 @@ function App() {
       if (signInRef.current) showToast(err.message, 'error');
       return;
     }
-    try {
-      const [statusRes, logsRes] = await Promise.all([
-        api.get('/bot/status'),
-        api.get('/bot/logs?limit=50')
-      ]);
+    await loadStatus();
+  }
 
-      setStatus(statusRes.status);
-      setLogs(logsRes.logs.current);
+  async function loadStatus() {
+    try {
+      const res = await api.get('/bot/status');
+      if (!res.success) throw new Error(res.error);
+      setStatus(res.status);
+      setStatusUnread(null);
     } catch (err) {
+      setStatusUnread(err.message);
       showToast(err.message, 'error');
     }
   }
@@ -383,6 +375,7 @@ function App() {
       <div className="tab-content">
         {activeTab === 'dashboard' && (
           <>
+            {statusUnread && <ReadFailed text={`The bot's status could not be read: ${statusUnread}`} onRetry={loadStatus} />}
             {status && (
               <BotControlPanel
                 status={status}

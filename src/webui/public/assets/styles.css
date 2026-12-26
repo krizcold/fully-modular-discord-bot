@@ -1166,71 +1166,13 @@ body {
   margin-top: 30px;
 }
 
-/* Responsive Design */
-@media (max-width: 1024px) {
-  .credentials-section {
-    grid-template-columns: 1fr;
+/* Narrow windows */
+@media (max-width: 900px) {
+  .tabs {
+    flex-wrap: wrap;
   }
 
-
-@media (max-width: 768px) {
-  .form-row {
-    grid-template-columns: 1fr;
+  .header {
+    flex-wrap: wrap;
   }
-
-
-/* Scrollbar Styling for Instructions */
-.credentials-instructions::-webkit-scrollbar {
-  width: 8px;
-}
-
-.credentials-instructions::-webkit-scrollbar-track {
-  background: #1a1a1a;
-  border-radius: 4px;
-}
-
-.credentials-instructions::-webkit-scrollbar-thumb {
-  background: #444;
-  border-radius: 4px;
-}
-
-.credentials-instructions::-webkit-scrollbar-thumb:hover {
-  background: #555;
-}
-
-/* Instruction Card Link Styles */
-.instruction-content a {
-  color: #5865F2 !important;
-  text-decoration: underline;
-  transition: color 0.2s, opacity 0.2s;
-}
-
-.instruction-content a:hover {
-  color: #7289DA !important;
-  opacity: 0.8;
-}
-
-.instruction-content a:active {
-  opacity: 0.6;
-}
-
-/* Fix instruction card sizing */
-
-.instruction-card {
-  min-height: fit-content;
-  flex-shrink: 0;
-}
-
-.instruction-content {
-  padding: 15px;
-  max-height: none;
-  overflow: visible;
-}
-
-/* Fixed instruction container styles */
-.credentials-instructions {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding-right: 10px;
 }

@@ -129,6 +129,7 @@ const UNREAD: Record<string, Unread> = {
   'Update, the status': { go: tab('Update'), route: 'GET /api/update/status', says: 'The update status could not be read: ', never: 'Loading status', then: 'Bot Status:Running', signIn: true },
   'Update, a running update': { go: tab('Update'), route: 'GET /api/update/progress', says: "Can't confirm whether an update is running: ", then: 'Bot Status:Running' },
   'Update, the backups': { go: updateBackups, route: 'GET /api/update/backups', says: 'The backups could not be read: ', never: 'No backups available', then: 'Backups (1)', signIn: true },
+  "Dashboard, the bot's status": { go: inOrder(tab('Dashboard'), page => page.connect()), route: 'GET /api/bot/status', says: "The bot's status could not be read: ", then: 'Stop Bot' },
   'Dashboard, the data backups': { go: tab('Dashboard'), route: 'GET /api/backups', says: 'The backups could not be read: ', never: 'No backup yet.', then: 'No backup yet.', signIn: true },
   'Code modules': { go: codeModules, route: 'GET /api/devmodules/list', says: 'The dev modules could not be read: ', never: 'No dev module repositories found', then: 'My module', signIn: true },
   'Plugin Studio': { go: tab('Dev Modules'), route: 'GET /api/plugins', says: 'Plugin Studio', never: 'No plugins yet', then: 'Your plugins', signIn: true },

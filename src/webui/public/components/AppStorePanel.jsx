@@ -180,7 +180,7 @@ function AppStorePanel({ status, configured, onStartBot, onRestartBot }) {
   return (
     <div className="panel">
       {/* Navigation */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '20px' }}>
         <button
           className={`button ${view === 'modules' ? 'primary' : ''}`}
           onClick={() => { setView('modules'); setSelectedModule(null); }}
@@ -500,7 +500,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
         <div>
           <h2 style={{ margin: 0 }}>App Store</h2>
           <p style={{ color: '#999', margin: '5px 0 0 0' }}>
@@ -509,7 +509,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '15px' }}>
           {/* Config Toggles */}
           {configUnread && <ReadFailed text={`The App Store's switches could not be read: ${configUnread}`} onRetry={loadConfig} />}
           {configLoaded && (
@@ -1485,7 +1485,7 @@ function RepositoriesView({ repositories, onRefresh, showSuccess, setError }) {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
         <div>
           <h2 style={{ margin: 0 }}>Repositories</h2>
           <p style={{ color: '#999', margin: '5px 0 0 0' }}>
