@@ -222,7 +222,7 @@ describe('a backup whose creation did not end', () => {
 
   it('may still be in the making while another process holds the lock: cleanup says so, and with --yes it removes nothing', () => {
     heldBy(process.ppid, 'backup');
-    const SAID = ['The backups are in use now, so one of these snapshots may still be in the making. One that did not end restores nothing; they would be removed:', '  backup-3'];
+    const SAID = ['The backups may be in use now, so one of these snapshots may still be in the making. One that did not end restores nothing; they would be removed:', '  backup-3'];
     expect(rollbackJs.main(['cleanup', '2'])).toBe(0);
     expect(vi.mocked(console.log).mock.calls.map(c => c[0])).toEqual([...SAID, 'Nothing removed. Run again with --yes to remove them.']);
     vi.mocked(console.log).mockClear();
@@ -240,7 +240,19 @@ describe('a backup whose creation did not end', () => {
     }) as typeof fs.readdirSync);
     syncBuiltinESMExports();
     expect(rollbackJs.main(['cleanup', '2'])).toBe(0);
-    expect(vi.mocked(console.log).mock.calls[0][0]).toMatch(/^The backups are in use now, so one of these snapshots may still be in the making\./);
+    expect(vi.mocked(console.log).mock.calls[0][0]).toMatch(/^The backups may be in use now, so one of these snapshots may still be in the making\./);
+  });
+
+  it('a snapshot begun while cleanup looks is not called one that did not end', () => {
+    const list = fs.readdirSync.bind(fs);
+    vi.spyOn(fs, 'readdirSync').mockImplementation(((...given: Parameters<typeof list>) => {
+      if (!fs.existsSync(lockFile)) heldBy(process.ppid, 'backup');
+      return list(...given);
+    }) as typeof fs.readdirSync);
+    syncBuiltinESMExports();
+    expect(rollbackJs.main(['cleanup', '2', '--yes'])).toBe(1);
+    expect(vi.mocked(console.log).mock.calls[0][0]).toMatch(/^The backups may be in use now, .* they would be removed:$/);
+    expect(names()).toEqual(['backup-1', 'backup-2', 'backup-3']);
   });
 
   it('a lock that cannot be read: cleanup --yes does not say that anything will be removed, and removes nothing', () => {
@@ -253,6 +265,7 @@ describe('a backup whose creation did not end', () => {
     syncBuiltinESMExports();
     expect(rollbackJs.main(['cleanup', '1', '--yes'])).toBe(1);
     expect(vi.mocked(console.log).mock.calls.map(c => c[0]).join('\n')).not.toContain('will be removed');
+    expect(vi.mocked(console.log).mock.calls.map(c => c[0]).join('\n')).not.toContain('These snapshots did not end');
     expect(names()).toEqual(['backup-1', 'backup-2', 'backup-3']);
   });
 

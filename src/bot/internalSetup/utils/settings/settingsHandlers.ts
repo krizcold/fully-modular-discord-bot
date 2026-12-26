@@ -786,6 +786,7 @@ export async function handleSettingsButton(
       if (errorMessages.length > 0) return answer(errorMessages.join('\n'));
 
       // The answer to a refused write may be the data layer's reason alone, so a later Save drops and names them.
+      for (const [key, basis] of state.bases ?? []) before.bases?.set(key, basis);
       Object.assign(state, before);
       const saved = writeChanges(ctx, state, `The save of ${quotedNames(ctx, Object.keys(updates))}`, () => saveModuleSettings(moduleName, updates, context.guildId),
         Object.keys(before.pendingChanges).filter(key => !Object.prototype.hasOwnProperty.call(updates, key)));

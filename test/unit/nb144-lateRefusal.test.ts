@@ -148,6 +148,28 @@ describe('NB144: a Save the storage refuses after it accepted it', () => {
     expect(stored()).toEqual({ n: 8 });
   });
 
+  it('a refused Save, then two that the store cannot commit: the change made between them is still the member\'s own', async () => {
+    const { guildId, store, stored } = await server({ n: 1 });
+    const at = seat(guildId);
+    await at.change('n', '7');
+    store.mode = 'unavailable';
+    await at.save();
+    await at.change('n', '8');
+    store.mode = 'deposed';
+    await dm.flushGuild(guildId).catch(() => undefined);
+    await tick(40);
+    store.mode = 'commit';
+    expect(await getWorkingSet()!.hydrate(guildId, tokenFor())).toBe('ready');
+    expect(dm.loadData('settings.json', optionsOf(guildId), null)).toEqual({ n: 1 });
+    store.mode = 'unavailable';
+    for (let i = 0; i < 2; i++) expect(told(await at.save()).join()).toContain(truthText('held', false));
+    store.mode = 'commit';
+    const last = await at.save();
+    expect(told(last).join()).not.toContain('Not saved');
+    expect(holdsChanges(last)).toBe(false);
+    expect(stored()).toEqual({ n: 8 });
+  });
+
   it('after a refused Save, a value that another member saves is not written over, also when it is the one that was refused', async () => {
     const { guildId, store, stored } = await server({ n: 1 });
     const [one, two] = [seat(guildId, '21'), seat(guildId, '22')];

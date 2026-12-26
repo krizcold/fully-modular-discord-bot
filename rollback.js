@@ -794,20 +794,21 @@ function runCommand(args) {
         }
         keepCount = Number(keepText);
       }
-      // Read before the folders: a snapshot that ends between the two reads is listed as one that may still be in the making.
-      const { state } = lockState();
-      const busy = state === 'held';
+      // Read before and after the folders: a snapshot begun or ended between the reads may be listed.
+      const free = () => ['missing', 'stale'].includes(lockState().state);
+      const freeBefore = free();
       const toDelete = listBackups().slice(keepCount);
       const unfinished = unfinishedFolders();
+      const alone = free() && freeBefore;
       if (toDelete.length === 0 && unfinished.length === 0) {
         console.log(`Nothing to remove: ${keepCount} or fewer backups exist`);
         return 0;
       }
-      const will = confirmed && (state === 'missing' || state === 'stale') ? 'will be' : 'would be';
+      const will = confirmed && alone ? 'will be' : 'would be';
       if (unfinished.length > 0) {
-        console.log(busy
-          ? `The backups are in use now, so one of these snapshots may still be in the making. One that did not end restores nothing; they ${will} removed:`
-          : `These snapshots did not end, so they restore nothing; they ${will} removed:`);
+        console.log(alone
+          ? `These snapshots did not end, so they restore nothing; they ${will} removed:`
+          : `The backups may be in use now, so one of these snapshots may still be in the making. One that did not end restores nothing; they ${will} removed:`);
         for (const { name } of unfinished) console.log(`  ${name}`);
       }
       if (toDelete.length > 0) {
