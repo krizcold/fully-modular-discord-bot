@@ -505,6 +505,236 @@ describe('a clone that is damaged on disk', () => {
     expect(git.calls('clone')).toHaveLength(0);
     expect(id()).toBe(was);
   });
+
+  const cloneHere = (dir: string) => {
+    git.run(CACHE, 'clone', '-q', '--depth', '1', '--branch', 'main', `${URL_A}-${round}`, dir);
+    return dir;
+  };
+  const sideDir = (name: string) => dataPath(`nb155-${name}-${round}`);
+  /** Puts the next of these clones in the clone's place, as the other process does, at the first look for it once `due` answers true. */
+  function replaceWhen(due: () => boolean, next: string[]): { placed: bigint[] } {
+    const real = fs.existsSync;
+    const placed: bigint[] = [];
+    let busy = false;
+    vi.spyOn(fs, 'existsSync').mockImplementation(file => {
+      if (!busy && placed.length < next.length && path.resolve(String(file)) === path.join(path.resolve(CLONE), '.git')) {
+        busy = true;
+        if (due()) {
+          fs.renameSync(CLONE, sideDir(`old${placed.length}`));
+          fs.renameSync(next[placed.length], CLONE);
+          placed.push(id());
+        }
+        busy = false;
+      }
+      return real(file);
+    });
+    return { placed };
+  }
+  const fetchEnded = (count: number) => git.calls('update-ref', 'end').length >= count;
+  const dropSides = () => {
+    for (const name of fs.readdirSync(dataPath()).filter(n => n.startsWith('nb155-'))) fs.rmSync(dataPath(name), { recursive: true, force: true });
+  };
+
+  describe('and met by an install', () => {
+    const beta = () => JSON.parse(fs.readFileSync(path.join(SOURCE, 'beta', 'module.json'), 'utf8')).version;
+    const ADDRESS = `[AppStoreManager] Could not reset the address in the local copy of repository ${REPO_ID}; the next refresh or install tries again:`;
+
+    /** A clone at 1.0.0 with alpha installed, whose files of beta are not the commit's, and beta 2.0.0 in the repository. */
+    async function spoiled() {
+      const { m } = await older();
+      const commit = origin.commit({ alpha: '2.0.0', beta: '2.0.0' });
+      fs.writeFileSync(path.join(CLONE, 'Modules', 'beta', 'index.ts'), '');
+      return { m, commit };
+    }
+
+    it.each(['config', 'HEAD'])('by an empty %s is downloaded again before the module is copied', async file => {
+      const { m, commit } = await spoiled();
+      empty(file);
+      expect(await m.installModule('beta', REPO_ID)).toBe(true);
+      expect(beta()).toBe('2.0.0');
+      expect(fs.readFileSync(path.join(SOURCE, 'beta', 'index.ts'), 'utf8').trim()).toBe("export const version = '2.0.0';");
+      expect(listed().beta).toMatchObject({ version: '2.0.0', commitHash: commit });
+      expect(head()).toBe(commit);
+      expect(git.calls('clone')).toHaveLength(1);
+      expect(mended()).toBe(1);
+      expect(errors).toEqual([]);
+      expect(clones()).toEqual([]);
+    });
+
+    it.each([
+      ['whose address cannot be reset', 'beta', () => empty('config')],
+      ['whose fetch for a module it does not have fails', 'gamma', () => empty('index')],
+    ])('%s installs nothing when it cannot be downloaded again, and the answer says both', async (_what, name, damage) => {
+      const { m } = await spoiled();
+      damage();
+      const was = id();
+      const before = listed();
+      fs.rmSync(origin.dir, { recursive: true, force: true });
+      await expect(m.installModule(name, REPO_ID)).rejects.toThrow(new RegExp(`^The local copy of repository ${REPO_ID} is damaged, and it could not be downloaded again: git clone failed: fatal: `));
+      expect(fs.readdirSync(SOURCE)).toEqual(['alpha']);
+      expect(listed()).toEqual(before);
+      expect(h.snapshots).toEqual(['install alpha']);
+      expect(id()).toBe(was);
+      expect(clones()).toEqual([]);
+      expect(mended()).toBe(0);
+    });
+
+    it('is not damaged when only its config is locked: the module is installed from it, with one line in the log', async () => {
+      const { m } = await older();
+      const was = id();
+      const commit = head();
+      fs.writeFileSync(path.join(CLONE, '.git', 'config.lock'), '');
+      expect(await m.installModule('beta', REPO_ID)).toBe(true);
+      expect(beta()).toBe('1.0.0');
+      expect(listed().beta).toMatchObject({ version: '1.0.0', commitHash: commit });
+      expect(git.calls('fsck')).toHaveLength(1);
+      expect([...git.calls('clone'), ...git.calls('fetch')]).toEqual([]);
+      expect(id()).toBe(was);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].startsWith(`${ADDRESS} RepoGitError: git remote failed: `)).toBe(true);
+    });
+
+    describe('is not damaged, its config was locked, and the module is only in the newer commit:', () => {
+      async function locked(minutesOld: number) {
+        const { m } = await older();
+        const was = id();
+        const commit = origin.commit({ alpha: '2.0.0', gamma: '1.0.0', delta: '1.0.0' });
+        const lock = path.join(CLONE, '.git', 'config.lock');
+        fs.writeFileSync(lock, '');
+        const at = new Date(Date.now() - minutesOld * 60_000);
+        fs.utimesSync(lock, at, at);
+        return { m, was, commit, lock };
+      }
+      const fetchedOnce = (was: bigint, commit: string) => {
+        expect(git.calls('fsck')).toHaveLength(1);
+        expect(git.calls('fetch')).toHaveLength(1);
+        expect(git.calls('clone')).toHaveLength(0);
+        expect(id()).toBe(was);
+        expect(head()).toBe(commit);
+        expect(errors.filter(line => !line.startsWith(ADDRESS))).toEqual([]);
+      };
+
+      it('a lock that a killed git left is removed, and the module is installed after one fetch', async () => {
+        const { m, was, commit } = await locked(5);
+        expect(await m.installModule('gamma', REPO_ID)).toBe(true);
+        expect(listed().gamma).toMatchObject({ version: '1.0.0', commitHash: commit });
+        fetchedOnce(was, commit);
+        expect(errors).toHaveLength(1);
+      });
+
+      it('a lock that is gone after the check does not stop the fetch', async () => {
+        const { m, was, commit, lock } = await locked(0);
+        git.delay({ fsck: 1000 });
+        const install = m.installModule('gamma', REPO_ID);
+        await started('fsck');
+        fs.rmSync(lock);
+        expect(await install).toBe(true);
+        expect(listed().gamma).toMatchObject({ version: '1.0.0', commitHash: commit });
+        fetchedOnce(was, commit);
+      });
+
+      it('two installs that share the check are both made', async () => {
+        const { m, was, commit } = await locked(5);
+        git.delay({ fsck: 3000, fetch: 1000 });
+        const both = [m.installModule('gamma', REPO_ID), new AppStoreManager().installModule('delta', REPO_ID)];
+        expect(await Promise.all(both)).toEqual([true, true]);
+        expect(listed()).toMatchObject({ gamma: { commitHash: commit }, delta: { commitHash: commit } });
+        expect(git.calls('fsck')).toHaveLength(1);
+        expect(git.calls('clone')).toHaveLength(0);
+        expect(id()).toBe(was);
+      });
+
+      it('a lock that stays is met by the fetch too, and nothing is installed', async () => {
+        const { m, was } = await locked(0);
+        await expect(m.installModule('gamma', REPO_ID)).rejects.toThrow('Module gamma not found in repository Store');
+        expect(git.calls('fetch')).toHaveLength(0);
+        expect(git.calls('clone')).toHaveLength(0);
+        expect(fs.readdirSync(SOURCE)).toEqual(['alpha']);
+        expect(id()).toBe(was);
+      });
+    });
+
+    it('is not downloaded again when the other process replaced it before the check', async () => {
+      const { m } = await spoiled();
+      const other = replaceWhen(() => git.calls('remote', 'end').length > 0, [cloneHere(sideDir('whole'))]);
+      empty('config');
+      expect(await m.installModule('beta', REPO_ID)).toBe(true);
+      expect(beta()).toBe('2.0.0');
+      expect([id()]).toEqual(other.placed);
+      expect(git.calls('clone')).toHaveLength(0);
+      expect(mended()).toBe(0);
+      expect(errors).toEqual([]);
+      dropSides();
+    });
+
+    it('is downloaded again when the one the other process put there before the check is damaged too', async () => {
+      const { m, commit } = await spoiled();
+      const theirs = cloneHere(sideDir('damaged'));
+      const file = objectOf('main:Modules/beta/index.ts');
+      for (const name of fs.readdirSync(path.join(theirs, '.git', 'objects', 'pack'))) fs.rmSync(path.join(theirs, '.git', 'objects', 'pack', name), { force: true });
+      fs.cpSync(path.join(origin.dir, '.git', 'objects'), path.join(theirs, '.git', 'objects'), { recursive: true });
+      fs.rmSync(path.join(theirs, '.git', 'objects', file.slice(0, 2), file.slice(2)), { force: true });
+      fs.writeFileSync(path.join(theirs, '.git', 'objects', file.slice(0, 2), file.slice(2)), '');
+      fs.writeFileSync(path.join(theirs, 'Modules', 'beta', 'index.ts'), '');
+      const other = replaceWhen(() => git.calls('remote', 'end').length > 0, [theirs]);
+      empty('config');
+      expect(await m.installModule('beta', REPO_ID)).toBe(true);
+      expect(other.placed).toHaveLength(1);
+      expect(fs.readFileSync(path.join(SOURCE, 'beta', 'index.ts'), 'utf8').trim()).toBe("export const version = '2.0.0';");
+      expect(head()).toBe(commit);
+      expect(git.calls('clone')).toHaveLength(1);
+      expect(mended()).toBe(1);
+      dropSides();
+    });
+  });
+
+  describe('and replaced by the other process between the fetch and the reset', () => {
+    /** Clones of before the newest commit, each for the other process to put in place. */
+    async function olderWith(...names: string[]) {
+      const m = new AppStoreManager();
+      await m.installModule('alpha', REPO_ID);
+      const sides = names.map(name => cloneHere(sideDir(name)));
+      const commit = origin.commit({ alpha: '2.0.0' });
+      git.forget();
+      return { m, commit, sides };
+    }
+
+    it('the one that is there gets a fetch and a reset of its own', async () => {
+      const { m, commit, sides } = await olderWith('one');
+      const other = replaceWhen(() => fetchEnded(1), sides);
+      expect(await m.updateModule('alpha')).toEqual({ success: true, newVersion: '2.0.0' });
+      expect([id()]).toEqual(other.placed);
+      expect(head()).toBe(commit);
+      expect(git.calls('fetch')).toHaveLength(2);
+      expect(git.calls('clone')).toHaveLength(0);
+      expect(errors).toEqual([]);
+      dropSides();
+    });
+
+    it('and again after the second fetch: the failure is told and there is no third', async () => {
+      const { m, sides } = await olderWith('one', 'two', 'three');
+      const other = replaceWhen(() => fetchEnded(other.placed.length + 1), sides);
+      await expect(m.refreshRepository(REPO_ID)).rejects.toThrow('git reset failed: ');
+      expect(other.placed).toHaveLength(2);
+      expect([id()]).toEqual(other.placed.slice(1));
+      expect(git.calls('fetch')).toHaveLength(2);
+      expect(git.calls('clone')).toHaveLength(0);
+      expect(inPlace()).toBe('1.0.0');
+      dropSides();
+    });
+
+    it('or a new clone replaced while the module is copied from it: the one that is there is fetched into', async () => {
+      const { m, commit, sides } = await olderWith('one');
+      fs.rmSync(CLONE, { recursive: true, force: true });
+      const other = replaceWhen(() => fs.readdirSync(CACHE).some(name => name.startsWith('.copy-')), sides);
+      expect(await m.updateModule('alpha')).toEqual({ success: true, newVersion: '2.0.0' });
+      expect([id()]).toEqual(other.placed);
+      expect(head()).toBe(commit);
+      expect(git.calls('clone')).toHaveLength(1);
+      expect(git.calls('fetch')).toHaveLength(1);
+      dropSides();
+    });
+  });
 });
 
 describe('a clone that is whole is kept when git fails on it', () => {

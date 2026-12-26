@@ -255,6 +255,10 @@ interface ModuleCopy {
 interface Awaited {
   /** False when the section runs again. */
   first: boolean;
+  /** The folderId of the clone that was last found damaged. */
+  damaged: string | null;
+  /** An install could not reset the address in the clone, and the clone is checked for damage. */
+  addressFailed: CloneFailure | null;
   /** The repository's modules at its latest commit. */
   modules(repoId: string): StoreModuleInfo[];
   /** A copy with exactly the files the clone's module folder holds now. */
@@ -1620,6 +1624,8 @@ export class AppStoreManager {
     let snapshotTaken = false;
     const awaited: Awaited = {
       first: true,
+      damaged: null,
+      addressFailed: null,
       modules: repoId => this.refreshRepositoryLocked(repoId, fetched),
       copy: (module, from) => this.takeCopy(module, from, copy),
       snapshot: operation => {
@@ -1642,6 +1648,12 @@ export class AppStoreManager {
             await fetched?.release();
             fetched = null;
             fetched = await fetchRepo(error.source, error.cacheDir, GIT_TIMEOUT_MS, error.failed);
+            awaited.damaged = fetched.replaces ?? awaited.damaged;
+            // The install goes on from the clone, and a module that is not in it still gets a fetch.
+            if (awaited.addressFailed && fetched.onlyChecked) {
+              await fetched.release();
+              fetched = null;
+            }
           } else if (error instanceof CopyFirst) {
             dropCopy();
             copy = await copyModule(error.module, error.from);
@@ -1710,36 +1722,40 @@ export class AppStoreManager {
     }
   }
 
-  /** Under the store lock: the cache folder at exactly the commit that was fetched for the repository as it is stored now. */
-  private takeFetched(repo: AppStoreRepository, cacheDir: string, fetched: RepoFetch | null): void {
+  /** What git fetches for a repository; throws for a stored address or branch that git may not be given. */
+  private sourceOf(repo: AppStoreRepository): RepoSource {
     const validation = validateRepoConfig(repo);
     if (!validation.valid) {
       throw new Error(`Invalid repository configuration: ${validation.error}`);
     }
-    const token = repo.githubToken ?? null;
+    return { id: repo.id, url: repo.url, branch: repo.branch, githubToken: repo.githubToken ?? null };
+  }
+
+  /** Under the store lock: the cache folder at exactly the commit that was fetched for the repository as it is stored now. */
+  private takeFetched(repo: AppStoreRepository, cacheDir: string, fetched: RepoFetch | null): void {
+    const source = this.sourceOf(repo);
     const cloned = fs.existsSync(path.join(cacheDir, '.git'));
     const options = { cwd: cacheDir, timeout: GIT_TIMEOUT_MS };
     const asked = fetched !== null && fetched.source.id === repo.id && fetched.source.url === repo.url
-      && fetched.source.branch === repo.branch && fetched.source.githubToken === token;
+      && fetched.source.branch === repo.branch && fetched.source.githubToken === source.githubToken;
     if (asked && 'error' in fetched.got) throw fetched.got.error;
     // A clone the other process placed meanwhile stays; what this one brought is then fetched into it.
     const toPlace = asked && fetched.cloneDir !== null && !fetched.placed;
     const usable = asked && (toPlace ? canPlace(fetched, cacheDir) : cloned);
-    const source: RepoSource = { id: repo.id, url: repo.url, branch: repo.branch, githubToken: token };
-    const onClone = (...args: string[]): void => {
+    const onClone = (args: string[], from?: RepoFetch): void => {
       try {
         repoGit(repo, args, options);
       } catch (error) {
-        throw new FetchFirst(source, cacheDir, { error, folder: folderId(cacheDir) });
+        throw new FetchFirst(source, cacheDir, { error, folder: from?.into ?? folderId(cacheDir), again: from?.again });
       }
     };
     if (cloned) dropLeftGitLocks(cacheDir);
     if (!usable) {
-      if (cloned) onClone('remote', 'set-url', 'origin', repo.url);
+      if (cloned) onClone(['remote', 'set-url', 'origin', repo.url]);
       throw new FetchFirst(source, cacheDir);
     }
     if (toPlace) placeClone(fetched, cacheDir);
-    else onClone('reset', '--hard', (fetched.got as { commit: string }).commit);
+    else onClone(['reset', '--hard', (fetched.got as { commit: string }).commit], fetched);
   }
 
   /** Under the store lock: a repository's cached clone deleted. */
@@ -2103,12 +2119,19 @@ export class AppStoreManager {
     const cacheDir = path.join(CACHE_DIR, repoId);
     let moduleInfo: StoreModuleInfo | undefined;
     if (fs.existsSync(path.join(cacheDir, '.git'))) {
+      const folder = folderId(cacheDir);
       try {
         if (awaited.first) repoGit(repo, ['remote', 'set-url', 'origin', repo.url], { cwd: cacheDir, timeout: GIT_TIMEOUT_MS });
       } catch (error) {
-        console.error(`[AppStoreManager] Could not reset the address in the local copy of repository ${repoId}; the next refresh or install tries again:`, error);
+        awaited.addressFailed = { error, folder };
+        throw new FetchFirst(this.sourceOf(repo), cacheDir, awaited.addressFailed);
       }
-      const scanned = this.scanForModules(cacheDir, repo);
+      const damaged = folder === awaited.damaged;
+      if (!damaged && awaited.addressFailed?.folder === folder) {
+        console.error(`[AppStoreManager] Could not reset the address in the local copy of repository ${repoId}; the next refresh or install tries again:`, awaited.addressFailed.error);
+      }
+      awaited.addressFailed = null;
+      const scanned = damaged ? awaited.modules(repoId) : this.scanForModules(cacheDir, repo);
       this.moduleCache.set(repoId, scanned);
       moduleInfo = scanned.find(m => m.manifest.name === moduleName);
     }

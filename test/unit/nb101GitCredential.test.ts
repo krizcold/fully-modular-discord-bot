@@ -125,22 +125,22 @@ describe('a private repository', () => {
     const order: string[] = [];
     const found = { manifest: { name: 'demo-nb101' }, repoPath: cache(repo.id) };
     vi.spyOn(m as any, 'scanForModules').mockImplementation(() => { order.push(`scan after ${h.calls.length} git calls`); return [found]; });
-    return { repo, order, found, check: () => (m as any).installChecks('demo-nb101', repo.id, { first: true }) };
+    return { repo, order, found, check: () => (m as any).withAwaited(async (awaited: unknown) => (m as any).installChecks('demo-nb101', repo.id, awaited)) };
   }
 
-  it('has an old clone\'s address replaced before an install reads the clone', () => {
+  it('has an old clone\'s address replaced before an install reads the clone', async () => {
     const { repo, order, found, check } = withOldClone();
-    expect(check()).toBe(found);
+    expect(await check()).toBe(found);
     onlyByEnv();
     expect(h.calls.map(c => c.args)).toEqual([['remote', 'set-url', 'origin', URL_]]);
     expect(h.calls[0].opts.cwd).toBe(cache(repo.id));
     expect(order).toEqual(['scan after 1 git calls']);
   });
 
-  it('is still installed from the clone when its address cannot be replaced, and the log holds no credential', () => {
+  it('is still installed from the clone when its address cannot be replaced, and the log holds no credential', async () => {
     const { found, check } = withOldClone();
-    h.fail = () => ({ status: 128, stderr: `fatal: https://x-access-token:${TOKEN}@github.com/ ${encodeURIComponent(TOKEN)} ${BASIC} locked` });
-    expect(check()).toBe(found);
+    h.fail = args => (args[0] === 'remote' ? { status: 128, stderr: `fatal: https://x-access-token:${TOKEN}@github.com/ ${encodeURIComponent(TOKEN)} ${BASIC} locked` } : null);
+    expect(await check()).toBe(found);
     expect(printed.join('\n')).toContain('git remote failed: fatal: ');
     clean(printed.join('\n'));
   });

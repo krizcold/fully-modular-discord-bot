@@ -18,6 +18,12 @@ export interface RepoFetch {
   cloneDir: string | null;
   /** The folderId of the damaged clone whose place the new one takes; null when there was none. */
   replaces: string | null;
+  /** The folderId of the clone that has the commit: the one fetched into, or the new one once it is placed. */
+  into: string | null;
+  /** It was fetched again because the other process had replaced the clone; that is done once. */
+  again: boolean;
+  /** Nothing was fetched: the clone on which a git command had failed was checked and is not damaged. */
+  onlyChecked?: boolean;
   /** The clone's folder was renamed to the repository's cache folder. */
   placed: boolean;
   /** The time of this refresh is in the repository list. */
@@ -116,21 +122,26 @@ async function isDamaged(source: RepoSource, cacheDir: string, timeout: number):
   }
 }
 
-/** A git command on a clone that failed, and the folderId of that clone. */
+/** A git command on a clone that failed. */
 export interface CloneFailure {
   error: unknown;
+  /** The folderId of that clone; for a reset, of the clone that has the commit. */
   folder: string | null;
+  /** The `again` of the fetch before it. */
+  again?: boolean;
 }
 
 /** Without `failed` the clone at cacheDir is fetched into first. */
-async function bring(source: RepoSource, cacheDir: string, timeout: number, failed?: CloneFailure): Promise<Pick<RepoFetch, 'got' | 'cloneDir' | 'replaces'>> {
+async function bring(source: RepoSource, cacheDir: string, timeout: number, failed?: CloneFailure): Promise<Pick<RepoFetch, 'got' | 'cloneDir' | 'replaces' | 'into' | 'again' | 'onlyChecked'>> {
+  const asked = failed;
   let replaces: string | null = null;
+  let again = failed?.again ?? false;
   if (fs.existsSync(path.join(cacheDir, '.git'))) {
-    for (let last = false; ; last = true) {
+    for (;;) {
       if (!failed) {
         const folder = folderId(cacheDir);
         try {
-          return { got: { commit: await fetchInto(source, cacheDir, timeout) }, cloneDir: null, replaces: null };
+          return { got: { commit: await fetchInto(source, cacheDir, timeout) }, cloneDir: null, replaces: null, into: folder, again };
         } catch (error) {
           failed = { error, folder };
         }
@@ -138,22 +149,23 @@ async function bring(source: RepoSource, cacheDir: string, timeout: number, fail
       replaces = folderId(cacheDir);
       const damaged = replaces !== null && await isDamaged(source, cacheDir, timeout);
       const now = folderId(cacheDir);
-      if (!last && now !== null && now !== failed.folder) {
+      if (!again && now !== null && now !== failed.folder && !(damaged && now === replaces)) {
         // The other process replaced the clone that failed; the one that is there now gets a fetch of its own.
         failed = undefined;
+        again = true;
         continue;
       }
       if (damaged) break;
-      return { got: { error: failed.error }, cloneDir: null, replaces: null };
+      return { got: { error: failed.error }, cloneDir: null, replaces: null, into: null, again, onlyChecked: failed === asked };
     }
   }
   const cloneDir = holdFolder(path.dirname(cacheDir), 'clone');
   try {
-    return { got: { commit: await clone(source, cloneDir, timeout) }, cloneDir, replaces };
+    return { got: { commit: await clone(source, cloneDir, timeout) }, cloneDir, replaces, into: null, again };
   } catch (error) {
-    if (replaces === null) return { got: { error }, cloneDir, replaces };
+    if (replaces === null) return { got: { error }, cloneDir, replaces, into: null, again };
     const cause = error instanceof Error ? error.message : String(error);
-    return { got: { error: new Error(`The local copy of repository ${source.id} is damaged, and it could not be downloaded again: ${cause}`) }, cloneDir, replaces };
+    return { got: { error: new Error(`The local copy of repository ${source.id} is damaged, and it could not be downloaded again: ${cause}`) }, cloneDir, replaces, into: null, again };
   }
 }
 
@@ -171,7 +183,7 @@ export async function fetchRepo(source: RepoSource, cacheDir: string, timeout: n
   if (!entry) {
     const mine = { users: 0, run: undefined as unknown as Promise<RepoFetch> };
     mine.run = bring(source, cacheDir, timeout, failed)
-      .catch(error => ({ got: { error }, cloneDir: null, replaces: null }))
+      .catch(error => ({ got: { error }, cloneDir: null, replaces: null, into: null, again: false }))
       .then(brought => {
         inFlight.delete(key);
         const result: RepoFetch = {
@@ -206,6 +218,7 @@ export function placeClone(fetched: RepoFetch, cacheDir: string): void {
     fs.rmSync(cacheDir, { recursive: true, force: true });
     fs.renameSync(fetched.cloneDir!, cacheDir);
     fetched.placed = true;
+    fetched.into = folderId(cacheDir);
     return;
   }
   const aside = holdFolder(path.dirname(cacheDir), 'clone');
@@ -222,6 +235,7 @@ export function placeClone(fetched: RepoFetch, cacheDir: string): void {
     throw error;
   }
   fetched.placed = true;
+  fetched.into = folderId(cacheDir);
   fetched.replacedDir = aside;
   console.warn(`[AppStoreManager] The local copy of repository ${fetched.source.id} was damaged and was downloaded again.`);
 }
