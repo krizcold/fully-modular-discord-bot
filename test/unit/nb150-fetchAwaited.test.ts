@@ -1,4 +1,5 @@
 import { spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -322,6 +323,250 @@ describe('a fetch that fails or is cut', () => {
     fs.rmSync(lock);
     await written;
     expect(git.run(CLONE, 'rev-parse', 'refs/heads/kept')).toBe(head());
+  });
+});
+
+describe('a clone that is damaged on disk', () => {
+  const MENDED = `[AppStoreManager] The local copy of repository ${REPO_ID} was damaged and was downloaded again.`;
+  const mended = () => vi.mocked(console.warn).mock.calls.filter(call => call[0] === MENDED).length;
+  const id = () => fs.statSync(CLONE, { bigint: true }).ino;
+  const empty = (...name: string[]) => {
+    const file = path.join(CLONE, '.git', ...name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+  };
+  const emptyObject = (sha: string) => empty('objects', sha.slice(0, 2), sha.slice(2));
+  const objectOf = (name: string) => git.run(origin.dir, 'rev-parse', name);
+  const inPlace = () => JSON.parse(fs.readFileSync(path.join(SOURCE, 'alpha', 'module.json'), 'utf8')).version;
+
+  /** A clone at 1.0.0 with alpha installed, and a newer commit in the repository. */
+  async function older() {
+    const m = new AppStoreManager();
+    await m.installModule('alpha', REPO_ID);
+    const commit = origin.commit({ alpha: '2.0.0' });
+    git.forget();
+    return { m, commit };
+  }
+
+  it.each([
+    ['file of the new commit', 'fetch', () => emptyObject(objectOf('main'))],
+    ['file of one of its files', 'reset', () => emptyObject(objectOf('main:Modules/alpha/index.ts'))],
+    ['branch file', 'fetch', () => empty('refs', 'heads', 'main')],
+    ['index', 'fetch', () => empty('index')],
+    ['config', 'remote', () => empty('config')],
+  ])('by an empty %s is downloaded again by the update that meets it, where git %s fails', async (_what, verb, damage) => {
+    const { m, commit } = await older();
+    damage();
+    expect(await m.updateModule('alpha')).toEqual({ success: true, newVersion: '2.0.0' });
+    expect(git.calls().map(call => call.verb).filter((_v, i, all) => all[i + 1] === 'config')).toEqual([verb]);
+    expect(git.calls('clone')).toHaveLength(1);
+    expect(inPlace()).toBe('2.0.0');
+    expect(listed().alpha).toMatchObject({ version: '2.0.0', commitHash: commit });
+    expect(head()).toBe(commit);
+    git.run(CLONE, 'fsck');
+    expect(clones()).toEqual([]);
+    expect(mended()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('by an empty HEAD is downloaded again, and a repository around it is not touched', async () => {
+    const { m, commit } = await older();
+    git.run(STORE, 'init', '-q');
+    fs.writeFileSync(path.join(STORE, 'mine.txt'), 'committed');
+    git.run(STORE, 'add', 'mine.txt');
+    git.run(STORE, 'commit', '-q', '-m', 'mine');
+    git.run(STORE, 'remote', 'add', 'origin', 'https://example.com/mine');
+    fs.writeFileSync(path.join(STORE, 'mine.txt'), 'changed');
+    const outer = git.run(STORE, 'rev-parse', 'HEAD');
+    empty('HEAD');
+    expect(versions(await m.refreshRepository(REPO_ID))).toEqual({ alpha: '2.0.0' });
+    expect(head()).toBe(commit);
+    expect(mended()).toBe(1);
+    expect(git.run(STORE, 'rev-parse', 'HEAD')).toBe(outer);
+    expect(git.run(STORE, 'for-each-ref', 'refs/smdb')).toBe('');
+    expect(git.run(STORE, 'remote', 'get-url', 'origin')).toBe('https://example.com/mine');
+    expect(fs.readFileSync(path.join(STORE, 'mine.txt'), 'utf8')).toBe('changed');
+  });
+
+  it('without its pack gets the modules too', async () => {
+    const { m, commit } = await older();
+    const packs = path.join(CLONE, '.git', 'objects', 'pack');
+    for (const name of fs.readdirSync(packs).filter(n => n.endsWith('.pack'))) fs.rmSync(path.join(packs, name), { force: true });
+    expect(versions(await m.refreshRepository(REPO_ID))).toEqual({ alpha: '2.0.0' });
+    expect(head()).toBe(commit);
+    expect(clones()).toEqual([]);
+  });
+
+  it('stays when it cannot be downloaded again, and the answer says both', async () => {
+    const { m } = await older();
+    emptyObject(objectOf('main'));
+    const was = id();
+    fs.rmSync(origin.dir, { recursive: true, force: true });
+    const answer = await m.updateModule('alpha');
+    expect(answer.success).toBe(false);
+    expect(answer.error).toMatch(new RegExp(`^The local copy of repository ${REPO_ID} is damaged, and it could not be downloaded again: git clone failed: fatal: `));
+    expect(id()).toBe(was);
+    expect(versions(m.getCachedModules())).toEqual({ alpha: '1.0.0', beta: '1.0.0' });
+    expect(inPlace()).toBe('1.0.0');
+    expect(listed().alpha.version).toBe('1.0.0');
+    expect(clones()).toEqual([]);
+    expect(mended()).toBe(0);
+  });
+
+  it('is back in its place when the new one cannot be put there', async () => {
+    const { m } = await older();
+    emptyObject(objectOf('main'));
+    const was = id();
+    const real = fs.renameSync;
+    let moves = 0;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.resolve(String(to)) === path.resolve(CLONE) && ++moves === 1) throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+      real(from, to);
+    });
+    await expect(m.refreshRepository(REPO_ID)).rejects.toThrow('EIO: i/o error, rename');
+    expect(id()).toBe(was);
+    expect(clones()).toEqual([]);
+    expect(mended()).toBe(0);
+    expect(versions(await m.refreshRepository(REPO_ID))).toEqual({ alpha: '2.0.0' });
+  });
+
+  it('is replaced once for two callers, and the process answers while it is checked', async () => {
+    const { m, commit } = await older();
+    emptyObject(objectOf('main'));
+    git.delay({ fsck: 1000, clone: 1000 });
+    const ticks = ticker();
+    const both = await Promise.all([m.refreshRepository(REPO_ID), new AppStoreManager().refreshRepository(REPO_ID)]);
+    ticks.stop();
+    expect(both.map(versions)).toEqual([{ alpha: '2.0.0' }, { alpha: '2.0.0' }]);
+    expect(longestDuring(ticks, 'fsck')).toBeLessThan(500);
+    expect(git.calls('clone')).toHaveLength(1);
+    expect(mended()).toBe(1);
+    expect(head()).toBe(commit);
+    expect(clones()).toEqual([]);
+  });
+
+  it('and that the other process replaced first is not replaced again', async () => {
+    const { m, commit } = await older();
+    emptyObject(objectOf('main'));
+    git.delay({ clone: 1500 });
+    const refresh = m.refreshRepository(REPO_ID);
+    await started('clone');
+    fs.renameSync(CLONE, dataPath(`nb153-old-${round}`));
+    git.run(CACHE, 'clone', '-q', '--depth', '1', '--branch', 'main', `${URL_A}-${round}`, CLONE);
+    const theirs = id();
+    expect(versions(await refresh)).toEqual({ alpha: '2.0.0' });
+    expect(id()).toBe(theirs);
+    expect(head()).toBe(commit);
+    expect(clones()).toEqual([]);
+    expect(mended()).toBe(0);
+    fs.rmSync(dataPath(`nb153-old-${round}`), { recursive: true, force: true });
+  });
+
+  it.each([
+    ['fetch', 'main'],
+    ['reset', 'main:Modules/alpha/index.ts'],
+  ])('and that the other process replaced between the failed git %s and the check: the new one is fetched into', async (verb, damaged) => {
+    const { m, commit } = await older();
+    emptyObject(objectOf(damaged));
+    const old = dataPath(`nb153-old-${round}`);
+    const real = fs.statSync;
+    let theirs: bigint | null = null;
+    let swapping = false;
+    vi.spyOn(fs, 'statSync').mockImplementation(((file: fs.PathLike, options?: any) => {
+      if (!swapping && path.resolve(String(file)) === path.resolve(CLONE) && git.calls(verb).length > 0 && !fs.existsSync(LOCK)) {
+        swapping = true;
+        fs.renameSync(CLONE, old);
+        git.run(CACHE, 'clone', '-q', '--depth', '1', '--branch', 'main', `${URL_A}-${round}`, CLONE);
+        theirs = real(CLONE, { bigint: true }).ino;
+      }
+      return real(file, options);
+    }) as typeof fs.statSync);
+    expect(versions(await m.refreshRepository(REPO_ID))).toEqual({ alpha: '2.0.0' });
+    expect(theirs).not.toBeNull();
+    expect(id()).toBe(theirs);
+    expect(head()).toBe(commit);
+    expect(git.calls('fetch')).toHaveLength(2);
+    expect(git.calls('clone')).toHaveLength(0);
+    expect(mended()).toBe(0);
+    expect(clones()).toEqual([]);
+    fs.rmSync(old, { recursive: true, force: true });
+  });
+
+  it('is not called damaged when the check is cut:the first failure is told', async () => {
+    const { m } = await older();
+    emptyObject(objectOf('main'));
+    const was = id();
+    git.delay({ fsck: 600_000 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const refresh = m.refreshRepository(REPO_ID).then(() => null, e => e);
+    while (git.calls('fsck').length === 0) await new Promise(resolve => setImmediate(resolve));
+    vi.advanceTimersByTime(45_000);
+    expect((await refresh).message).toMatch(/^git fetch failed: /);
+    expect(git.calls('clone')).toHaveLength(0);
+    expect(id()).toBe(was);
+  });
+});
+
+describe('a clone that is whole is kept when git fails on it', () => {
+  async function failing(change: (m: AppStoreManager) => void): Promise<string> {
+    const m = new AppStoreManager();
+    await m.refreshRepository(REPO_ID);
+    const was = fs.statSync(CLONE, { bigint: true }).ino;
+    git.forget();
+    change(m);
+    const error = await m.refreshRepository(REPO_ID).then(() => null, e => e);
+    expect(git.calls('fsck')).toHaveLength(1);
+    expect(git.calls('clone')).toHaveLength(0);
+    expect(fs.statSync(CLONE, { bigint: true }).ino).toBe(was);
+    expect(fs.readdirSync(path.join(CLONE, '.git')).filter(name => name.startsWith('smdb-'))).toEqual([]);
+    return error.message;
+  }
+
+  it('because the repository does not answer', async () => {
+    expect(await failing(() => fs.rmSync(origin.dir, { recursive: true, force: true }))).toMatch(/^git fetch failed: fatal: /);
+  });
+
+  it('because the branch is gone', async () => {
+    expect(await failing(m => { m.updateRepository(REPO_ID, { branch: 'gone' }); })).toMatch(/^git fetch failed: fatal: couldn't find remote ref/);
+  });
+
+  it('because of another git\'s lock', async () => {
+    expect(await failing(() => fs.writeFileSync(path.join(CLONE, '.git', 'index.lock'), ''))).toMatch(/^git reset failed: /);
+  });
+
+  it('and git finds the content of one of its files irregular', async () => {
+    fs.writeFileSync(path.join(origin.dir, '.gitmodules'), '[submodule "a"]\n\tpath = a\n\turl = -a\n');
+    origin.commit({ alpha: '1.0.0' });
+    expect(await failing(() => {
+      expect(() => git.run(CLONE, 'fsck')).toThrow('gitmodulesUrl');
+      fs.rmSync(origin.dir, { recursive: true, force: true });
+    })).toMatch(/^git fetch failed: fatal: /);
+  });
+
+  it('and the irregular one is among the first of more than 1,600 objects', async () => {
+    const blobId = (text: string) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
+    let modules = '';
+    for (let i = 0; !blobId(modules).startsWith('000'); i++) modules = `# ${i}\n[submodule "a"]\n\tpath = a\n\turl = -a\n`;
+    fs.writeFileSync(path.join(origin.dir, '.gitmodules'), modules);
+    fs.mkdirSync(path.join(origin.dir, 'files'));
+    for (let i = 0; i < 1800; i++) fs.writeFileSync(path.join(origin.dir, 'files', `${i}.txt`), `${i}\n`);
+    origin.commit({ alpha: '1.0.0' });
+    expect(await failing(() => {
+      const names = git.run(CLONE, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)').split('\n');
+      const at = names.indexOf(blobId(modules));
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(names.length - at).toBeGreaterThan(1600);
+      expect(() => git.run(CLONE, 'fsck')).toThrow('gitmodulesUrl');
+      fs.rmSync(origin.dir, { recursive: true, force: true });
+    })).toMatch(/^git fetch failed: fatal: /);
+  });
+
+  it('and its folder has another owner', async () => {
+    try {
+      expect(await failing(() => { process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1'; })).toContain('dubious ownership');
+    } finally {
+      delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+    }
   });
 });
 

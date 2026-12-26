@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'child_process';
+import path from 'path';
 
 export interface GitRepo {
   url: string;
@@ -20,16 +21,22 @@ function credentialOf(token: string): string {
 
 const basicOf = (token: string): string => Buffer.from(credentialOf(token)).toString('base64');
 
-/** The environment that hands git the token as a header for the repository's host only, so no command line or file holds it. */
-function gitEnv(repo: GitRepo): NodeJS.ProcessEnv {
+/**
+ * The environment that hands git the token as a header for the repository's host only, so no command line or file holds
+ * it, and that ends its search for a repository at cwd: in a damaged clone it would find and change one around it.
+ */
+function gitEnv(repo: GitRepo, cwd: string | undefined, config: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-  if (!repo.githubToken) return env;
-  return {
-    ...env,
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: `http.${new URL(repo.url).origin}/.extraHeader`,
-    GIT_CONFIG_VALUE_0: `Authorization: Basic ${basicOf(repo.githubToken)}`,
-  };
+  if (cwd !== undefined) env.GIT_CEILING_DIRECTORIES = path.dirname(path.resolve(cwd));
+  const entries = Object.entries(config);
+  if (repo.githubToken) entries.unshift([`http.${new URL(repo.url).origin}/.extraHeader`, `Authorization: Basic ${basicOf(repo.githubToken)}`]);
+  if (entries.length === 0) return env;
+  env.GIT_CONFIG_COUNT = String(entries.length);
+  entries.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key;
+    env[`GIT_CONFIG_VALUE_${i}`] = value;
+  });
+  return env;
 }
 
 /** The text with the login of every address and the token in its three forms replaced by ***. */
@@ -52,7 +59,7 @@ function gitError(repo: GitRepo, args: string[], timeout: number, error: any): R
 /** Runs one local git command for the repository, without a shell; it blocks the event loop, so none that reaches the network. Throws RepoGitError. */
 export function repoGit(repo: GitRepo, args: string[], options: { cwd?: string; timeout: number }): void {
   try {
-    execFileSync('git', args, { cwd: options.cwd, timeout: options.timeout, stdio: 'pipe', env: gitEnv(repo) });
+    execFileSync('git', args, { cwd: options.cwd, timeout: options.timeout, stdio: 'pipe', env: gitEnv(repo, options.cwd) });
   } catch (error: any) {
     throw gitError(repo, args, options.timeout, error);
   }
@@ -90,10 +97,19 @@ function keepLines(kept: string, chunk: string): string {
   return line < 0 ? '' : cut.slice(line + 1);
 }
 
-function gitOnce(repo: GitRepo, args: string[], cwd: string | undefined, timeout: number): Promise<string> {
+interface AwaitedOptions {
+  cwd?: string;
+  timeout: number;
+  /** Git configuration for this command alone. */
+  config?: Record<string, string>;
+  /** Answers the output in full; without it, its last 64 KB. */
+  whole?: boolean;
+}
+
+function gitOnce(repo: GitRepo, args: string[], { cwd, timeout, config, whole }: AwaitedOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn('git', args, {
-      cwd, env: gitEnv(repo), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
+      cwd, env: gitEnv(repo, cwd, config), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
     });
     let stdout = '';
     let stderr = '';
@@ -122,7 +138,7 @@ function gitOnce(repo: GitRepo, args: string[], cwd: string | undefined, timeout
         settle(null);
       }, KILL_AFTER_MS);
     }, timeout);
-    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { stdout = keepLines(stdout, chunk); });
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { stdout = whole ? stdout + chunk : keepLines(stdout, chunk); });
     child.stderr?.setEncoding('utf8').on('data', (chunk: string) => { stderr = keepLines(stderr, chunk); });
     child.on('close', (status, signal) => {
       settle(status === 0 ? null : { stderr, ...(status === null ? { message: `git was ended by ${signal}` } : { status }) });
@@ -134,11 +150,11 @@ function gitOnce(repo: GitRepo, args: string[], cwd: string | undefined, timeout
  * Runs one git command for the repository, without a shell and without blocking the event loop, and answers its output.
  * One that meets another git's lock file is tried again within the limit. Rejects with RepoGitError.
  */
-export async function repoGitAwaited(repo: GitRepo, args: string[], options: { cwd?: string; timeout: number }): Promise<string> {
+export async function repoGitAwaited(repo: GitRepo, args: string[], options: AwaitedOptions): Promise<string> {
   const deadline = Date.now() + options.timeout;
   for (;;) {
     try {
-      return await gitOnce(repo, args, options.cwd, Math.max(1, deadline - Date.now()));
+      return await gitOnce(repo, args, { ...options, timeout: Math.max(1, deadline - Date.now()) });
     } catch (cause) {
       const error = gitError(repo, args, options.timeout, cause);
       if (!LOCK_MET.test(error.detail) || Date.now() + LOCK_RETRY_MS >= deadline) throw error;

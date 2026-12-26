@@ -35,7 +35,7 @@ import { dropChangeNote, endChangeNote, openChangeNote, type ChangeNote } from '
 import { changeLeft, changeToFinish, dropFolder, finishModuleSwaps, hashFolder, newFolderOf, oldFolderOf, partFolderOf } from './moduleSwap';
 import { dropPreviousVersion, keepPreviousVersion, previousVersionOf } from './previousVersion';
 import { repoGit, repoGitAwaited, RepoGitError } from './repoGit';
-import { dropLeftGitLocks, fetchRepo, forgetFolder, holdFolder, leftFolders, type RepoFetch, type RepoSource } from './repoFetch';
+import { canPlace, dropLeftGitLocks, fetchRepo, folderId, forgetFolder, holdFolder, leftFolders, placeClone, type CloneFailure, type RepoFetch, type RepoSource } from './repoFetch';
 import { FolderSyncError, logFolderSyncError, logSyncLine, syncFolder, syncFolderChainSync, syncFolderSync, syncStepError, syncWords, writeErrorText, type ChainAnswer } from './folderChain';
 
 /**
@@ -227,9 +227,12 @@ const AWAITED_ROUNDS = 5;
 
 type FileState = 'read' | 'missing' | 'unreadable';
 
-/** Ends a section under the store lock that needs a commit not fetched yet; withAwaited fetches it and runs the section again. */
+/**
+ * Ends a section under the store lock that needs a commit not fetched yet; withAwaited fetches it and runs the section
+ * again. With `failed` it has the clone checked, and replaced when it is damaged.
+ */
 class FetchFirst extends Error {
-  constructor(readonly source: RepoSource, readonly cacheDir: string) {
+  constructor(readonly source: RepoSource, readonly cacheDir: string, readonly failed?: CloneFailure) {
     super(`Repository ${source.id} changed while it was being fetched, so nothing was changed. Try again.`);
   }
 }
@@ -1638,7 +1641,7 @@ export class AppStoreManager {
           if (error instanceof FetchFirst) {
             await fetched?.release();
             fetched = null;
-            fetched = await fetchRepo(error.source, error.cacheDir, GIT_TIMEOUT_MS);
+            fetched = await fetchRepo(error.source, error.cacheDir, GIT_TIMEOUT_MS, error.failed);
           } else if (error instanceof CopyFirst) {
             dropCopy();
             copy = await copyModule(error.module, error.from);
@@ -1720,19 +1723,23 @@ export class AppStoreManager {
       && fetched.source.branch === repo.branch && fetched.source.githubToken === token;
     if (asked && 'error' in fetched.got) throw fetched.got.error;
     // A clone the other process placed meanwhile stays; what this one brought is then fetched into it.
-    const usable = asked && cloned === (fetched.cloneDir === null || fetched.placed);
+    const toPlace = asked && fetched.cloneDir !== null && !fetched.placed;
+    const usable = asked && (toPlace ? canPlace(fetched, cacheDir) : cloned);
+    const source: RepoSource = { id: repo.id, url: repo.url, branch: repo.branch, githubToken: token };
+    const onClone = (...args: string[]): void => {
+      try {
+        repoGit(repo, args, options);
+      } catch (error) {
+        throw new FetchFirst(source, cacheDir, { error, folder: folderId(cacheDir) });
+      }
+    };
     if (cloned) dropLeftGitLocks(cacheDir);
     if (!usable) {
-      if (cloned) repoGit(repo, ['remote', 'set-url', 'origin', repo.url], options);
-      throw new FetchFirst({ id: repo.id, url: repo.url, branch: repo.branch, githubToken: token }, cacheDir);
+      if (cloned) onClone('remote', 'set-url', 'origin', repo.url);
+      throw new FetchFirst(source, cacheDir);
     }
-    if (cloned) {
-      repoGit(repo, ['reset', '--hard', (fetched.got as { commit: string }).commit], options);
-      return;
-    }
-    fs.rmSync(cacheDir, { recursive: true, force: true });
-    fs.renameSync(fetched.cloneDir!, cacheDir);
-    fetched.placed = true;
+    if (toPlace) placeClone(fetched, cacheDir);
+    else onClone('reset', '--hard', (fetched.got as { commit: string }).commit);
   }
 
   /** Under the store lock: a repository's cached clone deleted. */
