@@ -209,6 +209,7 @@ describe('C13-1 the bot applies one key\'s toggles in arrival order', () => {
       const data = { module: 'mod', componentType: 'command', name: 'alpha' };
       process.emit('message' as any, { type: 'component:toggle', requestId: 'off', data: { ...data, enabled: false } } as any);
       process.emit('message' as any, { type: 'component:toggle', requestId: 'on', data: { ...data, enabled: true } } as any);
+      await vi.waitFor(() => expect(order).toContain('fetch'));
       await new Promise((r) => setTimeout(r, 20));
       expect(order).toEqual(['fetch']);
       releaseFetch();
