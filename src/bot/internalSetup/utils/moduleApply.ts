@@ -22,7 +22,7 @@ import {
   type StartState,
 } from './moduleCrashes';
 import { dropModuleFiles } from './moduleFileCache';
-import { ModuleLoader, startRefusal } from './moduleLoader';
+import { filesThatDidNotLoad, ModuleLoader, startRefusal } from './moduleLoader';
 import { getModuleRegistry } from './moduleRegistry';
 import {
   commandsOf, filesText, heldBackText, isReloading, keepForLater, loadModuleUnmarked, markReloading, notInDistText, notWrittenText, recompileTypeScript, removeDeadCommands,
@@ -952,12 +952,15 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
   if (!applyClient) return failurePath(module, swapped, 'failed', 'this process has no Discord client to load the module with');
   if (stoppedServing()) return deferred('stopped-serving');
   const before = new Set(getLoadFailures());
+  const leftOut = new Set(filesThatDidNotLoad(module).map(({ file }) => file));
   const running = getModuleRegistry().getModule(module);
   const loaded = await loadModuleUnmarked(applyClient, module);
   if (!loaded.success && stoppedServing()) return deferred('stopped-serving');
   if (loaded.refused === 'intent') return waitForStart(module, swapped, loaded.error!);
   const distDir = path.resolve(dirs().dist, module);
-  const fresh = getLoadFailures().filter(f => !before.has(f) && (f === module || path.resolve(f).startsWith(distDir + path.sep)));
+  // A failure that an earlier version recorded stays on the list: it counts for this one when this load left the file out and the one before did not.
+  const again = new Set(filesThatDidNotLoad(module).filter(({ file }) => !leftOut.has(file)).map(({ file }) => path.resolve(distDir, file)));
+  const fresh = getLoadFailures().filter(f => (!before.has(f) && (f === module || path.resolve(f).startsWith(distDir + path.sep))) || again.has(path.resolve(f)));
   const turnFailure = loaded.success && loaded.start && !loaded.late ? startFailureOf(loaded.start) : undefined;
   if (!loaded.success || fresh.length > 0 || turnFailure !== undefined) {
     const error = loaded.error ?? turnFailure ?? filesText(module) ?? `${module} recorded a load failure`;
