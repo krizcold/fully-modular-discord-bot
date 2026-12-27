@@ -1,12 +1,7 @@
-import {
-  Client,
-  RESTPostAPIChatInputApplicationCommandsJSONBody,
-  RESTPostAPIContextMenuApplicationCommandsJSONBody,
-  ApplicationCommand,
-  ApplicationCommandType,
-  PermissionsBitField } from 'discord.js';
+import { Client, ApplicationCommand, ApplicationCommandType } from 'discord.js';
 import getLocalCommands from '../../utils/getLocalCommands';
 import areCommandsDifferent from '../../utils/areCommandsDifferent';
+import { commandPayload, fetchHeldCommands } from '../../utils/commandPayload';
 import 'dotenv/config';
 import { getConfigProperty } from '../../utils/configManager';
 import { loadGlobalData, saveGlobalData } from '../../utils/dataManager';
@@ -231,26 +226,6 @@ const typeUser = ApplicationCommandType.User
 const typeMessage = ApplicationCommandType.Message
 
 
-// Filter out internal keys from the command object
-/*
-  These variables are passed from the Command scripts for internal
-  purposes, or are handled in the command registration process.
-  So we will filter them out before sending the command to Discord.
-*/
-const internalOrHandledKeys = [
-  'callback',
-  'requiredIntents',
-  'permissionsRequired',
-  'testOnly',
-  'botPermissions',
-  'devOnly',
-  'messageTriggerSafe',
-  'initialize',
-  'staffTool',
-  'fitsTarget',
-  '_modToolsEntry',
-];
-
 /** Says why the GUILD_ID server's own commands were not registered, and returns the note for the caller. */
 function serverUnreadNote(client: Client, error: any): string {
   if (GUILD_GONE_CODES.has(error?.code) && !client.guilds.cache.has(guildId as string)) {
@@ -316,14 +291,14 @@ export default async function registerCommands(
       console.error('[registerCommands] Commands were not registered: the bot application could not be resolved.');
       return null;
     }
-    const globalCommands = await application.commands.fetch();
+    const globalCommands = await fetchHeldCommands(application.commands);
     // Test (guild) commands go through the application-commands REST API scoped
     // to guildId, NOT a cached Guild object: the test guild may be absent from
     // the cache, and this REST manager never adds it there (which would skew
     // the guild count).
     const appCommands = application.commands;
     const guildCmds = {
-      fetch: () => appCommands.fetch({ guildId }),
+      fetch: () => fetchHeldCommands(appCommands, guildId),
       create: (data: any) => appCommands.create(data, guildId),
       edit: (id: string, data: any) => appCommands.edit(id, data, guildId),
       delete: (id: string) => appCommands.delete(id, guildId),
@@ -388,10 +363,7 @@ export default async function registerCommands(
       find(cmd => cmd.name === name && cmd.type === type);
 
       // --> Register either as a SLASH command, or a CONTEXT menu command
-      const commandData: any = createBasePayload(localCommand)
-      //commandData.description = testOnly ? `[TEST] ${description}` : description;
-
-      await commandRegistration(commandData, localCommand, existingCommand, guildCmds, appCommands);
+      await commandRegistration(localCommand, existingCommand, guildCmds, appCommands);
     }
 
     const layout = await layoutModTools({
@@ -673,7 +645,7 @@ async function layoutModTools(s: LayoutState): Promise<{ entries: any[]; createF
       continue;
     }
     const existing = (entry.testOnly ? s.guildCommands : s.globalCommands)?.find((cmd: any) => cmd.name === entry.name && cmd.type === entry.type);
-    if (!await commandRegistration(createBasePayload(entry), entry, existing, s.guildCmds, s.appCommands)) createFailed++;
+    if (!await commandRegistration(entry, existing, s.guildCmds, s.appCommands)) createFailed++;
   }
   return { entries, createFailed, deleteFailed };
 }
@@ -699,12 +671,12 @@ export async function syncModTools(client: Client, type: number, toggled: { name
   if (!application) return { ok: false };
   const appCommands = application.commands;
   const guildCmds = {
-    fetch: () => appCommands.fetch({ guildId }),
+    fetch: () => fetchHeldCommands(appCommands, guildId),
     create: (data: any) => appCommands.create(data, guildId),
     edit: (id: string, data: any) => appCommands.edit(id, data, guildId),
     delete: (id: string) => appCommands.delete(id, guildId),
   };
-  const globalCommands = await appCommands.fetch();
+  const globalCommands = await fetchHeldCommands(appCommands);
   let guildCommands: Awaited<ReturnType<typeof guildCmds.fetch>> | null = null;
   let serverNote: string | undefined;
   try {
@@ -750,28 +722,12 @@ export async function registerOneCommand(client: Client, localCommand: any): Pro
     edit: (id: string, data: any) => appCommands.edit(id, data, guildId as string),
   };
   const type = localCommand.type ?? typeChat;
-  const list: any = localCommand.testOnly ? await appCommands.fetch({ guildId: guildId as string }) : await appCommands.fetch();
+  const list: any = await fetchHeldCommands(appCommands, localCommand.testOnly ? guildId : undefined);
   const existing = list?.find((cmd: any) => cmd.name === name && cmd.type === type);
-  if (!await commandRegistration(createBasePayload(localCommand), localCommand, existing, guildCmds, appCommands)) {
+  if (!await commandRegistration(localCommand, existing, guildCmds, appCommands)) {
     return { success: false, error: `Command "${name}" did not reach Discord (see the bot log)` };
   }
   return { success: true };
-}
-
-/**
- * Creates a base payload object from localCommand, copying only properties
- * that are not internal or explicitly handled elsewhere.
- * @param localCommand The command object from the local file.
- * @returns A base payload object with potentially valid API properties.
- */
-function createBasePayload(localCommand: any): any {
-  const payload: any = {};
-  for (const key in localCommand) {
-    if (!internalOrHandledKeys.includes(key) && localCommand.hasOwnProperty(key)) {
-      payload[key] = localCommand[key]; // Copy other properties
-    }
-  }
-  return payload;
 }
 
 /**
@@ -818,7 +774,6 @@ export function skipCommand(localCommand: any, anyMode = false) {
 
 /**
  * Registers or updates a command based on its existence and properties.
- * @param commandData The command data to be registered or updated.
  * @param localCommand The local command object.
  * @param existingCommand The existing command object from Discord, if any.
  * @param guildCmds The guild-scoped command manager (REST) for test commands.
@@ -826,58 +781,18 @@ export function skipCommand(localCommand: any, anyMode = false) {
  * @returns False when the payload is invalid or Discord refused the create or edit.
  */
 async function commandRegistration(
-  commandData: any,
   localCommand: any,
   existingCommand: ApplicationCommand | undefined,
   guildCmds: any,
   appCommands: any,
 ): Promise<boolean> {
 
-  const {testOnly = false, permissionsRequired, options, type = typeChat } = localCommand;
-
-  let finalCommand: any = JSON.parse(JSON.stringify(commandData)); // Deep copy to avoid mutation
-  //finalCommand.default_member_permissions = permissionsRequired ? String(permissionsRequired) : null;
-
-
-  // Handle description: Overwrite if ChatInput and testOnly, Delete if not ChatInput
-  if (type === typeChat) {
-    // Tag test commands with [TEST] in the description
-    finalCommand.description = testOnly ? `[TEST] ${localCommand.description}` : localCommand.description;
-    finalCommand.options = options || [];
-  } else {
-    // Ensure description and options are removed for Context Menu types
-    delete finalCommand.description;
-    delete finalCommand.options;
+  const { type = typeChat } = localCommand;
+  if (type !== typeChat && type !== typeUser && type !== typeMessage) {
+    console.error(`Invalid type encountered in commandRegistration for "${localCommand.name}".`);
+    return false;
   }
-
-
-  // Calculate and set default_member_permissions (overwrites if present in basePayload)
-  if (permissionsRequired?.length) {
-    try {
-      const resolvedPermissions = PermissionsBitField.resolve(permissionsRequired);
-      finalCommand.default_member_permissions = String(resolvedPermissions);
-    } catch (error) {
-      console.error(`Error resolving permissions for command "${finalCommand.name}":`, error);
-      finalCommand.default_member_permissions = null;
-    }
-  } else {
-    // Ensure it's null if not specified, overwriting any potential copied value
-    finalCommand.default_member_permissions = null;
-  }
-
-
-  // ---> Assert correct type before sending <---
-  let finalCommandDataTyped: RESTPostAPIChatInputApplicationCommandsJSONBody | RESTPostAPIContextMenuApplicationCommandsJSONBody;
-
-  if (type === typeChat) {
-      finalCommandDataTyped = finalCommand as RESTPostAPIChatInputApplicationCommandsJSONBody;
-  } else if (type === typeUser || type === typeMessage) {
-      finalCommandDataTyped = finalCommand as RESTPostAPIContextMenuApplicationCommandsJSONBody;
-  } else {
-      console.error(`Invalid type encountered in commandRegistration for "${finalCommand.name}".`);
-      return false;
-  }
-
+  const payload = commandPayload(localCommand);
 
   // ---> Perform Registration/Edit <---
   const targetManager = localCommand.testOnly ? guildCmds : appCommands;
@@ -885,19 +800,18 @@ async function commandRegistration(
 
   try {
       if (existingCommand) {
-        // Compare existingCommand with the final typed payload
-        if (areCommandsDifferent(existingCommand, finalCommandDataTyped)) {
-          await targetManager.edit(existingCommand.id, finalCommandDataTyped);
-          console.log(`Edited ${localCommand.testOnly ? 'local' : 'global'} command: ${finalCommand.name} (Type: ${ApplicationCommandType[type]})`);
+        if (areCommandsDifferent(existingCommand, payload)) {
+          await targetManager.edit(existingCommand.id, payload);
+          console.log(`Edited ${localCommand.testOnly ? 'local' : 'global'} command: ${payload.name} (Type: ${ApplicationCommandType[type]})`);
         }
       } else {
-        await targetManager.create(finalCommandDataTyped);
-        console.log(`Registered ${localCommand.testOnly ? 'local' : 'global'} command: ${finalCommand.name} (Type: ${ApplicationCommandType[type]})`);
+        await targetManager.create(payload);
+        console.log(`Registered ${localCommand.testOnly ? 'local' : 'global'} command: ${payload.name} (Type: ${ApplicationCommandType[type]})`);
       }
       return true;
   } catch (error) {
-      console.error(`Error creating/editing command "${finalCommand.name}" (Type: ${ApplicationCommandType[type]}):`, error);
-      console.error('Payload causing error:', JSON.stringify(finalCommandDataTyped, null, 2));
+      console.error(`Error creating/editing command "${payload.name}" (Type: ${ApplicationCommandType[type]}):`, error);
+      console.error('Payload causing error:', JSON.stringify(payload, null, 2));
       return false;
   }
 }

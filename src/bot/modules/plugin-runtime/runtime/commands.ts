@@ -7,10 +7,10 @@ import {
   Client,
   ContextMenuCommandInteraction,
   InteractionContextType,
-  PermissionsBitField,
   PermissionsString,
 } from 'discord.js';
 import areCommandsDifferent from '@internal/utils/areCommandsDifferent';
+import { commandPayload, fetchHeldCommands } from '@internal/utils/commandPayload';
 import { INTERNAL_MODULE, moduleOfCommand } from '@internal/utils/componentKey';
 import getLocalCommands from '@internal/utils/getLocalCommands';
 import { getModuleRegistry } from '@internal/utils/moduleRegistry';
@@ -218,8 +218,8 @@ type Application = NonNullable<Awaited<ReturnType<typeof resolveClientApplicatio
 
 async function readHeld(application: Application, serverUnread: string | undefined): Promise<HeldLists> {
   const guildId = process.env.GUILD_ID;
-  const global = [...(await application.commands.fetch()).values()] as unknown as HeldCommand[];
-  const test = guildId && !serverUnread ? [...(await application.commands.fetch({ guildId })).values()] as unknown as HeldCommand[] : null;
+  const global = [...(await fetchHeldCommands(application.commands)).values()] as unknown as HeldCommand[];
+  const test = guildId && !serverUnread ? [...(await fetchHeldCommands(application.commands, guildId)).values()] as unknown as HeldCommand[] : null;
   return { global, test };
 }
 
@@ -230,22 +230,7 @@ const findHeld = (list: HeldCommand[] | null, name: string, kind: CommandKind): 
 
 /** Whether Discord holds the command as this publish sent it, by the comparison registerCommands uses to decide on an edit. */
 export function holdsAsSent(held: HeldCommand, cmd: BuiltCommand): boolean {
-  return !areCommandsDifferent(held as unknown as ApplicationCommand, payloadOf(cmd));
-}
-
-/** The payload registerCommands sends for a command (its commandRegistration), so the check compares what it compares. */
-export function payloadOf(cmd: BuiltCommand): any {
-  const { callback: _c, testOnly: _t, permissionsRequired, ...rest } = cmd;
-  const payload: any = JSON.parse(JSON.stringify(rest));
-  if (kindOf(cmd) === 'slash') {
-    payload.description = cmd.testOnly ? `[TEST] ${cmd.description}` : cmd.description;
-    payload.options = cmd.options ?? [];
-  } else {
-    delete payload.description;
-    delete payload.options;
-  }
-  payload.default_member_permissions = permissionsRequired?.length ? String(PermissionsBitField.resolve(permissionsRequired)) : null;
-  return payload;
+  return !areCommandsDifferent(held as unknown as ApplicationCommand, commandPayload(cmd));
 }
 
 /**

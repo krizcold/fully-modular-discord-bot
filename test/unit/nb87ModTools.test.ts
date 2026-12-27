@@ -178,11 +178,10 @@ describe('registration of the Mod Tools entries', () => {
 
   it('a staff tool switched off then on creates no entry of its own', async () => {
     h.local = [tool('Ping Message', MSG), tool('Send Reply', MSG)];
-    const { client, log, lists } = fakeApp({ global: [{ id: 'group-1', name: 'Mod Tools', type: MSG, defaultMemberPermissions: String(PermissionsBitField.Flags.ManageMessages), contexts: [InteractionContextType.Guild], integrationTypes: [ApplicationIntegrationType.GuildInstall] }] });
+    const { client, log, lists } = fakeApp({ global: [{ id: 'group-1', name: 'Mod Tools', type: MSG, defaultMemberPermissions: new PermissionsBitField(PermissionsBitField.Flags.ManageMessages), contexts: [InteractionContextType.Guild], integrationTypes: [ApplicationIntegrationType.GuildInstall] }] });
     expect((await toggleCommand(client, '_internal', 'Ping Message', false)).success).toBe(true);
     expect((await toggleCommand(client, '_internal', 'Ping Message', true)).success).toBe(true);
-    expect(log.filter(l => l.includes('Ping Message'))).toEqual([]);
-    expect(log.filter(l => l.startsWith('create') || l.startsWith('delete'))).toEqual([]);
+    expect(log).toEqual([]);
     expect(lists.global.map(c => `${c.name}/${c.type}`)).toEqual(['Mod Tools/3']);
   });
 

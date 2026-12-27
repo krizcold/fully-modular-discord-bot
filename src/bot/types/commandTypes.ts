@@ -95,6 +95,7 @@ export interface CommandOptions {
    * Where the app can be installed for this command.
    * - GuildInstall (0): Traditional guild installation
    * - UserInstall (1): User installs to their account (allows use in any guild/DM)
+   * Not used for a testOnly command.
    * @default [ApplicationIntegrationType.GuildInstall]
    */
   integration_types?: ApplicationIntegrationType[];
@@ -104,7 +105,8 @@ export interface CommandOptions {
    * - Guild (0): In guild channels
    * - BotDM (1): In DMs with the bot
    * - PrivateChannel (2): In DMs and group DMs
-   * @default [InteractionContextType.Guild]
+   * Left out: in servers, and in DMs unless dm_permission is false. Named: dm_permission is not used.
+   * Not used for a testOnly command.
    */
   contexts?: InteractionContextType[];
 
@@ -138,6 +140,7 @@ export interface ContextMenuCommandOptions<TInteraction extends UserContextMenuC
    * Where the app can be installed for this command.
    * - GuildInstall (0): Traditional guild installation
    * - UserInstall (1): User installs to their account (allows use in any guild/DM)
+   * Not used for a testOnly command.
    * @default [ApplicationIntegrationType.GuildInstall]
    */
   integration_types?: ApplicationIntegrationType[];
@@ -147,7 +150,8 @@ export interface ContextMenuCommandOptions<TInteraction extends UserContextMenuC
    * - Guild (0): In guild channels
    * - BotDM (1): In DMs with the bot
    * - PrivateChannel (2): In DMs and group DMs
-   * @default [InteractionContextType.Guild]
+   * Left out: in servers, and in DMs unless dm_permission is false. Named: dm_permission is not used.
+   * Not used for a testOnly command.
    */
   contexts?: InteractionContextType[];
 

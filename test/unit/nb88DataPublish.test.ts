@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApplicationCommandType } from 'discord.js';
+import { ApplicationCommandType, PermissionsBitField } from 'discord.js';
 
 import { validatePlugin } from '../../src/bot/modules/plugin-runtime/engine/validate';
 
@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   deleteFails: false,
   testRefused: false,
   deleted: [] as string[],
+  fetched: [] as any[],
 }));
 
 vi.mock('../../src/bot/modules/plugin-runtime/runtime/store', () => ({
@@ -47,6 +48,7 @@ vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
   resolveClientApplication: async () => ({
     commands: {
       fetch: async (opts?: { guildId?: string }) => {
+        state.fetched.push(opts);
         if (opts?.guildId && state.testRefused) throw new Error('Missing Access');
         return listOf(opts?.guildId ? state.test : state.global);
       },
@@ -69,7 +71,7 @@ const plugin = (id: string, triggers: unknown[]) => {
   return r.plugin;
 };
 const held = (name: string, testOnly = true, more: Partial<Held> & { defaultMemberPermissions?: unknown } = {}): Held =>
-  ({ id: `d-${name}`, name, type: ApplicationCommandType.ChatInput, description: testOnly ? `[TEST] About ${name}` : `About ${name}`, options: [], defaultMemberPermissions: null, ...more }) as Held;
+  ({ id: `d-${name}`, name, type: ApplicationCommandType.ChatInput, description: testOnly ? `[TEST] About ${name}` : `About ${name}`, options: [], defaultMemberPermissions: null, ...(testOnly ? {} : { contexts: [0] }), ...more }) as Held;
 const opt = (name: string) => ({ name, description: `The ${name}`, type: 'string', required: false });
 const heldOpt = (name: string) => ({ name, description: `The ${name}`, type: 3, required: false });
 
@@ -85,6 +87,7 @@ beforeEach(() => {
   state.deleteFails = false;
   state.testRefused = false;
   state.deleted = [];
+  state.fetched = [];
 });
 
 describe('the bot\'s Mod Tools entry', () => {
@@ -118,12 +121,24 @@ describe('data-2: what Discord holds after the sync', () => {
     expect(unpublishedChanges()).toEqual(['/hello has a new description or options']);
   });
 
-  it('counts a command whose options Discord holds in another order as published, as registerCommands does', async () => {
+  it('keeps a command whose options Discord holds in another order as still to publish, as registerCommands does', async () => {
     state.plugins = [plugin('p', [{ ...slash('pick'), options: [opt('alpha'), opt('beta')] }])];
     state.test = [held('pick', true, { options: [heldOpt('beta'), heldOpt('alpha')] })];
     const result = await publishCommands({} as never);
-    expect(result.registered).toEqual(['/pick']);
+    expect(result.registered).toEqual([]);
+    expect(unpublishedChanges()).toEqual(['/pick has a new description or options']);
+    state.test = [held('pick', true, { options: [heldOpt('alpha'), heldOpt('beta')] })];
+    expect((await publishCommands({} as never)).registered).toEqual(['/pick']);
     expect(unpublishedChanges()).toEqual([]);
+  });
+
+  it('counts a command with a permission as published once Discord holds it, and reads both lists with their localizations', async () => {
+    state.plugins = [plugin('p', [{ ...slash('mod'), access: { permission: 'manageGuild' } }])];
+    state.test = [held('mod', true, { defaultMemberPermissions: new PermissionsBitField('ManageGuild') })];
+    const result = await publishCommands({} as never);
+    expect(result.registered).toEqual(['/mod']);
+    expect(unpublishedChanges()).toEqual([]);
+    expect(state.fetched).toEqual([{ withLocalizations: true }, { guildId: '900000000000000001', withLocalizations: true }]);
   });
 
   it('keeps a permission or an option text Discord did not take as still to publish', async () => {
