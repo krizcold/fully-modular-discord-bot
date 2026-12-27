@@ -13,7 +13,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
 
 import { getNodeId } from '../../src/bot/internalSetup/fleet/nodeIdentity';
 import { runSharedPass, startSharedPass } from '../../src/bot/internalSetup/utils/sharedMirror';
-import { _setListenClientFactory } from '../../src/bot/internalSetup/utils/sharedListener';
+import { _setListenClientFactory, startSharedListener, stopSharedListener } from '../../src/bot/internalSetup/utils/sharedListener';
 import { publishModule, unpublishModule } from '../../src/bot/internalSetup/utils/sharedModules';
 import { configureRowFlush, NOTIFY_SQL } from '../../src/bot/internalSetup/utils/sharedStore';
 import { dataPath } from '../../src/utils/dataRoot';
@@ -53,6 +53,26 @@ describe('the listener', () => {
   it.each([['of another node', { node: 'node-bravo' }], ['without a node', {}]])('applies the module of a notice %s at once', async (_what, extra) => {
     await heard(extra);
     await vi.waitFor(() => expect(rig.live('m')).toEqual(M_FILES));
+  });
+});
+
+// In the cases above a pass that runs just then could apply the module as well.
+describe('the listener without a pass', () => {
+  afterEach(() => {
+    stopSharedListener();
+    _setListenClientFactory(null);
+  });
+
+  it('hands on the module notices of another node and those without a node, and not its own', async () => {
+    const listen = listenRig();
+    _setListenClientFactory(listen.factory as never);
+    const heardOf: string[] = [];
+    startSharedListener({ entry: () => 'postgres://u@127.0.0.1:5432/d', onDoc: () => undefined, onModule: m => { heardOf.push(m); }, onConnected: () => undefined, onGuildRequest: () => undefined });
+    await vi.waitFor(() => expect(listen.clients[0]?.queries).toContain('LISTEN smdb_guild_requests'));
+    for (const [module, extra] of [['own', { node: getNodeId() }], ['other', { node: 'node-bravo' }], ['old', {}]] as const) {
+      listen.last().notify('smdb_shared', JSON.stringify({ k: 'module', module, sha: 's', rev: 1, by: 'p-webui', ...extra }));
+    }
+    expect(heardOf).toEqual(['other', 'old']);
   });
 });
 
