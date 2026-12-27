@@ -463,7 +463,7 @@ describe('P15: smdb data change-schema beside the bot', () => {
         .withEnvironment({ PGPASSWORD: primary.getPassword(), POSTGRES_PASSWORD: primary.getPassword() })
         .withExposedPorts(5432)
         .withEntrypoint(['sh', '-c'])
-        .withCommand([`mkdir -p "$PGDATA"; until pg_basebackup -h primary -p 5432 -U ${primary.getUsername()} -D "$PGDATA" -R -X stream; do sleep 1; done; exec docker-entrypoint.sh postgres`])
+        .withCommand([`mkdir -p "$PGDATA"; until pg_basebackup -h primary -p 5432 -U ${primary.getUsername()} -D "$PGDATA" -R -X stream -c fast; do sleep 1; done; exec docker-entrypoint.sh postgres`])
         .withWaitStrategy(Wait.forLogMessage(/ready to accept read[- ]only connections/))
         .withStartupTimeout(120_000 * TIME_SCALE)
         .start();
