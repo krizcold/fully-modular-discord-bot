@@ -9,7 +9,7 @@ import { loadCredentials, validateCredentials } from '../../utils/envLoader';
 import { canonicalGuildKey } from '../../bot/internalSetup/utils/dataKeys';
 import { HOLDER_CHECK_SQL, HOLDER_MAP_SQL } from '../../bot/internalSetup/utils/dataBackends/guildRequestSql';
 import { addressListInUse, parseAddressList, pgConfig, showEntry, type ListEntry } from '../../utils/databaseAddress';
-import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, READER_ERROR, recordRefusalText, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { decideMain, mainTagOf, NO_TOKEN_STEP, probePass, READER_ERROR, recordRefusalText, versionText, type DecideOptions, type ProbeAnswer, type StoreReport } from '../../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { memoryTieFile, tieKeeper, TieKeeper } from '../../bot/internalSetup/utils/dataBackends/tieRecord';
 import { MarkerUnreadable, readMarkerStoreId, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { moveCheckTexts } from '../../bot/internalSetup/utils/dataBackends/postgresBackend';
@@ -80,6 +80,12 @@ export function webuiReportCount(): number {
 
 export function webuiChildCase(): WebuiChildCase {
   return childCase;
+}
+
+/** Why the bot process has no database to serve yet, when the cause is the schema version; null for any other state. */
+export function childVersionCause(): string | null {
+  const report = childCase.kind === 'reported' ? childCase.report : null;
+  return report !== null && report.url === null && report.reason !== undefined && refusedByVersion(report.reason) ? report.reason : null;
 }
 
 export interface WebuiChoiceDeps {
@@ -366,13 +372,6 @@ function noStoreText(cause: string, what: string, nothing: string): string | nul
 
 /** Whether the cause is the version of the database: one of versionRefusal's texts, or the bot process's work on it. */
 export const refusedByVersion = namesSchemaVersion;
-
-/** The answer to a read or a save that the database's version refuses or a change of it holds back; null for any other cause. */
-function versionText(cause: string, what: string, nothing: string): string | null {
-  if (!refusedByVersion(cause)) return null;
-  const why = (cause.startsWith(`${READER_ERROR} (`) ? cause.slice(READER_ERROR.length + 2, -1) : cause).replace(/; nothing was changed$/, '').replace(/^it /, 'the bot ');
-  return `Can't read ${what} from the database; ${nothing}. ${why[0].toUpperCase()}${why.slice(1)}.`;
-}
 
 /** The answer to a read or a save whose cause no retry gets past, ending with the reason or the way out; null for any other cause. */
 export function noRetryText(cause: string, what: string, nothing: string): string | null {

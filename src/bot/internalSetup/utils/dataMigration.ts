@@ -29,6 +29,7 @@ import { flushAll, queuedFilePaths } from './dataBackends/fileBackend';
 import { commitMayHaveLanded, isLoginRefused, provisionStoreInTransaction } from './dataBackends/postgresBackend';
 import { ownerChannelFromFile, ownerChannelOf, type OwnerChannelValue } from './dataBackends/mainDatabase';
 import { lineageOf } from './dataBackends/storeLineage';
+import { sourceVersionText } from './dataBackends/storeShape';
 import { isGuildDataPath } from './dataManager';
 import {
   isoTimes, keptKeys, keyTimesOfRows, mergeEarlier, OWNER_KEY_PREFIX, ownerMessagesFile, readKeyFile, sameKeys, type KeyTimes,
@@ -807,6 +808,13 @@ async function readMetaStoreId(session: PgSession, schema: string): Promise<stri
 async function readMetaLineage(session: PgSession, schema: string): Promise<string[]> {
   const res = await session.query(`SELECT value FROM "${schema}".meta WHERE key = 'store_lineage'`);
   return res.rows.length === 0 ? [] : lineageOf(res.rows[0].value);
+}
+
+/** A move to JSON files copies the columns that this version of the bot knows, so it takes only a store of its own schema version. */
+async function refuseOtherVersion(session: PgSession): Promise<void> {
+  const row = (await session.query(`SELECT value FROM "smdb_data".meta WHERE key = 'schema_version'`)).rows[0];
+  const refusal = sourceVersionText(row === undefined ? undefined : String(row.value));
+  if (refusal !== null) throw new Refusal(refusal);
 }
 
 /** Waits at most boundMs for work; undefined when the bound passed first. */
@@ -2625,6 +2633,12 @@ export class MigrationService {
       if (!marker?.storeId || storeId !== marker.storeId) {
         throw new Refusal(`The database holds store ${storeId ?? 'none'}, not the store /data/.backend.json names (${marker?.storeId ?? 'none'})`);
       }
+      try {
+        await refuseOtherVersion(main);
+      } catch (error) {
+        if (error instanceof Refusal) throw error;
+        throw new Refusal(`can't confirm the schema version of smdb_data at ${showAddress(address)}: ${message(error)}`);
+      }
       record({ sourceStoreId: storeId, source: address });
       let sourceLineage: string[];
       try {
@@ -2690,6 +2704,7 @@ export class MigrationService {
       await refuseOtherSessions(main, jobId, ctx.sessions);
       const again = await readMetaStoreId(main, 'smdb_data');
       if (again !== ctx.j.sourceStoreId) throw new Refusal(`The database's store changed to ${again ?? 'none'} since the first check (${ctx.j.sourceStoreId})`);
+      await refuseOtherVersion(main);
       tally = await tallySource(pgReader(main));
       await tallyShared(tally, main);
       channel = await ownerChannelRow(main);

@@ -3,7 +3,7 @@
  * CLI holds no business logic. Uncurated or future routes are reachable via `api`.
  * The exceptions are `bundle`, which calls the same dataInterchange primitives as
  * src/tools/dataBundle.ts so export/import round-trips run from one entry point, and
- * `data provision`, which opens its own connection to DATA_BACKEND_URL.
+ * `data provision` and `data change-schema`, which open their own connection to DATA_BACKEND_URL.
  */
 
 import * as path from 'path';
@@ -16,7 +16,7 @@ import { DATA_ROOT } from '../utils/dataRoot';
 import { bundleRefusal, importBundle, readBundle, writeBundle } from '../bot/internalSetup/utils/dataInterchange';
 import { FolderSyncError, setDiskRole } from '../bot/internalSetup/utils/folderChain';
 import { restoreNoAnswerEnding } from '../bot/internalSetup/utils/dataManager';
-import { provisionEmptyStore } from '../bot/internalSetup/utils/storeProvision';
+import { changeSchema, provisionEmptyStore } from '../bot/internalSetup/utils/storeProvision';
 import { loadCredentials } from '../utils/envLoader';
 
 export interface CliIo {
@@ -259,6 +259,7 @@ const HANDLERS: Record<string, Handler> = {
   'data get': (c) => simple(c, 'GET', `/api/config/data/get${qs({ file: need(c, 0, 'file'), guildId: flagStr(c.flags, 'guild') })}`),
   'data migrate': (c) => dataMigrate(c),
   'data provision': (c) => dataProvision(c),
+  'data change-schema': (c) => dataChangeSchema(c),
   'data update': async (c) => simple(c, 'POST', '/api/config/data/update', await parseBody(c, true)),
 
   // --- appstore ---
@@ -696,6 +697,29 @@ async function dataProvision(ctx: Ctx): Promise<void> {
   if (outcome.state !== 'created') fail(outcome.line, EXIT_ERR);
   if (jsonMode(ctx.flags)) printJson({ storeId: outcome.storeId, layoutVersion: outcome.version });
   else process.stdout.write(`store id: ${outcome.storeId}\nlayout version: ${outcome.version}\n`);
+  process.exit(EXIT_OK);
+}
+
+/** `data change-schema [--backup-made]`: what became of the database on stdout, or in JSON mode one object there and the line on stderr; every refusal on stderr. */
+async function dataChangeSchema(ctx: Ctx): Promise<void> {
+  if (ctx.args.length > 0) fail('data change-schema takes no arguments', EXIT_USAGE);
+  const { log } = console;
+  let outcome: Awaited<ReturnType<typeof changeSchema>>;
+  // What the shared code logs would stand before the JSON object.
+  console.log = console.error;
+  try {
+    outcome = await changeSchema(ctx.flags['backup-made'] === true);
+  } finally {
+    console.log = log;
+  }
+  if (!('from' in outcome)) {
+    for (const line of outcome.lines ?? []) process.stderr.write(`${line}\n`);
+    return fail(outcome.line, EXIT_ERR);
+  }
+  if (jsonMode(ctx.flags)) {
+    printJson({ changed: outcome.state === 'changed', from: outcome.from, to: outcome.to });
+    process.stderr.write(`smdb: ${outcome.line}\n`);
+  } else process.stdout.write(`${outcome.line}\n`);
   process.exit(EXIT_OK);
 }
 

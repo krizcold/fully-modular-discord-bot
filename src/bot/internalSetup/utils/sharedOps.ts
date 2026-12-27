@@ -12,7 +12,7 @@ import { maintenanceIpcRefusal } from './maintenance';
 import { isMaintenanceBoot, isMaintenanceGateClosed, maintenanceText, orderRefusesSharedOps, runAcceptedOp } from './maintenanceGate';
 import { carryWrites, currentLedger, landed, markPaymentLedger, NO_WRITES, runSealed, writesOf, type OpWrites, type WriteLedger } from './dataBackends/writeLedger';
 import { truthText, verdictOf, type TruthAnswer } from './dataBackends/replyGate';
-import { recordRefusalText } from './dataBackends/mainDatabase';
+import { recordRefusalText, versionText } from './dataBackends/mainDatabase';
 import { checkWriterLock, deposedText } from './writerLock';
 export { deposedText } from './writerLock';
 import { notHolderText, parseHolder, type HolderKey } from './premiumHolder';
@@ -429,7 +429,9 @@ export function partialText(text: string, ledger: WriteLedger): string {
 const PREMIUM_KEYS = ['global/premium-tiers.json', 'global/payment-providers/dummy/state.json', 'global/payment-providers/stripe/customers.json'];
 
 const unreachableText = (cause: string): string =>
-  recordRefusalText(cause, 'the current premium settings', 'nothing was saved') ?? `Can't reach the database to read the current premium settings (${cause}); nothing was saved. Try again in a moment.`;
+  recordRefusalText(cause, 'the current premium settings', 'nothing was saved')
+  ?? versionText(cause, 'the current premium settings', 'nothing was saved')
+  ?? `Can't reach the database to read the current premium settings (${cause}); nothing was saved. Try again in a moment.`;
 const localWriteText = (cause: string): string =>
   `This machine could not write its copy of the current premium settings (${cause}), so nothing was saved. Check this machine's disk, then try again.`;
 
@@ -538,6 +540,8 @@ function startingReply(type: 'shared:op' | 'data:global-read'): SharedOpReply | 
     return { ok: false, code: 'refused', status: 503, error: sharedRefusedText(type, data.refusalReason ?? 'no reason recorded') };
   }
   if (sharedBootDone()) return null;
+  const version = data.work ? versionText(data.work.text, 'the shared files', type === 'shared:op' ? 'nothing was saved' : 'nothing was changed') : null;
+  if (version) return { ok: false, code: 'starting', error: version };
   return { ok: false, code: 'starting', error: sharedStartingText(type, sharedBootCause(), sharedBootCauseLocal()) };
 }
 

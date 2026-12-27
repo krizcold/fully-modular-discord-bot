@@ -17,10 +17,10 @@ import {
   freshVersionRefusal, serverRelease, serverVersionRefusal, storeIdRefusal, ScratchBuildFailed, scratchRefusal,
   ddlErrorRetries, schemaDdlRefusal, noStoreRefusal, matchWords, noReaderRefusal, noStepRefusal, tooNewRefusal,
   compareShapes, databaseNotes, listed as listedLines, noBackupRefusal, ownerRefusal, readCatalog, readReference,
-  schemaWorkTexts, stepRefusal,
+  schemaWorkTexts, stepRefusal, tryFailedText,
 } from './storeShape';
 import type { CatalogRelation, Difference, FoundList, Refusal, ShapeCheck, ShapeMode } from './storeShape';
-import { SCHEMA_BACKUP_MAX_AGE_MS, missingSteps, ownRow, parseVersionRow, schemaSpec, versionRowText, type SchemaStep } from './schemaSteps';
+import { SCHEMA_BACKUP_MAX_AGE_MS, missingSteps, ownRow, parseVersionRow, schemaSpec, versionRowText, type SchemaStep, type VersionRow } from './schemaSteps';
 import type { SchemaBackup, SchemaBackupAsker, SchemaBackupRequest, SchemaWork } from '../schemaBackup';
 import { lineageOf } from './storeLineage';
 import type {
@@ -65,7 +65,30 @@ const BOOTSTRAP_LOCK_POLL_MS = 1000;
 const BOOTSTRAP_LOCK_WAIT_MS = 300_000;
 const MIN_SERVER_VERSION_NUM = 130000;
 
-type Sender = { query(text: string, values?: unknown[]): Promise<QueryResult> };
+export type Sender = { query(text: string, values?: unknown[]): Promise<QueryResult> };
+
+/**
+ * The bootstrap lock, held until the client's transaction ends (NB3's migration takes the same one). Polled, so a wait
+ * behind other processes' checks is not cut by a timeout of the session; false when the caller stopped while waiting.
+ */
+export async function takeBootstrapLock(client: Sender, tag: string, stopped: () => boolean, sleep: (ms: number) => Promise<unknown>): Promise<boolean> {
+  const started = Date.now();
+  let logged = false;
+  for (;;) {
+    const res = await client.query(`SELECT pg_try_advisory_xact_lock(hashtext('smdb_data_bootstrap')) AS locked`);
+    if (res.rows[0]?.locked === true) return true;
+    if (stopped()) return false;
+    if (Date.now() - started >= BOOTSTRAP_LOCK_WAIT_MS) {
+      throw new Error(`the bootstrap lock stayed held for ${BOOTSTRAP_LOCK_WAIT_MS / 1000} s by another bot process's schema check or a data migration`);
+    }
+    if (!logged) {
+      logged = true;
+      console.log(`[${tag}] Waiting for the bootstrap lock, held by another bot process's schema check or a data migration`);
+    }
+    await sleep(BOOTSTRAP_LOCK_POLL_MS);
+    if (stopped()) return false;
+  }
+}
 
 /** The seed rows of provisionDdl: rows, not shape, so neither the scratch copy nor a privilege check needs them. */
 export function provisionSeedRows(s: string): string[] {
@@ -811,11 +834,11 @@ async function compareWithScratch(client: Sender, mode: ShapeMode, found: FoundL
   }
 }
 
-/**
- * NB16 decision 7 steps 1 to 7 inside the caller's open transaction: the server version, the SET LOCALs, the encoding,
- * the found list and its gate, the version, and the comparison with the scratch. Writes no row of smdb_data.
- */
-export async function inspectStore(client: Sender): Promise<StoreVerdict> {
+/** What readStore found: 'held' is a store that inspectStore still compares (row null: no version row, or unreadable says why). */
+type StoreReading = Exclude<StoreVerdict, { kind: 'matches' }> | { kind: 'held'; found: FoundList; row: VersionRow | null; unreadable?: string };
+
+/** The checks of inspectStore that come before its comparison. It sends no statement that writes. */
+export async function readStore(client: Sender): Promise<StoreReading> {
   const versionNum = Number((await client.query('SHOW server_version_num')).rows[0]?.server_version_num);
   if (Number.isInteger(versionNum) && versionNum > 0 && versionNum < MIN_SERVER_VERSION_NUM) {
     const release = serverRelease(versionNum);
@@ -846,12 +869,23 @@ export async function inspectStore(client: Sender): Promise<StoreVerdict> {
     if (row.v < own) return { kind: 'older', v: row.v, role: found.role, creates: found.schemaCreate !== false };
   }
   if (found.relations.length === 0) return { kind: 'empty', found };
-  if (version === undefined) {
+  return { kind: 'held', found, row, unreadable };
+}
+
+/**
+ * NB16 decision 7 steps 1 to 7 inside the caller's open transaction: the server version, the SET LOCALs, the encoding,
+ * the found list and its gate, the version, and the comparison with the scratch. Writes no row of smdb_data.
+ */
+export async function inspectStore(client: Sender): Promise<StoreVerdict> {
+  const store = await readStore(client);
+  if (store.kind !== 'held') return store;
+  const { found, row, unreadable } = store;
+  if (row === null) {
     const result = await compareWithScratch(client, 'unversioned', found);
     if ('kind' in result) return result;
     return { kind: 'refused', cause: 'shape', refusal: unversionedRefusal(found, result, unreadable) };
   }
-  const newer = row !== null && row.v > own ? row.v : undefined;
+  const newer = row.v > schemaSpec().version ? row.v : undefined;
   const result = await compareWithScratch(client, newer === undefined ? 'provisioned' : 'newer', found);
   if ('kind' in result) return result;
   const privileges = relationPrivileges(found, result.reference);
@@ -877,8 +911,26 @@ const WHICH_DATABASE = `(extract(epoch FROM pg_postmaster_start_time()) * 100000
 /** Of the look at the database while the bot waits for a backup. */
 const STORE_LOOK = `SELECT value, ${WHICH_DATABASE} FROM ONLY smdb_data.meta WHERE key = 'schema_version'`;
 
+/**
+ * Whether a store of version v, older than this bot's, can be changed at all: a step leads from it, and it is the store
+ * that this machine records or one that continues it. Another bot's store throws.
+ */
+export async function olderStoreRefusal(client: Sender, v: number, markerStoreId: () => string | null): Promise<{ cause: MismatchCause; refusal: Refusal } | null> {
+  if (missingSteps(v) === null) return { cause: 'version', refusal: noStepRefusal(v) };
+  const recorded = markerStoreId();
+  if (!recorded) return null;
+  const stored = (await client.query(`SELECT value FROM ONLY smdb_data.meta WHERE key = 'store_id'`)).rows[0]?.value;
+  if (stored === undefined) return { cause: 'identity', refusal: storeIdRefusal(recorded, false, v) };
+  if (stored !== JSON.stringify(recorded)) {
+    const lineage = (await client.query(`SELECT value FROM ONLY smdb_data.meta WHERE key = 'store_lineage'`)).rows[0]?.value;
+    // The identity check that runs beside a bot's start refuses such a database.
+    if (!lineageOf(lineage).includes(recorded)) throw new Error(`the database holds store ${stored}, and this machine records store ${recorded}; its schema version ${v} was not changed`);
+  }
+  return null;
+}
+
 /** Whether the role can alter every table and sequence of smdb_data and make new ones there (creates); null when it can. */
-async function ownershipRefusal(client: Sender, role: string, creates: boolean): Promise<Refusal | null> {
+export async function ownershipRefusal(client: Sender, role: string, creates: boolean): Promise<Refusal | null> {
   const { rows } = await client.query(`SELECT quote_ident(c.relname) AS name FROM pg_class c
     WHERE c.relnamespace = 'smdb_data'::regnamespace AND c.relkind IN ('r', 'p', 'S') AND NOT pg_has_role(current_user, c.relowner, 'USAGE')
     ORDER BY c.relname`);
@@ -889,9 +941,24 @@ const CARRY_MS = 5_000;
 const CARRY_LOCK_TIMEOUT = `SET LOCAL lock_timeout = '2s'`;
 /** Ends the locks of a try whose process vanished: the server waits this long for a next statement. */
 const CARRY_IDLE_TIMEOUT = `SET LOCAL idle_in_transaction_session_timeout = '2s'`;
-const CARRY_TRIES = 10;
+export const CARRY_TRIES = 10;
 /** At least this long between two tries: a claim renewal of another machine (every 2.5 s, 625 ms for a lock) gets through before the next one locks. */
 const CARRY_GAP_MS = 3_200;
+/** The wait after so many failed tries. */
+export const carryWaitMs = (failed: number): number => Math.max(CARRY_GAP_MS, backoffDelay(failed - 1));
+export const triesFailedCause = (tries: number, last: string): string => `${tries} tries failed, the last one because ${last}`;
+
+/** The cause of a failed try that every other try would meet too; null when a later one can pass. */
+export function lastingCause(error: unknown): string | null {
+  if (error instanceof ScratchBuildFailed) return error.message;
+  const { code, detail } = describeFailure(error);
+  return ddlErrorRetries(error) || code === '55P03' ? null : detail;
+}
+
+/** A person's word that a backup of the database stands: the command they gave it to, and when. */
+export interface PersonsBackup { by: string; at: string }
+/** The backup that stands before a change. Only changeByHand makes one without a file. */
+type StandingBackup = { file: string } | { file: null; said: PersonsBackup };
 
 /** Sends each statement with what is left of the time as its statement_timeout, and none once the time is up. */
 function timedSender(client: Sender, ms: number): Sender {
@@ -908,11 +975,11 @@ function timedSender(client: Sender, ms: number): Sender {
 
 /**
  * NB157: one try to change a store of version v to this bot's version, inside the caller's transaction, which holds the
- * bootstrap lock and ran inspectStore. Nothing else runs a step, and the caller hands over the backup that was made for
- * this change (file null: a person made it). The table locks are held from the first step to the end of the
- * transaction, so what the caller still sends goes through `timed`. A refusal is for the caller to roll back.
+ * bootstrap lock and ran readStore. Nothing else runs a step, and the caller hands over the backup that was made for
+ * this change. The table locks are held from the first step to the end of the transaction, so what the caller still
+ * sends goes through `timed`. A refusal is for the caller to roll back.
  */
-export async function carry(client: Sender, v: number, backup: { file: string | null }, nodeId: string | undefined): Promise<{ timed: Sender } | { refusal: Refusal }> {
+async function carry(client: Sender, v: number, backup: StandingBackup, nodeId: string | undefined): Promise<{ timed: Sender } | { refusal: Refusal }> {
   const to = schemaSpec().version;
   const steps = missingSteps(v);
   if (steps === null) return { refusal: noStepRefusal(v) };
@@ -943,8 +1010,32 @@ export async function carry(client: Sender, v: number, backup: { file: string | 
   if (updated.rowCount !== 1 || !('value' in reread) || reread.value !== row) return refused(`the schema_version row does not read ${row} after it was written`);
   await timed.query(
     `INSERT INTO smdb_data.meta (key, value) VALUES ('schema_change', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-    [JSON.stringify({ from: v, to, node: nodeId, backup: backup.file })]);
+    [JSON.stringify({ from: v, to, node: nodeId, backup: backup.file, ...(backup.file === null ? { said: backup.said } : {}) })]);
   return { timed };
+}
+
+/** The store id and the seed rows, which every start keeps. newer: the store holds a later layout. */
+async function keepStoreRows(client: Sender, markerStoreId: () => string | null, newer = false): Promise<Refusal | null> {
+  const storeId = await client.query(`SELECT 1 FROM ONLY smdb_data.meta WHERE key = 'store_id'`);
+  if (storeId.rows.length === 0) {
+    // A new id would be refused by every machine whose marker records the old one, so with one recorded nothing is written.
+    const recorded = markerStoreId();
+    if (recorded) return storeIdRefusal(recorded, newer);
+    await client.query(STORE_ID_INSERT, [JSON.stringify(randomUUID())]);
+  }
+  for (const stmt of schemaSpec().seeds('smdb_data')) await client.query(stmt);
+  return null;
+}
+
+/**
+ * One try of `smdb data change-schema --backup-made`, under carry's conditions, on a person's word in place of the Bot
+ * Manager's backup. `timed` sends the COMMIT; a refusal is for the caller to roll back.
+ */
+export async function changeByHand(client: Sender, v: number, said: PersonsBackup, nodeId: string, markerStoreId: () => string | null): Promise<{ timed: Sender } | { refusal: Refusal }> {
+  const result = await carry(client, v, { file: null, said }, nodeId);
+  if ('refusal' in result) return result;
+  const refusal = await keepStoreRows(result.timed, markerStoreId);
+  return refusal ? { refusal } : result;
 }
 
 /** The last change, and its age by the server's clock. */
@@ -1343,7 +1434,7 @@ export class PostgresBackend implements DataBackend {
         }
         const next = await this.provision();
         if (next === 'try-again') {
-          await this.sleep(Math.max(CARRY_GAP_MS, backoffDelay(this.changeTries - 1)));
+          await this.sleep(carryWaitMs(this.changeTries));
           continue;
         }
         if (next) await this.makeBackup(next);
@@ -1744,7 +1835,7 @@ export class PostgresBackend implements DataBackend {
       await client.query('BEGIN');
       // Each read after the lock wait sees what the lock holder committed, whatever default_transaction_isolation says.
       await client.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-      if (!(await this.takeBootstrapLock(client))) {
+      if (!(await takeBootstrapLock(client, 'PostgresBackend', () => this.stopped, ms => this.sleep(ms)))) {
         await client.query('ROLLBACK');
         return;
       }
@@ -1783,41 +1874,17 @@ export class PostgresBackend implements DataBackend {
     this.changeFailure = message;
     if (mayHaveLanded) throw error;
     const refuse = (cause: string): void => this.latchRefusal('version', stepRefusal(to, cause, from), String(from));
-    if (error instanceof ScratchBuildFailed) return refuse(message);
-    const { code, detail } = describeFailure(error);
-    if (!ddlErrorRetries(error) && code !== '55P03') return refuse(detail);
+    const lasting = lastingCause(error);
+    if (lasting !== null) return refuse(lasting);
     if (this.changeTries >= CARRY_TRIES) return refuse(this.triesFailed());
     const next = this.changeTries + 1;
-    console.warn(`[PostgresBackend] The change to schema version ${to} failed (${message}) and was rolled back; try ${next} of ${CARRY_TRIES} follows`);
+    console.warn(`[PostgresBackend] ${tryFailedText(to, message, next, CARRY_TRIES)}`);
     this.setSchemaWork({ state: 'starting', text: schemaWorkTexts.failed(to, message, next, CARRY_TRIES) });
     return 'try-again';
   }
 
   private triesFailed(): string {
-    return `${this.changeTries} tries failed, the last one because ${this.changeFailure}`;
-  }
-
-  /**
-   * The bootstrap lock, held until this transaction ends (NB3's migration takes the same one). Polled, so a wait behind
-   * other processes' checks is not cut by statement_timeout; false when the backend stopped while waiting.
-   */
-  private async takeBootstrapLock(client: Sender): Promise<boolean> {
-    const started = Date.now();
-    let logged = false;
-    for (;;) {
-      const res = await client.query(`SELECT pg_try_advisory_xact_lock(hashtext('smdb_data_bootstrap')) AS locked`);
-      if (res.rows[0]?.locked === true) return true;
-      if (this.stopped) return false;
-      if (Date.now() - started >= BOOTSTRAP_LOCK_WAIT_MS) {
-        throw new Error(`the bootstrap lock stayed held for ${BOOTSTRAP_LOCK_WAIT_MS / 1000} s by another bot process's schema check or a data migration`);
-      }
-      if (!logged) {
-        logged = true;
-        console.log("[PostgresBackend] Waiting for the bootstrap lock, held by another bot process's schema check or a data migration");
-      }
-      await this.sleep(BOOTSTRAP_LOCK_POLL_MS);
-      if (this.stopped) return false;
-    }
+    return triesFailedCause(this.changeTries, this.changeFailure);
   }
 
   /** Steps 1 to 8 inside the open transaction: 'commit', or after a ROLLBACK the latch to set or the backup to ask for. */
@@ -1853,17 +1920,8 @@ export class PostgresBackend implements DataBackend {
   private async changeOlder(client: Sender, { v, role, creates }: { v: number; role: string; creates: boolean }, tx: ProvisionTx): Promise<Latch | SchemaBackupRequest | null> {
     const to = schemaSpec().version;
     const refuse = (refusal: Refusal, cause: MismatchCause = 'version'): Latch => () => this.latchRefusal(cause, refusal, String(v));
-    if (missingSteps(v) === null) return refuse(noStepRefusal(v));
-    const recorded = this.markerStoreId();
-    if (recorded) {
-      const stored = (await client.query(`SELECT value FROM ONLY smdb_data.meta WHERE key = 'store_id'`)).rows[0]?.value;
-      if (stored === undefined) return refuse(storeIdRefusal(recorded, false, v), 'identity');
-      if (stored !== JSON.stringify(recorded)) {
-        const lineage = (await client.query(`SELECT value FROM ONLY smdb_data.meta WHERE key = 'store_lineage'`)).rows[0]?.value;
-        // The identity check that runs beside this refuses such a database.
-        if (!lineageOf(lineage).includes(recorded)) throw new Error(`the database holds store ${stored}, and this machine records store ${recorded}; its schema version ${v} was not changed`);
-      }
-    }
+    const other = await olderStoreRefusal(client, v, this.markerStoreId);
+    if (other) return refuse(other.refusal, other.cause);
     const refusal = await this.readerRefusal(client, v) ?? await ownershipRefusal(client, role, creates);
     if (refusal) return refuse(refusal);
     if (!this.askBackup) return refuse(noBackupRefusal(v));
@@ -1883,14 +1941,8 @@ export class PostgresBackend implements DataBackend {
 
   /** The rows that every boot which serves keeps, and the read of the last change. newer: the version of a later layout. */
   private async finishStore(client: Sender, newer?: number): Promise<'commit' | Latch> {
-    const storeId = await client.query(`SELECT 1 FROM ONLY smdb_data.meta WHERE key = 'store_id'`);
-    if (storeId.rows.length === 0) {
-      // A new id would be refused by every machine whose marker records the old one, so with one recorded nothing is written.
-      const recorded = this.markerStoreId();
-      if (recorded) return () => this.latchRefusal('identity', storeIdRefusal(recorded, newer !== undefined));
-      await client.query(STORE_ID_INSERT, [JSON.stringify(randomUUID())]);
-    }
-    for (const stmt of schemaSpec().seeds('smdb_data')) await client.query(stmt);
+    const refusal = await keepStoreRows(client, this.markerStoreId, newer !== undefined);
+    if (refusal) return () => this.latchRefusal('identity', refusal);
     await this.writeReaderRow(client);
     this.note = await this.readNote(client, newer);
     if (newer !== undefined) {

@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { loadCredentials, validateCredentials, BotCredentials, resolveDataBackend } from '../utils/envLoader';
 import { cancelQueued, droppedByDeposition, fileTicketFailure, fileTicketState, filesPending, queuedFilePaths } from '../bot/internalSetup/utils/dataBackends/fileBackend';
-import { refusedByRecord } from '../bot/internalSetup/utils/dataBackends/mainDatabase';
+import { refusedByRecord, versionSentence, versionText } from '../bot/internalSetup/utils/dataBackends/mainDatabase';
 import { carriedWrites, landed, type LedgerTicket } from '../bot/internalSetup/utils/dataBackends/writeLedger';
 import { EXIT_DEPOSED, isSharedPath, sharedWritesSettled as rowWritesSettled } from '../bot/internalSetup/utils/dataManager';
 import { holderWords, onDeposed, probeWriterLock, readWriterHolder, releaseWriterLock, takeWriterLock, unconfirmedWords, writerLockPath } from '../bot/internalSetup/utils/writerLock';
@@ -23,7 +23,7 @@ import { IPC_TIMEOUT_MS, IPC_TIMEOUT_MODULE_OP_MS } from './constants';
 import type { WebSocketManager, WSEvent, WSEventData } from './websocketManager';
 import { getSafetyManager } from '../utils/updateSafety';
 import { STDERR_MARKS_ENV, stderrRuns } from '../utils/stderrLevel';
-import { getWebuiDataReader, noRetryText, noteWebuiChild, resolveWebuiDatabase, setWebuiDataStoreUrl, webuiCommitCheck, webuiWriteTarget } from './utils/webuiDataReader';
+import { childVersionCause, getWebuiDataReader, noRetryText, noteWebuiChild, refusedByVersion, resolveWebuiDatabase, setWebuiDataStoreUrl, webuiCommitCheck, webuiWriteTarget } from './utils/webuiDataReader';
 import { rowMirrorsWritten, rowOpenPaths, rowTicketState, sharedKeyOf, useOutsideChain, useWebuiSessions } from '../bot/internalSetup/utils/sharedStore';
 import { refreshShared, runStoreDocsPass, STORE_DOCS_TAG_CHANGED } from '../bot/internalSetup/utils/sharedMirror';
 import type { PublishedChange } from '../bot/internalSetup/utils/appStoreManager';
@@ -205,6 +205,15 @@ export const ROUTE_TEXT = {
   contended: 'Another process is taking over the data files at this moment; nothing was saved. Try again in a moment.',
   unparsable: 'Another process is taking the data files at this moment; nothing was saved. Try again in a moment.',
 };
+
+const SERVER_DATA = "this server's data";
+const SHARED_FILES = 'the shared files';
+
+/** A starting child's answer: its database's schema version when that holds the start back, which no retry gets past. */
+function startingText(what: string, nothing: string): string {
+  const cause = childVersionCause();
+  return (cause === null ? null : versionText(cause, what, nothing)) ?? ROUTE_TEXT.starting;
+}
 
 /** The words a refusal names a lock holder by, as this web UI knows it. */
 function routeHolderWords(holder: { role?: string | null }): string {
@@ -2468,7 +2477,7 @@ export class BotManager {
         const holder = this.childWaitHolder;
         return say(refuse('starting', waitingText(holder)), `the bot was waiting for ${holder ? `${holderWords({ role: holder.role ?? undefined })} (pid ${holder.pid})` : 'another process'} to release the data files.`);
       }
-      return say(refuse('starting', ROUTE_TEXT.starting), 'the bot was starting and had not opened its data files yet.');
+      return say(refuse('starting', startingText(kind === 'guild' ? SERVER_DATA : SHARED_FILES, 'nothing was saved')), 'the bot was starting and had not opened its data files yet.');
     }
     if (kind === 'guild' && options.postgresGuild) return say(refuse('bot-down', 'the bot process is not running'), 'the bot was not running.');
     if (this.chainHolds) return { route: 'local' };
@@ -2768,11 +2777,11 @@ export class BotManager {
       const names = [...new Set(rowCancelled.map(r => path.basename(r.path)))].join(', ');
       const causes = [...new Set(rowCancelled.map(r => r.errno).filter((e): e is string => !!e))];
       const notSaved = `your change was not saved${inPart ? ' in full' : ''}`;
-      const tie = causes.find(refusedByRecord);
-      if (tie) {
+      const lasting = causes.find(cause => refusedByRecord(cause) || refusedByVersion(cause))?.replace(/; nothing was changed$/, '');
+      if (lasting) {
         return {
           ok: false, status: 503, code: 'disk',
-          error: `The database did not take the write of ${names}, so ${notSaved}. ${tie[0].toUpperCase()}${tie.slice(1)}.${sentence}`,
+          error: `The database did not take the write of ${names}, so ${notSaved}. ${lasting[0].toUpperCase()}${lasting.slice(1)}.${sentence}`,
         };
       }
       return {
@@ -2888,11 +2897,12 @@ export class BotManager {
     if (this.childStage === 'deposed') {
       return `The bot process is stopping: another process (${deposedByWords(this.childDeposedHolder)}) took the data files; ${what}.`;
     }
-    return `The bot is starting and cannot take requests yet; ${what}. Try again in a moment.`;
+    const cause = childVersionCause();
+    return `The bot is starting and cannot take requests yet; ${what}. ${(cause === null ? null : versionSentence(cause)) ?? 'Try again in a moment.'}`;
   }
 
   /** A read's answer while the child has not opened the data files: the route texts. */
-  private readNotOpenText(): string {
+  private readNotOpenText(what: string): string {
     if (this.childStage === 'waiting') {
       if (this.childWaitCause) return waitingDiskText(this.childWaitCause);
       if (this.childWaitReadCause) return waitingReadText(this.childWaitReadCause);
@@ -2903,7 +2913,7 @@ export class BotManager {
         ? deposedRouteText(this.childDeposedHolder)
         : 'Another process took the data files; nothing was saved. Stop that process or wait until it ends, then try again.';
     }
-    return ROUTE_TEXT.starting;
+    return startingText(what, 'nothing was changed');
   }
 
   /** Queue-first read of one global file in the bot child (the root config, or 'module/file.json' under /data/global). */
@@ -2911,7 +2921,7 @@ export class BotManager {
     if (!this.isRunning() || !this.botProcess) {
       return { ok: false, code: 'bot-down', error: 'bot process is not running' };
     }
-    if (!this.stageReached('shared')) return { ok: false, code: 'starting', error: this.readNotOpenText() };
+    if (!this.stageReached('shared')) return { ok: false, code: 'starting', error: this.readNotOpenText(SHARED_FILES) };
     try {
       return await this.sendIPCMessage('data:global-read', payload, 15000);
     } catch (error) {
@@ -2924,7 +2934,7 @@ export class BotManager {
     if (!this.isRunning() || !this.botProcess) {
       return { ok: false, code: 'bot-down', error: 'bot process is not running' };
     }
-    if (!this.stageReached('guild')) return { ok: false, code: 'starting', error: this.readNotOpenText() };
+    if (!this.stageReached('guild')) return { ok: false, code: 'starting', error: this.readNotOpenText(SERVER_DATA) };
     try {
       return await this.sendIPCMessage('data:guild-read', payload, 15000);
     } catch (error) {

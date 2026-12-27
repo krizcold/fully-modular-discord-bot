@@ -397,10 +397,11 @@ export async function startBootRig(options: RigOptions = {}): Promise<BootRig> {
   void shardBoot.bootShards().then(() => { booted = true; }, error => { process.stderr.write(`${error?.stack}\n`); });
 
   const seen: DiscordState[] = [];
+  const busy = () => open > silent || process.getActiveResourcesInfo().some(kind => kind.startsWith('FSReq'));
   const settle = async (turns = 12): Promise<void> => {
     for (let quiet = 0, i = 0; quiet < turns && i < 200_000; i++) {
       await turn();
-      quiet = open > silent ? 0 : quiet + 1;
+      quiet = busy() ? 0 : quiet + 1;
     }
     await vi.advanceTimersByTimeAsync(0);
     const state = discord.discordState();

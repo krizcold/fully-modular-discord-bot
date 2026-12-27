@@ -28,6 +28,7 @@ const realWarn = console.warn;
 console.warn = (...args) => { warns.push(args.map(String).join(' ')); realWarn(...args); };
 
 const dist = path.join(root, 'dist');
+require(path.join(dist, 'aliasPaths.js')).registerAliasPaths(dist, '');
 const { BotManager } = require(path.join(dist, 'webui', 'botManager.js'));
 const { dataPath } = require(path.join(dist, 'utils', 'dataRoot.js'));
 const { getSafetyManager } = require(path.join(dist, 'utils', 'updateSafety.js'));

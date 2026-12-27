@@ -448,7 +448,10 @@ database, so the version before can still read it and is put back as after any o
 A database that no Bot Manager runs, or whose backup its manager can't make, is changed by hand: make a backup of the
 database, set the bot to Off, update it, set it to Running, then run `smdb data change-schema --backup-made` in its
 console. A bot that has no Bot Manager is updated your own way, then the same command is run in its console and the bot
-is restarted.
+is restarted. Without `--backup-made` the command says which versions it found and changes nothing.
+
+A migration to JSON files refuses a database of another schema version, since it copies only the columns that the bot's
+version knows: start the bot once in Running when the database is older, or update the bot when it is newer.
 
 ## Availability: read this before you rely on it
 

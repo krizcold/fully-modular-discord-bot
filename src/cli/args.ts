@@ -4,7 +4,7 @@
  * unless written as `--flag=value`.
  */
 
-const BOOLEAN_FLAGS = new Set(['json', 'wait', 'follow', 'help', 'emergency', 'force', 'webui', 'scan', 'replace', 'stdin', 'no-wait']);
+const BOOLEAN_FLAGS = new Set(['json', 'wait', 'follow', 'help', 'emergency', 'force', 'webui', 'scan', 'replace', 'stdin', 'no-wait', 'backup-made']);
 
 const VALUE_FLAGS = new Set([
   'body', 'timeout', 'limit', 'file', 'guild', 'category', 'repo', 'user', 'channel', 'values', 'fields', 'options',

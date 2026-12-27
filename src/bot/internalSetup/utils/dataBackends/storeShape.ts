@@ -3,7 +3,7 @@
 
 import { randomBytes } from 'crypto';
 import { provisionSchemaDdl } from './postgresBackend';
-import { schemaSpec } from './schemaSteps';
+import { missingSteps, parseVersionRow, schemaSpec } from './schemaSteps';
 
 /** 'newer': the store holds a later layout, which may have more than the reference where the reference's statements still work. */
 export type ShapeMode = 'provisioned' | 'unversioned' | 'newer';
@@ -983,6 +983,36 @@ export function stepRefusal(to: number, cause: string, from: number, lines: stri
   return versionRefusal(
     `the change of the database to schema version ${to} was rolled back (${cause}); it holds schema version ${from} as before`,
     `${KEPT}correct what the message names, then restart the bot`, lines);
+}
+
+/** The log of a failed try that another one follows. */
+export const tryFailedText = (to: number, message: string, next: number, tries: number): string =>
+  `The change to schema version ${to} failed (${message}) and was rolled back; try ${next} of ${tries} follows`;
+
+/** What `smdb data change-schema` says of an older store when nobody told it that a backup stands. */
+export const backupFirstText = (v: number): string =>
+  `${VERSIONS(v)}. Nothing was changed; make a backup of the database first, then run it again with --backup-made`;
+
+/**
+ * A refusal as `smdb data change-schema` prints it: the reason, then what to do before the next run. Its process serves
+ * nothing and writes no log, so `lines` holds the differences that the reason only counts.
+ */
+export function commandRefusal({ reason, fix, lines }: Refusal): { line: string; lines: string[] } {
+  const line = `${reason}; ${fix.replace(KEPT, '').replace(/restart the bot/g, 'run this command again')}`;
+  return { line: line.replace(/the bot's log lists them/g, 'listed above'), lines: lines.length > REASON_MAX ? lines : [] };
+}
+
+/** Why a migration to JSON files can't read a store with this schema_version row (undefined: none), since it copies the columns that this version knows; null for the bot's own version. */
+export function sourceVersionText(raw: string | undefined): string | null {
+  if (raw === undefined) return "The database holds no schema_version row, so the bot can't confirm that it can read its data";
+  const row = parseVersionRow(raw);
+  const own = schemaSpec().version;
+  const said = (text: string): string => `${text[0].toUpperCase()}${text.slice(1)}`;
+  if (!row) return `The database holds schema version ${raw}, and this version of the bot reads only version ${own}`;
+  if (row.v === own) return null;
+  if (row.v > own) return `${said(VERSIONS(row.v))}; this version of the bot would leave out what version ${row.v} added; update the bot first`;
+  if (missingSteps(row.v) === null) return said(noStepRefusal(row.v).reason);
+  return `${said(VERSIONS(row.v))}; start the bot once in Running, which changes it, then run the migration again`;
 }
 
 const BACKUP_ERROR_MAX = 150;

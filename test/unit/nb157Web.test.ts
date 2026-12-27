@@ -33,7 +33,9 @@ import { LAYOUT_12 } from '../helpers/nb157Layout';
 import { webuiSessions } from '../helpers/nb6WebuiSession';
 import { BOT_DOWN, GUILD, fakeBot, heldRow, isInsert, nb7Rig, resetNb7, writeOf } from '../helpers/nb7Rig';
 import { planGuildChange, planGuildRequest, runGuildRequest, sendGuildChange } from '../../src/webui/utils/guildRequests';
-import { forks, forkLogin } from '../helpers/forkMock';
+import { readServedGuild } from '../../src/webui/utils/servedRead';
+import { forks, forkLogin, forkStage } from '../helpers/forkMock';
+import { freshWriterLock } from '../helpers/nb10Rig';
 
 const A = 'postgres://bot:pw@a.example:5432/bot';
 
@@ -79,6 +81,7 @@ beforeEach(() => {
   forks.exitCode = 0;
   forks.holdExit = false;
   forkLogin.on = true;
+  forkStage.stages = ['shared', 'guild'];
   version = '{"v":10}';
   probes = 0;
   process.env.DISCORD_TOKEN = 'token';
@@ -291,6 +294,69 @@ describe('U9: a change of a server that another machine runs', () => {
   });
 });
 
+describe('U9: a change of a server that no machine runs', () => {
+  const RUN_BY_HAND = 'the database holds schema version 10 and the backup was not made: run smdb data change-schema --backup-made';
+  const NO_ROW = { holder_process: null, holder_node: null, holder_name: null, claim: null, released: null, reserved: null, ttl_ms: null, expires_up_ms: null, renewed_ago_ms: null, node_process_id: null, node_takeover_seconds: null, node_seen_ago_ms: null };
+  let rig: ReturnType<typeof nb7Rig>;
+  let row: Record<string, unknown>;
+  beforeEach(() => {
+    rig = nb7Rig();
+    row = NO_ROW;
+    rig.holder = () => ({ rows: [heldRow({ ...row, schema_version: version })] });
+  });
+  afterEach(() => {
+    resetNb7();
+    setBackendKind(null);
+  });
+  const refusedByBot = async () => {
+    await asVersion12();
+    await reporting({ url: rig.url, reason: RUN_BY_HAND });
+  };
+  const newer = async () => { version = '{"v":13,"reads":12}'; };
+  const routes = [
+    ["this machine's bot answers not-held", { write: () => ({ ok: false, code: 'not-held' }) }],
+    ["this machine's bot is down", { route: BOT_DOWN }],
+  ] as const;
+
+  it.each(routes)('a save names what the bot process says about the version, and no wait for a machine, when %s', async (_name, opts) => {
+    await refusedByBot();
+    const { bot } = fakeBot(opts);
+    expect(await sendGuildChange(bot, await planGuildChange(bot, GUILD, 'write'), writeOf()))
+      .toEqual({ ok: false, code: 'backend-unavailable', error: `This web panel can't use the bot's database, so nothing was saved: ${RUN_BY_HAND}.`, sender: true });
+    expect(rig.connects).toEqual([]);
+  });
+
+  it.each([['expired', { expires_up_ms: '100' }], ['kept for a restart', { released: true }]])('a row that is %s does not hide the version either', async (_name, over) => {
+    await newer();
+    row = over;
+    const { bot } = fakeBot({ route: BOT_DOWN });
+    expect((await sendGuildChange(bot, await planGuildChange(bot, GUILD, 'restore-graveyard'), writeOf())).error)
+      .toBe(`This web panel can't use the bot's database, so nothing was restored: ${TOO_NEW}.`);
+  });
+
+  it.each(['owner', 'member'] as const)('a panel action of the %s: the reason for the owner alone', async audience => {
+    await refusedByBot();
+    const { bot } = fakeBot({ route: BOT_DOWN });
+    const answer = await runGuildRequest(await planGuildRequest(bot, GUILD, 'panel:button', audience), {}, async () => BOT_DOWN);
+    expect(answer).toMatchObject({ status: 503, reply: {
+      success: false, code: 'backend-unavailable',
+      error: audience === 'owner' ? `This web panel can't use the bot's database, so nothing was run: ${RUN_BY_HAND}.` : 'The bot cannot be reached right now; nothing was run. Try again in a moment.',
+    } });
+  });
+
+  it.each([['its own version', '{"v":10}'], ['a newer one that it can read', '{"v":12,"reads":10}'], ['no version row', null]])('with %s the answer is still about the machine', async (_name, raw) => {
+    version = raw;
+    const { bot } = fakeBot({ route: BOT_DOWN });
+    expect(await sendGuildChange(bot, await planGuildChange(bot, GUILD, 'write'), writeOf())).toMatchObject({ code: 'no-holder', error: expect.stringMatching(/^No machine runs this server's shard/) });
+  });
+
+  it('a bot without a stored shard count is answered about the count', async () => {
+    rig.holder = () => ({ rows: [] });
+    const { bot } = fakeBot({ route: BOT_DOWN });
+    expect(await sendGuildChange(bot, await planGuildChange(bot, GUILD, 'write'), writeOf())).toMatchObject({ code: 'no-holder' });
+  });
+});
+
 describe('U9: the answer of a route whose read the version refuses', () => {
   beforeEach(() => { setBackendKind('postgres'); });
   afterEach(() => { setBackendKind(null); });
@@ -355,6 +421,55 @@ describe('U9: the answer of a route whose read the version refuses', () => {
   });
 });
 
+describe('U9: the data of a server while the start waits for its database', () => {
+  const upper = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}.`;
+  const WORK: Array<[string, string, string]> = [
+    ['W1', W1, upper(W1)],
+    ['W2', W2, upper(W2)],
+    ['its backup', BACKUP, 'The bot waits for the backup that is made before its database is changed to schema version 12.'],
+    ['the change', CHANGING, 'The bot changes its database to schema version 12.'],
+  ];
+  const target = { guildId: GUILD, module: 'm', filename: 'a.json', path: dataPath(GUILD, 'm', 'a.json') };
+
+  beforeEach(() => {
+    setBackendKind('postgres');
+    forkStage.stages = ['shared'];
+  });
+  afterEach(() => { setBackendKind(null); });
+
+  const waiting = async (reason?: string) => {
+    await reporting({ url: null, choosing: true, ...(reason === undefined ? {} : { reason }) });
+    await manager.whenStage('shared');
+  };
+  async function restore(): Promise<{ status: number; body: any }> {
+    const router = createGraveyardRoutes(manager) as any;
+    const layer = router.stack.find((l: any) => l.route?.path === '/restore');
+    let status = 200;
+    let body: any;
+    const res = { status(code: number) { status = code; return res; }, json(b: unknown) { body = b; return res; } };
+    await layer.route.stack.at(-1).handle({ params: {}, body: { guildId: GUILD }, query: {} }, res);
+    return { status, body };
+  }
+
+  it.each(WORK)('%s: a read, a save, a graveyard restore and a panel request give the reason and no retry', async (_name, text, reason) => {
+    await waiting(text);
+    const says = (nothing: string) => `Can't read this server's data from the database; ${nothing}. ${reason}`;
+    expect(await readServedGuild(manager, target)).toEqual({ ok: false, status: 503, error: says('nothing was changed') });
+    expect(await sendGuildChange(manager, await planGuildChange(manager, GUILD, 'write'), writeOf()))
+      .toEqual({ ok: false, status: 503, code: 'starting', error: says('nothing was saved') });
+    expect(await restore()).toEqual({ status: 503, body: { success: false, error: says('nothing was restored') } });
+    expect(await manager.getPanelList()).toEqual({ success: false, error: `The bot is starting and cannot take requests yet; nothing was sent to it. ${reason}` });
+  });
+
+  it.each([['no reason', undefined], ['another reason', 'choosing the main database']])('a start that reports %s keeps the text with the retry', async (_name, reason) => {
+    await waiting(reason);
+    const starting = 'The bot is starting and has not opened its data files yet; nothing was saved. Try again in a moment.';
+    expect(await readServedGuild(manager, target)).toEqual({ ok: false, status: 503, error: starting });
+    expect((await planGuildChange(manager, GUILD, 'write')).reply).toMatchObject({ code: 'starting', error: starting });
+    expect((await manager.getPanelList()).error).toBe('The bot is starting and cannot take requests yet; nothing was sent to it. Try again in a moment.');
+  });
+});
+
 describe('U9: a save of the web UI', () => {
   const CATEGORY = 'nb157web';
   const KEY = `global/${CATEGORY}/t.json`;
@@ -386,6 +501,27 @@ describe('U9: a save of the web UI', () => {
     expect(s.rows.docs.has(KEY)).toBe(false);
     expect(s.sessions()).toBe(0);
     expect(rowQueue.entryOf(KEY)).toMatchObject({ state: 'queued', cause: `the web panel cannot use the bot's main database now: ${TOO_NEW}` });
+  });
+
+  it.each([
+    ['an older one that the bot changes at its next start', '{"v":10}', asVersion12, OLDER],
+    ['one it cannot read', '{"v":13,"reads":12}', noBot, TOO_NEW.replace('; nothing was changed', '')],
+  ])('into a database replaced by %s: the answer gives the reason and no retry', async (_name, raw, before, reason) => {
+    freshWriterLock('webui');
+    await before();
+    version = before === asVersion12 ? '{"v":12,"reads":10}' : '{"v":10}';
+    expect(await settled()).toMatchObject({ entry: A });
+    version = raw;
+    const reply = await manager.runLocalOp('write', async () => {
+      expect(writeRawAtomicTracked(FILE, '{"a":1}')).toEqual({ accepted: true });
+      await vi.waitFor(() => expect(rowQueue.entryOf(KEY)?.triesFailed).toBeGreaterThanOrEqual(1));
+      return { ok: true, result: 1 };
+    });
+    freshWriterLock('webui');
+    expect(reply).toEqual({
+      ok: false, status: 503, code: 'disk',
+      error: `The database did not take the write of t.json, so your change was not saved. The web panel cannot use the bot's main database now: ${reason}.`,
+    });
   });
 
   it('into a newer version it can read is stored', async () => {

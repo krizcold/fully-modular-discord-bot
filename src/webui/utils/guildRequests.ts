@@ -247,7 +247,7 @@ export interface Plan {
 
 export type CheckAnswer =
   | { kind: 'held'; holder: RemoteHolder; thisNode: boolean }
-  | { kind: 'no-holder'; check: HolderCheck }
+  | { kind: 'no-holder'; check: HolderCheck; refusal?: string }
   | { kind: 'failed'; error: unknown };
 
 /** Decision 4's holder check on the reader pool, bounded by the deadline. */
@@ -258,16 +258,17 @@ export async function runHolderCheck(guildId: string, deadline = performance.now
     const res = await deps.holderOf(guildId, Math.max(0, Math.min(CHECK_BOUND_MS, deadline - performance.now())));
     const url = res.url ?? current;
     const check = holderStateOf(res.rows);
+    const refusal = versionRefusal(res.rows[0]?.schema_version, url);
+    const refused = refusal === null ? {} : { refusal };
     if (check.kind === 'row' && check.state === 'held') {
       const here = deps.nodeId();
-      const refusal = versionRefusal(res.rows[0].schema_version, url);
       return {
         kind: 'held',
-        holder: { shardCount: check.shardCount, shardId: check.shardId, processId: check.holderProcess!, name: check.holderName!, url, ...(refusal === null ? {} : { refusal }) },
+        holder: { shardCount: check.shardCount, shardId: check.shardId, processId: check.holderProcess!, name: check.holderName!, url, ...refused },
         thisNode: here !== null && check.holderNode === here,
       };
     }
-    return { kind: 'no-holder', check };
+    return { kind: 'no-holder', check, ...refused };
   } catch (error) {
     return { kind: 'failed', error };
   }
@@ -281,7 +282,8 @@ function noHolderText(check: HolderCheck, saved: string): string {
   return NB7_TEXTS.noRow(check.shardId, check.shardCount, saved);
 }
 
-function noHolderReply(check: HolderCheck, op: GuildRequestOp): any {
+function noHolderReply({ check, refusal }: { check: HolderCheck; refusal?: string }, op: GuildRequestOp): any {
+  if (refusal !== undefined) return { ok: false, code: 'backend-unavailable', error: NB7_TEXTS.otherVersion(refusal, OP_WORDS[op]), sender: true };
   return { ok: false, code: 'no-holder', error: noHolderText(check, OP_WORDS[op]), sender: true };
 }
 
@@ -310,7 +312,7 @@ export async function planGuildChange(botManager: BotManager, guildId: string, o
   const nb10 = route.route === undefined ? route : { ok: false, status: 503, code: 'bot-down', error: 'the bot process is not running' };
   const check = await runHolderCheck(guildId, deadline);
   if (check.kind === 'held' && !check.thisNode) return { kind: 'request', op, deadline, holder: check.holder };
-  if (check.kind === 'no-holder') return refuse(noHolderReply(check.check, op));
+  if (check.kind === 'no-holder') return refuse(noHolderReply(check, op));
   return refuse(nb10);
 }
 
@@ -323,7 +325,7 @@ export async function switchOnNotHeld(plan: Plan, guildId: string): Promise<void
     return;
   }
   plan.kind = 'refuse';
-  plan.reply = check.kind === 'no-holder' ? noHolderReply(check.check, plan.op) : checkFailedReply(check.error, plan.op);
+  plan.reply = check.kind === 'no-holder' ? noHolderReply(check, plan.op) : checkFailedReply(check.error, plan.op);
 }
 
 /** Sends a planned change: NB10's route for a JSON bot or a local plan, the request route otherwise. */
@@ -1199,6 +1201,10 @@ async function toRequestRoute(plan: PanelPlan, localAnswer: PanelAnswer | null):
     return { ...next, kind: 'request', holder: check.holder };
   }
   if (check.kind === 'no-holder') {
+    if (check.refusal !== undefined) {
+      const error = owner ? PANEL_TEXTS.otherVersion(plan.op, check.refusal) : PANEL_TEXTS.unreachableMember;
+      return { ...next, kind: 'refuse', answer: { status: 503, reply: { success: false, code: 'backend-unavailable', error } } };
+    }
     return { ...next, kind: 'refuse', answer: { status: 503, reply: { success: false, code: 'no-holder', error: owner ? noHolderText(check.check, nothingSaid) : PANEL_TEXTS.noHolderMember } } };
   }
   const failure = failureOf(check.error);

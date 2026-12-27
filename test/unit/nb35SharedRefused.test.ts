@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // runs. The op and the read are not run, no SQL reaches the database and the shared file on disk is left as it is. A
 // JSON bot whose DATA_BACKEND or marker was refused answers the same way, and the web UI answers code refused with 503.
 
-const ctl = vi.hoisted(() => ({ refusal: null as string | null, mode: 'postgres' as 'postgres' | 'file', reads: 0 }));
+const ctl = vi.hoisted(() => ({ refusal: null as string | null, work: null as string | null, mode: 'postgres' as 'postgres' | 'file', reads: 0 }));
 vi.mock('fs', async orig => (await import('../helpers/forwardingFs')).forwardingFs(await orig<any>()));
 vi.mock('../../src/bot/internalSetup/utils/writerLock', async orig => ({
   ...(await orig<any>()),
@@ -34,7 +34,7 @@ vi.mock('../../src/bot/internalSetup/utils/dataBackends/boot', async orig => {
   return {
     ...real,
     getDataBootStatus: () => (ctl.refusal === null
-      ? real.getDataBootStatus()
+      ? { ...real.getDataBootStatus(), work: ctl.work === null ? null : { state: 'waiting', text: ctl.work } }
       : { mode: ctl.mode, state: 'refused', refusalReason: ctl.refusal, waitReason: null }),
   };
 });
@@ -63,6 +63,7 @@ let captured: Listener | null = null;
 beforeEach(async () => {
   await m.setup();
   ctl.refusal = null;
+  ctl.work = null;
   ctl.mode = 'postgres';
   ctl.reads = 0;
   fs.mkdirSync(path.dirname(m.file('a.json')), { recursive: true });
@@ -138,6 +139,14 @@ describe('guards', () => {
       code: 'starting',
       error: 'The bot is starting and is bringing the shared files up to date from the database; nothing was saved. Try again in a moment.',
     });
+  });
+
+  it('a bot that waits for its database to be changed gives that reason and no retry (NB157)', async () => {
+    ctl.work = 'it waits for the backup that is made before its database is changed to schema version 12';
+    const reason = 'The bot waits for the backup that is made before its database is changed to schema version 12.';
+    expect(await ask('shared:op', op)).toEqual({ ok: false, code: 'starting', error: `Can't read the shared files from the database; nothing was saved. ${reason}` });
+    expect(await ask('data:global-read', read)).toEqual({ ok: false, code: 'starting', error: `Can't read the shared files from the database; nothing was changed. ${reason}` });
+    expect(m.state.pg.sent).toEqual([]);
   });
 
   it('a JSON bot whose data layer is not refused is not gated', async () => {

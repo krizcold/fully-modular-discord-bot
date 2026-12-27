@@ -1,5 +1,7 @@
 import { createHash } from 'crypto';
 
+import { SCHEMA_VERSION } from '../../src/bot/internalSetup/utils/dataBackends/postgresBackend';
+
 // An in-memory stand-in for the statements NB3's job sends (dataMigration.ts). A transaction works on a copy of the
 // schemas and COMMIT puts the copy in place; locks are not modelled. Tests script failures by statement text.
 
@@ -16,6 +18,8 @@ export interface FakeStore {
   ownerChannel?: string;
   /** The store_lineage row's value (NB62); absent for no row. */
   lineage?: string;
+  /** The schema_version row's value; absent for the bot's own version, null for no row. */
+  schemaVersion?: string | null;
   /** NB23's owner-message:<key> rows of meta: key, value and updated_at (a Date). */
   ownerKeys?: Row[];
   /** Row 1 of the reshard table, written by provisioning's seed. */
@@ -244,6 +248,12 @@ export class FakeClient {
       const s = this.store(lineageRead[1]);
       if (s.noMeta) throw pgError('42P01', `relation "${lineageRead[1]}.meta" does not exist`);
       return { rows: s.lineage === undefined ? [] : [{ value: s.lineage }] };
+    }
+    const versionRead = /SELECT value FROM "?([a-z0-9_]+)"?\.meta WHERE key = 'schema_version'/.exec(sql);
+    if (versionRead) {
+      const s = this.store(versionRead[1]);
+      if (s.noMeta) throw pgError('42P01', `relation "${versionRead[1]}.meta" does not exist`);
+      return { rows: s.schemaVersion === null ? [] : [{ value: s.schemaVersion ?? `{"v":${SCHEMA_VERSION}}` }] };
     }
     const channelRead = /SELECT value FROM "?([a-z0-9_]+)"?\.meta WHERE key = 'owner_channel'/.exec(sql);
     if (channelRead) {

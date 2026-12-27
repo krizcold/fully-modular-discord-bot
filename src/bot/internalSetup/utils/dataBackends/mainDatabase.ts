@@ -6,6 +6,7 @@ import type { RetireOutcome } from './backend';
 import { machineList, sortedMachines, type NoticeRead } from '../../../../utils/ownerMessages';
 import { SAVE_ORDER_READ_SQL, saveOrderOf, type SaveOrderRow } from '../../fleet/saveOrderSql';
 import { lineageOf } from './storeLineage';
+import { namesSchemaVersion } from './storeShape';
 import {
   heldBack, memoryTieFile, recordsOf, replacedBy, sameServer, SEEN_FILE_SHOWN, seenOf, servers, TIE_FILE_SHOWN, TieKeeper, unaccounted, writable,
   type KeptPass, type Seen, type SeenMain, type StandingSide, type TieRecord, type Ties,
@@ -331,10 +332,25 @@ export const refusedByRecord = (reason: string): boolean => reason.includes(TIE_
 
 export const READER_ERROR = 'data backend unreachable';
 
+const reasonOf = (cause: string): string => (cause.startsWith(`${READER_ERROR} (`) ? cause.slice(READER_ERROR.length + 2, -1) : cause);
+
+/** A cause that names the database's schema version, as a sentence; null for any other cause. */
+export function versionSentence(cause: string): string | null {
+  if (!namesSchemaVersion(cause)) return null;
+  const why = reasonOf(cause).replace(/; nothing was changed$/, '').replace(/^it /, 'the bot ');
+  return `${why[0].toUpperCase()}${why.slice(1)}.`;
+}
+
+/** The answer to a read or a save that the database's version refuses or a change of it holds back; null for any other cause. */
+export function versionText(cause: string, what: string, nothing: string): string | null {
+  const why = versionSentence(cause);
+  return why === null ? null : `Can't read ${what} from the database; ${nothing}. ${why}`;
+}
+
 /** The answer to a read or a save that a record of a tie or of a newer main refuses; null for any other cause. */
 export function recordRefusalText(cause: string, what: string, nothing: string): string | null {
   if (!refusedByRecord(cause)) return null;
-  const why = cause.startsWith(`${READER_ERROR} (`) ? cause.slice(READER_ERROR.length + 2, -1) : cause;
+  const why = reasonOf(cause);
   return `Can't read ${what} from the database; ${nothing}. ${why[0].toUpperCase()}${why.slice(1)}.`;
 }
 

@@ -36,6 +36,8 @@ Fleet:     fleet state
 Data:      bundle export <guildId> <file> | bundle import <file>
            data migrate --to postgres|file   (bot stopped; exits 0 only when the migration is done)
            data provision   (creates an empty store in the database DATA_BACKEND_URL names, without serving it)
+           data change-schema [--backup-made]   (says whether the database needs this bot's schema version; with the
+            flag, which says that you made a backup of the database, it changes the database to that version)
            graveyard list | graveyard restore <guildId> [retiredAt | --retired-at MS] [--replace]
 Backups:   backups list | backups restore <name> | backups settings --body '{"enabled":true,"hour":4,"expected":{...}}'
            (backups restore waits until the restore ends or stops on a disk error, at most 2 hours; exits 0 only when it finished;
