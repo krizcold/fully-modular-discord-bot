@@ -216,6 +216,7 @@ async function postgresBackend(latch: string | null): Promise<any> {
   backend.latched = latch;
   const own: Record<string, unknown> = {
     latchReason: () => backend.latched,
+    databaseNote: () => null,
     connectionState: () => ({ state: backend.latched ? 'latched' : 'ready' }),
     chosenEntry: () => 'postgresql://db/x',
     databaseEpoch: () => 1,

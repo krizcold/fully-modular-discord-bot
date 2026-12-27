@@ -418,10 +418,10 @@ export class ScratchBuildFailed extends Error {
 }
 
 /**
- * Decision 7's boundary: inside the caller's open transaction (after its SET LOCALs), makes the scratch schema from the
- * bot's DDL, reads both catalogs, rolls the scratch back and compares. Sends no BEGIN, COMMIT or ROLLBACK.
+ * The catalog of a new store of this bot, named smdb_data: made as a scratch schema from the bot's DDL inside the
+ * caller's open transaction (after its SET LOCALs), read and rolled back.
  */
-export async function checkShape(client: Query, mode: ShapeMode): Promise<ShapeCheck> {
+export async function readReference(client: Query): Promise<Catalog> {
   const scratch = `smdb_shape_${randomBytes(6).toString('hex')}`;
   await client.query('SAVEPOINT shape');
   try {
@@ -433,9 +433,15 @@ export async function checkShape(client: Query, mode: ShapeMode): Promise<ShapeC
     throw new ScratchBuildFailed(e.code, String(e.message ?? ''));
   }
   const reference = substituteScratch(await readCatalog(client, scratch), scratch);
-  const found = await readCatalog(client, 'smdb_data');
   await client.query('ROLLBACK TO SAVEPOINT shape');
   await client.query('RELEASE SAVEPOINT shape');
+  return reference;
+}
+
+/** Decision 7's boundary: compares the store's catalog with the reference's. Sends no BEGIN, COMMIT or ROLLBACK. */
+export async function checkShape(client: Query, mode: ShapeMode): Promise<ShapeCheck> {
+  const reference = await readReference(client);
+  const found = await readCatalog(client, 'smdb_data');
   return { ...compareShapes(found, reference, mode), reference: reference.relations };
 }
 
@@ -720,7 +726,7 @@ export function compareShapes(found: Catalog, reference: Catalog, mode: ShapeMod
 // THE TEXTS (section 3)
 // ============================================================================
 
-function listed(lines: string[]): string {
+export function listed(lines: string[]): string {
   const shown = lines.slice(0, REASON_MAX).join('; ');
   return lines.length > REASON_MAX ? `${shown}; and ${lines.length - REASON_MAX} more (the bot's log lists them)` : shown;
 }
@@ -903,10 +909,11 @@ export function freshVersionRefusal(cause: string): Refusal {
 
 /**
  * A store of the right shape and version whose meta has no store_id row, while this machine's marker records the store
- * id of the deployment's store: the identity check could not tell it apart from another database.
+ * id of the deployment's store: the identity check could not tell it apart from another database. older: the schema
+ * version of a store that was not compared.
  */
-export function storeIdRefusal(markerStoreId: string, newer = false): Refusal {
-  const reason = `the database's smdb_data ${matchWords(newer)} but smdb_data.meta holds no store_id row, and this machine's /data/.backend.json records store ${markerStoreId}, so this bot can't confirm that this database holds that store`;
+export function storeIdRefusal(markerStoreId: string, newer = false, older?: number): Refusal {
+  const reason = `the database's smdb_data ${older === undefined ? matchWords(newer) : `holds schema version ${older}`} but smdb_data.meta holds no store_id row, and this machine's /data/.backend.json records store ${markerStoreId}, so this bot can't confirm that this database holds that store`;
   const literal = JSON.stringify(markerStoreId).replace(/'/g, "''");
   return {
     header: `schema-mismatch: ${reason}; refusing to serve`,
@@ -949,14 +956,19 @@ export function noReaderRefusal(v: number, stale = false): Refusal {
   };
 }
 
-/** Tables and sequences of smdb_data (named without the schema) that the role can't alter. */
-export function ownerRefusal(role: string, names: string[]): Refusal {
+/** Tables and sequences of smdb_data (named without the schema) that the role can't alter; creates: whether it may make new ones there. */
+export function ownerRefusal(role: string, names: string[], creates = true): Refusal {
   const shown = names.slice(0, REASON_MAX).map(name => `smdb_data.${name}`).join(', ');
   const more = names.length > REASON_MAX ? ` and ${names.length - REASON_MAX} more (the bot's log lists them)` : '';
+  const lacks = [...(names.length ? [`does not own ${shown}${more}`] : []), ...(creates ? [] : ['lacks CREATE on the schema smdb_data'])].join(' and ');
+  const by = names.length === 0 ? 'as the owner of smdb_data or a superuser'
+    : creates ? `as a superuser, or as their owner when it is a member of ${role}` : `as a superuser, or as the owner of smdb_data and its tables when it is a member of ${role}`;
+  // The GRANT comes first: a new owner of a table has to have CREATE on its schema.
+  const statements = [...(creates ? [] : [`GRANT CREATE ON SCHEMA smdb_data TO ${role}`]), ...names.map(name => `ALTER TABLE smdb_data.${name} OWNER TO ${role}`)];
   return versionRefusal(
-    `this bot's database role ${role} does not own ${shown}${more}, so it can't change them to schema version ${schemaSpec().version}; nothing was changed`,
-    `${KEPT}as a superuser, or as their owner when it is a member of ${role}, run ${names.map(name => `ALTER TABLE smdb_data.${name} OWNER TO ${role}`).join('; ')}, then restart the bot`,
-    names.map(name => `this bot's database role ${role} does not own smdb_data.${name}`));
+    `this bot's database role ${role} ${lacks}, so it can't change ${names.length ? 'them' : 'the database'} to schema version ${schemaSpec().version}; nothing was changed`,
+    `${KEPT}${by}, run ${statements.join('; ')}, then restart the bot`,
+    [...names.map(name => `does not own smdb_data.${name}`), ...(creates ? [] : ['lacks CREATE on the schema smdb_data'])].map(line => `this bot's database role ${role} ${line}`));
 }
 
 /** An older store of a bot without a Bot Manager, which would make the backup that comes before the change. */
@@ -966,18 +978,42 @@ export function noBackupRefusal(v: number): Refusal {
     "Make a backup of the database with your own tool, run smdb data change-schema --backup-made in the bot's console, then restart the bot");
 }
 
-/** The change to version `to` was rolled back, so the store holds version `from` as before. */
-export function stepRefusal(to: number, cause: string, from: number): Refusal {
+/** The change to version `to` was rolled back, so the store holds version `from` as before; lines: the differences for the log. */
+export function stepRefusal(to: number, cause: string, from: number, lines: string[] = []): Refusal {
   return versionRefusal(
     `the change of the database to schema version ${to} was rolled back (${cause}); it holds schema version ${from} as before`,
-    `${KEPT}correct what the message names, then restart the bot`);
+    `${KEPT}correct what the message names, then restart the bot`, lines);
 }
 
-/** An older store that has steps to this bot's version, while the bot can't run them yet. */
-export function notBuiltRefusal(v: number): Refusal {
-  return versionRefusal(`${VERSIONS(v)}. The change from ${v} to ${schemaSpec().version} is not built yet, so nothing was changed`,
-    `${KEPT}run the version of the bot that uses schema version ${v}`);
-}
+const BACKUP_ERROR_MAX = 150;
+const noBackupMade = (v: number, error: string, way: string): string => {
+  const line = error.replace(/\s+/g, ' ').trim();
+  const shown = line.length <= BACKUP_ERROR_MAX ? line : `${line.slice(0, BACKUP_ERROR_MAX - 3).replace(/[\ud800-\udbff]$/, '')}...`;
+  return `no backup of the database could be made (${shown}), so it was not changed. It holds schema version ${v} and this version of the bot uses ${schemaSpec().version}. ${way}`;
+};
+
+/** What the bot says of itself while its database is changed or it waits for that; the manager takes 500 characters. */
+export const schemaWorkTexts = {
+  waits: (to: number): string => `it waits for the backup that is made before its database is changed to schema version ${to}`,
+  changes: (to: number): string => `it changes its database to schema version ${to}`,
+  failed: (to: number, message: string, next: number, tries: number): string =>
+    `the change of its database to schema version ${to} failed (${message}); try ${next} of ${tries} follows`,
+  otherDatabase: (v: number): string =>
+    `${VERSIONS(v)}. The bot of the machine whose Bot Manager runs that database changes it: update the bot there first, then this one. When no Bot Manager runs it: ${BY_HAND}`,
+  noBackup: (v: number, error: string): string => noBackupMade(v, error, `When the Bot Manager can't make one: ${BY_HAND}`),
+  oldManager: (v: number): string =>
+    noBackupMade(v, "this machine's Bot Manager does not know this request", 'Update the Bot Manager first, then the bot'),
+};
+
+/** Whether a text is about the schema version of the database: a refusal for it, or the work above. */
+export const namesSchemaVersion = (text: string): boolean => text.includes('schema version ');
+
+/** What an online bot says of a database that was changed for it (backup null: a person made it), or that a newer version changed. */
+export const databaseNotes = {
+  changed: (from: number, to: number, backup: string | null): string =>
+    `The database was changed from schema version ${from} to ${to} for this version${backup === null ? '' : `. The backup made before it is ${backup}`}`,
+  newer: (v: number): string => `The database holds schema version ${v}, which this version of the bot can read (its own is ${schemaSpec().version})`,
+};
 
 export const NO_STORE_MADE = 'so this bot made no store there';
 export const noStoreStep = (markerStoreId: string): string =>

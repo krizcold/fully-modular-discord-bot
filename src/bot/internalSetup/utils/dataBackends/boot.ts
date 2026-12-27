@@ -9,6 +9,7 @@ import { randomUUID } from 'crypto';
 import { Client as PgClient } from 'pg';
 import { PostgresBackend, checkMoveTarget } from './postgresBackend';
 import { schemaSpec } from './schemaSteps';
+import { askSchemaBackup, type SchemaWork } from '../schemaBackup';
 import { MainChooser, mainTagOf, probePass, setMainChooser, settleRetires, stepLayers, type ChooserDeps, type StoreReport } from './mainDatabase';
 import { tieKeeper } from './tieRecord';
 import { addressListInUse, parseAddressList, pgConfig, showEntry } from '../../../../utils/databaseAddress';
@@ -44,12 +45,14 @@ export interface DataBootStatus {
   waitReason: string | null;
   /** While 'starting': the wait is for a token Discord accepts, since it refused the read of the switch notices. */
   tokenRefused?: true;
+  /** While 'starting': the bot changes its database to its own schema version, or waits for that. */
+  work: SchemaWork | null;
 }
 
-let bootStatus: DataBootStatus = { mode: 'file', state: 'file', refusalReason: null, waitReason: null };
+let bootStatus: DataBootStatus = { mode: 'file', state: 'file', refusalReason: null, waitReason: null, work: null };
 
 export function getDataBootStatus(): DataBootStatus {
-  const status = bootStatus.state === 'starting' ? bootStatus : { ...bootStatus, waitReason: null, tokenRefused: undefined };
+  const status = bootStatus.state === 'starting' ? bootStatus : { ...bootStatus, waitReason: null, tokenRefused: undefined, work: null };
   return status.state === 'refused' ? status : { ...status, refusalReason: null };
 }
 
@@ -96,6 +99,8 @@ const SETTING_FIX = 'Gates stay closed; fix DATA_BACKEND/DATA_BACKEND_URL in the
 function refuse(reason: string, mode: DataBackendKind = bootStatus.mode, fix = SETTING_FIX): void {
   bootStatus = { ...bootStatus, mode, state: 'refused', refusalReason: reason };
   closeGuildWrites();
+  // The web UI keeps the address for its reads, and answers a save with the reason.
+  if (lastReport !== null && lastReport.url !== null && !lastReport.held) reportStore({ ...lastReport, reason }, lastReport.tag);
   console.error(`[Data] REFUSING to serve: ${reason}`);
   console.error(`[Data] ${fix}`);
 }
@@ -185,18 +190,18 @@ export function mainChooserDeps(): ChooserDeps {
 }
 
 function startPostgresRuntime(chooser: MainChooser = new MainChooser(mainChooserDeps())): PostgresBackend {
-  const backend = new PostgresBackend({ chooser, markerStoreId: readMarkerStoreId, nodeId: getNodeId });
+  const backend = new PostgresBackend({ chooser, markerStoreId: readMarkerStoreId, nodeId: getNodeId, backup: askSchemaBackup });
   setMainChooser(chooser);
   tagChooser = chooser;
   lastReport = null;
   reportStore({ url: null, choosing: true });
-  bootStatus = { ...bootStatus, mode: 'postgres', state: 'starting', waitReason: null, tokenRefused: undefined };
+  bootStatus = { ...bootStatus, mode: 'postgres', state: 'starting', waitReason: null, tokenRefused: undefined, work: null };
   const ws = initWorkingSet(backend);
   setGuildDataBackend(backend);
   wireDatabaseSteps(backend, chooser, ws);
   backend.start();
   void chooser.awaitChoice().then(entry => {
-    if (entry !== null) reportStore({ url: entry });
+    if (entry !== null && !bootStatus.work) reportStore({ url: entry });
   });
   void verifyIdentityLoop(chooser, backend, initDataReadiness(backend, ws, { held: true }));
   return backend;
@@ -204,9 +209,22 @@ function startPostgresRuntime(chooser: MainChooser = new MainChooser(mainChooser
 
 /** Decisions 11 to 13: the step's hooks, the hold's reports and the move's steps owned outside the backend. */
 function wireDatabaseSteps(backend: PostgresBackend, chooser: MainChooser, ws: WorkingSetManager): void {
-  backend.onHoldChanged(words => {
+  // While the layout is changed the web UI gets the reason in place of the address, so it does not work on the old one.
+  let held: string | null = null;
+  const reportDatabase = (): void => {
+    // The chooser reported why the address no longer counts, and reports the next one.
+    if (backend.latchReason() !== null) return;
     const url = backend.chosenEntry();
-    reportStore(words === null ? { url } : { url, held: true, reason: words });
+    if (bootStatus.work) reportStore({ url: null, choosing: true, reason: bootStatus.work.text });
+    else reportStore(held === null ? { url } : { url, held: true, reason: held });
+  };
+  backend.onHoldChanged(words => {
+    held = words;
+    reportDatabase();
+  });
+  backend.onSchemaWork(work => {
+    bootStatus = { ...bootStatus, work };
+    reportDatabase();
   });
   chooser.attach(backend, {
     stopServing: reason => stepLayers.stopServing(reason),
@@ -263,9 +281,10 @@ async function verifyIdentityLoop(chooser: MainChooser, backend: PostgresBackend
   let logged = false;
   let lateLogged = false;
   let waitsFor = '';
-  const since = performance.now();
+  let since = performance.now();
   for (;;) {
     if (ended()) return;
+    if (bootStatus.work) since = performance.now();
     let askedWhilePending = false;
     if (!identityOk) {
       askedWhilePending = run.schema === 'pending';

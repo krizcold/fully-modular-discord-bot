@@ -32,6 +32,7 @@ vi.mock('../../src/bot/internalSetup/utils/dataBackends/postgresBackend', async 
     stop() { return Promise.resolve(); }
     provisionVerdict() { return h.verdict === 'never' ? new Promise(() => {}) : Promise.resolve(h.verdict); }
     onHoldChanged() {}
+    onSchemaWork() {}
     setMoveSteps() {}
     chosenEntry() { return 'postgresql://u:p@db:5432/bot'; }
   },

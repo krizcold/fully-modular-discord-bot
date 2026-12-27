@@ -197,11 +197,11 @@ describe('a provisioned store of the right shape', () => {
     const ddl = frozenSchema().slice(1).map(s => s.replaceAll('smdb_data', scratch));
     expect(sent.slice(12, 12 + ddl.length)).toEqual(ddl);
     expect(sent.filter(s => /^INSERT\b/.test(s) && s.includes(scratch))).toEqual([]);
-    const reads = sent.slice(12 + ddl.length, 20 + ddl.length);
-    expect(reads.map(whichCatalog)).toEqual(['relations', 'columns', 'constraints', 'rules', 'relations', 'columns', 'constraints', 'rules']);
-    expect(sent.slice(20 + ddl.length).map(s => s.split('(')[0].trim())).toEqual([
-      'ROLLBACK TO SAVEPOINT shape',
-      'RELEASE SAVEPOINT shape',
+    const catalog = ['relations', 'columns', 'constraints', 'rules'];
+    expect(sent.slice(12 + ddl.length, 16 + ddl.length).map(whichCatalog)).toEqual(catalog);
+    expect(sent.slice(16 + ddl.length, 18 + ddl.length)).toEqual(['ROLLBACK TO SAVEPOINT shape', 'RELEASE SAVEPOINT shape']);
+    expect(sent.slice(18 + ddl.length, 22 + ddl.length).map(whichCatalog)).toEqual(catalog);
+    expect(sent.slice(22 + ddl.length).map(s => s.split('(')[0].trim())).toEqual([
       "SELECT 1 FROM ONLY smdb_data.meta WHERE key = 'store_id'",
       'INSERT INTO smdb_data.claim_clock',
       'INSERT INTO smdb_data.reshard',
@@ -363,7 +363,9 @@ describe('a provisioned store with a difference', () => {
       catalog: (schema, which) => (which === 'relations' && schema === 'smdb_data' ? [relRow('meta', 'r'), relRow('x', 'r')] : which === 'relations' ? [relRow('meta', 'r')] : []),
     });
     await internals(backend).provision();
-    expect(sent.slice(-3)).toEqual(['ROLLBACK TO SAVEPOINT shape', 'RELEASE SAVEPOINT shape', 'ROLLBACK']);
+    expect(sent.slice(-7, -5)).toEqual(['ROLLBACK TO SAVEPOINT shape', 'RELEASE SAVEPOINT shape']);
+    expect(sent.slice(-5, -1).map(whichCatalog)).toEqual(['relations', 'columns', 'constraints', 'rules']);
+    expect(sent.at(-1)).toBe('ROLLBACK');
     expect(sent.filter(s => /^(INSERT|CREATE|UPDATE|DELETE|ALTER)\b/.test(s) && /smdb_data\./.test(s))).toEqual([]);
     expect(await backend.provisionVerdict()).toEqual({
       state: 'shape',
@@ -445,7 +447,9 @@ describe('a fresh database', () => {
     expect(sent.slice(at + 2, at + 2 + own.length)).toEqual(own);
     expect(sent[at + 2 + own.length]).toBe('SAVEPOINT shape');
     expect(SCRATCH.test(sent[at + 3 + own.length])).toBe(true);
-    const tail = sent.slice(sent.indexOf('RELEASE SAVEPOINT shape'));
+    const read = sent.indexOf('RELEASE SAVEPOINT shape') + 1;
+    expect(sent.slice(read, read + 4).map(whichCatalog)).toEqual(['relations', 'columns', 'constraints', 'rules']);
+    const tail = sent.slice(read + 3);
     expect(tail.length).toBe(8);
     expect(FOUND.test(tail[1])).toBe(true);
     expect(tail.slice(2, 4)).toEqual(FROZEN.ddl.filter(s => s.startsWith('INSERT')).map(s => s.trim()));
@@ -475,7 +479,8 @@ describe('a fresh database', () => {
       "[PostgresBackend] schema-mismatch: this bot's database role smdb_bot lacked 17 privilege(s) on the schema it made in the database, so it was rolled back before it was committed (default privileges set with ALTER DEFAULT PRIVILEGES, or an event trigger, take them from new tables); refusing to serve",
       ...lines.map(l => `[PostgresBackend] schema difference: ${l}`),
     ]);
-    expect(sent.slice(-3)).toEqual(['RELEASE SAVEPOINT shape', sent[sent.length - 2], 'ROLLBACK']);
+    expect(whichCatalog(sent[sent.length - 3])).toBe('rules');
+    expect(sent.at(-1)).toBe('ROLLBACK');
     expect(FOUND.test(sent[sent.length - 2])).toBe(true);
     expect(sent.filter(s => /^INSERT\b/.test(s))).toEqual([]);
     expect(sent).not.toContain('COMMIT');
@@ -556,7 +561,8 @@ describe('checkShape on its own', () => {
     expect(result.differences).toEqual([]);
     expect(sent.filter(s => /^(BEGIN|COMMIT|ROLLBACK)\b/.test(s) && !/SAVEPOINT/.test(s))).toEqual([]);
     expect(sent[0]).toBe('SAVEPOINT shape');
-    expect(sent.slice(-2)).toEqual(['ROLLBACK TO SAVEPOINT shape', 'RELEASE SAVEPOINT shape']);
+    expect(sent.slice(-6, -4)).toEqual(['ROLLBACK TO SAVEPOINT shape', 'RELEASE SAVEPOINT shape']);
+    expect(sent.slice(-4).map(whichCatalog)).toEqual(['relations', 'columns', 'constraints', 'rules']);
     expect(sent.filter(s => /\b(FROM|INTO|UPDATE|TABLE)\s+(ONLY\s+)?smdb_data\./.test(s))).toEqual([]);
   });
 });

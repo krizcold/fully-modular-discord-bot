@@ -23,6 +23,9 @@ export interface VersionRow {
   reads: number;
 }
 
+/** A step runs only after a backup that ended at most this long ago. */
+export const SCHEMA_BACKUP_MAX_AGE_MS = 10 * 60_000;
+
 let setSpec: SchemaSpec | null = null;
 
 /** The product's layout, or the one a test set. */

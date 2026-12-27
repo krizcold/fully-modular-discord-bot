@@ -50,6 +50,10 @@ interface Facts {
   /** Discord refused the login for an intent, and this process does not try again. */
   intentsRefused: string | null;
   bootWait: { since: number; cause: string } | null;
+  /** The bot changes its database to its own schema version, or waits for that. */
+  dataWork: { state: 'starting' | 'waiting'; text: string } | null;
+  /** What an online bot says of its database. */
+  databaseNote: () => string | null;
   latchReason: () => string | null;
   loginRefused: () => boolean;
   /** Why the leave under way does not restart the process yet (NB130); null when nothing but its saves holds it. */
@@ -59,7 +63,7 @@ interface Facts {
 
 const noFacts = (): Facts => ({
   tokenRefused: false, dataRefusal: null, databaseStop: null, emptyPlan: null, bootEnded: false, client: null,
-  closed: new Map(), intentsRefused: null, bootWait: null, latchReason: () => null, loginRefused: () => false,
+  closed: new Map(), intentsRefused: null, bootWait: null, dataWork: null, databaseNote: () => null, latchReason: () => null, loginRefused: () => false,
   restartHeld: () => null, leftOut: () => null,
 });
 
@@ -104,15 +108,17 @@ export function discordState(): DiscordState {
   const ready = shardsOf(facts.client).some(shard => shard.status === Status.Ready);
   if (ready || (facts.emptyPlan !== null && facts.bootEnded)) {
     const leftOut = facts.leftOut();
+    const detail = [ready ? null : facts.emptyPlan, facts.databaseNote()].filter(Boolean).join('. ');
     return {
       state: 'online',
-      ...(!ready ? { detail: facts.emptyPlan! } : {}),
+      ...(detail ? { detail } : {}),
       ...(leftOut && leftOut.modules.length + leftOut.partOf.length > 0 ? { leftOut } : {}),
     };
   }
 
   const closed = facts.intentsRefused ?? closedForGood();
   if (closed !== null) return { state: 'waiting', detail: closed };
+  if (facts.dataWork) return { state: facts.dataWork.state, detail: facts.dataWork.text };
   if (facts.bootWait && performance.now() - facts.bootWait.since > BOOT_WAIT_MS) return { state: 'waiting', detail: facts.bootWait.cause };
   return { state: 'starting' };
 }
@@ -207,6 +213,18 @@ export function endBootWait(): void {
   if (facts.bootWait === null) return;
   facts.bootWait = null;
   send();
+}
+
+/** The work on the database takes the place of a boot wait: one that follows counts from its end. */
+export function noteDataWork(work: { state: 'starting' | 'waiting'; text: string } | null): void {
+  if (facts.dataWork?.state === work?.state && facts.dataWork?.text === work?.text) return;
+  facts.dataWork = work;
+  if (work) facts.bootWait = null;
+  send();
+}
+
+export function setDatabaseNoteSource(source: () => string | null): void {
+  facts.databaseNote = source;
 }
 
 /** The database's side, read at each pass. */

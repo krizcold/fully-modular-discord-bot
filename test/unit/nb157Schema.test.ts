@@ -612,6 +612,22 @@ describe('the refusals of a bot that uses schema version 12', () => {
     expect(lines).toEqual(names.map(n => `this bot's database role smdb_bot does not own smdb_data.${n}`));
   });
 
+  it('ownerRefusal of a role that also lacks CREATE on the schema: the GRANT stands before the ALTERs', () => {
+    expect(shape.ownerRefusal('smdb_bot', ['claim_seq', 'meta'], false)).toEqual(refusal(
+      "this bot's database role smdb_bot does not own smdb_data.claim_seq, smdb_data.meta and lacks CREATE on the schema smdb_data, so it can't change them to schema version 12; nothing was changed",
+      `${KEPT}as a superuser, or as the owner of smdb_data and its tables when it is a member of smdb_bot, run GRANT CREATE ON SCHEMA smdb_data TO smdb_bot; ALTER TABLE smdb_data.claim_seq OWNER TO smdb_bot; ALTER TABLE smdb_data.meta OWNER TO smdb_bot, then restart the bot`,
+      ['does not own smdb_data.claim_seq', 'does not own smdb_data.meta', 'lacks CREATE on the schema smdb_data'].map(line => `this bot's database role smdb_bot ${line}`),
+    ));
+  });
+
+  it('ownerRefusal of a role that lacks CREATE on the schema alone', () => {
+    expect(shape.ownerRefusal('smdb_bot', [], false)).toEqual(refusal(
+      "this bot's database role smdb_bot lacks CREATE on the schema smdb_data, so it can't change the database to schema version 12; nothing was changed",
+      `${KEPT}as the owner of smdb_data or a superuser, run GRANT CREATE ON SCHEMA smdb_data TO smdb_bot, then restart the bot`,
+      ["this bot's database role smdb_bot lacks CREATE on the schema smdb_data"],
+    ));
+  });
+
   it('noBackupRefusal', () => {
     expect(shape.noBackupRefusal(10)).toEqual(refusal(
       'the database holds schema version 10 and this version of the bot uses 12. This bot has no Bot Manager to make the backup that comes first, so nothing was changed',
@@ -648,7 +664,7 @@ it('storeIdRefusal names a newer store as one that can be read, and one of its o
 type Row = Record<string, unknown>;
 
 /** served: the process id that this machine's row of shard_nodes holds. */
-interface Store { version: string; catalog?: Catalog; readerRow?: string; served?: string; lacksInsert?: string; noStoreId?: boolean }
+interface Store { version: string; catalog?: Catalog; readerRow?: string; served?: string; lacksInsert?: string; noStoreId?: boolean; storeId?: string; lineage?: string; notOwned?: Row[]; noCreate?: boolean }
 
 function catalogRows(sql: string, c: Catalog): Row[] | null {
   if (/pg_get_partkeydef/.test(sql)) {
@@ -680,7 +696,7 @@ function foundRow(store: Store): Row {
     };
   });
   return {
-    role: 'smdb_bot', db: 'smdb', db_create: true, schema_exists: true, schema_usage: true, schema_create: true, relations,
+    role: 'smdb_bot', db: 'smdb', db_create: true, schema_exists: true, schema_usage: true, schema_create: !store.noCreate, relations,
     meta: { kind: 'r', key_text: true, value_text: true, value_not_null: true, rls: false, unique_key: true, select: true },
   };
 }
@@ -699,7 +715,9 @@ function scripted(store: Store) {
       return [{ reader: store.readerRow ?? null, served: store.served ?? null }];
     }
     if (/key = 'schema_version'/.test(sql)) return [{ value: store.version }];
-    if (/key = 'store_id'/.test(sql)) return store.noStoreId ? [] : [{ value: '"store-1"' }];
+    if (/key = 'store_id'/.test(sql)) return store.noStoreId ? [] : [{ value: store.storeId ?? '"store-1"' }];
+    if (/key = 'store_lineage'/.test(sql)) return store.lineage ? [{ value: store.lineage }] : [];
+    if (/pg_has_role/.test(sql)) return store.notOwned ?? [];
     return [];
   };
   const client = {
@@ -755,14 +773,14 @@ describe('inspectStore of a bot that uses schema version 10', () => {
 
   it('an older store is older, and nothing is compared', async () => {
     const run = inspect({ version: '{"v":8}' });
-    expect(await run.verdict).toEqual({ kind: 'older', v: 8 });
+    expect(await run.verdict).toEqual({ kind: 'older', v: 8, role: 'smdb_bot', creates: true });
     expect(run.texts().filter(sql => /SAVEPOINT/.test(sql))).toEqual([]);
   });
 });
 
 it('inspectStore of a bot that uses schema version 12: a store at 10 is older', async () => {
   await runLayout(LAYOUT_12);
-  expect(await inspect({ version: ROW_10 }).verdict).toEqual({ kind: 'older', v: 10 });
+  expect(await inspect({ version: ROW_10 }).verdict).toEqual({ kind: 'older', v: 10, role: 'smdb_bot', creates: true });
 });
 
 describe('the boot', () => {
@@ -780,13 +798,13 @@ describe('the boot', () => {
 
   const writes = (texts: string[]) => texts.filter(sql => /^(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b/.test(sql));
 
-  async function expectRefused(store: Store, reason: string) {
+  async function expectRefused(store: Store, reason: string, header = /^\[PostgresBackend\] schema-mismatch: the database holds schema version /) {
     const run = await boot(store);
     expect(run.verdict).toMatchObject({ state: 'shape', reason });
     expect(writes(run.texts())).toEqual([]);
     expect(run.texts().at(-1)).toBe('ROLLBACK');
     expect(run.backend.servesData()).toBe(false);
-    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^\[PostgresBackend\] schema-mismatch: the database holds schema version /));
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(header));
   }
 
   it('a store at 8 is refused by a bot that has no step from it, and nothing is written', async () => {
@@ -803,14 +821,14 @@ describe('the boot', () => {
     await expectRefused({ version: ROW_10 }, `${NO_READER}. To change it: ${BY_HAND}`);
   });
 
-  const NOT_BUILT = 'the database holds schema version 10 and this version of the bot uses 12. The change from 10 to 12 is not built yet, so nothing was changed';
+  const NO_MANAGER = 'the database holds schema version 10 and this version of the bot uses 12. This bot has no Bot Manager to make the backup that comes first, so nothing was changed';
   it.each([
     ['of the process that served here last', '{"v":10,"process":"p-1"}', 'p-1'],
     ['of a process that ended before it served, after another reader', '{"v":10,"process":"p-2","before":"p-1"}', 'p-1'],
     ['on a machine where no process has served', '{"v":10,"process":"p-1"}', undefined],
   ])('a store at 10 with a reader row %s passes that check of a bot of 12', async (_name, readerRow, served) => {
     await runLayout(LAYOUT_12);
-    await expectRefused({ version: ROW_10, readerRow, served }, NOT_BUILT);
+    await expectRefused({ version: ROW_10, readerRow, served }, NO_MANAGER);
   });
 
   it.each([
@@ -822,6 +840,29 @@ describe('the boot', () => {
     await runLayout(LAYOUT_12);
     await expectRefused({ version: ROW_10, readerRow, served: 'p-3' }, `${STALE_READER}. To change it: ${BY_HAND}`);
     expect(`${STALE_READER}. To change it: ${BY_HAND}`.length).toBeLessThanOrEqual(500);
+  });
+
+  const READER = { version: ROW_10, readerRow: '{"v":10,"process":"p-1"}', served: 'p-1' };
+  it('an older store without a store_id row, on a machine that records one, is refused before anything else is asked', async () => {
+    await runLayout(LAYOUT_12);
+    await expectRefused({ ...READER, noStoreId: true }, "the database's smdb_data holds schema version 10 but smdb_data.meta holds no store_id row, and this machine's /data/.backend.json records store store-1, so this bot can't confirm that this database holds that store", /schema-mismatch: the database's smdb_data holds schema version 10 but/);
+  });
+
+  it('an older store of another bot gives no verdict, and one that continues this machine\'s store passes', async () => {
+    await runLayout(LAYOUT_12);
+    await expect(boot({ ...READER, storeId: '"store-9"' })).rejects.toThrow('the database holds store "store-9", and this machine records store store-1; its schema version 10 was not changed');
+    await expectRefused({ ...READER, storeId: '"store-9"', lineage: '["store-1"]' }, NO_MANAGER);
+  });
+
+  it('an older store with a table that the role does not own is refused, and nothing is written', async () => {
+    await runLayout(LAYOUT_12);
+    await expectRefused({ ...READER, notOwned: [{ name: 'meta' }] }, "this bot's database role smdb_bot does not own smdb_data.meta, so it can't change them to schema version 12; nothing was changed", /schema-mismatch: this bot's database role/);
+  });
+
+  it('an older store in a schema where the role cannot make a table is refused before a backup is asked, and one of its own version serves there', async () => {
+    expect((await boot({ version: ROW_10, noCreate: true })).verdict).toEqual({ state: 'provisioned' });
+    await runLayout(LAYOUT_12);
+    await expectRefused({ ...READER, noCreate: true }, "this bot's database role smdb_bot lacks CREATE on the schema smdb_data, so it can't change the database to schema version 12; nothing was changed", /schema-mismatch: this bot's database role/);
   });
 
   it('a newer store without a store_id row, on a machine that records one, is refused as one that this bot can read', async () => {

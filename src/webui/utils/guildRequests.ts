@@ -260,7 +260,7 @@ export async function runHolderCheck(guildId: string, deadline = performance.now
     const check = holderStateOf(res.rows);
     if (check.kind === 'row' && check.state === 'held') {
       const here = deps.nodeId();
-      const refusal = versionRefusal(res.rows[0].schema_version);
+      const refusal = versionRefusal(res.rows[0].schema_version, url);
       return {
         kind: 'held',
         holder: { shardCount: check.shardCount, shardId: check.shardId, processId: check.holderProcess!, name: check.holderName!, url, ...(refusal === null ? {} : { refusal }) },

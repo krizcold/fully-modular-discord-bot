@@ -165,6 +165,9 @@ const BOT_MANAGER_URL = process.env.BOT_MANAGER_INTERNAL_URL || process.env.BOT_
 const BOT_ID = process.env.BOT_ID || '';
 const UPDATE_TOKEN = process.env.BOT_MANAGER_UPDATE_TOKEN || '';
 
+/** The bot's id at its manager; null for a bot without one. */
+export const managedBotId = (): string | null => (BOT_ID && UPDATE_TOKEN ? BOT_ID : null);
+
 const REQUEST_TIMEOUT_MS = 120_000;
 const STATUS_TIMEOUT_MS = 15_000;
 const FOLLOW_INTERVAL_MS = 5_000;
@@ -177,10 +180,11 @@ let updateStatus: Pick<UpdateStatus, 'mode' | 'lastCheck' | 'lastError' | 'lastE
 /**
  * Make HTTP request to Bot Manager
  */
-async function botManagerRequest(
+export async function botManagerRequest(
   endpoint: string,
   method: string,
-  timeoutMs: number
+  timeoutMs: number,
+  body?: object
 ): Promise<{ ok: boolean; status: number; data?: unknown; error?: string }> {
   const http = require('http');
   const https = require('https');
@@ -194,6 +198,7 @@ async function botManagerRequest(
     try {
       const url = new URL(`${BOT_MANAGER_URL}${endpoint}`);
       const client = url.protocol === 'https:' ? https : http;
+      const text = body ? JSON.stringify(body) : undefined;
 
       const options = {
         hostname: url.hostname,
@@ -202,7 +207,8 @@ async function botManagerRequest(
         method,
         headers: {
           'Content-Type': 'application/json',
-          'X-Bot-Token': UPDATE_TOKEN
+          'X-Bot-Token': UPDATE_TOKEN,
+          ...(text === undefined ? {} : { 'Content-Length': Buffer.byteLength(text) })
         }
       };
 
@@ -236,7 +242,7 @@ async function botManagerRequest(
         finish({ ok: false, status: 0, error: `Bot Manager did not answer within ${timeoutMs / 1000} seconds` });
         req.destroy();
       }, timeoutMs);
-      req.end();
+      req.end(text);
     } catch (error) {
       finish({ ok: false, status: 0, error: String(error) });
     }

@@ -27,7 +27,9 @@ import { readShardRecord, writeShardRecord } from './shardRecord';
 import { processId as thisProcessId } from './processId';
 import { parentSlotAsker, slotThrottlerBuilder } from './identifySlots';
 import { JsonReshard, Reshard } from './reshard';
-import { discordFactChanged, endBootWait, noteBootWait, noteDatabaseStop, noteDataRefusal, noteEmptyPlan, noteTokenRefused } from './discordState';
+import {
+  discordFactChanged, endBootWait, noteBootWait, noteDatabaseStop, noteDataRefusal, noteDataWork, noteEmptyPlan, noteTokenRefused, setDatabaseNoteSource,
+} from './discordState';
 
 const VERIFY_POLL_MS = 1_000;
 /** NB9 30 and C5: a promoted standby waits at most this long for the data layer's verdict. */
@@ -192,7 +194,11 @@ async function awaitDataVerdict(standby = false): Promise<'serving' | 'refused' 
   try {
     for (;;) {
       if (standby && isStopping()) return 'stopping';
-      const { state, waitReason, tokenRefused } = getDataBootStatus();
+      const { state, waitReason, tokenRefused, work } = getDataBootStatus();
+      if (state === 'serving') {
+        const backend = getGuildDataBackend();
+        if (backend instanceof PostgresBackend) setDatabaseNoteSource(() => backend.databaseNote());
+      }
       if (state === 'serving' || state === 'refused') return state;
       if (standby && performance.now() - start >= RESHARD_SERVE_WAIT_MS) return 'timeout';
       if (Date.now() - lastWaitLog >= WAIT_LOG_MS) {
@@ -200,11 +206,13 @@ async function awaitDataVerdict(standby = false): Promise<'serving' | 'refused' 
         lastWaitLog = Date.now();
       }
       noteTokenRefused(tokenRefused === true);
-      noteBootWait(waitReason ? `it waits for its database: ${waitReason}` : 'the database does not answer');
+      noteDataWork(work ?? null);
+      if (!work) noteBootWait(waitReason ? `it waits for its database: ${waitReason}` : 'the database does not answer');
       await sleep(VERIFY_POLL_MS);
     }
   } finally {
     noteTokenRefused(false);
+    noteDataWork(null);
     endBootWait();
   }
 }

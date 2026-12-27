@@ -20,8 +20,8 @@ import { BotManager } from '../../src/webui/botManager';
 import { createConfigRoutes } from '../../src/webui/routes/config';
 import { createGraveyardRoutes } from '../../src/webui/routes/graveyard';
 import {
-  CHOOSING_REFUSAL, WebuiDataReader, _resetWebuiChoice, _setWebuiChoiceDeps, chooseNow, resolveWebuiDatabase,
-  setWebuiDataStoreUrl, webuiCommitCheck, webuiFirstCheck, webuiWriteTarget, type WebuiResolution,
+  CHOOSING_REFUSAL, WebuiDataReader, _resetWebuiChoice, _setWebuiChoiceDeps, chooseNow, noRetryText, resolveWebuiDatabase,
+  setWebuiDataStoreUrl, unreachableText, webuiCommitCheck, webuiFirstCheck, webuiWriteTarget, type WebuiResolution,
 } from '../../src/webui/utils/webuiDataReader';
 import { probePass, type ProbeSession } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { setGuildDataBackend, writeRawAtomicTracked } from '../../src/bot/internalSetup/utils/dataManager';
@@ -42,6 +42,10 @@ const TOO_NEW = 'the database holds schema version 13, which a bot can read from
 const NO_READS = 'the database holds schema version 12, which a bot can read from schema version 12 on, and this version of the bot uses 10; nothing was changed';
 const BACKUP = 'it waits for the backup that is made before its database is changed to schema version 12';
 const CHANGING = 'it changes its database to schema version 12';
+const FAILED = 'the change of its database to schema version 12 failed (canceling statement due to lock timeout); try 3 of 10 follows';
+const BY_HAND = 'make a backup of the database, set the bot to Off, update it, set it to Running, then run smdb data change-schema --backup-made in its console';
+const W1 = `the database holds schema version 10 and this version of the bot uses 12. The bot of the machine whose Bot Manager runs that database changes it: update the bot there first, then this one. When no Bot Manager runs it: ${BY_HAND}`;
+const W2 = `no backup of the database could be made (the disk is full), so it was not changed. It holds schema version 10 and this version of the bot uses 12. When the Bot Manager can't make one: ${BY_HAND}`;
 
 /** The schema_version row of the database at A; null for a meta without one. */
 let version: string | null;
@@ -206,6 +210,33 @@ describe('U9: while a bot process runs', () => {
     await reporting({ url: A, tag: '0' });
     expect(await webuiWriteTarget()).toEqual({ refusal: OLDER, held: false });
   });
+
+  it('a save into the older database that the bot process refused gets its reason, and no promise of a change', async () => {
+    const reason = 'the database holds schema version 10 and this version of the bot uses 12. This bot has no Bot Manager to make the backup that comes first, so nothing was changed';
+    await asVersion12();
+    await reporting({ url: A, tag: '0', reason });
+    expect(await webuiWriteTarget()).toEqual({ refusal: reason, held: false });
+    expect(resolveWebuiDatabase()).toEqual({ entry: A, tag: '0' });
+    version = '{"v":12,"reads":10}';
+    expect(await webuiWriteTarget()).toMatchObject({ entry: A, tag: '0' });
+  });
+
+  it('a save for which another older database is chosen now is not told the refusal of the one that the bot process uses', async () => {
+    await asVersion12();
+    await reporting({ url: `${A}-before`, tag: '0', reason: 'the bot refused that one' });
+    expect(await webuiWriteTarget()).toEqual({ refusal: OLDER, held: false });
+  });
+
+  it('a refusal for another cause than the version keeps the version in its text, so a save is not told to try again', async () => {
+    const reason = "this bot's database role smdb_bot lacks privileges it needs on database bot, so the schema itself was not compared: CREATE on database bot";
+    await asVersion12();
+    await reporting({ url: A, tag: '0', reason });
+    const refusal = `the database holds schema version 10, and the bot refused it: ${reason}`;
+    expect(await webuiWriteTarget()).toEqual({ refusal, held: false });
+    expect(unreachableText(new Error(`data backend unreachable (${refusal})`), "this server's files"))
+      .toBe(`Can't read this server's files from the database; nothing was changed. ${refusal.replace(/^t/, 'T')}.`);
+    expect(noRetryText(refusal, 'the shared files', 'nothing was saved')).toBe(`Can't read the shared files from the database; nothing was saved. ${refusal.replace(/^t/, 'T')}.`);
+  });
 });
 
 describe('U9: a change of a server that another machine runs', () => {
@@ -288,6 +319,21 @@ describe('U9: the answer of a route whose read the version refuses', () => {
     await settled();
     expect(await route(createConfigRoutes(manager), '/list', { guildId: GUILD })).toEqual({ status: 503, body: { success: false, error: says("this server's files", reason) } });
     const graveyard = { status: 503, body: { success: false, code: 'version', error: says('the graveyard list', reason) } };
+    expect(await route(createGraveyardRoutes(manager), '/')).toEqual(graveyard);
+    expect(await route(createGraveyardRoutes(manager), '/', { guildId: GUILD })).toEqual(graveyard);
+  });
+
+  const upper = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}.`;
+  it.each([
+    ['waits for the backup', BACKUP, 'The bot waits for the backup that is made before its database is changed to schema version 12.'],
+    ['changes the database', CHANGING, 'The bot changes its database to schema version 12.'],
+    ['had a try that failed', FAILED, upper(FAILED)],
+    ['waits for another machine', W1, upper(W1)],
+    ['gets no backup', W2, upper(W2)],
+  ])('a bot process that %s: what it does, and no retry', async (_name, text, answer) => {
+    await reporting({ url: null, choosing: true, reason: text });
+    expect(await route(createConfigRoutes(manager), '/list', { guildId: GUILD })).toEqual({ status: 503, body: { success: false, error: says("this server's files", answer) } });
+    const graveyard = { status: 503, body: { success: false, code: 'version', error: says('the graveyard list', answer) } };
     expect(await route(createGraveyardRoutes(manager), '/')).toEqual(graveyard);
     expect(await route(createGraveyardRoutes(manager), '/', { guildId: GUILD })).toEqual(graveyard);
   });

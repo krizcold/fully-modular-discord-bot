@@ -192,7 +192,7 @@ async function askHolders(memberId: string, rest: string[], localUp: boolean, id
     notices.add(MEMBER_NOTICES.noHolder);
     return;
   }
-  const refusal = versionRefusal(map.rows[0].schema_version);
+  const refusal = versionRefusal(map.rows[0].schema_version, url);
   if (refusal !== null) {
     notices.add(MEMBER_NOTICES.otherVersion);
     return;

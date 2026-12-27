@@ -18,6 +18,8 @@ vi.mock('../../src/bot/internalSetup/utils/dataBackends/postgresBackend', async 
     provision: Promise<any> = new Promise(() => {});
     constructor(readonly opts: any) { h.backend = this; }
     onHoldChanged(cb: (words: string | null) => void) { this.holdCb = cb; }
+    onSchemaWork() { /* the fake changes no database */ }
+    latchReason() { return null; }
     setMoveSteps(steps: any) { this.steps = steps; }
     start() { /* the fake runs no pass */ }
     chosenEntry() { return this.entry; }
@@ -157,7 +159,7 @@ describe('the boot status a reader gets', () => {
     h.identity = async () => ({ ok: false, reason: 'the store differs' });
     f.choose(A);
     await vi.waitFor(() => expect(getDataBootStatus().state).toBe('refused'), { timeout: WAIT_MS, interval: 5 });
-    expect(getDataBootStatus()).toEqual({ mode: 'postgres', state: 'refused', refusalReason: 'the store differs', waitReason: null });
+    expect(getDataBootStatus()).toEqual({ mode: 'postgres', state: 'refused', refusalReason: 'the store differs', waitReason: null, work: null });
   });
 
   it('a runtime started after a refusal shows no refusal reason', async () => {
@@ -169,7 +171,7 @@ describe('the boot status a reader gets', () => {
     await vi.waitFor(() => expect(getDataBootStatus().state).toBe('refused'), { timeout: WAIT_MS, interval: 5 });
     h.identity = () => new Promise(() => {});
     _startPostgresRuntime(fakeChooser().chooser);
-    expect(getDataBootStatus()).toEqual({ mode: 'postgres', state: 'starting', refusalReason: null, waitReason: null });
+    expect(getDataBootStatus()).toEqual({ mode: 'postgres', state: 'starting', refusalReason: null, waitReason: null, work: null });
   });
 
   it('a shape verdict after the identity refusal keeps the first refusal', async () => {

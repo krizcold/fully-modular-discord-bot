@@ -14,7 +14,7 @@ import { memoryTieFile, tieKeeper, TieKeeper } from '../../bot/internalSetup/uti
 import { MarkerUnreadable, readMarkerStoreId, recognitionRefusal } from '../../bot/internalSetup/utils/dataBackends/recognitionGuard';
 import { moveCheckTexts } from '../../bot/internalSetup/utils/dataBackends/postgresBackend';
 import { missingSteps, parseVersionRow, schemaSpec } from '../../bot/internalSetup/utils/dataBackends/schemaSteps';
-import { NO_STORE_MADE, noStepRefusal, noStoreRefusal, noStoreStep, readFoundList, tooNewRefusal, type FoundList } from '../../bot/internalSetup/utils/dataBackends/storeShape';
+import { NO_STORE_MADE, namesSchemaVersion, noStepRefusal, noStoreRefusal, noStoreStep, readFoundList, tooNewRefusal, type FoundList } from '../../bot/internalSetup/utils/dataBackends/storeShape';
 import { machineList, readNewestNotice, type NoticeRead } from '../../utils/ownerMessages';
 
 const READER_MAX = 2;
@@ -135,17 +135,24 @@ export function _resetWebuiChoice(): void {
   forgetOwnChoice();
 }
 
-/** Why this code can't use a database whose schema_version row holds this text; null when it can, or with no row. */
-export function versionRefusal(raw: string | null | undefined): string | null {
+/** Why the bot process that runs refused this database; null when it did not, or uses another one. */
+function botRefusal(entry: string): string | null {
+  const report = childCase.kind === 'reported' ? childCase.report : null;
+  return report !== null && report.url === entry && !report.held ? report.reason ?? null : null;
+}
+
+/** Why this code can't use the database of this entry, whose schema_version row holds this text; null when it can, or with no row. */
+export function versionRefusal(raw: string | null | undefined, entry: string): string | null {
   if (raw === null || raw === undefined) return null;
   const row = parseVersionRow(raw);
   if (!row) return moveCheckTexts.version(raw);
   const own = schemaSpec().version;
   if (row.v > own) return row.reads > own ? tooNewRefusal(row.v, row.reads).reason : null;
   if (row.v === own) return null;
-  return missingSteps(row.v)
-    ? `the database holds schema version ${row.v}, and this version of the bot changes it to ${own} at its next start in Running`
-    : noStepRefusal(row.v).reason;
+  if (!missingSteps(row.v)) return noStepRefusal(row.v).reason;
+  const refused = botRefusal(entry);
+  if (refused === null) return `the database holds schema version ${row.v}, and this version of the bot changes it to ${own} at its next start in Running`;
+  return namesSchemaVersion(refused) ? refused : `the database holds schema version ${row.v}, and the bot refused it: ${refused}`;
 }
 
 /** One choice by decision 4's pass, decision 8's notice read and decideMain with the marker's store id. */
@@ -164,7 +171,7 @@ async function choose(ownRead: boolean): Promise<WebuiResolution> {
   let decision = decideMain(answers, undefined, options);
   if (decision.outcome === 'needs-notice') decision = decideMain(answers, await deps.readNotice(ownRead), options);
   if (decision.outcome === 'chosen') {
-    const refusal = versionRefusal(decision.chosen.schemaVersion);
+    const refusal = versionRefusal(decision.chosen.schemaVersion, decision.chosen.entry);
     return refusal === null ? { entry: decision.chosen.entry, tag: mainTagOf(decision.generation, decision.machine) } : { refusal };
   }
   if (decision.outcome === 'needs-notice') return { refusal: CHOOSING_REFUSAL };
@@ -357,13 +364,13 @@ function noStoreText(cause: string, what: string, nothing: string): string | nul
   return `Can't read ${what} from the database (${cause.slice(0, cut)}); ${nothing}. ${sentence(cause.slice(cut + 2))}`;
 }
 
-/** Whether the cause is the version of the database, in one of versionRefusal's texts. */
-export const refusedByVersion = (cause: string): boolean => cause.includes('the database holds schema version ');
+/** Whether the cause is the version of the database: one of versionRefusal's texts, or the bot process's work on it. */
+export const refusedByVersion = namesSchemaVersion;
 
-/** The answer to a read or a save that the database's version refuses; null for any other cause. */
+/** The answer to a read or a save that the database's version refuses or a change of it holds back; null for any other cause. */
 function versionText(cause: string, what: string, nothing: string): string | null {
   if (!refusedByVersion(cause)) return null;
-  const why = (cause.startsWith(`${READER_ERROR} (`) ? cause.slice(READER_ERROR.length + 2, -1) : cause).replace(/; nothing was changed$/, '');
+  const why = (cause.startsWith(`${READER_ERROR} (`) ? cause.slice(READER_ERROR.length + 2, -1) : cause).replace(/; nothing was changed$/, '').replace(/^it /, 'the bot ');
   return `Can't read ${what} from the database; ${nothing}. ${why[0].toUpperCase()}${why.slice(1)}.`;
 }
 

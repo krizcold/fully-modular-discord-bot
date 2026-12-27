@@ -613,7 +613,10 @@ export const NOTICE_FAIL_BOOT_MS = 10_000;
 export const NOTICE_FAIL_WATCH_MS = 5_000;
 export const RECONNECT_READ_AFTER_MS = 60_000;
 
-/** What `data:store` carries to the web UI process (decisions 13 and 17); `tag` is the main tag of the url's database. */
+/**
+ * What `data:store` carries to the web UI process (decisions 13 and 17); `tag` is the main tag of the url's database.
+ * A `reason` beside a url that is not held says why the bot process refused that database.
+ */
 export type StoreReport = { url: string | null; choosing?: true; held?: true; reason?: string; tag?: string };
 
 /** NB6 decision 21's main tag: `"<generation>:<machine>"`, or `"0"` at generation 0. */

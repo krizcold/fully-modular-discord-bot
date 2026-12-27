@@ -277,8 +277,8 @@ sslrootcert), or on a local one: a database on the same machine reached over loo
 reached with TLS that does not check the certificate at an address on a network the machine is attached to directly (its
 Docker network, or the LAN for a bot run outside Docker). On every other connection no request is sent or taken. The
 channel `smdb_panel_changed` carries "panel P of server G changed" for the panels some web panel watches, and no panel
-state. The operations of this table came with new schema versions, so a database made by an earlier version of the bot is
-refused at boot.
+state. When a new version of the bot adds an operation, it changes the database first (see "When a new
+version changes the database").
 
 ## Resharding
 
@@ -376,9 +376,10 @@ refuses a smdb_data whose version table, smdb_data.meta, it can't read (a change
 a dropped primary key); correct meta to the shape the log gives, and do not rename the schema aside while its tables
 hold this bot's data: every row would stay in the renamed schema, and the next boot would make a new, empty store
 beside it, or refuse the database on a machine whose /data/.backend.json records a store id. A database of an older
-schema version is refused, naming both versions. A database of a newer one is used when its schema_version row says
-that this version of the bot can read it and the comparison finds only additions that the bot's saves work beside;
-otherwise it is refused. A store that passes these checks and whose smdb_data.meta has no store_id row gets a new
+schema version is changed to the bot's own (see "When a new version changes the database"), or refused, naming both
+versions, when this version of the bot has no step from it. A database of a newer one is used when its schema_version
+row says that this version of the bot can read it and the comparison finds only additions that the bot's saves work
+beside; otherwise it is refused. A store that passes these checks and whose smdb_data.meta has no store_id row gets a new
 one, unless the machine's /data/.backend.json records a store id: then it is refused, since the
 bot can't confirm that this database holds that store, and the log prints the statement that adds the recorded id
 (`INSERT INTO smdb_data.meta (key, value) VALUES ('store_id', '"<id>"')`) for the case that this
@@ -424,6 +425,30 @@ Each save also writes its own id on the guild's ownership row. When the answer t
 drops after the commit was sent, or no answer comes within 40 seconds), the bot reads that row, after any unfinished
 save of the guild has ended, to learn whether the save was stored before it sends anything again, so no appended line
 is stored twice.
+
+## When a new version changes the database
+
+A new version of the bot can need another schema version. It then changes the database itself when it starts: it asks
+its Bot Manager for a backup, runs the missing steps in one transaction and serves. The bot is offline longer by the
+time of the backup. The update's result names both schema versions and the backup's file. A step only adds to the
+database, so the version before can still read it and is put back as after any other update that fails.
+
+- One try holds its table locks for 5 seconds at most, and waits 2 seconds at most for each lock. When the bot's machine
+  vanishes in the middle of a try, the server frees the locks 2 seconds after the try's last statement ended. A try that
+  fails is rolled back; after the tenth the bot is held with the cause, and the database is as it was.
+- With several machines, update the one whose Bot Manager runs the database first: only its bot changes the database.
+  A bot elsewhere waits for that and serves once it is done; when it waits for over a minute, its manager puts the
+  version before back, and it is updated again afterwards.
+- The bot's role has to own the tables and sequences of smdb_data and to have CREATE on that schema. It does when the
+  bot made them. Otherwise the bot refuses before a backup is made, and its log gives the statements that are missing:
+  `GRANT CREATE ON SCHEMA smdb_data TO <role>` and one `ALTER TABLE ... OWNER TO` for each table and sequence.
+- The version that served last on the machine has to be one that can read a changed database. It leaves a row in
+  smdb_data.meta that says so (`schema_reader:<node id>`); without it nothing is changed.
+
+A database that no Bot Manager runs, or whose backup its manager can't make, is changed by hand: make a backup of the
+database, set the bot to Off, update it, set it to Running, then run `smdb data change-schema --backup-made` in its
+console. A bot that has no Bot Manager is updated your own way, then the same command is run in its console and the bot
+is restarted.
 
 ## Availability: read this before you rely on it
 

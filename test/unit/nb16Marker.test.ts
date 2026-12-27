@@ -24,6 +24,7 @@ vi.mock('../../src/bot/internalSetup/utils/dataBackends/postgresBackend', async 
     stop() { return Promise.resolve(); }
     provisionVerdict() { return new Promise(() => {}); }
     onHoldChanged() {}
+    onSchemaWork() {}
     setMoveSteps() {}
     chosenEntry() { return null; }
   },

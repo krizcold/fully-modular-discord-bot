@@ -151,9 +151,9 @@ describe('C1: a store that matches', () => {
     expect(s.sent[8]).toBe('SAVEPOINT shape');
     expect(SCRATCH.test(s.sent[9])).toBe(true);
     const back = s.sent.indexOf('ROLLBACK TO SAVEPOINT shape');
-    expect(s.sent.slice(back)).toEqual([
-      'ROLLBACK TO SAVEPOINT shape',
-      'RELEASE SAVEPOINT shape',
+    expect(s.sent.slice(back, back + 2)).toEqual(['ROLLBACK TO SAVEPOINT shape', 'RELEASE SAVEPOINT shape']);
+    expect(s.sent.slice(back + 2, back + 6).every(x => /\bpg_(class|attribute|constraint|trigger)\b/.test(x))).toBe(true);
+    expect(s.sent.slice(back + 6)).toEqual([
       "SELECT value FROM ONLY smdb_data.meta WHERE key = 'store_id'",
       'ROLLBACK',
     ]);

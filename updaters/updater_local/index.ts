@@ -313,6 +313,13 @@ export async function refreshLastUpdate(): Promise<void> {}
 
 export function setUpdateListener(_fn: ((ended: boolean) => void) | null): void {}
 
+/** A bot that updates itself has no manager. */
+export const managedBotId = (): string | null => null;
+
+export async function botManagerRequest(_endpoint: string, _method: string, _timeoutMs: number, _body?: object): Promise<{ ok: boolean; status: number; data?: unknown; error?: string }> {
+  return { ok: false, status: 0, error: 'this bot has no Bot Manager' };
+}
+
 /**
  * Get current update status
  */
