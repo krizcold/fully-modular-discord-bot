@@ -356,6 +356,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
   const [moduleUpdates, setModuleUpdates] = useState(null); // { moduleName: ModuleUpdateCheck }
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [updatingCount, setUpdatingCount] = useState(0); // the updates offered when Update All was pressed
 
   useEffect(() => { loadConfig(); }, []);
 
@@ -451,6 +452,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
 
   async function updateAllModules() {
     setUpdating(true);
+    setUpdatingCount(updatesAvailable);
     try {
       const res = await api.post('/update/modules-and-reload');
       const updatedNames = (res.download?.updated || []).map(u => u.moduleName);
@@ -470,6 +472,7 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
       showToast(changeFailure(err, 'the modules were updated', 'Press Check Updates to see which updates are left.').text, 'error', { sticky: true });
     } finally {
       setUpdating(false);
+      setUpdatingCount(0);
     }
   }
 
@@ -507,6 +510,11 @@ function ModulesView({ modules, unlisted = [], installed, installJobs, ownJobIds
             {modules.length} modules available | {installedCount} installed
             {updatesAvailable > 0 && <span style={{ color: '#e67e22', fontWeight: 600 }}> | {updatesAvailable} update{updatesAvailable !== 1 ? 's' : ''}</span>}
           </p>
+          {updatingCount > 1 && (
+            <p style={{ color: '#3498db', margin: '5px 0 0 0' }}>
+              {`Updating ${updatingCount} modules. Their new files are stored first and compiled together, then each module is loaded in turn.`}
+            </p>
+          )}
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '15px' }}>

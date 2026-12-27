@@ -21,6 +21,7 @@ function fakeBot(over: Partial<FakeBot> = {}): FakeBot {
 
 function apply(bot: FakeBot, change: PublishedChange): Promise<ModuleApplyAnswer> {
   const self = {
+    applyModules: BotManager.prototype.applyModules,
     isRunning: () => bot.running,
     get botProcess() { return bot.botProcess; },
     whenStage: () => bot.stage,

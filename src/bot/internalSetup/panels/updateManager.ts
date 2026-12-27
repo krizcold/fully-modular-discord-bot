@@ -368,7 +368,9 @@ function buildButtons(disabled: boolean = false, combinedCheck?: CombinedUpdateC
 export function buildPanelView(
   context: PanelContext,
   view: 'main' | 'checking' | 'updating_system' | 'updating_modules',
-  combinedCheck?: CombinedUpdateCheckResult | null
+  combinedCheck?: CombinedUpdateCheckResult | null,
+  stored: string[] = [],
+  restartFollows = false
 ): PanelResponse {
   const status = getBotUpdateStatus();
   const managed = getUpdaterType() === 'managed';
@@ -438,7 +440,9 @@ export function buildPanelView(
       ? 'Requesting system update from Bot Manager...'
       : 'This bot is self-hosted: the system update is applied by hand.';
   } else if (view === 'updating_modules') {
-    detailsContent = 'Updating modules via hot-reload...\nNo restart required.';
+    detailsContent = stored.length > 0
+      ? `Updating ${stored.length} modules: ${cut(stored.join(', '), NOTICE_LIMIT)}. Their new files are stored. They wait for one compile together, then each is loaded in turn.${restartFollows ? '' : ' No restart required.'}`
+      : 'Updating modules via hot-reload...\nNo restart required.';
   } else if (combinedCheck) {
     detailsContent = '=== System (Base Code) ===\n';
     if (!combinedCheck.baseCode.checked) {
@@ -626,8 +630,9 @@ async function handleCheckUpdates(context: PanelContext): Promise<PanelResponse>
 
 /**
  * Asks Bot Manager for the system update and shows the answer. The updater follows an update that started or may have.
+ * `storedOnly`: modules whose new files wait for the restart that the system update brings.
  */
-async function requestAndShow(context: PanelContext, pressedAt: number): Promise<void> {
+async function requestAndShow(context: PanelContext, pressedAt: number, storedOnly: string[] = []): Promise<void> {
   let state = 'update_error';
   try {
     const result = await requestSystemUpdate();
@@ -638,6 +643,7 @@ async function requestAndShow(context: PanelContext, pressedAt: number): Promise
     console.error('[UpdateManagerPanel] Error during system update:', error);
     notices.start = `Can't confirm whether the update started: ${error instanceof Error ? error.message : String(error)}`;
   }
+  if (state !== 'update_triggered' && storedOnly.length > 0) addNotices([`The new files of ${storedOnly.join(', ')} are stored; the bot loads them at its next restart.`]);
   await stampPanelState(context, state);
   const wait = pressedAt + PRESS_VIEW_MS - Date.now();
   if (state !== 'update_triggered' && wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
@@ -659,6 +665,32 @@ async function handleSystemUpdate(context: PanelContext): Promise<PanelResponse>
   return updatingResponse;
 }
 
+/** A throw can come after some of the modules were loaded. */
+function reloadThrew(modules: string[], error: unknown): null {
+  const text = `Can't confirm whether the new files of ${modules.join(', ')} were loaded: ${error instanceof Error ? error.message : String(error)}`;
+  console.error(`[UpdateManagerPanel] ${text}`);
+  addNotices([text]);
+  return null;
+}
+
+/** Shows which modules wait for one compile together, once their files are stored. */
+function showStored(context: PanelContext, modules: string[], restartFollows = false): void {
+  drawUpdatePanel(context, () => buildPanelView(context, 'updating_modules', undefined, modules, restartFollows))
+    .catch(error => console.error('[UpdateManagerPanel] The names of the stored modules could not be shown:', error));
+}
+
+/** The answers of the updates that this press applied, for each that did not just load. */
+const answersOf = (updated: Array<{ applied?: { text: string | null } }>): string[] => updated.flatMap(u => (u.applied?.text ? [u.applied.text] : []));
+
+/** A failure as the panel says it; a cause that names the module itself stands alone. */
+const failureText = (what: string, moduleName: string, error: string): string => (error.startsWith(`${moduleName} `) ? error : `${what} ${moduleName}: ${error}`);
+const notUpdatedText = ({ moduleName, error, unconfirmed }: { moduleName: string; error: string; unconfirmed?: true }): string =>
+  unconfirmed ? error : moduleName === '*' ? `Failed to update the modules: ${error}` : failureText('Failed to update', moduleName, error);
+
+function addNotices(texts: string[]): void {
+  if (texts.length > 0) notices.modules = [...(notices.modules ? [notices.modules] : []), ...texts].join('\n');
+}
+
 /**
  * Handle update all modules button: download files + hot-reload
  */
@@ -668,13 +700,15 @@ async function handleUpdateAllModules(context: PanelContext): Promise<PanelRespo
   setImmediate(async () => {
     try {
       // Step 1: Download module updates via AppStoreManager
-      const result = await triggerAllModuleUpdates();
+      const result = await triggerAllModuleUpdates(modules => showStored(context, modules));
 
-      // On a Postgres bot each update was applied inside updateModule (NB6 decision 44): its answer, and no second reload
+      // On a Postgres bot updateAllModules applied each update (NB6 decision 44): its answer, and no second reload
       const applied = result.updated.filter(u => u.applied);
-      for (const u of applied) {
-        if (u.applied!.text) console.warn(`[UpdateManagerPanel] ${u.applied!.text}`);
-      }
+      const answers = answersOf(applied);
+      for (const text of answers) console.warn(`[UpdateManagerPanel] ${text}`);
+      const notUpdated = result.failed.map(notUpdatedText);
+      for (const text of notUpdated) console.error(`[UpdateManagerPanel] ${text}`);
+      addNotices([...answers, ...notUpdated]);
       const loaded = applied.filter(u => u.applied!.outcome === 'applied').length;
       if (loaded > 0) console.log(`[UpdateManagerPanel] Hot-reloaded ${loaded} module(s)`);
 
@@ -685,16 +719,21 @@ async function handleUpdateAllModules(context: PanelContext): Promise<PanelRespo
         // Step 2: Hot-reload the updated modules
         const updatedNames = toReload.map(u => u.moduleName);
         if (updatedNames.length > 0 && context.client) {
-          const reloadResult = await reloadModules(context.client, updatedNames);
-          if (reloadResult.success) {
+          const reloadResult = await reloadModules(context.client, updatedNames).catch(error => reloadThrew(updatedNames, error));
+          if (reloadResult?.success) {
             const unconfirmed = new Set(toReload.filter(u => u.listUnconfirmed).map(u => u.moduleName));
             const confirmed = reloadResult.reloaded.filter(name => !unconfirmed.has(name)).length;
             if (confirmed > 0) console.log(`[UpdateManagerPanel] Hot-reloaded ${confirmed} module(s)`);
-          } else {
+          } else if (reloadResult) {
             console.error(`[UpdateManagerPanel] Hot-reload partial: ${reloadResult.reloaded.length} OK, ${reloadResult.failed.length} failed`);
+            addNotices(reloadResult.failed.map(f => failureText('Hot-reload failed for', f.moduleName, f.error)));
           }
         }
-        for (const u of toReload) if (u.listUnconfirmed) console.warn(`[UpdateManagerPanel] ${u.listUnconfirmed}`);
+        for (const u of toReload) {
+          if (!u.listUnconfirmed) continue;
+          console.warn(`[UpdateManagerPanel] ${u.listUnconfirmed}`);
+          addNotices([u.listUnconfirmed]);
+        }
       }
 
       // Re-check for updates after updating
@@ -726,8 +765,9 @@ async function handleUpdateEverything(context: PanelContext): Promise<PanelRespo
   const updatingResponse = buildPanelView(context, 'updating_system');
 
   setImmediate(async () => {
+    let storedOnly: string[];
     try {
-      const moduleResult = await triggerAllModuleUpdates();
+      const moduleResult = await triggerAllModuleUpdates(modules => showStored(context, modules, true));
       const listUnconfirmed = moduleResult.updated.some(u => u.listUnconfirmed);
       if (listUnconfirmed) {
         console.warn(`[UpdateManagerPanel] ${describeBulkModuleUpdate(moduleResult)}`);
@@ -735,8 +775,16 @@ async function handleUpdateEverything(context: PanelContext): Promise<PanelRespo
         console.log(`[UpdateManagerPanel] Updated ${moduleResult.totalUpdated} module(s) before system update`);
       }
       if (listUnconfirmed) notices.modules = describeBulkModuleUpdate(moduleResult);
-      else if (moduleResult.totalUpdated > 0) notices.modules = `${moduleResult.totalUpdated} module(s) updated.`;
-
+      else {
+        const count = moduleResult.totalUpdated > 0 ? [`${moduleResult.totalUpdated} module(s) updated.`] : [];
+        const answers = answersOf(moduleResult.updated);
+        const notUpdated = moduleResult.failed.map(notUpdatedText);
+        for (const text of answers) console.warn(`[UpdateManagerPanel] ${text}`);
+        for (const text of notUpdated) console.error(`[UpdateManagerPanel] ${text}`);
+        addNotices([...count, ...answers, ...notUpdated]);
+      }
+      storedOnly = moduleResult.updated.filter(u => !u.applied).map(u => u.moduleName);
+      lastCheckResult = await checkForAllBotUpdates();
     } catch (error) {
       console.error('[UpdateManagerPanel] Error during combined update:', error);
       notices.start = describeUpdateTrigger({ error: error instanceof Error ? error.message : String(error) });
@@ -744,7 +792,7 @@ async function handleUpdateEverything(context: PanelContext): Promise<PanelRespo
       await redrawUpdatePanels(context);
       return;
     }
-    requestAndShow(context, pressedAt).catch(error => console.error('[UpdateManagerPanel] Error during system update:', error));
+    requestAndShow(context, pressedAt, storedOnly).catch(error => console.error('[UpdateManagerPanel] Error during system update:', error));
   });
 
   return updatingResponse;
@@ -762,8 +810,10 @@ async function handleUpdateSingleModule(context: PanelContext, moduleName: strin
       const result = await triggerModuleUpdate(moduleName);
 
       if (result.success && result.applied) {
-        if (result.applied.text) console.warn(`[UpdateManagerPanel] ${result.applied.text}`);
-        else console.log(`[UpdateManagerPanel] Hot-reloaded ${moduleName}`);
+        if (result.applied.text) {
+          console.warn(`[UpdateManagerPanel] ${result.applied.text}`);
+          addNotices([result.applied.text]);
+        } else console.log(`[UpdateManagerPanel] Hot-reloaded ${moduleName}`);
       } else if (result.upToDate) {
         console.log(`[UpdateManagerPanel] ${moduleName} is already installed at version ${result.newVersion}, so nothing was updated`);
       } else if (result.success) {
@@ -771,18 +821,22 @@ async function handleUpdateSingleModule(context: PanelContext, moduleName: strin
 
         // Step 2: Hot-reload the module
         if (context.client) {
-          const reloadResult = await reloadModule(context.client, moduleName);
-          if (!reloadResult.success) {
+          const reloadResult = await reloadModule(context.client, moduleName).catch(error => reloadThrew([moduleName], error));
+          if (reloadResult && !reloadResult.success) {
             console.error(`[UpdateManagerPanel] Hot-reload failed for ${moduleName}: ${reloadResult.error}`);
-          } else if (!result.listUnconfirmed) {
+            addNotices([failureText('Hot-reload failed for', moduleName, reloadResult.error ?? 'no reason given')]);
+          } else if (reloadResult && !result.listUnconfirmed) {
             console.log(`[UpdateManagerPanel] Hot-reloaded ${moduleName} (${reloadResult.duration}ms)`);
           }
         }
-        if (result.listUnconfirmed) console.warn(`[UpdateManagerPanel] ${result.listUnconfirmed}`);
-      } else if (result.unconfirmed) {
-        console.warn(`[UpdateManagerPanel] ${result.error}`);
+        if (result.listUnconfirmed) {
+          console.warn(`[UpdateManagerPanel] ${result.listUnconfirmed}`);
+          addNotices([result.listUnconfirmed]);
+        }
       } else {
-        console.error(`[UpdateManagerPanel] Failed to update ${moduleName}: ${result.error}`);
+        if (result.unconfirmed) console.warn(`[UpdateManagerPanel] ${result.error}`);
+        else console.error(`[UpdateManagerPanel] Failed to update ${moduleName}: ${result.error}`);
+        addNotices([notUpdatedText({ moduleName, error: result.error ?? 'no reason given', unconfirmed: result.unconfirmed })]);
       }
 
       // Re-check for updates

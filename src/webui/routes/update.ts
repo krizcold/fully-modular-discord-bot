@@ -284,14 +284,15 @@ const unansweredReload = (reload: { noAnswer?: 'timeout' | 'stopped' } | undefin
   (!reload?.noAnswer ? null : reload.noAnswer === 'timeout' ? 'the bot did not answer in time' : 'the bot stopped before it answered');
 const RELOAD_LOOK_TEXT = "The bot's log under Logs tells.";
 
-/** The bot child applies each stored update in turn (decision 44); its answers by module, for the routes' answers. */
-async function applyEach(botManager: BotManager, updated: Array<Published & { moduleName: string }>): Promise<Array<ModuleApplyAnswer & { moduleName: string }>> {
-  const answers: Array<ModuleApplyAnswer & { moduleName: string }> = [];
-  for (const u of updated) {
+/** The bot child applies the stored updates together (decision 44); its answers by module, for the routes' answers. */
+async function applyStored(botManager: BotManager, updated: Array<Published & { moduleName: string }>): Promise<Array<ModuleApplyAnswer & { moduleName: string }>> {
+  const stored = updated.flatMap(u => {
     const change = toApply(u);
-    if (change) answers.push({ moduleName: u.moduleName, ...(await botManager.applyModule(change)) });
-  }
-  return answers;
+    return change ? [{ moduleName: u.moduleName, change }] : [];
+  });
+  if (stored.length === 0) return [];
+  const answers = await botManager.applyModules(stored.map(s => s.change));
+  return stored.map((s, i) => ({ moduleName: s.moduleName, ...answers[i] }));
 }
 
 async function dirSize(dir: string): Promise<number> {
@@ -508,7 +509,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
   router.post('/modules', storeUpdate(async (req, res) => {
     try {
       const result = await triggerAllModuleUpdates();
-      const applies = await applyEach(botManager, result.updated);
+      const applies = await applyStored(botManager, result.updated);
       const texts = applies.map(a => a.text).filter((text): text is string => text !== null);
 
       res.json({
@@ -559,7 +560,7 @@ export function createUpdateRouter(botManager: BotManager): Router {
       }
 
       // On a Postgres bot the web UI's stored updates are applied by the bot child, with no reload (NB6 decisions 44, 61)
-      const applies = await applyEach(botManager, updateResult.updated);
+      const applies = await applyStored(botManager, updateResult.updated);
       if (applies.length > 0) {
         const reload = {
           success: applies.every(a => a.outcome === 'applied'),

@@ -15,6 +15,7 @@ import {
 } from './sharedStore';
 import { FLUSH_STATEMENT_BYTES, globalKeyRefusal } from './storableData';
 import { flagAnswer, syncFolderSync, syncWords, type ChainAnswer } from './folderChain';
+import { readThisNodeId } from '../../../webui/utils/nodeIdRead';
 
 export const INSTALLED_KEY = 'global/appstore/installed.json';
 
@@ -131,6 +132,10 @@ export type ModuleSaveAnswer =
 type ModuleStop = { cause: 'changed-elsewhere'; by?: string; at?: Date };
 
 const notice = (payload: Record<string, unknown>): SharedStatement<ModuleStop> => ({ text: NOTIFY_SQL, values: [JSON.stringify(payload)] });
+
+/** The bot of the node named here skips the notice: the process that publishes hands the change to it. */
+const moduleNotice = (module: string, sha: string, rev: number): SharedStatement<ModuleStop> =>
+  notice({ k: 'module', module, sha, rev, by: processId(), node: readThisNodeId() ?? undefined });
 
 /** Decision 15's base check of installed.json, read under the locks. */
 function baseCheck(base: string): SharedStatement<ModuleStop> {
@@ -297,7 +302,7 @@ export async function publishModule(
         text: OP_SQL,
         values: [attemptId],
         next: () => [
-          notice({ k: 'module', module: name, sha, rev: revs.module, by: processId() }),
+          moduleNotice(name, sha, revs.module),
           notice({ k: 'doc', key: INSTALLED_KEY, sha: installedSha, rev: revs.installed, by: processId() }),
         ],
       },
@@ -331,7 +336,7 @@ export async function unpublishModule(name: string, installedBody: string | Buff
         text: OP_SQL,
         values: [attemptId],
         next: () => [
-          ...(revs.module === null ? [] : [notice({ k: 'module', module: name, sha: 'absent', rev: revs.module, by: processId() })]),
+          ...(revs.module === null ? [] : [moduleNotice(name, 'absent', revs.module)]),
           ...(revs.credentials === null ? [] : [notice({ k: 'doc', key: credentials, sha: 'absent', rev: revs.credentials, by: processId() })]),
           notice({ k: 'doc', key: INSTALLED_KEY, sha: installedSha, rev: revs.installed, by: processId() }),
         ],

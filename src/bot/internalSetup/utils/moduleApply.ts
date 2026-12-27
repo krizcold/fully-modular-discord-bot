@@ -65,7 +65,7 @@ export interface ModuleChange {
 }
 
 /** 'waiting': only an intent this process cannot have keeps the version from loading, so a later start of the bot loads it. */
-export type ApplyReason = 'stopped-serving' | 'maintenance' | 'main-changed' | 'starting' | 'reload' | 'changed' | 'fetch' | 'busy' | 'waiting';
+export type ApplyReason = 'stopped-serving' | 'maintenance' | 'main-changed' | 'starting' | 'reload' | 'changed' | 'removed' | 'fetch' | 'busy' | 'waiting';
 
 export interface ApplyResult {
   outcome: 'applied' | 'failed' | 'deferred' | 'busy' | 'loaded';
@@ -146,6 +146,8 @@ export function deferredText(operation: Operation, module: string, version: stri
       return at(`a reload of ${module} was still running`);
     case 'changed':
       return current("the database's version changed while it was being applied");
+    case 'removed':
+      return `${done} It was uninstalled meanwhile, so this machine does not load it.`;
     case 'main-changed':
       return current('the main database changed');
     case 'fetch':
@@ -159,7 +161,7 @@ export function deferredText(operation: Operation, module: string, version: stri
         return at(state === 'e' || state === 'f' ? `this machine was still starting ${module}` : STARTING_REASONS[state](module));
       }
       if (state === 'e') {
-        return `${done} Finishing the last change of ${module} failed on this machine (see the bot's log), so it applies the database's current version of ${module} after the bot's next start.`;
+        return `${done} Finishing the last change of ${module} failed on this machine (${result.error ?? "see the bot's log"}), so it applies the database's current version of ${module} after the bot's next start.`;
       }
       if (state === 'f') {
         return `${done} This machine is still finishing its last change of ${module}; it applies the database's current version of ${module} at the first pass after that finishes, or after the bot's next start if finishing fails.`;
@@ -642,8 +644,9 @@ function t11KeepTail(module: string, keep: 'failed' | 'retry', version: string, 
 /**
  * 'swap': the apply's own swap threw; a change to a version waits 10 minutes (`retryAt`), no hold is written, the end of the pass writes the status and nothing is logged (its caller answers).
  * 'waiting': this process does not try the version again, and nothing in the entry keeps the bot's next start from it.
+ * 'again': the version is tried again on its own in the same run, so nothing is written or logged of this try.
  */
-export type RestoreWhy = 'failed' | 'retry' | 'interrupted' | 'swap' | 'waiting';
+export type RestoreWhy = 'failed' | 'retry' | 'interrupted' | 'swap' | 'waiting' | 'again';
 
 export interface Restored {
   intent: ApplyingIntent;
@@ -907,6 +910,204 @@ export async function applyModuleChange(change: ModuleChange, hold?: StoreMutexH
   return result;
 }
 
+const settled = async <T>(run: () => Promise<T>): Promise<PromiseSettledResult<T>> => (await Promise.allSettled([run()]))[0];
+
+/** One change of a run of several, and the end of it for everyone who waits for its answer. */
+interface Call {
+  change: ModuleChange;
+  end(result: PromiseSettledResult<ApplyResult>): void;
+}
+
+/**
+ * The applies of one press: one compile for all of them, then each loaded in turn. The answers stand in the order of
+ * the changes. A removal compiles nothing and a boot has one compile of its own, so those go one by one.
+ */
+export async function applyModuleChanges(changes: ModuleChange[]): Promise<PromiseSettledResult<ApplyResult>[]> {
+  const joined = bootSwaps ? [] : changes.filter(change => change.to !== 'absent' && !applyCalls.has(change.module) && gateOf(change) === null);
+  if (joined.length === 0) {
+    const results: PromiseSettledResult<ApplyResult>[] = [];
+    for (const change of changes) results.push(await settled(() => applyModuleChange(change)));
+    return results;
+  }
+  const calls: Call[] = [];
+  const answers = Promise.allSettled(changes.map(change => {
+    if (!joined.includes(change)) return applyModuleChange(change);
+    let end!: Call['end'];
+    const result = new Promise<ApplyResult>((resolve, reject) => {
+      end = ended => {
+        if (applyCalls.get(change.module)?.result === result) applyCalls.delete(change.module);
+        if (ended.status === 'fulfilled') resolve(ended.value);
+        else reject(ended.reason);
+      };
+    });
+    applyCalls.set(change.module, { change, result });
+    calls.push({ change, end });
+    return result;
+  }));
+  for (const { change, end } of calls.length > 1 ? await runTogether(calls) : calls) {
+    const hold = await storeMutex.acquire(BOOT_COMPILE_MS);
+    const other = hold ? (await otherSince())(change) : deferred('busy');
+    applyCalls.delete(change.module);
+    end(await settled(async () => other ?? applyModuleChange(change, hold!)));
+    hold?.release();
+  }
+  return Promise.all((await answers).map(async (answer, i) => (answer.status === 'fulfilled' ? { ...answer, value: await afterLateStart(changes[i], answer.value) } : answer)));
+}
+
+/**
+ * The store mutex was free between the store of these changes and this hold of it, so another change of a module can
+ * have come first. One read of the listing; the answer of a change that the database no longer lists, null for the others.
+ */
+async function otherSince(): Promise<(change: ModuleChange) => ApplyResult | null> {
+  let listing: Awaited<ReturnType<typeof listModules>>;
+  try {
+    listing = await listModules();
+  } catch (error) {
+    return () => deferred('fetch', messageOf(error));
+  }
+  return change => {
+    if (!listing) return deferred('fetch');
+    const row = listing.rows.get(change.module);
+    return row?.sha === change.to ? null : deferred(row ? 'changed' : 'removed');
+  };
+}
+
+/** The answer 'loaded' of a change, corrected when its start ended while the other changes had their turn. */
+async function afterLateStart(change: ModuleChange, result: ApplyResult): Promise<ApplyResult> {
+  if (result.outcome !== 'loaded') return result;
+  const { module, to } = change;
+  while ((startStateOf(module) === 'f' || isReloading(module)) && !stoppedServing()) await new Promise(resolve => setTimeout(resolve, RELOAD_POLL_MS));
+  const state = startStateOf(module);
+  if (state === 'e') return deferred('starting', null, state);
+  if (state) return result;
+  const entry = entryOf(module);
+  if (entry?.sha === to) return { ...result, outcome: 'applied' };
+  if (entry?.failure?.sha !== to) return deferred('changed');
+  const kept = getModuleRegistry().getModule(module) ? 'previous' : entry.sha === 'absent' ? 'none' : entry.heldSha === entry.sha ? 'held' : 'failed-too';
+  return {
+    outcome: 'failed', reason: null, error: entry.failure.error, loaded: false, kept,
+    ...(kept === 'failed-too' && entry.notLoaded !== undefined ? { previousError: entry.notLoaded } : {}), ...(kept === 'previous' ? {} : await elsewhereOf(module)),
+  };
+}
+
+const THEN_ALONE = 'the database\'s version is tried again on its own (see the lines below)';
+
+/**
+ * One hold of the store mutex: every change swapped in, one compile, then each change's own load or failure path. When
+ * the compile lays errors at several modules it does not tell which of them is at fault, so those go back unmarked and
+ * are answered here as the changes to try alone. After every further compile the modules left are judged by it.
+ */
+async function runTogether(calls: Call[]): Promise<Call[]> {
+  const hold = await storeMutex.acquire(BOOT_COMPILE_MS);
+  if (!hold) {
+    for (const call of calls) call.end({ status: 'fulfilled', value: deferred('busy') });
+    return [];
+  }
+  const marked = new Set<string>();
+  const unmark = (module: string): void => {
+    if (marked.delete(module)) unmarkApply(module);
+  };
+  const end = (call: Call, result: PromiseSettledResult<ApplyResult>): void => {
+    unmark(call.change.module);
+    call.end(result);
+  };
+  const compileNow = (): Promise<CompileResult> => recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS })
+    .catch(error => ({ success: false, error: messageOf(error), duration: 0, diagnostics: [] }));
+  const alone: Call[] = [];
+  try {
+    const other = await otherSince();
+    let left: Array<{ call: Call; swapped: Swapped }> = [];
+    for (const call of calls) {
+      const { change } = call;
+      const swapped = await settled(async () => {
+        const refused = gateOf(change) ?? other(change);
+        if (refused) return refused;
+        if (!(await reloadEnded(change.module))) return deferred('reload');
+        marked.add(change.module);
+        markApply(change.module);
+        return swapIn(change);
+      });
+      if (swapped.status === 'rejected') end(call, swapped);
+      else if ('outcome' in swapped.value) end(call, { status: 'fulfilled', value: swapped.value });
+      else left.push({ call, swapped: swapped.value });
+    }
+    const shared: SharedCompile = { compile: null };
+    if (left.length > 1) {
+      console.log(`[Shared] Compiling ${left.length} module changes together: ${left.map(({ swapped }) => `${swapped.module} ${versionOf(swapped.intent)}`).join(', ')}`);
+      for (const { swapped } of left) {
+        markReloading(swapped.module, `its new version is one of ${left.length} that are compiled together and then loaded in turn. Try again in a few minutes.`);
+      }
+      shared.compile = await compileNow();
+    }
+    while (left.length > 0) {
+      const bad = left.flatMap(one => {
+        const laid = shared.compile && laidAt(shared.compile, one.swapped.module);
+        return laid ? [{ one, laid }] : [];
+      });
+      if (bad.length > 1) {
+        left = left.filter(one => !bad.some(b => b.one === one));
+        const same = bad.every(b => b.laid.error === bad[0].laid.error);
+        const errors = same ? bad[0].laid.error : bad.map(b => `${b.one.swapped.module}: ${b.laid.error}`).join('; ');
+        console.error(`[Shared] ${namesOf(bad.map(b => b.one.swapped.module))} have errors in the common compile (${errors}); each goes back to the version before and is tried again on its own${left.length > 0 ? ' after the others' : ''}`);
+        for (const { one: { call, swapped } } of bad) {
+          try {
+            alone.push({ ...call, change: takeOut(call.change, swapped) });
+            unmark(swapped.module);
+          } catch (error) {
+            const unfinished = !!entryOf(swapped.module)?.applying;
+            if (unfinished) startEndFailed({ module: swapped.module }, error);
+            end(call, unfinished ? { status: 'fulfilled', value: deferred('starting', messageOf(error), 'e') } : { status: 'rejected', reason: error });
+          }
+        }
+        if (left.length > 0) shared.compile = await compileNow();
+        continue;
+      }
+      const next = bad[0]?.one ?? left[0];
+      left = left.filter(one => one !== next);
+      markReloading(next.swapped.module);
+      end(next.call, await settled(() => afterSwap(next.call.change, next.swapped, shared)));
+    }
+    return alone;
+  } finally {
+    for (const module of [...marked]) unmark(module);
+    hold.release();
+  }
+}
+
+/** The version before is back in place with no mark of a failure. Answers the change to try alone, from the files it came with. */
+function takeOut(change: ModuleChange, swapped: Swapped): ModuleChange {
+  let locked = false;
+  try {
+    return withStoreLock(() => {
+      locked = true;
+      let source: ModuleChange['source'] = 'rows';
+      try {
+        moveFolder(swapped.live, swapped.incoming!);
+        source = swapped.incoming!;
+      } catch { /* restoreModule sets the folder aside, and the files come from the database */ }
+      restoreModule(change.module, 'again', null, true);
+      logAside(swapped, THEN_ALONE);
+      return { ...change, source };
+    });
+  } catch (error) {
+    // The lock's own text says that nothing was changed, which is not so after the swap.
+    if (!locked) throw new Error("its new files are in place and are not loaded, because the App Store's lock could not be taken; the next start puts the version before back");
+    throw error;
+  }
+}
+
+function markApply(module: string): void {
+  markReloading(module);
+  applyRuns.add(module);
+  beginReload();
+}
+
+function unmarkApply(module: string): void {
+  endReload();
+  applyRuns.delete(module);
+  unmarkReloading(module);
+}
+
 async function applyHeld(change: ModuleChange, hold?: StoreMutexHold): Promise<ApplyResult> {
   let mine: StoreMutexHold | null = null;
   if (!hold) {
@@ -917,15 +1118,12 @@ async function applyHeld(change: ModuleChange, hold?: StoreMutexHold): Promise<A
     const again = gateOf(change);
     if (again) return again;
     if (!(await reloadEnded(change.module))) return deferred('reload');
-    markReloading(change.module);
-    applyRuns.add(change.module);
-    beginReload();
+    markApply(change.module);
     try {
-      return await run(change);
+      const swapped = await swapIn(change);
+      return 'outcome' in swapped ? swapped : await afterSwap(change, swapped);
     } finally {
-      endReload();
-      applyRuns.delete(change.module);
-      unmarkReloading(change.module);
+      unmarkApply(change.module);
     }
   } finally {
     mine?.release();
@@ -933,13 +1131,24 @@ async function applyHeld(change: ModuleChange, hold?: StoreMutexHold): Promise<A
 }
 
 interface Swapped {
+  module: string;
   intent: ApplyingIntent;
   /** T11's head when the live folder went to `_superseded`. */
   aside: 'a' | 'b' | null;
   live: string;
+  /** The folder the version's files came from; null for a removal. */
+  incoming: string | null;
+  /** Why this boot leaves the version out for an intent. */
+  refusal: string | null;
 }
 
-async function run(change: ModuleChange): Promise<ApplyResult> {
+/** The last compile of a run of several changes, which judges those that are left; a step that compiles writes its own here. */
+interface SharedCompile {
+  compile: CompileResult | null;
+}
+
+/** 43's steps 1 to 3; a result when nothing was swapped. */
+async function swapIn(change: ModuleChange): Promise<Swapped | ApplyResult> {
   const d = dirs();
   const { module } = change;
   let incoming: string | null = null;
@@ -1021,15 +1230,22 @@ async function run(change: ModuleChange): Promise<ApplyResult> {
       }
       throw error;
     }
-    return { intent, aside, live };
+    return { module, intent, aside, live, incoming, refusal };
   });
 
   // The reason was the version's that is now out of place.
   if (!bootSwaps) forgetIntentLeftOut(module);
+  return swapped;
+}
+
+/** 43's steps 4 to 6 after a swap; at a boot the version waits for the boot compile. */
+async function afterSwap(change: ModuleChange, swapped: Swapped, shared?: SharedCompile): Promise<ApplyResult> {
+  const { module } = change;
+  const { refusal } = swapped;
   try {
     if (change.to === 'absent') return await removal(change, swapped);
-    if (refusal !== null) return await waitForStart(module, swapped, refusal);
-    if (!bootSwaps) return await load(change, swapped);
+    if (refusal !== null) return await waitForStart(module, swapped, refusal, shared);
+    if (!bootSwaps) return await load(change, swapped, shared);
   } catch (error) {
     if (entryOf(module)?.applying) startEndFailed({ module }, error);
     throw error;
@@ -1075,27 +1291,28 @@ async function removal(change: ModuleChange, swapped: Swapped): Promise<ApplyRes
 
 const ownFile = (file: string, module: string): boolean => `/${file}`.includes(`/bot/modules/${module}/`);
 
-/** Steps 4 to 6, or the failure path. */
-async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult> {
-  const { module } = change;
-  const compile = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
-  const own = compile.diagnostics.filter(diag => ownFile(diag.file, module));
-  if (!compile.success && compile.diagnostics.length === 0) {
-    return failurePath(module, swapped, 'retry', compile.error ?? 'the compile failed');
-  }
-  if (own.length > 0) {
-    return failurePath(module, swapped, 'failed', `${own[0].file}:${own[0].line} ${own[0].text}`);
-  }
+/** Why a compile keeps the module's version from loading; null when it does not. 'retry': the version may compile another time. */
+function laidAt(compile: CompileResult, module: string): { why: 'failed' | 'retry'; error: string } | null {
+  if (!compile.success && compile.diagnostics.length === 0) return { why: 'retry', error: compile.error ?? 'the compile failed' };
+  const own = compile.diagnostics.find(diag => ownFile(diag.file, module));
+  if (own) return { why: 'failed', error: diagnosticText(own) };
   const missing = notInDistText(compile, module);
-  if (missing !== null) return failurePath(module, swapped, 'retry', missing);
-  if (!applyClient) return failurePath(module, swapped, 'failed', 'this process has no Discord client to load the module with');
+  return missing === null ? null : { why: 'retry', error: missing };
+}
+
+/** Steps 4 to 6, or the failure path. */
+async function load(change: ModuleChange, swapped: Swapped, shared?: SharedCompile): Promise<ApplyResult> {
+  const { module } = change;
+  const laid = laidAt(shared?.compile ?? await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS }), module);
+  if (laid) return failurePath(module, swapped, laid.why, laid.error, shared);
+  if (!applyClient) return failurePath(module, swapped, 'failed', 'this process has no Discord client to load the module with', shared);
   if (stoppedServing()) return deferred('stopped-serving');
   const before = new Set(getLoadFailures());
   const leftOut = new Set(filesThatDidNotLoad(module).map(({ file }) => file));
   const running = getModuleRegistry().getModule(module);
   const loaded = await loadModuleUnmarked(applyClient, module);
   if (!loaded.success && stoppedServing()) return deferred('stopped-serving');
-  if (loaded.refused === 'intent') return waitForStart(module, swapped, loaded.error!);
+  if (loaded.refused === 'intent') return waitForStart(module, swapped, loaded.error!, shared);
   const distDir = path.resolve(dirs().dist, module);
   // A failure that an earlier version recorded stays on the list: it counts for this one when this load left the file out and the one before did not.
   const again = new Set(filesThatDidNotLoad(module).filter(({ file }) => !leftOut.has(file)).map(({ file }) => path.resolve(distDir, file)));
@@ -1106,7 +1323,7 @@ async function load(change: ModuleChange, swapped: Swapped): Promise<ApplyResult
     // Decisions 91 and 99: a late start whose success test failed is ended here; its late task then returns at once.
     if (loaded.start && loaded.late) await endStart(loaded.start, { failed: new Error(error) });
     const registered = getModuleRegistry().getModule(module);
-    return failurePath(module, swapped, 'failed', error, loaded.unloaded, registered === running ? undefined : registered);
+    return failurePath(module, swapped, 'failed', error, shared, loaded.unloaded, registered === running ? undefined : registered);
   }
   const note = loaded.note === undefined ? {} : { note: loaded.note };
   if (loaded.late) {
@@ -1242,11 +1459,12 @@ async function onInPlaceStartEnded(start: ModuleStart, result: StartResult): Pro
  * running copy was unloaded, so that copy runs on, and only its compiled files are made again; at a boot the boot
  * compile makes them.
  */
-async function waitForStart(module: string, swapped: Swapped, error: string): Promise<ApplyResult> {
+async function waitForStart(module: string, swapped: Swapped, error: string, shared?: SharedCompile): Promise<ApplyResult> {
   const { intent, version } = restoreModule(module, 'waiting', error, !!getModuleRegistry().getModule(module));
   noteIntentLeftOut(module, error, null);
   if (version !== 'absent' && !bootSwaps) {
     const compile = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
+    if (shared) shared.compile = compile;
     const missing = notInDistText(compile, module);
     if (missing === null && (compile.success || (compile.diagnostics.length > 0 && !compile.diagnostics.some(diag => ownFile(diag.file, module))))) setBuilt(module, version);
     else console.error(`[Shared] ${module}: the previous version could not be compiled again on this machine (${missing ?? compile.error ?? 'the compile failed'})`);
@@ -1263,21 +1481,26 @@ async function waitForStart(module: string, swapped: Swapped, error: string): Pr
  * compiled); T1, T2 or T3; then the status upsert. `unloaded` holds the commands of the copies the failed load unloaded,
  * `failedCopy` the copy it left registered.
  */
-async function failurePath(module: string, swapped: Swapped, why: 'failed' | 'retry', error: string, unloaded: CapturedCommand[] = [], failedCopy?: LoadedModule): Promise<ApplyResult> {
+async function failurePath(module: string, swapped: Swapped, why: 'failed' | 'retry', error: string, shared?: SharedCompile, unloaded: CapturedCommand[] = [], failedCopy?: LoadedModule): Promise<ApplyResult> {
   const copy = getModuleRegistry().getModule(module);
   const restored = restoreModule(module, why, error, !!copy && copy !== failedCopy);
-  const { kept, second, unloaded: later = [] } = await afterRestore(module, restored, why, error, failedCopy);
+  const { kept, second, unloaded: later = [] } = await afterRestore(module, restored, why, error, shared, failedCopy);
   if (kept === 'stopped') return deferred('stopped-serving');
   logAside(swapped, T11_APPLY_FAILED);
   await statusAfterWrite(module);
   await settleCommands(module, kept, [...unloaded, ...later]);
   const again = kept === 'held' && why === 'retry' && restored.retryAt ? { retryAt: restored.retryAt } : {};
-  const runs = kept === 'previous' || getModuleRegistry().getModule(module) ? [] : await runsOn(module);
-  return { outcome: 'failed', reason: null, error, loaded: false, kept, ...(second === undefined ? {} : { previousError: second }), ...again, ...(runs.length > 0 ? { elsewhere: { here: getNodeName(), runs } } : {}) };
+  const elsewhere = kept === 'previous' || getModuleRegistry().getModule(module) ? {} : await elsewhereOf(module);
+  return { outcome: 'failed', reason: null, error, loaded: false, kept, ...(second === undefined ? {} : { previousError: second }), ...again, ...elsewhere };
+}
+
+async function elsewhereOf(module: string): Promise<Pick<ApplyResult, 'elsewhere'>> {
+  const runs = await runsOn(module);
+  return runs.length > 0 ? { elsewhere: { here: getNodeName(), runs } } : {};
 }
 
 /** 58 f in a running bot. When no previous version is loaded in its place, `failedCopy` is unloaded; any other registered copy stays. */
-async function afterRestore(module: string, restored: Restored, why: 'failed' | 'retry', error: string, failedCopy?: LoadedModule): Promise<{ kept: 'previous' | 'held' | 'none' | 'failed-too' | 'stopped'; second?: string; unloaded?: CapturedCommand[] }> {
+async function afterRestore(module: string, restored: Restored, why: 'failed' | 'retry', error: string, shared?: SharedCompile, failedCopy?: LoadedModule): Promise<{ kept: 'previous' | 'held' | 'none' | 'failed-too' | 'stopped'; second?: string; unloaded?: CapturedCommand[] }> {
   const A = restored.intent;
   const unloadFailedCopy = async (): Promise<void> => {
     if (applyClient && failedCopy && getModuleRegistry().getModule(module) === failedCopy) await unloadModuleUnmarked(applyClient, module);
@@ -1289,6 +1512,7 @@ async function afterRestore(module: string, restored: Restored, why: 'failed' | 
     return { kept: 'none' };
   }
   const compile: CompileResult = await recompileTypeScript({ timeoutMs: BOOT_COMPILE_MS });
+  if (shared) shared.compile = compile;
   const own = compile.diagnostics.filter(diag => ownFile(diag.file, module));
   const missing = notInDistText(compile, module);
   const compiled = missing === null && (compile.success || (compile.diagnostics.length > 0 && own.length === 0));
@@ -1382,8 +1606,9 @@ async function onApplyStartEnded(start: ModuleStart, result: StartResult): Promi
   const error = messageOf((result as { rejected: unknown }).rejected);
   const running = getModuleRegistry().getModule(start.module);
   if (running) await getModuleRegistry().unloadModule(start.module);
-  const hold = await storeMutex.acquire();
-  if (!hold) throw new Error('the store mutex was not free within 60 s');
+  // A run of several changes holds it for longer than one change does.
+  const hold = await storeMutex.acquire(BOOT_COMPILE_MS);
+  if (!hold) throw new Error('the store mutex was not free within 10 minutes');
   markReloading(start.module);
   try {
     const restored = restoreModule(start.module, 'failed', error);
@@ -1504,6 +1729,8 @@ async function passModule(module: string, row: ModuleRowSeen | undefined, tag0: 
   if (!read.ok) return;
   const entry = read.record.modules[module];
   if (applyRuns.has(module) || entry?.applying) return;
+  // An update of this process: its press applies it once the others are stored too.
+  if ([...stagedHeld()].some(folder => STAGED_NAME.exec(path.basename(folder))?.[1] === module)) return;
   if (startStateOf(module)) return;
   if (row && entry?.waiting?.sha === row.sha && entry.sha !== row.sha && entry.waiting.processId === processId()) return;
   const live = path.join(dirs().source, module);
@@ -1605,7 +1832,7 @@ function dropStaleStaged(): void {
     const match = STAGED_NAME.exec(e.name);
     if (!e.isDirectory() || !match) continue;
     const folder = path.join(root, e.name);
-    if (held.has(path.resolve(folder)) || applyRuns.has(match[1]) || Date.now() - Number(match[2]) <= STAGED_STALE_MS) continue;
+    if (held.has(path.resolve(folder)) || applyRuns.has(match[1]) || applyCalls.has(match[1]) || Date.now() - Number(match[2]) <= STAGED_STALE_MS) continue;
     try {
       fs.rmSync(folder, { recursive: true, force: true });
     } catch {

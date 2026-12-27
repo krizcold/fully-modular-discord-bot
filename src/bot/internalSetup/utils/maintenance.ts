@@ -652,7 +652,7 @@ async function saveForAnswer(handlerWaitMs: number, saveBoundMs: number): Promis
  * The answer for an IPC request while the gate is closed, or null to let its handler run. Requests that run module
  * code or write data are refused with the message; in maintenance mode every request is refused.
  */
-const MODULE_CODE_REQUESTS = new Set(['command:invoke', 'module:reload', 'module:reload-all', 'module:load', 'module:unload', 'module:apply', 'component:toggle']);
+const MODULE_CODE_REQUESTS = new Set(['command:invoke', 'module:reload', 'module:reload-all', 'module:load', 'module:unload', 'module:apply', 'module:apply-all', 'component:toggle']);
 
 export function maintenanceIpcRefusal(type: string): object | null {
   if ((MODULE_CODE_REQUESTS.has(type) || type.startsWith('panel:')) && stoppedServing()) return { success: false, error: STOPPED_SERVING_TEXT };

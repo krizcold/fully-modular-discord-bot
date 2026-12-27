@@ -129,6 +129,32 @@ describe('260: two modules applied in one boot, one stops the bot twice', () => 
   }, 900_000);
 });
 
+describe('NB161 K2: three updates applied together in a running bot, the second stops the bot while it loads', () => {
+  it('only that one is counted; after its second stop it is not tried a third time, and the first and the third run new', async () => {
+    const row = await freshRow();
+    const names = ['k2-a', 'k2-b', 'k2-c'];
+    const old: Record<string, string> = {};
+    for (const name of names) old[name] = resultOf(await step(['place', name, '1.0.0'], row)).sha;
+    const live = await step(['live-all', '2.0.0', ...names], row, { NB6_THROW: 'initializer', NB6_THROW_MODULE: 'k2-b' });
+    expect(live.code).toBe(1);
+    const line = live.stdout.split('\n').find(l => l.startsWith('LIVE '));
+    if (!line) throw new Error(`no LIVE line (code ${live.code})\n${live.stderr}`);
+    const to = JSON.parse(line.slice('LIVE '.length));
+    expect(output(live)).toContain('[Shared] Compiling 3 module changes together: k2-a 2.0.0, k2-b 2.0.0, k2-c 2.0.0');
+    expect(crashLines(row.dataDir)).toEqual({ 'k2-b': expect.objectContaining({ sha: to['k2-b'], n: 1 }) });
+
+    expect((await boot(row, names)).code).toBe(1);
+    expect(crashLines(row.dataDir)).toEqual({ 'k2-b': expect.objectContaining({ sha: to['k2-b'], n: 2 }) });
+
+    const third = await boot(row, names);
+    expect(third.code).toBe(0);
+    const out = resultOf(third);
+    expect(out.modules['k2-b'].entry).toMatchObject({ sha: old['k2-b'], failedSha: to['k2-b'], applying: null });
+    for (const name of ['k2-a', 'k2-c']) expect(out.modules[name].entry).toMatchObject({ sha: to[name], failedSha: null, applying: null });
+    expect(out.loaded).toEqual(expect.arrayContaining(names));
+  }, 900_000);
+});
+
 describe("330: a version applied live whose initializer throws uncaught after its 60 s turn, then again in the boot apply's late start", () => {
   it("n 1 for to at the live apply's late start; the next boot puts back the backup (T4's once-more tail) and applies again; n 2; then the previous version kept", async () => {
     const row = await freshRow();

@@ -29,7 +29,7 @@ import {
 } from './sharedStore';
 import { readStoreRecord } from './sharedRecords';
 import { credentialsKeyOf, INSTALLED_KEY, moduleRelRefusal, publishModule, unpublishModule, type ModuleSaveAnswer } from './sharedModules';
-import type { ApplyLater, PublisherAnswer } from './moduleApply';
+import type { ApplyLater, ModuleChange, PublisherAnswer } from './moduleApply';
 import { distDropped } from './compileRecord';
 import { dropChangeNote, endChangeNote, openChangeNote, type ChangeNote } from './moduleChangeNote';
 import { changeLeft, changeToFinish, dropFolder, finishModuleSwaps, hashFolder, newFolderOf, oldFolderOf, partFolderOf } from './moduleSwap';
@@ -590,6 +590,14 @@ export interface PublishedChange {
   staged: string | null;
   /** In the bot, the apply's outcome and the answer for it (61); null in the web UI, which applies through the bot. */
   applied: PublisherAnswer | null;
+}
+
+/** A stored update that waits to be applied together with the others of its press. */
+interface StoredUpdate {
+  published: PublishedChange;
+  change: ModuleChange;
+  /** The staged folder, held until the update was applied. */
+  dir: string;
 }
 
 interface Staged {
@@ -2206,8 +2214,9 @@ export class AppStoreManager {
    * removal for an uninstall) under the store lock; then in the bot the apply inside the caller's hold, whose outcome
    * the answer carries. The web UI applies through the bot (`module:apply`), so it hands the staged folder on. Once
    * stored, a throw of the landing or the apply answers the stored change; landStoreDoc's retry or the pass writes it.
+   * With `later` the bot's apply is left to applyStored, which answers it.
    */
-  private async landPublished(operation: ModuleOperation, moduleName: string, s: Staged | null, body: string, answer: ModuleSaveAnswer, hold: StoreMutexHold): Promise<PublishedChange> {
+  private async landPublished(operation: ModuleOperation, moduleName: string, s: Staged | null, body: string, answer: ModuleSaveAnswer, hold: StoreMutexHold, later?: StoredUpdate[]): Promise<PublishedChange> {
     if (answer.kind !== 'committed') {
       if (s) dropStaged(s.dir);
       throw notStored(operation, moduleName, answer);
@@ -2236,12 +2245,18 @@ export class AppStoreManager {
       if (s) stagedFolders.delete(path.resolve(s.dir));
       return change;
     }
+    const toApply: ModuleChange = {
+      module: moduleName, to: answer.sha, source: s?.dir ?? 'rows', displaced: 'backups', reason: operation, tag, version, updatedBy: change.updatedBy,
+    };
+    if (later && s && landError === null) {
+      change.staged = null;
+      later.push({ published: change, change: toApply, dir: s.dir });
+      return change;
+    }
     try {
       if (landError !== null) throw landError;
       const { applyModuleChange, publisherAnswer } = await import('./moduleApply');
-      const result = await applyModuleChange({
-        module: moduleName, to: answer.sha, source: s?.dir ?? 'rows', displaced: 'backups', reason: operation, tag, version, updatedBy: change.updatedBy,
-      }, hold);
+      const result = await applyModuleChange(toApply, hold);
       change.applied = publisherAnswer(operation, moduleName, version ?? '', result);
     } catch (error) {
       change.applied = notAppliedYet(operation, moduleName, version ?? '', error, await applyLaterHere(moduleName, answer.sha));
@@ -2250,6 +2265,34 @@ export class AppStoreManager {
       change.staged = null;
     }
     return change;
+  }
+
+  /** The stored updates of one press applied together; each gets the answer that landPublished's own apply would give it. */
+  private async applyStored(stored: StoredUpdate[], onStored?: (modules: string[]) => void): Promise<void> {
+    const applying = (async () => {
+      if (stored.length > 1) onStored?.(stored.map(({ change }) => change.module));
+      return (await import('./moduleApply')).applyModuleChanges(stored.map(({ change }) => change));
+    })();
+    try {
+      for (const [i, { published, change: { module, to } }] of stored.entries()) {
+        const version = published.version ?? '';
+        try {
+          const result = (await applying)[i];
+          if (result.status === 'rejected') throw result.reason;
+          published.applied = (await import('./moduleApply')).publisherAnswer('update', module, version, result.value);
+        } catch (error) {
+          published.applied = notAppliedYet('update', module, version, error, await applyLaterHere(module, to));
+        }
+      }
+    } finally {
+      for (const { dir } of stored) {
+        try {
+          dropStaged(dir);
+        } catch {
+          // Held by no one now, so a later pass deletes it.
+        }
+      }
+    }
   }
 
   /** Decision 35 on a Postgres bot: stage under the store lock, publish outside it, then land and apply, all in one hold. */
@@ -2831,9 +2874,10 @@ export class AppStoreManager {
    * Update an installed module to the latest version
    * Backs up current module, uninstalls, reinstalls, and rolls back on failure.
    * Runs under the store lock against the record on disk, so a module the
-   * other process uninstalled is never copied back.
+   * other process uninstalled is never copied back. With `later` a bot on Postgres
+   * only stores the update, and the caller applies what the list then holds.
    */
-  async updateModule(moduleName: string): Promise<ModuleUpdateResult> {
+  async updateModule(moduleName: string, later?: StoredUpdate[]): Promise<ModuleUpdateResult> {
     // Prevent concurrent updates to the same module
     if (this.updatesInProgress.has(moduleName)) {
       return { success: false, error: `Update already in progress for ${moduleName}` };
@@ -2843,7 +2887,7 @@ export class AppStoreManager {
     this.updatesInProgress.add(moduleName);
     try {
       return await this.withAwaited(awaited => (isSharedStoreDoc(INSTALLED_CONFIG_PATH)
-        ? this.updateModuleShared(moduleName, awaited)
+        ? this.updateModuleShared(moduleName, awaited, later)
         : this.updateModuleHere(moduleName, awaited)));
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) };
@@ -3103,7 +3147,7 @@ export class AppStoreManager {
    * the publish outside the lock, then the apply in the bot; none of updateModule's own backup, remove, copy or
    * rollback runs (44).
    */
-  private async updateModuleShared(moduleName: string, awaited: Awaited): Promise<ModuleUpdateResult> {
+  private async updateModuleShared(moduleName: string, awaited: Awaited, later?: StoredUpdate[]): Promise<ModuleUpdateResult> {
     let hold: StoreMutexHold;
     let started: { version: string; filesSha?: string; sha: string | null } | null = null;
     let change: { change?: string } = {};
@@ -3140,7 +3184,7 @@ export class AppStoreManager {
       });
       if ('success' in prepared) return prepared;
       const answer = await this.publishStaged('update', moduleName, prepared);
-      const published = await this.landPublished('update', moduleName, prepared, prepared.body, answer, hold);
+      const published = await this.landPublished('update', moduleName, prepared, prepared.body, answer, hold, later);
       if (change.change) console.log(`[AppStoreManager] Stored the update of ${moduleName}: ${change.change}`);
       return { success: true, newVersion: prepared.version, ...change, published, ...(published.applied ? { applied: published.applied } : {}) };
     } catch (error) {
@@ -3158,9 +3202,10 @@ export class AppStoreManager {
   }
 
   /**
-   * Update all modules that have available updates; with leaveNotLoaded, except to files that this process could not load
+   * Update all modules that have available updates; with leaveNotLoaded, except to files that this process could not load.
+   * A bot on Postgres stores them all before it applies them together; `onStored` gets the names then, when there are several.
    */
-  async updateAllModules(leaveNotLoaded = false): Promise<{
+  async updateAllModules(leaveNotLoaded = false, onStored?: (modules: string[]) => void): Promise<{
     success: boolean;
     updated: Array<{ moduleName: string; oldVersion: string; newVersion: string; change?: string; applied?: PublisherAnswer; published?: PublishedChange; listUnconfirmed?: string }>;
     failed: Array<{ moduleName: string; error: string; unconfirmed?: true; changedElsewhere?: true; elsewhere?: ElsewhereChange }>;
@@ -3185,9 +3230,10 @@ export class AppStoreManager {
     }
 
     // Update each module
+    const stored: StoredUpdate[] = [];
     for (const moduleUpdate of modulesWithUpdates) {
       const oldVersion = moduleUpdate.installedVersion;
-      const updateResult = await this.updateModule(moduleUpdate.moduleName);
+      const updateResult = await this.updateModule(moduleUpdate.moduleName, modulesWithUpdates.length > 1 ? stored : undefined);
       // Without a turn of the event loop the end of this update and the start of the next hold the process in one stretch.
       await new Promise(resolve => setImmediate(resolve));
 
@@ -3218,6 +3264,10 @@ export class AppStoreManager {
       }
     }
 
+    if (stored.length > 0) {
+      await this.applyStored(stored, onStored);
+      for (const update of result.updated) update.applied ??= update.published?.applied ?? undefined;
+    }
     return result;
   }
 }

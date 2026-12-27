@@ -374,11 +374,11 @@ describe("an apply's start that ends after its turn", () => {
     expect(discord.deleted).toEqual(['m-new']);
   });
 
-  it('a store mutex busy for 60 s ends it with T33 naming the wait, the apply left open', async () => {
+  it('a store mutex busy for 10 minutes ends it with T33 naming the wait, the apply left open', async () => {
     const { u, start } = await leftApplying();
     const hold = await storeMutex.acquire();
     if (!hold) throw new Error('the test could not take the store mutex');
-    const expected = '[Error] m: finishing its start failed (the store mutex was not free within 60 s); the bot finishes it at its next start, and until then this machine applies no change of m';
+    const expected = '[Error] m: finishing its start failed (the store mutex was not free within 10 minutes); the bot finishes it at its next start, and until then this machine applies no change of m';
     try {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       let done = false;

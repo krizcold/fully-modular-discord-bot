@@ -180,7 +180,9 @@ function UpdateStatus({ api, status, unread, onRefresh }) {
 
   const triggerModuleUpdate = async () => {
     setLoading(true);
-    setActionMessage(null);
+    setActionMessage(moduleUpdateCount > 1
+      ? { type: 'info', text: `Updating ${moduleUpdateCount} modules. Their new files are stored first and compiled together, then each module is loaded in turn.` }
+      : null);
     try {
       // Combined: download module files + hot-reload in one call
       const result = await api.post('/update/modules-and-reload');
@@ -205,7 +207,9 @@ function UpdateStatus({ api, status, unread, onRefresh }) {
   const triggerUpdateEverything = async () => {
     if (!confirm('This will update modules and then restart the bot with new system code. Continue?')) return;
     setLoading(true);
-    setActionMessage(null);
+    setActionMessage(moduleUpdateCount > 1
+      ? { type: 'info', text: `Updating ${moduleUpdateCount} modules. The system update is requested after them.` }
+      : null);
     try {
       // Update modules first (download only; no hot-reload since we're restarting anyway)
       const modules = await api.post('/update/modules');
@@ -229,7 +233,8 @@ function UpdateStatus({ api, status, unread, onRefresh }) {
   };
 
   const hasSystemUpdate = checkResult?.baseCode?.hasUpdates === true;
-  const hasModuleUpdates = (checkResult?.modules?.updatesAvailable || 0) > 0;
+  const moduleUpdateCount = checkResult?.modules?.updatesAvailable || 0;
+  const hasModuleUpdates = moduleUpdateCount > 0;
   const modulesWithUpdates = checkResult?.modules?.updates?.filter(u => u.hasUpdate) || [];
   const baseChecked = checkResult?.baseCode?.checked === true;
   const moduleErrors = checkResult?.modules?.errors || [];

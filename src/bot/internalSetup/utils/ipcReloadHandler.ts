@@ -11,10 +11,24 @@ import { reloadModule, reloadModules, unloadModuleFromMemory } from './moduleRel
 import { getModuleRegistry } from './moduleRegistry';
 import { reRegisterSlashCommands } from './commandUtils';
 import { maintenanceIpcRefusal } from './maintenance';
-import { applyModuleChange, type ModuleChange } from './moduleApply';
+import { applyModuleChange, applyModuleChanges, type ModuleChange } from './moduleApply';
 import { onIpcMessage } from '../../../utils/ipcRouter';
 
 let clientRef: Client | null = null;
+
+/** NB6 decisions 44, 58 and 61: the web UI's publish landed; the change this machine makes to apply the row. */
+const changeOf = (data: any): ModuleChange => ({
+  module: data.module,
+  to: data.to,
+  source: typeof data.staged === 'string' ? data.staged : 'rows',
+  displaced: 'backups',
+  reason: data.reason === 'install' || data.reason === 'update' || data.reason === 'uninstall' ? data.reason : 'remote',
+  tag: data.tag ?? null,
+  version: data.version ?? null,
+  updatedBy: data.updatedBy ?? null,
+});
+
+const failure = (error: any) => ({ success: false, error: error?.message || String(error) });
 
 /**
  * Set up IPC message handlers for module hot-reload.
@@ -68,18 +82,13 @@ export function setupReloadIPCHandlers(client: Client): void {
         }
 
         case 'module:apply': {
-          // NB6 decisions 44, 58 and 61: the web UI's publish landed; this machine applies the row.
-          const change: ModuleChange = {
-            module: data.module,
-            to: data.to,
-            source: typeof data.staged === 'string' ? data.staged : 'rows',
-            displaced: 'backups',
-            reason: data.reason === 'install' || data.reason === 'update' || data.reason === 'uninstall' ? data.reason : 'remote',
-            tag: data.tag ?? null,
-            version: data.version ?? null,
-            updatedBy: data.updatedBy ?? null,
-          };
-          response = await applyModuleChange(change);
+          response = await applyModuleChange(changeOf(data));
+          break;
+        }
+
+        case 'module:apply-all': {
+          const results = await applyModuleChanges(data.changes.map(changeOf));
+          response = { results: results.map(r => (r.status === 'fulfilled' ? r.value : failure(r.reason))) };
           break;
         }
 
@@ -127,10 +136,7 @@ export function setupReloadIPCHandlers(client: Client): void {
 
       process.send!({ requestId, data: response });
     } catch (error: any) {
-      process.send!({
-        requestId,
-        data: { success: false, error: error.message || String(error) }
-      });
+      process.send!({ requestId, data: failure(error) });
     }
   });
 }

@@ -5,6 +5,7 @@
 
 import { Client, type ClientConfig } from 'pg';
 import { keepTransportClass, pgConfig, transportClassOf, transportOf } from '../../../utils/databaseAddress';
+import { getNodeId } from '../fleet/nodeIdentity';
 import { processId } from '../fleet/processId';
 
 export const LISTEN_APPLICATION_NAME = 'smdb-shared-listen';
@@ -34,7 +35,7 @@ export interface ListenerDeps {
   entry(): string | null;
   /** Another process changed a doc key. */
   onDoc(key: string): void;
-  /** Another process published or removed a module. */
+  /** Another machine published or removed a module; a process of this one hands its change to the bot itself. */
   onModule?(module: string): void;
   /** The LISTENs answered: the pass runs (decision 11), and the sweep's pass. */
   onConnected(): void;
@@ -230,7 +231,7 @@ function notified(current: Run, generation: number, msg: { channel: string; payl
     return;
   }
   if (msg.channel !== SHARED_CHANNEL) return;
-  let notice: { k?: unknown; key?: unknown; module?: unknown; by?: unknown };
+  let notice: { k?: unknown; key?: unknown; module?: unknown; by?: unknown; node?: unknown };
   try {
     notice = JSON.parse(msg.payload ?? '');
   } catch {
@@ -238,5 +239,5 @@ function notified(current: Run, generation: number, msg: { channel: string; payl
   }
   if (!notice || typeof notice !== 'object' || notice.by === processId()) return;
   if (notice.k === 'doc' && typeof notice.key === 'string') current.deps.onDoc(notice.key);
-  else if (notice.k === 'module' && typeof notice.module === 'string') current.deps.onModule?.(notice.module);
+  else if (notice.k === 'module' && typeof notice.module === 'string' && notice.node !== getNodeId()) current.deps.onModule?.(notice.module);
 }

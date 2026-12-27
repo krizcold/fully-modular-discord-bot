@@ -191,16 +191,22 @@ export async function deleteModuleCommandsFromDiscord(
   }
 }
 
-// Guard against concurrent reloads of the same module
-const reloadingModules: Set<string> = new Set();
+/** The modules under a reload mark; the text says what one waits for. */
+const reloadingModules = new Map<string, string | undefined>();
 
 /** Decision 60: the apply holds a module's reload mark through its whole run. */
 export function isReloading(module: string): boolean {
   return reloadingModules.has(module);
 }
 
-export function markReloading(module: string): void {
-  reloadingModules.add(module);
+/** `waits`: why a reload asked for meanwhile is refused, when the module only waits for its turn. */
+export function markReloading(module: string, waits?: string): void {
+  reloadingModules.set(module, waits);
+}
+
+function busyText(module: string): string {
+  const waits = reloadingModules.get(module);
+  return waits === undefined ? 'Module is already being reloaded' : `${module} was not reloaded: ${waits}`;
 }
 
 export function unmarkReloading(module: string): void {
@@ -1068,13 +1074,13 @@ function putBackText(moduleName: string, cause: string, again: OneLoad): string 
 
 async function reloadModuleBody(client: Client, moduleName: string): Promise<ReloadResult> {
   if (reloadingModules.has(moduleName)) {
-    return { success: false, moduleName, error: 'Module is already being reloaded' };
+    return { success: false, moduleName, error: busyText(moduleName) };
   }
 
   const unfinished = unfinishedChange(moduleName);
   if (unfinished) return { success: false, moduleName, error: unfinished };
 
-  reloadingModules.add(moduleName);
+  markReloading(moduleName);
   const start = Date.now();
 
   try {
@@ -1140,12 +1146,12 @@ async function reloadModulesBody(client: Client, moduleNames: string[]): Promise
   const result: BulkReloadResult = {
     success: true,
     reloaded: [],
-    failed: skipped.map(n => ({ moduleName: n, error: 'Module is already being reloaded' })),
+    failed: skipped.map(n => ({ moduleName: n, error: busyText(n) })),
     compileDuration: 0,
     totalDuration: 0
   };
 
-  for (const name of available) reloadingModules.add(name);
+  for (const name of available) markReloading(name);
   const starts: ModuleStart[] = [];
   let thrown: unknown;
   /** The updates that failed and whose files from before are back; those load last. */

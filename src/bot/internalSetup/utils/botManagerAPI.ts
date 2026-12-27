@@ -150,9 +150,9 @@ export async function triggerModuleUpdate(moduleName: string): Promise<ModuleUpd
 }
 
 /**
- * Trigger updates for all modules with available updates
+ * Trigger updates for all modules with available updates. `onStored` gets the modules that wait for one compile together.
  */
-export async function triggerAllModuleUpdates(): Promise<BulkModuleUpdateResult> {
-  return await updater.triggerAllModuleUpdates();
+export async function triggerAllModuleUpdates(onStored?: (modules: string[]) => void): Promise<BulkModuleUpdateResult> {
+  return await updater.triggerAllModuleUpdates(onStored);
 }
 

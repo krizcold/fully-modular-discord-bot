@@ -303,16 +303,16 @@ export function notAppliedText(operation: ModuleOperation, module: string, versi
     : `${head} This machine's bot is in maintenance, so it applies the module when maintenance ends.`;
 }
 
-/** T8 (decisions 61 and 70): no answer to `module:apply` within 10 minutes, or the bot stopped before it answered. */
-export function unansweredApplyText(operation: ModuleOperation, module: string, version: string, why: 'no-answer' | 'stopped'): string {
+/** T8 (decisions 61 and 70): no answer to `module:apply` or `module:apply-all` within its bound, or the bot stopped before it answered. */
+export function unansweredApplyText(operation: ModuleOperation, module: string, version: string, why: 'no-answer' | 'stopped', minutes: number): string {
   const done = operation === 'install' ? 'installed' : 'updated';
   if (operation === 'uninstall') {
     return why === 'no-answer'
-      ? `${module} was uninstalled, but can't confirm whether this machine removed its files: the bot did not answer within 10 minutes. If it did not, its next pass removes them.`
+      ? `${module} was uninstalled, but can't confirm whether this machine removed its files: the bot did not answer within ${minutes} minutes. If it did not, its next pass removes them.`
       : `${module} was uninstalled, but can't confirm whether this machine removed its files: the bot stopped before it answered. If it did not, it removes them when it next starts normally.`;
   }
   return why === 'no-answer'
-    ? `${module} ${version} was ${done}, but can't confirm whether it loaded on this machine: the bot did not answer within 10 minutes. The list from smdb appstore installed names this machine if the module fails to load here.`
+    ? `${module} ${version} was ${done}, but can't confirm whether it loaded on this machine: the bot did not answer within ${minutes} minutes. The list from smdb appstore installed names this machine if the module fails to load here.`
     : `${module} ${version} was ${done}, but can't confirm whether this machine applied it: the bot stopped before it answered. If it did not, it tries the version again when it next starts normally.`;
 }
 
@@ -3150,56 +3150,68 @@ export class BotManager {
     }
   }
 
-  /**
-   * NB6 decisions 44 and 61, C16: a publish or uninstall of the web UI landed; the bot child applies the row from the
-   * staged folder. No child, or a message that was never sent to it: T7, and the staged folder goes. The wait for the
-   * child to take requests and its answer share IPC_TIMEOUT_MODULE_OP_MS; with no answer the folder is left for the apply
-   * that may still run (the bot's pass deletes it after 10 minutes once no apply runs).
-   */
   async applyModule(change: PublishedChange): Promise<ModuleApplyAnswer> {
-    const version = change.version ?? '';
+    return (await this.applyModules([change]))[0];
+  }
+
+  /**
+   * NB6 decisions 44 and 61, C16: publishes or uninstalls of the web UI landed; the bot child applies the rows from the
+   * staged folders and compiles once for all. The answers stand in the order of the changes. No child, or a message that
+   * was never sent to it: T7, and the staged folders go. The wait for the child to take requests and its answer share
+   * IPC_TIMEOUT_MODULE_OP_MS for each change; with no answer the folders are left for the applies that may still run (the
+   * bot's pass deletes them after 10 minutes once no apply runs).
+   */
+  async applyModules(changes: PublishedChange[]): Promise<ModuleApplyAnswer[]> {
     const dropStaged = () => {
-      if (change.staged) dropStagedFolder(change.staged);
+      for (const change of changes) if (change.staged) dropStagedFolder(change.staged);
     };
     const ended = (outcome: ModuleApplyAnswer['outcome'], text: string | null, error: string | null = null): ModuleApplyAnswer =>
       ({ outcome, loaded: false, error, text });
     const notSent = () => {
       dropStaged();
-      return ended('not-running', notAppliedText(change.operation, change.module, version, 'not-running'));
+      return changes.map(c => ended('not-running', notAppliedText(c.operation, c.module, c.version ?? '', 'not-running')));
     };
+    const boundMs = IPC_TIMEOUT_MODULE_OP_MS * changes.length;
+    const unanswered = (why: 'no-answer' | 'stopped') =>
+      changes.map(c => ended(why, unansweredApplyText(c.operation, c.module, c.version ?? '', why, boundMs / 60_000)));
     if (!this.isRunning() || !this.botProcess) return notSent();
-    const deadline = Date.now() + IPC_TIMEOUT_MODULE_OP_MS;
+    const deadline = Date.now() + boundMs;
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), IPC_TIMEOUT_MODULE_OP_MS); });
+    const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), boundMs); });
+    const data = changes.map(c => ({
+      module: c.module, to: c.to, staged: c.staged, tag: c.tag, version: c.version, updatedBy: c.updatedBy, reason: c.operation,
+    }));
     let reply: any;
     try {
       const opened = await Promise.race([this.whenStage('guild').then(() => 'open' as const), late]);
-      if (opened === 'late') return ended('no-answer', unansweredApplyText(change.operation, change.module, version, 'no-answer'));
-      reply = await this.sendIPCMessage('module:apply', {
-        module: change.module, to: change.to, staged: change.staged, tag: change.tag, version: change.version, updatedBy: change.updatedBy, reason: change.operation,
-      }, Math.max(1, deadline - Date.now()));
+      if (opened === 'late') return unanswered('no-answer');
+      const left = Math.max(1, deadline - Date.now());
+      reply = await (data.length === 1 ? this.sendIPCMessage('module:apply', data[0], left) : this.sendIPCMessage('module:apply-all', { changes: data }, left));
     } catch (error) {
       const cause = noAnswerOf(error);
       if (cause === 'failed') return notSent();
-      const why = cause === 'timeout' ? 'no-answer' : 'stopped';
-      return ended(why, unansweredApplyText(change.operation, change.module, version, why));
+      return unanswered(cause === 'timeout' ? 'no-answer' : 'stopped');
     } finally {
       clearTimeout(timer);
     }
     dropStaged();
-    if (reply?.maintenance === true) return ended('maintenance', notAppliedText(change.operation, change.module, version, 'maintenance'));
     const { publisherAnswer, stoppedServingText } = await import('../bot/internalSetup/utils/moduleApply');
-    if (reply?.success === false && reply.error === STOPPED_SERVING_TEXT) {
-      return ended('stopped-serving', stoppedServingText(change.operation, change.module, version));
-    }
-    if (typeof reply?.outcome !== 'string') {
-      const error = typeof reply?.error === 'string' ? reply.error : 'the bot answered without a result';
-      return ended('failed', error, error);
-    }
-    const answer = publisherAnswer(change.operation, change.module, version, reply as ApplyResult);
-    const unloadFailed = typeof reply.unloadFailed === 'string' ? { unloadFailed: reply.unloadFailed as string } : {};
-    const note = typeof reply.note === 'string' ? { note: reply.note as string } : {};
-    return { outcome: answer.outcome, loaded: answer.loaded, error: answer.error, text: answer.text, ...unloadFailed, ...note };
+    return changes.map((change, i) => {
+      const version = change.version ?? '';
+      const own = Array.isArray(reply?.results) ? reply.results[i] : reply;
+      if (own?.maintenance === true) return ended('maintenance', notAppliedText(change.operation, change.module, version, 'maintenance'));
+      if (own?.success === false && own.error === STOPPED_SERVING_TEXT) {
+        return ended('stopped-serving', stoppedServingText(change.operation, change.module, version));
+      }
+      if (typeof own?.outcome !== 'string') {
+        const error = typeof own?.error === 'string' ? own.error : 'the bot answered without a result';
+        return ended('failed', error, error);
+      }
+      const answer = publisherAnswer(change.operation, change.module, version, own as ApplyResult);
+      const unloadFailed = typeof own.unloadFailed === 'string' ? { unloadFailed: own.unloadFailed as string } : {};
+      const note = typeof own.note === 'string' ? { note: own.note as string } : {};
+      return { outcome: answer.outcome, loaded: answer.loaded, error: answer.error, text: answer.text, ...unloadFailed, ...note };
+    });
   }
 
   /**

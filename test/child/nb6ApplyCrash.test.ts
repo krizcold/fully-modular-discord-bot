@@ -77,3 +77,36 @@ describe('rows 64, 124 to 126 and 200: killed at each step of an apply', () => {
     expect(booted.stdout + booted.stderr).toContain(`[Shared] ${name}: applying 2.0.0 was cut off when the bot process ended;`);
   }, 600_000);
 });
+
+describe('NB161 K1: killed while three updates are applied together', () => {
+  // The modules whose apply was under way at the cut; the others were whole, on their old or their new version.
+  it.each([
+    ['intent', ['k1-a', 'k1-b']],
+    ['backup', ['k1-a', 'k1-b']],
+    ['copy', ['k1-a', 'k1-b']],
+    ['compile', ['k1-a', 'k1-b', 'k1-c']],
+    ['load', ['k1-b', 'k1-c']],
+    ['takeout', ['k1-b', 'k1-c']],
+  ])('%s of the second: after one start each of the three is whole on its new version', async (point, cut) => {
+    const row = await freshRow();
+    const names = ['k1-a', 'k1-b', 'k1-c'];
+    const setup = resultOf(await step(['setup-all', ...names], row));
+    const killed = await step(['kill-all', point, JSON.stringify(setup)], row);
+    expect(killed.stdout).not.toContain('RESULT ');
+    expect(killed.signal ?? killed.code).not.toBe(0);
+
+    const booted = await step(['boot', ...names], row);
+    expect(booted.code).toBe(0);
+    const out = resultOf(booted);
+    for (const name of names) {
+      const m = out.modules[name];
+      expect(m.live).toBe(setup[name].u);
+      expect(m.build).toEqual(U_FILES);
+      expect(m.dist).toEqual(U_FILES);
+      expect(out.loaded).toContain(name);
+      expect(m.entry).toMatchObject({ sha: setup[name].u, applying: null, failedSha: null });
+      expect(out.lines[name]).toBeUndefined();
+      expect((booted.stdout + booted.stderr).includes(`[Shared] ${name}: applying 2.0.0 was cut off when the bot process ended;`)).toBe(cut.includes(name));
+    }
+  }, 600_000);
+});

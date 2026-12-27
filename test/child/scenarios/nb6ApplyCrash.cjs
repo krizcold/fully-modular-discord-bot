@@ -16,6 +16,12 @@
 //   live <module> <version>: as `guard` for the version in place, then publishes <version> (LIVE its sha) and applies
 //     it through the bot's module:apply IPC handler with the real load (ANSWER the handler's answer); NB6_THROW names
 //     what the published version's code throws.
+//   setup-all <module>...: as `setup` for each; RESULT the shas and staged folders by module.
+//   kill-all <point> <that RESULT>: applies all of them together and kills itself at <point> in the second module:
+//     'intent', 'backup', 'copy' and 'load' as `kill` has them, 'compile' in the common one, or 'takeout' (its compile
+//     lays errors at the first two; after the second one's files went back to the staged folder, before the version
+//     before is put back).
+//   live-all <version> <module>...: as `live` for several modules applied together with the real load.
 const path = require('path');
 const fs = require('fs');
 
@@ -85,7 +91,9 @@ reloader.recompileTypeScript = async () => {
     fs.rmSync(path.join(trees.dist, e.name), { recursive: true, force: true });
     fs.cpSync(path.join(trees.build, e.name), path.join(trees.dist, e.name), { recursive: true });
   }
-  return { success: true, duration: 0, diagnostics: [] };
+  const bad = (process.env.NB6_ERRORS || '').split(',').filter(Boolean);
+  const diagnostics = bad.map(name => ({ file: `build/bot/modules/${name}/index.ts`, line: 1, code: 2304, text: 'an error' }));
+  return { success: bad.length === 0, duration: 0, diagnostics };
 };
 pathHelpers.findModuleManifests = () => fs.readdirSync(trees.dist, { withFileTypes: true })
   .filter(e => e.isDirectory())
@@ -250,6 +258,63 @@ async function report(backend, names, loaded) {
     reloader.loadModuleUnmarked = async () => kill();
     await apply.applyModuleChange({ module: name, to, source: staged, displaced: 'backups', reason: 'update', tag: TAG, version: '2.0.0' });
     finish('the kill point was never reached');
+    return;
+  }
+  const updateOf = (module, to, source) => ({ module, to, source, displaced: 'backups', reason: 'update', tag: TAG, version: '2.0.0' });
+  if (mode === 'setup-all') {
+    apply.setModuleApplyClient(client);
+    reloader.loadModuleUnmarked = async (_client, name) => ({ success: true, moduleName: name, late: false });
+    const out = {};
+    for (const name of args) {
+      const s = await publish(backend, name, '1.0.0');
+      const first = await apply.applyModuleChange({ ...updateOf(name, s.sha, s.dir), reason: 'install', version: '1.0.0' });
+      if (first.outcome !== 'applied') throw new Error(`apply 1.0.0: ${JSON.stringify(first)}`);
+    }
+    for (const name of args) {
+      const u = await publish(backend, name, '2.0.0');
+      out[name] = { u: u.sha, staged: u.dir };
+    }
+    finish(out);
+    return;
+  }
+  if (mode === 'kill-all') {
+    const [point, given] = args;
+    const updates = Object.entries(JSON.parse(given));
+    const [name, { staged }] = updates[1];
+    const same = (a, b) => path.resolve(String(a)) === path.resolve(b);
+    const live = path.join(trees.source, name);
+    const realRename = fs.renameSync;
+    fs.renameSync = (from, dest) => {
+      if (point === 'intent' && same(from, live)) process.kill(process.pid, 'SIGKILL');
+      if (point === 'backup' && same(from, staged)) process.kill(process.pid, 'SIGKILL');
+      realRename(from, dest);
+      if (point === 'takeout' && same(dest, staged)) process.kill(process.pid, 'SIGKILL');
+    };
+    const realCp = fs.cpSync;
+    fs.cpSync = (from, dest, opts) => {
+      if (point === 'copy' && same(dest, path.join(trees.build, name))) process.kill(process.pid, 'SIGKILL');
+      return realCp(from, dest, opts);
+    };
+    process.env.NB6_KILL_AT = point;
+    if (point === 'takeout') process.env.NB6_ERRORS = updates.slice(0, 2).map(([module]) => module).join(',');
+    apply.setModuleApplyClient(client);
+    reloader.loadModuleUnmarked = async (_client, module) => (module === name ? kill() : { success: true, moduleName: module, late: false });
+    await apply.applyModuleChanges(updates.map(([module, { u, staged: source }]) => updateOf(module, u, source)));
+    finish('the kill point was never reached');
+    return;
+  }
+  if (mode === 'live-all') {
+    const [version, ...names] = args;
+    process.on('uncaughtException', maintenance.guardUncaught);
+    process.on('unhandledRejection', maintenance.guardRejection);
+    await boot();
+    const changes = [];
+    for (const name of names) {
+      const row = await publish(backend, name, version);
+      changes.push({ ...updateOf(name, row.sha, row.dir), version });
+    }
+    process.stdout.write(`LIVE ${JSON.stringify(Object.fromEntries(changes.map(c => [c.module, c.to])))}\n`);
+    finish(await apply.applyModuleChanges(changes));
     return;
   }
   if (mode === 'boot') {

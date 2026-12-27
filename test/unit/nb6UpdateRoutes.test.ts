@@ -318,6 +318,113 @@ describe('row 146: POST /modules/:name on a Postgres bot', () => {
   });
 });
 
+describe('NB161: several updates of one press are applied together', () => {
+  const NAMES = ['m', 'a', 'b'];
+  const filesOf = (name: string, version: string) => ({ 'module.json': JSON.stringify({ name, version }), 'index.js': `exports.v = '${version}';\n` });
+  const t7 = (name: string, why: string) => `${name} was updated to 2.0.0. This machine's bot is ${why}`;
+
+  /** m, a and b installed at 1.0.0 with no bot child, and the repository at 2.0.0 of the names given. */
+  async function threeInstalled(offered = NAMES): Promise<void> {
+    const cache = path.join(STORE, 'cache', REPO, 'Modules');
+    const write = (dir: string, files: Record<string, string>) => {
+      fs.mkdirSync(dir, { recursive: true });
+      for (const [rel, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, rel), text);
+    };
+    for (const name of ['a', 'b']) {
+      write(path.join(cache, name), filesOf(name, '1.0.0'));
+      const change = await getAppStoreManager().installModule(name, REPO);
+      if (typeof change !== 'object') throw new Error('expected a published install');
+      expect((await manager.applyModule(change)).outcome).toBe('not-running');
+      write(path.join(rig.state.source, name), filesOf(name, '1.0.0'));
+    }
+    for (const name of NAMES) write(path.join(cache, name), offered.includes(name) ? filesOf(name, '2.0.0') : name === 'm' ? V1 : filesOf(name, '1.0.0'));
+  }
+
+  /** A bot child that answers `module:apply-all` with reply, recording every apply message. */
+  async function childOfAll(reply: (m: Sent) => unknown): Promise<{ child: any; sent: Sent[]; folders: string[] }> {
+    const { child } = await startedWith([{ stage: 'shared' }, { stage: 'guild' }], manager);
+    const sent: Sent[] = [];
+    const folders: string[] = [];
+    answering(child, m => {
+      if (!m.type.startsWith('module:')) return undefined;
+      sent.push(m);
+      folders.push(...staged());
+      return reply(m);
+    });
+    return { child, sent, folders };
+  }
+
+  it('one module:apply-all with every staged folder; the answers stand in the order of the updates, a throw among them', async () => {
+    await threeInstalled();
+    const byName: Record<string, unknown> = { m: APPLIED, a: { success: false, error: 'boom in a' }, b: { ...APPLIED, note: 'b runs without a part of it.' } };
+    const { sent, folders } = await childOfAll(m => ({ results: m.data.changes.map((c: any) => byName[c.module]) }));
+    const body = await post('/modules-and-reload');
+    expect(sent.map(m => m.type)).toEqual(['module:apply-all']);
+    const changes = sent[0].data.changes;
+    const order = body.download.updated.map((u: any) => u.moduleName);
+    expect([...order].sort()).toEqual(['a', 'b', 'm']);
+    expect(changes.map((c: any) => c.module)).toEqual(order);
+    for (const c of changes) {
+      expect(Object.keys(c).sort()).toEqual(['module', 'reason', 'staged', 'tag', 'to', 'updatedBy', 'version']);
+      expect(c).toMatchObject({ to: moduleShaOfFiles(filesOf(c.module, '2.0.0')), tag: '1:ALPHA', version: '2.0.0', reason: 'update' });
+      expect(folders).toContain(path.basename(c.staged));
+    }
+    expect(body.apply.map((x: any) => [x.moduleName, x.outcome, x.text])).toEqual(order.map((name: string) =>
+      name === 'a' ? ['a', 'failed', 'boom in a'] : [name, 'applied', name === 'b' ? 'b 2.0.0 was updated and loaded on this machine. b runs without a part of it.' : null]));
+    expect(body).toMatchObject({ success: false, reload: { reloaded: order.filter((n: string) => n !== 'a'), failed: [{ moduleName: 'a', error: 'boom in a' }] } });
+    expect(staged()).toEqual([]);
+  });
+
+  it('/modules sends the same one message', async () => {
+    await threeInstalled();
+    const { sent } = await childOfAll(m => ({ results: m.data.changes.map(() => APPLIED) }));
+    expect(await post('/modules')).toMatchObject({ success: true, totalUpdated: 3, message: 'Updated 3 module(s)' });
+    expect(sent.map(m => m.type)).toEqual(['module:apply-all']);
+  });
+
+  it("one update offered: module:apply with today's data", async () => {
+    await threeInstalled(['a']);
+    const { sent } = await childOfAll(() => APPLIED);
+    expect(await post('/modules-and-reload')).toMatchObject({ success: true, reload: { reloaded: ['a'] } });
+    expect(sent.map(m => m.type)).toEqual(['module:apply']);
+    expect(Object.keys(sent[0].data).sort()).toEqual(['module', 'reason', 'staged', 'tag', 'to', 'updatedBy', 'version']);
+  });
+
+  it('no bot child: T7 for each, and no staged folder is left', async () => {
+    await threeInstalled();
+    const body = await post('/modules-and-reload');
+    expect(body.apply).toHaveLength(3);
+    for (const x of body.apply) expect(x).toMatchObject({ outcome: 'not-running', text: t7(x.moduleName, 'not running, so it applies the module when it next starts normally.') });
+    expect(staged()).toEqual([]);
+  });
+
+  it('a refusal of the whole message, in maintenance or once the process stopped serving: its text for each', async () => {
+    await threeInstalled();
+    let refusal: object = { success: false, maintenance: true, error: 'The bot is in maintenance' };
+    await childOfAll(() => refusal);
+    const body = await post('/modules-and-reload');
+    expect(body.apply).toHaveLength(3);
+    for (const x of body.apply) expect(x).toMatchObject({ outcome: 'maintenance', text: t7(x.moduleName, 'in maintenance, so it applies the module when maintenance ends.') });
+    refusal = { success: false, error: STOPPED_SERVING_TEXT };
+    const change = (module: string) => ({ module, operation: 'update' as const, version: '2.0.0', to: 'x', tag: null, updatedBy: 'web', staged: null, applied: null });
+    const answers = await manager.applyModules([change('a'), change('m')]);
+    expect(answers.map(x => [x.outcome, x.text])).toEqual([['stopped-serving', T37.replace(/^m /, 'a ')], ['stopped-serving', T37]]);
+  });
+
+  it('no answer: 10 minutes for each change, and T8 names their sum', async () => {
+    await childOfAll(() => undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const change = (module: string) => ({ module, operation: 'update' as const, version: '2.0.0', to: 'x', tag: null, updatedBy: 'web', staged: null, applied: null });
+    let answers: Array<{ outcome: string; text: string | null }> | null = null;
+    void manager.applyModules(NAMES.map(change)).then(x => { answers = x; });
+    await vi.advanceTimersByTimeAsync(1_799_000);
+    expect(answers).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(answers!.map(x => [x.outcome, x.text])).toEqual(NAMES.map(name => ['no-answer',
+      `${name} 2.0.0 was updated, but can't confirm whether it loaded on this machine: the bot did not answer within 30 minutes. The list from smdb appstore installed names this machine if the module fails to load here.`]));
+  });
+});
+
 /** The publish's COMMIT answer is lost and its landing check gets no answer: 35's can't confirm text. */
 function loseNextCommit(): void {
   let committing: number | null = null;

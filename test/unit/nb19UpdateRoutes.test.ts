@@ -28,6 +28,7 @@ const bot = {
   reloadModule: vi.fn(async () => ({ success: true })),
   reloadModules: vi.fn(async () => ({ success: true, reloaded: ['alpha'], failed: [] })),
   applyModule: vi.fn(async () => ({ outcome: 'applied', text: null })),
+  applyModules: async (changes: unknown[]) => Promise.all(changes.map(c => (bot.applyModule as (change: unknown) => Promise<unknown>)(c))),
 };
 const bulk = (): BulkModuleUpdateResult => ({
   success: false, totalAttempted: 1, totalUpdated: 1,
