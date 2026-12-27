@@ -14,7 +14,6 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
   const { reloaderMock } = await import('../helpers/nb6FakeLoader');
   return { ...real, ...reloaderMock };
 });
-vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', async orig => ({ ...(await orig<any>()), isAutoCleanupEnabled: () => true }));
 vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => null }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
   resolveClientApplication: async () => ({ commands: { fetch: async () => h.onDiscord, delete: async (id: string) => { h.deleted.push(id); } } }),

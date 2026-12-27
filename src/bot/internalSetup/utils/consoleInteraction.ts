@@ -33,10 +33,11 @@ export interface ConsoleInvokeResult {
 
 const invokes = new WeakMap<object, ConsoleInvokeResult>();
 
-/** Records the first outcome of a console invoke; does nothing for any interaction not built here. */
-export function noteConsoleOutcome(interaction: unknown, outcome: ConsoleOutcome): void {
+/** Records the first outcome of a console invoke. Answers whether it is one; an interaction not built here is left alone. */
+export function noteConsoleOutcome(interaction: unknown, outcome: ConsoleOutcome): boolean {
   const result = typeof interaction === 'object' && interaction !== null ? invokes.get(interaction) : undefined;
   if (result && !result.outcome) result.outcome = outcome;
+  return result !== undefined;
 }
 
 interface BuildOpts {

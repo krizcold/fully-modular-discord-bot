@@ -17,6 +17,21 @@ function refuse(interaction: CommandInteraction, payload: { content: string; com
   noteConsoleOutcome(interaction, { refusal: payload.content });
 }
 
+const UNKNOWN_COMMAND_WAIT_MS = 1500;
+/** Discord's refusals of a second answer: already acknowledged, and unknown interaction. */
+const ANSWERED_ELSEWHERE = new Set<unknown>([40060, 10062]);
+
+/** Answers the press of a command the bot does not have, after a wait: another process connected with the same token may have it. */
+async function answerUnknownCommand(interaction: CommandInteraction): Promise<void> {
+  await new Promise<void>(resolve => setTimeout(resolve, UNKNOWN_COMMAND_WAIT_MS));
+  if (interaction.replied || interaction.deferred) return;
+  try {
+    await interaction.reply({ content: 'The bot does not have this command right now, so nothing was done.', flags: MessageFlags.Ephemeral });
+  } catch (error) {
+    if (!ANSWERED_ELSEWHERE.has((error as { code?: unknown } | null)?.code)) logLostAnswer(interaction, error);
+  }
+}
+
 /**
  * Build the components array attached to a tier-blocked reply. When the host
  * has set WEBUI_BASE_URL we surface a Link button to the guild's subscription
@@ -85,7 +100,7 @@ export default async function handleCommands(client: Client, interaction: Intera
   ));
 
   if (!commandObject) {
-    noteConsoleOutcome(interaction, { refusal: `no such command: ${interaction.commandName}` });
+    if (!noteConsoleOutcome(interaction, { refusal: `no such command: ${interaction.commandName}` })) await answerUnknownCommand(interaction as CommandInteraction);
     return;
   }
 

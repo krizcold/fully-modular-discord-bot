@@ -7,7 +7,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ onDiscord: [] as Array<{ id: string; name: string; type: number }>, deleted: [] as string[], failInstall: false }));
 
-vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', async orig => ({ ...(await orig<any>()), isAutoCleanupEnabled: () => true }));
 vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => null }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
   resolveClientApplication: async () => ({ commands: { fetch: async () => h.onDiscord, delete: async (id: string) => { h.deleted.push(id); } } }),

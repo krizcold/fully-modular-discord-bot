@@ -23,7 +23,6 @@ vi.mock('../../src/bot/internalSetup/utils/sharedModules', async orig => {
   const real = await orig<any>();
   return { ...real, fetchModule: async (name: string, into: string) => (h.noFetch === null ? real.fetchModule(name, into) : { ok: false, cause: h.noFetch, ...(h.untilRestart ? { restart: true } : {}) }) };
 });
-vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', async orig => ({ ...(await orig<any>()), isAutoCleanupEnabled: () => true }));
 vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => null }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
   resolveClientApplication: async () => ({ commands: { fetch: async () => h.onDiscord, delete: async (id: string) => { h.deleted.push(id); } } }),

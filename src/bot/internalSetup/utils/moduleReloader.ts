@@ -34,7 +34,7 @@ import {
 import { applyComponentToggleState } from './ipcToggleHandler';
 import { reRegisterSlashCommands } from './commandUtils';
 import getLocalCommands from './getLocalCommands';
-import { isAutoCleanupEnabled, skipCommand } from '../events/clientReady/registerCommands';
+import { skipCommand } from '../events/clientReady/registerCommands';
 import { clearSchemaCache, getModulesWithSettings } from './settings/settingsDiscovery';
 import { createAllSettingsPanels } from './settings/settingsPanelFactory';
 import { STOPPED_SERVING_TEXT, stoppedServing } from './servingGate';
@@ -144,13 +144,12 @@ function withoutOwner(commands: CapturedCommand[]): CapturedCommand[] {
   return [...new Map(commands.map(c => [keyOf(c), c])).values()].filter(c => !standing.has(keyOf(c)));
 }
 
-/** Deletes the commands that no module has any more from Discord, while Auto Cleanup is on. */
+/** Deletes those of a module's unloaded commands that no module has any more from Discord, whatever Auto Cleanup says. */
 export async function deleteModuleCommandsFromDiscord(
   client: Client,
   unloaded: CapturedCommand[]
 ): Promise<void> {
   if (unloaded.length === 0) return;
-  if (!isAutoCleanupEnabled()) return;
 
   try {
     const commands = withoutOwner(unloaded);
@@ -787,7 +786,7 @@ const keptLogged = new Map<string, string>();
  * they wait for removeUnservedCommands. Answers whether they were dealt with.
  */
 async function deleteUnserved(client: Client, moduleName: string, commands: CapturedCommand[]): Promise<boolean> {
-  const standing = isAutoCleanupEnabled() ? withoutOwner(commands) : [];
+  const standing = withoutOwner(commands);
   const others = standing.length > 0 ? await otherMachines(moduleName) : null;
   if (others) {
     keepForLater(moduleName, standing);

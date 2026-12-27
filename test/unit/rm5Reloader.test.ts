@@ -19,7 +19,6 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   windowAtUnload: [] as string[][],
   onUnload: (() => undefined) as () => void,
-  cleanup: false,
   onDiscord: [] as Array<{ id: string; name: string; type: number }>,
   deleted: [] as string[],
   registrations: 0,
@@ -82,7 +81,7 @@ vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({
     if (h.slashThrow) throw h.slashThrow;
   },
 }));
-vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ isAutoCleanupEnabled: () => h.cleanup, skipCommand: () => false }));
+vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ skipCommand: () => false }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsDiscovery', () => ({ clearSchemaCache: () => undefined, getModulesWithSettings: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsPanelFactory', () => ({ createAllSettingsPanels: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
@@ -129,6 +128,12 @@ function fakeModule(name: string, initialize?: () => unknown): any {
   };
 }
 
+function autoCleanupOff(): void {
+  const file = dataPath('global', 'appstore', 'config.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ autoCleanup: false }));
+}
+
 function deferred() {
   let resolve!: () => void;
   let reject!: (e: unknown) => void;
@@ -156,7 +161,6 @@ beforeEach(() => {
   h.order.length = 0;
   h.windowAtUnload.length = 0;
   h.onUnload = () => { h.windowAtUnload.push([...starting].map(s => s.module)); };
-  h.cleanup = false;
   h.onDiscord.length = 0;
   h.deleted.length = 0;
   h.registrations = 0;
@@ -242,7 +246,6 @@ describe('loadModuleUnmarked', () => {
   it('a load that throws: no copy runs, the answer says so beside the cause, and names the old copy\'s commands, which stay on Discord', async () => {
     manifestOf('m');
     h.modules.set('m', { ...fakeModule('m'), commands: [{ name: 'old-cmd' }] });
-    h.cleanup = true;
     h.onDiscord.push({ id: '1', name: 'old-cmd', type: 1 }, { id: '2', name: 'other-cmd', type: 1 });
     h.load = async () => { throw new Error('the module file is broken'); };
     const result = await loadModuleUnmarked(client, 'm');
@@ -258,7 +261,6 @@ describe('loadModuleUnmarked', () => {
   it('a throw after the new copy was registered: that copy is unloaded too, and a reload removes the commands of both from Discord', async () => {
     manifestOf('m');
     h.modules.set('m', { ...fakeModule('m'), commands: [{ name: 'old-cmd' }] });
-    h.cleanup = true;
     h.onDiscord.push({ id: '1', name: 'old-cmd', type: 1 }, { id: '2', name: 'm-cmd', type: 1 });
     h.load = async manifest => fakeModule(manifest.name, () => undefined);
     throwOnLog = line => line.startsWith('[Reloader] Reloaded: m v');
@@ -341,7 +343,6 @@ describe('loadModuleUnmarked', () => {
 describe('removeDeadCommands', () => {
   const dead = [{ name: 'old-cmd', type: 1, testOnly: false }];
   beforeEach(() => {
-    h.cleanup = true;
     h.onDiscord.push({ id: '1', name: 'old-cmd', type: 1 });
   });
 
@@ -535,7 +536,6 @@ describe('reloadModules', () => {
       manifestOf(name);
       h.modules.set(name, { ...fakeModule(name), commands: [{ name: `${name}-cmd` }] });
     }
-    h.cleanup = true;
     h.onDiscord.push({ id: '1', name: 'm-cmd', type: 1 });
     let asked: unknown[] = ['n was not loaded'];
     h.load = async manifest => {
@@ -551,7 +551,6 @@ describe('reloadModules', () => {
   it("a load that throws: the start ends with the load's own error, the answer says that the module does not run, and its commands leave Discord", async () => {
     manifestOf('m');
     h.modules.set('m', { ...fakeModule('m'), commands: [{ name: 'old-cmd' }] });
-    h.cleanup = true;
     h.onDiscord.push({ id: '1', name: 'old-cmd', type: 1 });
     h.load = async () => { throw new Error('the module file is broken'); };
     const result = await reloadModules(client, ['m']);
@@ -607,7 +606,6 @@ describe('NB133: a reload that drops a command', () => {
   const reload = (how: string) => (how === 'reload' ? reloadModule(client, 'm') : reloadModules(client, ['m']));
   beforeEach(() => {
     manifestOf('m');
-    h.cleanup = true;
     h.onDiscord.push(...['kept', 'dropped', 'before', 'after', 'shared', 'other'].map(name => ({ id: name, name, type: 1 })), { id: 'dropped-user', name: 'dropped', type: 2 });
     h.modules.set('m', having('m', 'kept', 'dropped', 'before', 'shared'));
     h.modules.set('n', having('n', 'shared', 'other'));
@@ -619,10 +617,10 @@ describe('NB133: a reload that drops a command', () => {
     expect(h.deleted).toEqual(['dropped', 'before']);
   });
 
-  it('with Auto Cleanup off nothing is deleted, as at an unload', async () => {
-    h.cleanup = false;
+  it('with Auto Cleanup off the same commands are deleted', async () => {
+    autoCleanupOff();
     await reload('reload');
-    expect(h.deleted).toEqual([]);
+    expect(h.deleted).toEqual(['dropped', 'before']);
   });
 
   it('a command whose type changed: the entry of the old type is deleted', async () => {
@@ -716,7 +714,6 @@ describe('NB145: a module that another machine of the bot runs', () => {
   const HERE = getNodeName();
   const onDiscord = (...names: string[]) => { h.onDiscord = names.map(name => ({ id: name, name, type: 1 })); };
   beforeEach(() => {
-    h.cleanup = true;
     onDiscord('m-cmd', 'n-cmd');
     h.others = { runs: ['BRAVO'], unreported: [] };
     for (const name of ['m', 'n']) {
@@ -817,12 +814,12 @@ describe('NB145: a module that another machine of the bot runs', () => {
     expect(errors.filter(line => line.includes('Could not record'))).toEqual(fails === null ? [] : ['m', 'n'].map(failed));
   });
 
-  it('with Auto Cleanup off nothing is kept for later', async () => {
-    h.cleanup = false;
+  it('with Auto Cleanup off the commands are kept for later too, and go once no other machine runs the module', async () => {
+    autoCleanupOff();
     await unloadModuleFromMemory(client, 'm');
-    h.cleanup = true;
+    expect(h.deleted).toEqual([]);
     h.others = null;
     await removeUnservedCommands(client);
-    expect(h.deleted).toEqual([]);
+    expect(h.deleted).toEqual(['m-cmd']);
   });
 });

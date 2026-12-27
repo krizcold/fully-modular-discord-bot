@@ -14,11 +14,6 @@ import { MOD_TOOLS_NAME, isStaffTool, modToolsEntries } from '../../utils/modToo
 import { commandKey, moduleOfCommand, ownerText, parseComponentKey } from '../../utils/componentKey';
 import { otherVersionsReason } from '../../utils/moduleMachines';
 
-/** Check if auto-cleanup is enabled in AppStore config (default: false) */
-export function isAutoCleanupEnabled(): boolean {
-  return readAutoCleanup() === true;
-}
-
 /** The Auto Cleanup switch, or null when config.json cannot be read or parsed. */
 function readAutoCleanup(): boolean | null {
   try {

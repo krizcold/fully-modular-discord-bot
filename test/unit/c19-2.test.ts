@@ -33,7 +33,7 @@ vi.mock('@internal/utils/pathHelpers', async importOriginal => {
 
 vi.mock('@internal/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => {} }));
 vi.mock('@internal/utils/ipcToggleHandler', () => ({ applyComponentToggleState: async () => {} }));
-vi.mock('@internal/events/clientReady/registerCommands', () => ({ isAutoCleanupEnabled: () => false }));
+vi.mock('@internal/events/clientReady/registerCommands', () => ({ skipCommand: () => false }));
 vi.mock('@internal/utils/settings/settingsDiscovery', () => ({ clearSchemaCache: () => {}, getModulesWithSettings: () => [] }));
 vi.mock('@internal/utils/settings/settingsPanelFactory', () => ({ createAllSettingsPanels: () => [] }));
 vi.mock('@internal/utils/metrics/metricsCollector', () => ({ getMetricsCollector: () => ({ dropModule: () => {} }) }));

@@ -286,6 +286,14 @@ describe('a module on the App Store tab', () => {
     expect(page.text()).not.toContain('Install it again');
   });
 
+  it('the help of Auto Cleanup says when it deletes, when to keep it off, and what is deleted anyway (NB159)', async () => {
+    const page = await openPage(adminJs, store().port);
+    const help = page.all(el => /^Auto Cleanup$/.test(page.text(el)) && !!el.props.title)[0].props.title;
+    expect(help).toContain('at each start, when it joins the server set as GUILD_ID, and when you turn this on');
+    expect(help).toContain('if several bots share one Discord application: each would delete the commands that only another one has');
+    expect(help).toContain('an update, a reload or an uninstall of a module removes is deleted from Discord whether this is on or off, also for another bot of the same application that still has it, until that bot registers its commands again');
+  });
+
   describe.each([['Auto-Update Modules', 0, 'autoUpdate'], ['Auto Cleanup', 1, 'autoCleanup']] as Array<[string, number, string]>)('the switch %s', (label, nth, key) => {
     const flip = async (stores: boolean, after: (port: FakeDevPort) => void = () => {}) => {
       const kept: Record<string, boolean> = { autoUpdate: false, autoCleanup: false };

@@ -36,7 +36,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleEventManager', () => ({ getModu
 vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({ getPanelManager: () => ({ registerPanel: () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/ipcToggleHandler', () => ({ applyComponentToggleState: async () => undefined }));
 vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => undefined }));
-vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ isAutoCleanupEnabled: () => false }));
+vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ skipCommand: () => false }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsDiscovery', () => ({ clearSchemaCache: () => undefined, getModulesWithSettings: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsPanelFactory', () => ({ createAllSettingsPanels: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({ resolveClientApplication: async () => null }));

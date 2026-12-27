@@ -11,7 +11,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
 
 const discord = vi.hoisted(() => ({ commands: [] as string[], deleted: [] as string[] }));
 vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => undefined }));
-vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ isAutoCleanupEnabled: () => true, skipCommand: () => false }));
+vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ skipCommand: () => false }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
   resolveClientApplication: async () => ({
     commands: { fetch: async () => discord.commands.map(name => ({ id: name, name, type: 1 })), delete: async (id: string) => { discord.deleted.push(id); } },
@@ -151,7 +151,7 @@ describe('the previous version after a failed apply', () => {
   });
 });
 
-describe('the slash commands of an apply that failed, with Auto Cleanup on', () => {
+describe('the slash commands of an apply that failed', () => {
   const copyOf = (names: string[]) => ({
     manifest: { name: 'm', version: '1.0.0' }, path: path.join(rig.state.source, 'm'), commands: names.map(name => ({ name })), events: new Map(), panels: [], exports: new Map(), initialized: true, importedFiles: [],
   }) as unknown as LoadedModule;

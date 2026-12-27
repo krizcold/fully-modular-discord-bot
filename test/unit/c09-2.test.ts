@@ -10,10 +10,6 @@ const h = vi.hoisted(() => (process.env.GUILD_ID = 'g-test', {
   config: {} as Record<string, any>,
 }));
 
-vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', async (orig) => ({
-  ...(await orig<any>()),
-  isAutoCleanupEnabled: () => true,
-}));
 vi.mock('../../src/bot/internalSetup/utils/configManager', async (orig) => {
   const real = await orig<any>();
   return { ...real, getConfigProperty: (k: string) => (k in h.config ? h.config[k] : real.getConfigProperty(k)) };
@@ -31,8 +27,6 @@ vi.mock('../../src/bot/internalSetup/utils/payment/paymentRegistry', () => ({
 }));
 
 import { Client, GatewayIntentBits } from 'discord.js';
-// First: reached from inside the mocked registerCommands, it would load moduleReloader with the real one.
-import '../../src/bot/internalSetup/utils/moduleRegistry';
 import { IngestService } from '../../src/bot/internalSetup/ingest/ingestService';
 import { SubscriptionNotifier } from '../../src/bot/internalSetup/utils/subscriptionNotifier';
 import * as notifications from '../../src/bot/internalSetup/utils/premiumNotifications';
