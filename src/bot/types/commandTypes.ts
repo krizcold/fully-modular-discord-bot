@@ -85,7 +85,6 @@ export interface CommandOptions {
   messageTriggerSafe?: boolean;
 
   options?: ApplicationCommandOptionData[];
-  default_member_permissions?: string | null;
   dm_permission?: boolean;
   nsfw?: boolean;
   name_localizations?: Partial<Record<Locale, string | null>>;
@@ -131,7 +130,6 @@ export interface ContextMenuCommandOptions<TInteraction extends UserContextMenuC
   botPermissions?: PermissionResolvable[];
   requiredIntents?: GatewayIntentBits[];
 
-  default_member_permissions?: string | null;
   dm_permission?: boolean;
   nsfw?: boolean;
   name_localizations?: Partial<Record<Locale, string | null>>;

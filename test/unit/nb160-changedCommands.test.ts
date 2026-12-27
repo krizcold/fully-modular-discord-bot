@@ -133,6 +133,16 @@ describe('what Discord returned on 2026-12-27', () => {
     expect(areCommandsDifferent(real({ ...raw, default_member_permissions: null }), commandPayload(command))).toBe(true);
   });
 
+  it('a permission that does not exist leaves the command to administrators alone, says so, and is no difference afterwards', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const payload = commandPayload({ name: 'x', description: 'X', testOnly: true, permissionsRequired: ['ManagGuild'], callback });
+    expect(payload.default_member_permissions).toBe('0');
+    expect(error.mock.calls.map(call => call.join(' '))).toEqual([expect.stringMatching(/^\[registerCommands\] The permissions of the command "x" could not be read \(.*ManagGuild.*\), so only administrators can use it until its module names permissions that exist$/)]);
+    expect(areCommandsDifferent(real({ description: '[TEST] X', default_member_permissions: '0', nsfw: false }, '900000000000000001'), payload)).toBe(false);
+    expect(areCommandsDifferent(real({ description: '[TEST] X', default_member_permissions: null, nsfw: false }, '900000000000000001'), payload)).toBe(true);
+    error.mockRestore();
+  });
+
   it('a command of one server neither carries nor compares contexts, dm_permission and integration_types', () => {
     const payload = commandPayload({ name: 'x', description: 'X', testOnly: true, dm_permission: false, contexts: [0], integration_types: [1], callback });
     expect(Object.keys(payload).filter(key => GLOBAL_ONLY.includes(key))).toEqual([]);

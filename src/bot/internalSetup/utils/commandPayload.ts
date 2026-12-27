@@ -17,8 +17,9 @@ function permissionBits(command: any): string | null {
   try {
     return String(PermissionsBitField.resolve(required));
   } catch (error) {
-    console.error(`Error resolving permissions for command "${command.name}":`, error);
-    return null;
+    const cause = error instanceof Error ? error.message : String(error);
+    console.error(`[registerCommands] The permissions of the command "${command.name}" could not be read (${cause}), so only administrators can use it until its module names permissions that exist`);
+    return '0';
   }
 }
 
