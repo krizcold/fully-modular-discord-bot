@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // leave and the keeper are the production ones, over nx5Rig's fake sessions. This file marks its process as booted in
 // maintenance, so it holds only these cases.
 
-const h = vi.hoisted(() => ({ failWrite: false, dms: [] as string[] }));
+const h = vi.hoisted(() => ({ failWrite: false, dms: [] as string[], nonces: [] as string[], process: 'p-1', dmAnswer: { ok: true } as object }));
 vi.mock('../../src/bot/internalSetup/utils/pgClient', async orig => ({
   ...(await orig<any>()),
   shortLivedClient: (config: any) => (globalThis as any).__nx5Session(config),
@@ -19,9 +19,10 @@ vi.mock('../../src/bot/internalSetup/utils/atomicWrite', async orig => {
     },
   };
 });
+vi.mock('../../src/bot/internalSetup/fleet/processId', () => ({ processId: () => h.process }));
 vi.mock('../../src/utils/ownerMessages', async orig => ({
   ...(await orig<any>()),
-  sendOwnerDm: async (text: string) => { h.dms.push(text); return { ok: true }; },
+  sendOwnerDm: async (text: string, nonce: string) => { h.dms.push(text); h.nonces.push(nonce); return h.dmAnswer; },
 }));
 
 import fs from 'fs';
@@ -29,6 +30,7 @@ import { setBackendKind } from '../helpers/backendKind';
 import { entry, fakeSession, world } from '../helpers/nx5Rig';
 import { dataPath } from '../../src/utils/dataRoot';
 import { maintenanceFilePath, writeMaintenanceFile } from '../../src/utils/maintenanceFile';
+import { waitNonce } from '../../src/utils/ownerMessages';
 import { _resetDiscordState, discordState } from '../../src/bot/internalSetup/fleet/discordState';
 import {
   _resetMaintenance, _setMaintenanceSender, _setMaintenanceTiming, enterMaintenance, runMaintenanceBoot,
@@ -56,12 +58,16 @@ beforeEach(() => {
   sent.length = 0;
   logs = [];
   h.dms = [];
+  h.nonces = [];
+  h.process = 'p-1';
+  h.dmAnswer = { ok: true };
   const capture = (...args: unknown[]) => { logs.push(String(args[0])); };
   for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(capture);
   _setMaintenanceSender(message => { sent.push(message); });
 });
 afterEach(() => {
   h.failWrite = false;
+  (globalThis as any).__nx5Session = fakeSession;
   _resetMaintenance();
   _resetDiscordState();
   _setMaintenanceSender(null);
@@ -143,6 +149,70 @@ describe('NB130: the leave of a maintenance boot', () => {
     h.failWrite = false;
     expect(await enterMaintenance('m')).toEqual({ saved: true });
     expect(onFile()).toEqual(NEW_AT_3);
+  });
+
+  it('a message to the owner that could not be sent is logged with its cause', async () => {
+    world.set('db-old', { generation: 2, order: null });
+    world.set('db-new', { generation: 3, order: null });
+    h.failWrite = true;
+    h.dmAnswer = { ok: false, cause: 'Discord did not answer' };
+    await boot('db-old', 'db-new');
+    writeMaintenanceFile('running', 'm');
+    await tick(60 * SECOND);
+    expect(h.dms).toHaveLength(1);
+    expect(logs).toContain('[Maintenance] The message to the owner could not be sent (Discord did not answer)');
+  });
+
+  it('two bot processes that wait send under nonces of their own, which are not those of their boot waits, so Discord drops neither message', async () => {
+    world.set('db-old', { generation: 2, order: null });
+    world.set('db-new', { generation: 3, order: null });
+    h.failWrite = true;
+    for (const id of ['p-1', 'p-2']) {
+      h.process = id;
+      await boot('db-old', 'db-new');
+      writeMaintenanceFile('running', 'm');
+      await tick(60 * SECOND);
+      _resetMaintenance();
+      _resetDiscordState();
+    }
+    expect(h.dms).toHaveLength(2);
+    expect(new Set([...h.nonces, waitNonce('p-1'), waitNonce('p-2')]).size).toBe(4);
+  });
+
+  it('the answer to the hook comes within the time it was given while a database hangs', async () => {
+    world.set('db-old', { generation: 2, order: null });
+    world.set('db-new', { generation: 3, order: null });
+    h.failWrite = true;
+    await boot('db-old', 'db-new');
+    world.set('db-new', { hang: true });
+    let answer: unknown = null;
+    void enterMaintenance('m', { saveBoundMs: 2 * SECOND }).then(a => { answer = a; });
+    await tick(3 * SECOND);
+    expect(answer).toMatchObject({ saved: false, unsavedFiles: 1 });
+  });
+
+  it('the answer to the hook waits for a newer main that answers after the old one, and the file then holds it', async () => {
+    world.set('db-old', { generation: 2, order: null });
+    world.set('db-new', { generation: 3, order: null });
+    h.failWrite = true;
+    await boot('db-old', 'db-new');
+    h.failWrite = false;
+    world.set('db-new', { generation: 4, order: null, connectMs: 500 });
+    let held: unknown = null;
+    void enterMaintenance('m').then(() => { held = onFile(); });
+    await tick(600);
+    expect(held).toEqual({ mains: [{ ...NEW_AT_3.mains[0], generation: 4 }] });
+  });
+
+  it('a check of the databases that fails is logged, and the answer to the hook still counts the file', async () => {
+    world.set('db-old', { generation: 2, order: null });
+    world.set('db-new', { generation: 3, order: null });
+    h.failWrite = true;
+    await boot('db-old', 'db-new');
+    const broken = new Error('no session');
+    (globalThis as any).__nx5Session = () => { throw broken; };
+    expect(await enterMaintenance('m')).toMatchObject({ saved: false, unsavedFiles: 1 });
+    expect(vi.mocked(console.error)).toHaveBeenCalledWith('[Maintenance] The check of the databases failed:', broken);
   });
 
   it('with two addresses and the record on file, it restarts at once', async () => {

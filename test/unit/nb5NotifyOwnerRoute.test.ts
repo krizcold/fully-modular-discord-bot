@@ -358,6 +358,7 @@ describe('decision 14 with decision 23: the place', () => {
 
   it.each([
     [10003, 404, 'Unknown Channel', 'the channel does not exist, or the bot is not in its server'],
+    [0, 404, '404: Not Found', 'the channel does not exist, or the bot is not in its server'],
     [50001, 403, 'Missing Access', 'the bot cannot see that channel'],
     [50013, 403, 'Missing Permissions', 'the bot lacks the Send Messages permission there'],
   ])('the channel refusing with %i answers 502 with the cause, nothing in the DM, no key, the refusal kept', async (code, status, message, cause) => {

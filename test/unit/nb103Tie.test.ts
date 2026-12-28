@@ -446,6 +446,7 @@ describe('NB130 decideMain with W seen as the main at 3', () => {
     expect(said(decideSeen([seen(W, 3, { storeId: T })], [db(A, 2)]))).toEqual(chose(A));
     expect(decideSeen([seen(W, 3, { storeId: null })], [db(A, 2)]).outcome).toBe('replaced');
     expect(decideSeen(W_AT_3, [db(A, 2, { storeId: null })]).outcome).toBe('replaced');
+    expect(decideSeen(W_AT_3, [db(A, 2, { storeId: null })], NONE, { markerStoreId: null }).outcome).toBe('replaced');
     const moved = db(C, 1, { storeId: S2, lineage: [S] });
     expect(said(decideSeen(W_AT_3, [silent(A), silent(W), moved], NONE, { follow: true }))).toEqual(chose(C));
   });
@@ -470,6 +471,8 @@ describe('NB130 seenAfter', () => {
     ['generation 0', [db(A, 0), silent(W)], []],
     ['nothing that answers', [silent(A), refused(W)], []],
     ['mains of two stores', [db(A, 2), db(C, 5, { storeId: T })], [seen(A, 2), seen(C, 5, { storeId: T })]],
+    ['a main that names no store beside one that names S: one record, of S', [db(A, 2), db(W, 3, { storeId: null })], [W_AT_3]],
+    ['two read-only databases at one generation: no tie, the first one', [readOnly(A, 3), readOnly(W, 3)], [seen(A, 3)]],
   ])('recorded from %s', (_name, answers, held) => {
     expect(seenAfter([], answers)).toEqual(held);
   });
@@ -478,6 +481,7 @@ describe('NB130 seenAfter', () => {
     ['A at 2 with W silent', [db(A, 2), silent(W)]],
     ['A at 2 with W restored to 1', [db(A, 2), db(W, 1)]],
     ['A at 3 with W silent', [db(A, 3), silent(W)]],
+    ['A at 3 with W restored to 1', [db(A, 3), db(W, 1)]],
     ['W as a copy with no main in the pass', [silent(A), copy(W, 2)]],
     ['W as a copy of another store', [db(A, 2), copy(W, 2, { storeId: T })]],
     ['only A in the list', [db(A, 2)]],
@@ -560,6 +564,14 @@ describe('NB130 seenAfter', () => {
       expect(seenAfter(TIED, answers, mayRelease).filter(m => m.storeId === S)).toEqual(TIED);
     });
 
+    it('A restored to 2 that names no store settles it too', () => {
+      expect(seenAfter(TIED, [db(A, 2, { storeId: null }), db(W, 3)])).toEqual([W_AT_3]);
+    });
+
+    it('a tie of databases that name no store is settled by a pass in which only A names S', () => {
+      expect(seenAfter([{ ...TIED[0], storeId: null }], [db(A, 2), db(W, 3, { storeId: null })])).toEqual([W_AT_3]);
+    });
+
     it('a third one that ties with them and falls silent keeps the record open, so it is chosen once the others answer below it', () => {
       const three = seenAfter([], [db(A, 3), db(W, 3), db(C, 3)]);
       const open = seenAfter(three, [db(A, 2), db(W, 3), silent(C)]);
@@ -612,6 +624,11 @@ describe('NB130 seenAfter', () => {
       const later = one.map(p => ({ ...p, generation }));
       expect(said(decideSeen(seenAfter(settled, later), later))).toEqual(chose(A));
     }
+  });
+
+  it('a record of another store at the address of the new main stays beside it', () => {
+    const other = seen(W, 2, { storeId: T });
+    expect(seenAfter([other], [db(A, 2), db(W, 3)])).toEqual([other, W_AT_3]);
   });
 
   it('a record that names no store becomes the record of S once its database names S', () => {

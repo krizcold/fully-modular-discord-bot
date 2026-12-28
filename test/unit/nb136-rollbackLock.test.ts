@@ -194,6 +194,50 @@ it('a rollback killed between two files: its lock stops no later one, which ends
   expect(fs.existsSync(lockFile)).toBe(false);
 });
 
+describe("the lock as the bot's own code takes it", () => {
+  const noWrite = (code: string) => {
+    const real = fs.openSync.bind(fs);
+    vi.spyOn(fs, 'openSync').mockImplementation(((...given: Parameters<typeof real>) => {
+      if (given[0] === lockFile) throw Object.assign(new Error(code), { code });
+      return real(...given);
+    }) as typeof fs.openSync);
+    syncBuiltinESMExports();
+  };
+
+  it('a lock file with no holder in it: another change may be beginning', () => {
+    fs.writeFileSync(lockFile, '');
+    expect(takeBackupsLock('backup')).toEqual({ taken: false, held: 'Another rollback or change of the backups may be beginning' });
+  });
+
+  it.each([['ENOSPC', true], ['EDQUOT', true], ['EACCES', false]])('a lock file that cannot be written (%s): full %s', (code, full) => {
+    noWrite(code);
+    expect(takeBackupsLock('backup')).toEqual({ taken: false, failed: `/data/backups/.rollback.lock could not be written (${code})`, full });
+  });
+
+  it('a backups folder that cannot be made is named by its error code', () => {
+    vi.spyOn(fs, 'mkdirSync').mockImplementation(() => { throw Object.assign(new Error('ENOSPC: no space left on device, mkdir'), { code: 'ENOSPC' }); });
+    syncBuiltinESMExports();
+    expect(takeBackupsLock('backup')).toEqual({ taken: false, failed: '/data/backups/.rollback.lock could not be written (ENOSPC)', full: true });
+  });
+
+  it('a lock file that cannot be read is no full disk', () => {
+    fs.mkdirSync(lockFile);
+    expect(takeBackupsLock('backup')).toEqual({ taken: false, failed: "can't confirm that no other rollback runs: /data/backups/.rollback.lock could not be read (EISDIR)", full: false });
+  });
+
+  it('a release called twice gives up one hold only, and a release that worked logs nothing', () => {
+    const outer = takeBackupsLock('rollback');
+    const inner = takeBackupsLock('backup');
+    if (!outer.taken || !inner.taken) throw new Error('the lock was not taken');
+    inner.release();
+    inner.release();
+    expect(JSON.parse(fs.readFileSync(lockFile, 'utf8'))).toMatchObject({ pid: process.pid, role: 'rollback' });
+    outer.release();
+    expect(fs.existsSync(lockFile)).toBe(false);
+    expect(errors()).toEqual([]);
+  });
+});
+
 it('a rollback that fails frees the lock', () => {
   vi.spyOn(fs, 'copyFileSync').mockImplementation(() => { throw new Error('the disk is full'); });
   expect(rollbackJs.main(['rollback', 'backup-1'])).toBe(1);

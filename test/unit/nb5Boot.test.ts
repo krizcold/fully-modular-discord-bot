@@ -38,7 +38,7 @@ import {
 import { MainChooser, setMainChooser, setStepLayers, tieText, type ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { SeenKeeper, TieKeeper } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
 import { _startPostgresRuntime, getDataBootStatus, mainChooserDeps } from '../../src/bot/internalSetup/utils/dataBackends/boot';
-import { setGuildDataBackend } from '../../src/bot/internalSetup/utils/dataManager';
+import { addHeldSaver, removeHeldSaver, setGuildDataBackend } from '../../src/bot/internalSetup/utils/dataManager';
 import { parseAddressList } from '../../src/utils/databaseAddress';
 import { setBackendKind } from '../helpers/backendKind';
 import { fakeTieFile } from '../helpers/nb103TieFile';
@@ -221,9 +221,20 @@ describe('NB130: the restart of a process that never stopped writing', () => {
     expect(restarts()).toBe(0);
     expect(sent.filter(m => m.type === 'maintenance:mode').at(-1)?.data).toMatchObject({ mode: 'held', held: { unsavedGuilds: 0, unsavedFiles: 1 } });
     expect(discordState()).toEqual({ state: 'waiting', detail: `in maintenance. ${WAITS}` });
+    expect(vi.mocked(console.error).mock.calls.map(c => String(c[0])).filter(l => l.includes('saves in a row')))
+      .toEqual([expect.stringContaining(' left changes unsaved: file /data/.main-seen.json; the bot process stays off Discord (in maintenance) ')]);
     expect(h.dms).toHaveLength(1);
     expect(h.dms[0]).toMatch(/^The bot on .+ is waiting: /);
     expect(h.dms[0]).toContain(`${WAITS}. Until then the bot process stays off Discord (in maintenance).`);
+    const other = { resaveHeld: () => undefined, heldFiles: () => ['/data/other.json'] };
+    const named = () => vi.mocked(console.error).mock.calls.filter(c => /^\[Maintenance\] \d+ saves in a row left changes unsaved: .*file \/data\/other\.json/.test(String(c[0]))).length;
+    addHeldSaver(other);
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([named(), h.dms.length]).toEqual([1, 1]);
+    } finally {
+      removeHeldSaver(other);
+    }
     h.failWrite = false;
     await vi.advanceTimersByTimeAsync(40_000);
     expect(JSON.parse(fs.readFileSync(FILE, 'utf8')).mains).toEqual([{ storeId: 'S', generation: 2, machine: 'N', since: '2026-11-01', addresses: ['127.0.0.1:1/new'] }]);

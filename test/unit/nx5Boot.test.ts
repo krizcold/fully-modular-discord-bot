@@ -16,6 +16,7 @@ vi.mock('../../src/bot/internalSetup/utils/pgClient', async orig => ({
 import * as maintenance from '../../src/bot/internalSetup/utils/maintenance';
 import { probePass } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { maintenanceCause } from '../../src/bot/internalSetup/utils/maintenanceGate';
+import { discordState } from '../../src/bot/internalSetup/fleet/discordState';
 import { writeMaintenanceFile } from '../../src/utils/maintenanceFile';
 import { parseAddressList } from '../../src/utils/databaseAddress';
 import { setBackendKind } from '../helpers/backendKind';
@@ -202,6 +203,7 @@ describe('test 4 and P4: the maintenance boot\'s one poll', () => {
     await maintenanceBoot('login-refused');
     await poll(2);
     expect(restarts()).toEqual([]);
+    expect(discordState()).toEqual({ state: 'waiting', detail: 'the database refuses the login of the bot' });
     world.set(MAIN, { generation: 3, order: null });
     await poll();
     expect(restarts()).toHaveLength(1);

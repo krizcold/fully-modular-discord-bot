@@ -1,5 +1,13 @@
-import * as fs from 'fs';
+import fs from 'fs';
+import { syncBuiltinESMExports } from 'module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({ onFolderSync: null as null | ((dir: string) => void) }));
+vi.mock('../../src/bot/internalSetup/utils/folderChain', async orig => {
+  const real = await orig<typeof import('../../src/bot/internalSetup/utils/folderChain')>();
+  return { ...real, syncFolderSync: (dir: string) => { h.onFolderSync?.(dir); return real.syncFolderSync(dir); } };
+});
+
 import { dataPath } from '../../src/utils/dataRoot';
 import type { AnsweredProbe, Probe, ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { SeenKeeper, tieAfter, TieKeeper, tieKeeper, type TieRecord, type TieSide } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
@@ -27,7 +35,11 @@ const pass = (keeper: TieKeeper, ...answers: ProbeAnswer[]) => keeper.pass(async
 const errors = () => vi.mocked(console.error).mock.calls.map(c => String(c[0]));
 
 beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => undefined); });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => {
+  h.onFolderSync = null;
+  vi.restoreAllMocks();
+  syncBuiltinESMExports();
+});
 
 describe('NB103 the keeper when the file fails', () => {
   it('a delete that fails: the settled record is ignored, the cause logged once, the delete tried at every pass; a new process reads it again', async () => {
@@ -199,6 +211,40 @@ describe('NB103 the keeper when the file fails', () => {
     }
   });
 
+  describe('on disk, a pass that settles the tie', () => {
+    const at = dataPath('.main-tie.json');
+    const clean = () => { for (const file of [at, dataPath('.main-seen.json')]) fs.rmSync(file, { force: true }); };
+    beforeEach(clean);
+    afterEach(clean);
+
+    it('removes the file and then syncs its folder, so a power cut does not bring the tie back', async () => {
+      await pass(tieKeeper(), up(A), up(W));
+      expect(JSON.parse(fs.readFileSync(at, 'utf8'))).toEqual({ ties: [TIE] });
+      const synced: Array<{ dir: string; there: boolean }> = [];
+      h.onFolderSync = dir => { synced.push({ dir, there: fs.existsSync(at) }); };
+      await pass(tieKeeper(), up(A), copy(W));
+      expect(synced).toContainEqual({ dir: dataPath(), there: false });
+      expect(errors()).toEqual([]);
+    });
+
+    it('says nothing when another process removed the file first', async () => {
+      await pass(tieKeeper(), up(A), up(W));
+      const read = fs.readFileSync.bind(fs) as any;
+      const { after } = await tieKeeper().pass(async () => {
+        vi.spyOn(fs, 'readFileSync').mockImplementation(((...given: any[]) => {
+          const text = read(...given);
+          if (given[0] === at) fs.unlinkSync(at);
+          return text;
+        }) as any);
+        syncBuiltinESMExports();
+        return [up(A), copy(W)];
+      });
+      expect(after).toEqual({ kind: 'read', records: [] });
+      expect(fs.existsSync(at)).toBe(false);
+      expect(errors()).toEqual([]);
+    });
+  });
+
   it.each(['[]', '{}', '{"ties": [{"storeId": "S", "generation": 1, "sides": []}]}', '{"ties": [{"storeId": "S", "generation": -1, "sides": [{"addresses": ["a"], "machine": null}, {"addresses": ["b"], "machine": null}]}]}'])(
     'JSON that holds no records of ties cannot be read: %s', async text => {
       const { after } = await pass(new TieKeeper(fakeTieFile(text).file));
@@ -288,6 +334,95 @@ describe('NB130 the newest main when its file fails', () => {
     expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(W, 3)));
   });
 
+  it('a file that could not be read and is then deleted by hand takes what the process has seen with it', async () => {
+    const file = fakeTieFile(textOf(seen(A, 2)));
+    const keeper = keeperOver(file.file);
+    file.failRead = 'EACCES: permission denied';
+    await mains(keeper, at(A, 2), at(W, 3));
+    file.failRead = null;
+    file.set(null);
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(A, 2)));
+  });
+
+  it('a file that is deleted right after a check read it and could not parse it counts as deleted by hand', async () => {
+    const file = fakeTieFile('{');
+    let deleted = false;
+    const keeper = keeperOver({
+      ...file.file,
+      read: () => {
+        const text = file.file.read();
+        if (deleted) file.set(null);
+        return text;
+      },
+      there: () => file.text() !== null,
+    });
+    await keeper.pass(async () => { deleted = true; return [at(A, 2), at(W, 3)]; });
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(seen(A, 2)));
+  });
+
+  it('a write that failed after the newest main became a copy: the main it copies stays the one that counts', async () => {
+    const file = fakeTieFile(textOf(seen(W, 3)));
+    const keeper = keeperOver(file.file);
+    file.failWrite = 'EACCES: permission denied';
+    const settled = { ...read(seen(A, 2)), unwritten: 'could not be written (EACCES: permission denied)' };
+    expect(await mains(keeper, at(A, 2), up(W, { inRecovery: true, generation: 2 }))).toEqual(settled);
+    expect(await mains(keeper, at(A, 2), silent(W))).toEqual(settled);
+  });
+
+  it.each<[string, object[], object[]]>([
+    ['an older main of the same store: that one goes', [seen(A, 2)], [seen(W, 3)]],
+    ['a main of another store: both stand', [{ ...seen(C, 4), storeId: 'T' }], [{ ...seen(C, 4), storeId: 'T' }, seen(W, 3)]],
+    ['a tie at the same generation: the tie stands', [{ ...seen(W, 3), machine: null, addresses: [W, C] }], [{ ...seen(W, 3), machine: null, addresses: [W, C] }]],
+  ])('a write that failed, then another process recorded %s, also in a check that no database answers', async (_what, recorded, stand) => {
+    const file = fakeTieFile();
+    const keeper = keeperOver(file.file);
+    file.failWrite = 'EACCES: permission denied';
+    await mains(keeper, at(A, 2), at(W, 3));
+    file.failWrite = null;
+    file.set(textOf(...recorded));
+    expect(await mains(keeper, silent(A), silent(W))).toEqual(read(...stand));
+  });
+
+  describe('with the main of another store on file', () => {
+    const other = { ...seen(C, 5), storeId: 'T' };
+
+    it('a write that fails holds a restart back while one of the two mains is not on file', async () => {
+      const file = fakeTieFile(textOf(other));
+      const keeper = keeperOver(file.file);
+      file.failWrite = 'EACCES: permission denied';
+      await mains(keeper, at(A, 2), at(W, 3));
+      expect(keeper.unwritten()).toBe('could not be written (EACCES: permission denied)');
+    });
+
+    it('a write that fails holds nothing back when the file already has both', async () => {
+      const file = fakeTieFile(textOf(seen(W, 3), other));
+      const keeper = keeperOver(file.file);
+      file.failWrite = 'EACCES: permission denied';
+      await mains(keeper, at(A, 2), at(W, 3));
+      expect(keeper.unwritten()).toBeNull();
+    });
+
+    it('a main that answers as a copy is released', async () => {
+      const keeper = keeperOver(fakeTieFile(textOf(seen(W, 3), other)).file);
+      expect(await mains(keeper, at(A, 2), up(W, { inRecovery: true, generation: 2 }))).toEqual(read(other, seen(A, 2)));
+    });
+  });
+
+  it('a write that fails is logged once, and again when it fails after one that went through', async () => {
+    const file = fakeTieFile();
+    const keeper = keeperOver(file.file);
+    const line = '[Database] The newest main the bot has seen could not be recorded in /data/.main-seen.json (EACCES: permission denied); this process keeps it in memory and tries again at every check, but a restart before that forgets it';
+    file.failWrite = 'EACCES: permission denied';
+    await mains(keeper, at(A, 2), at(W, 3));
+    await mains(keeper, at(A, 2), silent(W));
+    expect(errors()).toEqual([line]);
+    file.failWrite = null;
+    await mains(keeper, at(A, 2), silent(W));
+    file.failWrite = 'EACCES: permission denied';
+    await mains(keeper, at(A, 4), silent(W));
+    expect(errors()).toEqual([line, line]);
+  });
+
   it('a main that another process records during a pass which found its database as a copy stays', async () => {
     const file = fakeTieFile(textOf(seen(A, 2)));
     const keeper = keeperOver(file.file);
@@ -296,7 +431,9 @@ describe('NB130 the newest main when its file fails', () => {
     expect(after).toEqual(read(seen(W, 3)));
   });
 
-  it.each(['[]', '{}', '{"mains": [{"storeId": "S", "generation": 0, "machine": null, "since": null, "addresses": []}]}', '{"mains": [{"storeId": "S", "generation": 2, "machine": "N", "since": null}]}'])(
+  it.each(['[]', '{}', '{"mains": [{"storeId": "S", "generation": 0, "machine": null, "since": null, "addresses": []}]}', '{"mains": [{"storeId": "S", "generation": 2, "machine": "N", "since": null}]}',
+    '{"mains": [null]}', '{"mains": [{"storeId": 5, "generation": 2, "machine": "N", "since": null, "addresses": []}]}', '{"mains": [{"storeId": "S", "generation": 2, "machine": "N", "since": null, "addresses": [5]}]}',
+    '{"mains": [{"storeId": "S", "generation": 2, "machine": "N", "since": null, "addresses": []}, {}]}'])(
     'JSON that holds no newest main cannot be read: %s', async text => {
       const file = fakeTieFile(text);
       expect(await mains(keeperOver(file.file))).toEqual({ kind: 'unreadable', cause: 'it does not hold the newest main in the form the bot writes', own: [] });
