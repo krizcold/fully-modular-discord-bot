@@ -188,6 +188,14 @@ describe('the page and what a visitor past the gate gets', () => {
     expect(headers['content-security-policy']).toContain("script-src 'self'");
     expect(headers['x-frame-options']).toBe('DENY');
     expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(headers['x-content-type-options']).toBe('nosniff');
+    expect(headers['permissions-policy']).toBe('geolocation=(), microphone=(), camera=()');
+  });
+
+  it('serves the page, not a redirect, at a tab named as a folder of its files', async () => {
+    const out = await send({ url: '/components' });
+    expect([out.status, out.headers.location]).toEqual([200, undefined]);
+    expect(out.text).toContain('<div id="root"></div>');
   });
 
   it('answers 503 with the build command while admin.js is not built', async () => {
@@ -196,6 +204,7 @@ describe('the page and what a visitor past the gate gets', () => {
       const out = await send({ url: '/' });
       expect(out.status).toBe(503);
       expect(out.text).toBe(MISSING_BUILD_MESSAGE);
+      expect(out.headers['content-type']).toMatch(/^text\/plain/);
     } finally {
       fs.renameSync(path.join(built.dir, 'gone.js'), path.join(built.dir, 'admin.js'));
     }
@@ -522,7 +531,9 @@ describe('test 7: the session', () => {
     try {
       const at = Date.now();
       const signed = await signIn();
+      logs.length = 0;
       const { json, headers } = await send({ url: '/api/site', headers: { cookie: signed.cookie } });
+      expect(logs).toEqual([]);
       expect(json).toEqual({
         success: true, user: { id: DEV.id, name: 'alice' }, endsAt: expect.any(Number), csrfToken: expect.stringMatching(/^[0-9a-f]{64}$/),
         guildIds: { GUILD_ID: G, MAIN_GUILD_ID: G }, configured: false, startedAt: expect.any(Number),
@@ -744,6 +755,16 @@ describe('test 18: the size of a body', () => {
     expect((await sized('/api/panels/modal', 15_000)).status).toBe(202);
     const modal = await sized('/api/panels/modal', 17_000);
     expect([modal.status, modal.json.error]).toEqual([413, expect.stringContaining('16 KB')]);
+  });
+
+  it('a body that is no JSON is not answered as one that is too large', async () => {
+    const signed = await signIn();
+    const out = await send({ method: 'POST', url: '/api/bot/start', headers: signed.headers, body: '{not json' });
+    expect(out.status).toBeGreaterThanOrEqual(400);
+    expect(out.status).not.toBe(413);
+    expect(out.json.error).toEqual(expect.stringMatching(/\S/));
+    expect(out.json.error).not.toMatch(/larger|too large/i);
+    expect(reached).toEqual([]);
   });
 
   it('a plugin takes 256 KB, and the refusal of a larger one names the limit that applied', async () => {

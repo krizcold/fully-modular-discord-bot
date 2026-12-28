@@ -180,6 +180,12 @@ describe('test 2: the notice at /', () => {
     expect(NO_PAGE_NOTICE).toBe('This bot has no page at this address. Its settings are changed on the machine it runs on, and its devs use its panels in Discord.');
     expect(out.cookie).toBeNull();
   });
+
+  it('sends the security headers', async () => {
+    const { headers } = await fetch(`http://127.0.0.1:${portOf(listeners)}/`);
+    expect(['x-content-type-options', 'referrer-policy', 'permissions-policy', 'x-frame-options'].map(name => headers.get(name)))
+      .toEqual(['nosniff', 'strict-origin-when-cross-origin', 'geolocation=(), microphone=(), camera=()', 'DENY']);
+  });
 });
 
 describe('test 3: the owner API answers on the socket', () => {
@@ -204,6 +210,12 @@ describe('test 3: the owner API answers on the socket', () => {
     const out = await overSocket(file, 'GET', '/api/backups');
     expect(out.json?.error).not.toBe(ACCESS_TEXTS.noRow);
     expect(out.json).toHaveProperty('success');
+  });
+
+  it('a body past the limit of a route that has no text for it is refused with an error text', async () => {
+    const out = await overSocket(file, 'POST', '/api/bot/start', { filler: 'x'.repeat(11_000) });
+    expect(out.status).toBeGreaterThanOrEqual(400);
+    expect(out.json.error).toEqual(expect.stringMatching(/\S/));
   });
 
   it('a path with no row is refused on the socket too', async () => {

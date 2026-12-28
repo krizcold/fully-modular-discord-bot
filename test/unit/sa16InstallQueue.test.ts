@@ -35,5 +35,6 @@ describe('sa16 an install the App Store manager stores', () => {
     expect(loadModule).toHaveBeenCalledWith('alpha');
     expect(job).toMatchObject({ kind: 'install', moduleName: 'alpha', status: 'completed', loaded: true });
     expect(job.error).toBeUndefined();
+    expect([job.message, job.partly]).toEqual([undefined, undefined]);
   });
 });

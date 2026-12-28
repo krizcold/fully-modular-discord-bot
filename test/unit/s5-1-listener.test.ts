@@ -257,6 +257,12 @@ describe('/ws on the dev port (tests 4, 9 and 11)', () => {
     expect(answer).toContain('connection:established');
   });
 
+  it.each(['/ws/', '/WS'])('a signed-in dev who asks for %s, which the access table takes for /ws, is answered 400 and gets no websocket', async target => {
+    const answer = await raw(target, { 'x-dev-gate': PROOF, 'x-forwarded-proto': 'https', Origin: ORIGIN, Cookie: signed.cookie });
+    expect(answer).toMatch(/^HTTP\/1\.1 400 /);
+    expect(answer).not.toContain('connection:established');
+  });
+
   it('an upgrade on another path is 404, a refused path form 400, and a plain GET of /ws 404', async () => {
     expect(await connect({ cookie: signed.cookie }, '/api/bot/status')).toEqual({ status: 404, json: { success: false, error: ACCESS_TEXTS.noRow } });
     expect(await connect({ cookie: signed.cookie }, '/%77s')).toMatchObject({ status: 400 });
@@ -270,6 +276,15 @@ describe('/ws on the dev port (tests 4, 9 and 11)', () => {
     manager.state.ws.broadcast('bot:log', { line: 'hello', timestamp: 't' });
     expect(await next).toMatchObject({ type: 'bot:log', data: { line: 'hello' } });
     await expect(connect({ cookie: signed.cookie }, '/ws', portOf(listeners.network))).resolves.toMatchObject({ status: 404 });
+  });
+
+  it('an upgrade whose session cannot be read answers 500, not that the gate refused it', async () => {
+    const read = vi.spyOn(FileSessionStore.prototype, 'get').mockImplementation((_sid, callback) => callback(new Error('the disk broke')));
+    try {
+      expect(await connect({ cookie: signed.cookie })).toEqual({ status: 500, json: { error: 'An error occurred', message: 'the disk broke' } });
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('one visitor cannot flood it with upgrades', async () => {
@@ -338,6 +353,7 @@ describe('test 12: /webui stop and start', () => {
     await vi.waitFor(() => expect([listeners.dev!.listening, listeners.network.listening]).toEqual([true, true]));
     expect((await send(dev(), { url: '/api/site', headers: { cookie: signed.cookie } })).status).toBe(200);
     expect(((await connect({ cookie: signed.cookie })) as Socket).first.type).toBe('connection:established');
+    expect(logs).toContain("[DevSite] The devs' site answers on 0.0.0.0:0, through the manager's gate only");
   });
 
   it('a second stop closes the dev site when only the network port is closed already', async () => {

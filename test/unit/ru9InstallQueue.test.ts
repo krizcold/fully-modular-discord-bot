@@ -55,5 +55,12 @@ describe('ru9 an install the bot child applies', () => {
     expect(job.status).toBe('completed');
     expect(job.loaded).toBe(true);
     expect(job.loadError).toBeUndefined();
+    expect(job.partly).toBeUndefined();
+  });
+
+  it('nb164 a module that was applied with a note about a part of it is reported as partly running', async () => {
+    const note = 'Its command beta was not registered.';
+    const job = await install('ru9-partly', '1.0.0', { outcome: 'applied', loaded: true, error: null, text: `ru9-partly 1.0.0 was installed. ${note}`, note });
+    expect([job.status, job.loaded, job.partly, job.message]).toEqual(['completed', true, true, `ru9-partly 1.0.0 was installed. ${note}`]);
   });
 });

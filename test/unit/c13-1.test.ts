@@ -140,6 +140,42 @@ describe('C13-1 one key\'s toggles run in order', () => {
     expect(log).toEqual(['off:start', 'off:end', 'on']);
   });
 
+  it('a switch whose action throws, and one called off at shutdown, answer undefined', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const d = new ComponentToggleDebouncer(10);
+    const answers: unknown[] = [];
+    void d.debounce('k', false, async () => { throw new Error('boom'); }).then(answer => answers.push(['threw', answer]));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(answers).toEqual([['threw', undefined]]);
+    let ran = false;
+    void d.debounce('k', true, async () => { ran = true; }).then(answer => answers.push(['called off', answer]));
+    d.cancelAll();
+    await vi.advanceTimersByTimeAsync(10);
+    expect([answers.slice(1), ran]).toEqual([[['called off', undefined]], false]);
+  });
+
+  it('the page is told that its switch failed when asking the bot throws', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    writeConfig({});
+    const router: any = createAppStoreRoutes({
+      listModuleParts: async () => ({ modules: [{ name: 'mod', commands: [], events: [{ name: 'ping' }], panels: [] }] }),
+      isRunning: () => true,
+      toggleComponent: async () => { throw new Error('the channel to the bot is closed'); },
+    } as any);
+    const part = { module: 'mod', type: 'event', name: 'ping' };
+    const call = async (method: string, routePath: string) => {
+      const layer = router.stack.find((l: any) => l.route?.path === routePath && l.route.methods[method]);
+      const res: any = { status: () => res, json: (b: any) => { res.body = b; return res; } };
+      await layer.route.stack[0].handle({ params: {}, query: part, body: { ...part, enabled: false } }, res);
+      return res.body;
+    };
+    await call('put', '/components');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await call('get', '/components/switch')).toEqual({ success: false, error: 'the channel to the bot is closed' });
+  });
+
   it("NB133: the page asks for the bot's answer to its switch, and gets the text of the one that ran", async () => {
     vi.useFakeTimers();
     writeConfig({});

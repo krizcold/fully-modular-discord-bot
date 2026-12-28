@@ -171,6 +171,7 @@ describe("a press on the devs' site runs as the signed-in dev", () => {
     const b = bot();
     const watch = vi.spyOn(watcherFor(b), 'watch');
     await mount(createPanelRoutes(b, () => dev));
+    expect(NO_DEV_TEXT).toBe('No dev is signed in on this request, so nothing was done.');
     const refused = { status: 401, body: { success: false, error: NO_DEV_TEXT, code: 'signin' } };
     expect(await press('plain', { userId: DEV })).toEqual([refused, refused, refused, refused]);
     expect(await call('POST', '/watch', { guildId: GUILD, panelId: 'plain', userId: DEV })).toEqual(refused);

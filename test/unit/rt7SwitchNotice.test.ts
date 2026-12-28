@@ -118,6 +118,25 @@ describe('rt7: switch-notice answers before any post', () => {
   });
 });
 
+describe('nb164: a switch notice whose time two steps used up', () => {
+  it('names the check of the databases when it took longer than the read of the earlier notices', async () => {
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    _setWebuiChoiceDeps({
+      entries: () => parseAddressList(`${A},${W}`),
+      probe: async () => { now += 600; return answers; },
+      readNotice: async () => ({ kind: 'none' }),
+      markerStoreId: () => 'store-1',
+      noticeCheckOff: () => false,
+    });
+    let read = false;
+    rest.on('get', /\/messages\/pins$/, () => { if (!read) now += 400; read = true; return undefined; });
+    expect(await post(ok)).toEqual({ status: 503, body: { success: false, error: "The check of the bot's databases used up this switch notice's time; nothing was posted; try again" } });
+    expect(read).toBe(true);
+    expect(rest.creates()).toHaveLength(0);
+  });
+});
+
 describe("rt7: the chosen channel comes from the chosen database's answer", () => {
   it('an earlier answered database below the main does not lend its channel setting', async () => {
     answers = [main(W, 1, 'M'), main(A, 2, 'M', { ownerChannel: { kind: 'id', id: C } })];
