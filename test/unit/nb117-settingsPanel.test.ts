@@ -28,7 +28,9 @@ import { isComponentEmoji } from '../../src/bot/internalSetup/utils/emojiHandler
 import { parseButtonCustomId, parseDropdownCustomId, parseModalCustomId } from '../../src/bot/internalSetup/utils/panel/panelCustomIds';
 import { PanelWebUIAdapter } from '../../src/bot/internalSetup/utils/panel/panelWebUIAdapter';
 import { buildWebModalFields } from '../../src/bot/internalSetup/utils/panel/webModalFields';
-import { ChannelType } from 'discord.js';
+import { ChannelType, Collection } from 'discord.js';
+import { getPremiumManager } from '../../src/bot/internalSetup/utils/premiumManager';
+import { CUSTOM_COLOR } from '../../src/bot/internalSetup/utils/settings/settingsBuilder';
 import { evaluateConditions } from '../../src/bot/internalSetup/utils/settings/settingsValidation';
 import { loadSchemaFromPath, registerSettingsSchema, unregisterSettingsSchema } from '../../src/bot/internalSetup/utils/settings/settingsDiscovery';
 import { createAllSettingsPanels } from '../../src/bot/internalSetup/utils/settings/settingsPanelFactory';
@@ -1364,5 +1366,166 @@ describe('NB134: Reset All, Upload, Save and the module button', () => {
     const v = viewer('guild', 'console');
     expect(reason(await v.submit(`reset_${MODULE}_cat`, { confirm_text: ['RESET'] }))).toBe('Reset cancelled. Type RESET to confirm.');
     expect(guildFile()).toEqual({ n: 5 });
+  });
+
+  it("an upload names each key it did not restore, whether it took others or none", async () => {
+    saved({ n: 5 });
+    const v = viewer('guild', 'Discord');
+    await v.show();
+    expect(reason(await v.send({ x: 1, y: 2 }))).toBe('Upload not applied: none of the keys could be restored (no matching setting, or the value is invalid): x, y; nothing was changed.');
+    expect(reason(await v.send({ n: 8, x: 1, y: 2 }))).toBe('Upload applied, but these keys were not restored (no matching setting, or the value is invalid): x, y');
+    expect(guildFile()).toEqual({ n: 8 });
+  });
+
+  it('an upload refused in the web panel over unsaved changes tells the console nothing: its own upload is refused first too', async () => {
+    saved({ n: 5 });
+    const web = viewer('guild', 'web', 'web-ui-owner');
+    await web.show();
+    const early = await web.opened('upload');
+    await web.change('7');
+    const smdb = viewer('guild', 'console', 'web-ui-owner');
+    expect(reason(await web.submit(early, web.upload({ t: 'x' })))).toContain('press Upload again to drop them');
+    expect(reason(await smdb.send({ t: 'x' }))).toContain('send the upload again to drop them');
+    expect(guildFile()).toEqual({ n: 5 });
+  });
+});
+
+describe('NB164: what a press or a submit answers', () => {
+  const guildFile = () => files.get(`${GUILD}/${MODULE}`);
+  const PRESS_AGAIN = 'The panel shows what is saved now; press Reset All again.';
+  const context = (interaction: unknown): any => ({ client, guildId: GUILD, userId: `u${user}`, interaction });
+
+  it.each([[10, ''], [11, ' and 1 more']])('%i changed settings are named up to the tenth, and the rest are counted', async (count, rest) => {
+    const all = (value: number) => Object.fromEntries(numbered(count, n => [`a${n}`, value]) as Array<[string, number]>);
+    saved(all(1));
+    const rig = open(schemaOf(Object.fromEntries(numbered(count, n => [`a${n}`, def('number', { label: `A${n}`, order: n })]) as Array<[string, unknown]>)));
+    const button = (await rig.show()).row('reset')[0].custom_id;
+    saved(all(2));
+    await rig.press(button);
+    expect(rig.notices).toEqual([`Reset not applied: the saved value of ${numbered(10, n => `"A${n}"`).join(', ')}${rest} changed after this panel was drawn. ${PRESS_AGAIN}`]);
+  });
+
+  it('a pick in the section list shows that section with no message, and a pick without a list id is refused', async () => {
+    const sections = [{ id: 'main', name: 'Main', order: 0 }, { id: 'b', name: 'Second', order: 1 }];
+    const rig = open(schemaOf({ a: def('string'), z: def('string', { section: 'b' }) }, { sections }));
+    const answer = await rig.pick((await rig.show()).sectionList.custom_id, ['b']);
+    expect(answer.notification).toBeUndefined();
+    expect(look(answer).texts).toContain('**Second**');
+    const refused = await rig.panel.handleDropdown!(context({}), ['main'], undefined);
+    expect(refused.notification!.message).toBe('Missing dropdown ID');
+    expect(look(refused).texts).toContain('**Second**');
+  });
+
+  it('an on/off press after the module\'s schema is gone says that the settings could not be loaded', async () => {
+    const rig = open(schemaOf({ b: def('boolean') }));
+    const button = (await rig.show()).row('on')[0].custom_id;
+    unregisterSettingsSchema(MODULE);
+    await rig.press(button);
+    expect(rig.notices).toEqual(['Failed to load settings.']);
+  });
+
+  it('a Save names each refused value and each dropped change on a line of its own', async () => {
+    const options = ['a', 'b'].map(value => ({ label: value, value }));
+    const list = (label: string, order: number) => def('multiSelect', { label, order, options, validation: { maxItems: 1 } });
+    saved({ n: 5 });
+    const rig = open(schemaOf({ n: def('number', { label: 'Count' }), one: list('One', 1), two: list('Two', 2) }));
+    const [n, one, two] = (await rig.show()).row('edit').map((button: any) => button.custom_id);
+    await rig.submit((await rig.press(n)).modal.toJSON(), { value: '7' });
+    for (const id of [one, two]) await rig.submit((await rig.press(id)).modal.toJSON(), { value: ['a', 'b'] });
+    saved({ n: 6 });
+    await rig.save();
+    expect(rig.notices).toHaveLength(1);
+    const lines = rig.notices[0].split('\n');
+    expect(lines).toHaveLength(5);
+    expect(lines[0]).toMatch(/^\*\*One\*\*: \S/);
+    expect(lines[1]).toBe(lines[0].replace('One', 'Two'));
+    expect(lines[2]).toMatch(/^Not saved: "Count"\. /);
+    expect(lines.slice(3)).toEqual(['The dropped change:', '"Count": 7']);
+    expect(guildFile()).toEqual({ n: 6 });
+  });
+
+  it('a change that a newer value overtook at a refused Save is saved once that value is taken back', async () => {
+    saved({ n: 5 });
+    const rig = open(schemaOf({ n: def('number'), t: def('string', { order: 1 }) }));
+    for (const [button, value] of [[0, '7'], [1, 'mine']] as const) await rig.submit((await rig.press((await rig.show()).row('edit')[button].custom_id)).modal.toJSON(), { value });
+    saved({ n: 6 });
+    refusing.on = true;
+    await rig.save();
+    refusing.on = false;
+    saved({ n: 5 });
+    await rig.save();
+    expect(rig.notices).toEqual([expect.stringContaining('Save not applied: ')]);
+    expect(guildFile()).toEqual({ n: 7, t: 'mine' });
+  });
+
+  it('Download sends the saved values as a file to the presser, and says so where nothing can be sent', async () => {
+    saved({ n: 5 });
+    const rig = open(schemaOf({ n: def('number') }));
+    const sent: any[] = [];
+    const interaction = { deferReply: async () => {}, followUp: async (message: unknown) => { sent.push(message); } };
+    expect(await rig.panel.handleButton!(context(interaction), `download_${MODULE}_cat`)).toBeNull();
+    expect(sent).toHaveLength(1);
+    const [file] = sent[0].files;
+    expect([file.name, JSON.parse(file.attachment.toString('utf8'))]).toEqual([`${MODULE}_settings_${GUILD}.json`, { n: 5 }]);
+    const answer = await rig.panel.handleButton!(context(undefined), `download_${MODULE}_cat`);
+    expect(answer!.notification!.message).toBe('Cannot send download in this context.');
+  });
+
+  it('a module switch that fails with an error gives its reason', async () => {
+    const rig = open(schemaOf({ n: def('number') }), 'system');
+    const button = (await rig.show()).row('modoff')[0].custom_id;
+    vi.spyOn(getPremiumManager(), 'setGlobalModuleConfig').mockImplementation(() => { throw new Error('the disk is full'); });
+    await rig.press(button);
+    expect(rig.notices).toEqual(['Module not turned off: the disk is full']);
+  });
+
+  it('a refused number is repeated without the spaces around it', async () => {
+    const rig = open(schemaOf({ n: def('number', { label: 'Count' }) }));
+    await rig.submit(await rig.popUp('edit'), { value: ' 10m ' });
+    expect(rig.notices).toEqual(['**Count**: "10m" is not a number; the value was not changed.']);
+  });
+
+  it('a color pick that is no color, and Custom without a hex, are refused', async () => {
+    const rig = open(schemaOf({ c: def('color') }));
+    await rig.submit(await rig.popUp('edit'), { color_preset: ['teal'], custom_hex: '' });
+    await rig.submit(await rig.popUp('edit'), { color_preset: [CUSTOM_COLOR], custom_hex: '' });
+    expect(rig.notices).toEqual(['Invalid preset color; the value was not changed', 'Please enter a custom hex value']);
+    expect((await rig.show()).row('save')[0].disabled).toBe(true);
+  });
+
+  it("an empty entry in the console's list of roles is not called an object", async () => {
+    const { panel } = open(schemaOf({ r: def('multiRole', { label: 'Roles' }) }));
+    const adapter = new PanelWebUIAdapter(client, new Map([[panel.id, panel]]) as never, {} as never);
+    const answer = await adapter.handleWebUIModal(panel.id, `multirole_r_${MODULE}_cat`, { value: [null] }, `u${user}`, GUILD);
+    expect(answer.data!.notification!.message).toBe('"Roles": an id must be sent as text, in quotes; the value was not changed.');
+  });
+
+  it('a submit of a pop-up the panel does not have is refused by name', async () => {
+    const answer = await open(schemaOf({ n: def('number') })).panel.handleModal!(context({}), `fly_${MODULE}_cat`);
+    expect(answer.notification!.message).toBe('Unknown modal action: fly');
+  });
+
+  it.each([
+    ['has no address', {}, async () => new Response('{"n":9}'), 'Upload not applied: the bot could not open the file; nothing was changed.'],
+    ['is gone from Discord', { url: 'https://cdn/x.json' }, async () => new Response('{"n":9}', { status: 404 }), 'Upload not applied: the bot could not download the file; nothing was changed.'],
+    ['cannot be reached', { url: 'https://cdn/x.json' }, async () => { throw new Error('connect timed out'); }, 'Upload failed: connect timed out'],
+    ['fails without an error', { url: 'https://cdn/x.json' }, async () => { throw undefined; }, 'Upload failed: Unknown error'],
+  ])('an uploaded file that %s changes nothing and says why', async (_name, file, answerOf, why) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(answerOf);
+    saved({ n: 5 });
+    const rig = open(schemaOf({ n: def('number') }));
+    const modal = (await rig.press((await rig.show()).row('upload')[0].custom_id)).modal.toJSON();
+    const fields = { getUploadedFiles: () => new Collection([['1', file]]) };
+    const answer = await rig.panel.handleModal!(context({ fields }), parseModalCustomId(modal.custom_id)!.modalId);
+    expect(answer.notification!.message).toBe(why);
+    expect(guildFile()).toEqual({ n: 5 });
+  });
+
+  it('a module name whose buttons fit Discord but whose pop-ups do not leaves out Reset All and Upload, and says so', async () => {
+    const view = await open(schemaOf({}), 'guild', 'c'.repeat(99 - `panel_settings_${MODULE}_btn_reset_${MODULE}_`.length)).show();
+    for (const action of ['reset', 'upload', 'download']) expect(view.row(action)).toEqual([]);
+    expect(view.row('save')).toHaveLength(1);
+    expect(view.all).toContain('is too long for Discord, so this panel is missing the page buttons, the "Reset All" button, the "Upload" button, the "Download" button. Shorten the module\'s name.');
   });
 });

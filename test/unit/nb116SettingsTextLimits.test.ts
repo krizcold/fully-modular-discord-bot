@@ -319,6 +319,19 @@ describe('the pop-ups', () => {
     expectCut(modalJson(buildUploadModal('p', 'm', 'c', run(60))).title, `Upload ${run(60)} Settings`, 45);
     expectCut((buildErrorPanel(run(4100))[0].toJSON() as any).components[0].content, `## Error\n${run(4100)}`, 4000);
   });
+
+  it('an upload pop-up built without unsaved changes holds the file field alone', () => {
+    expect(modalJson(buildUploadModal('p', 'm', 'c', 'Mod')).labels).toHaveLength(1);
+    expect((buildUploadModal('p', 'm', 'c', 'Mod').toJSON() as any).components).toHaveLength(1);
+  });
+
+  it('a panel built without a mark has plain, enabled Reset All and Upload buttons, and Save waits for a change', () => {
+    const row = (panel(schemaOf({ a: def('string') })).containers[0].toJSON() as any).components.at(-1).components;
+    expect(row.map((b: any) => [b.custom_id, b.disabled])).toEqual([
+      ['panel_settings_mod_btn_save_mod_cat', true], ['panel_settings_mod_btn_reset_mod_cat', false],
+      ['panel_settings_mod_btn_upload_mod_cat', false], ['panel_settings_mod_btn_download_mod_cat', false],
+    ]);
+  });
 });
 
 describe('select options', () => {
