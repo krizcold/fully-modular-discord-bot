@@ -1114,15 +1114,16 @@ it('NB125: the initialize of a settings panel runs once at a hot load', async ()
 describe('NB133: code of a copy that is gone', () => {
   const panels = getPanelManager;
   const own = (label: string): any => ({ id: 'a_panel', name: label, description: 'd', callback: async () => VIEW, initialize: button(label) });
-  const CHANGES: Array<[string, (c: any) => unknown, string]> = [
-    ['registerPanel', () => panels().registerPanel(own('late')), 'registered'],
-    ['unregisterPanel', () => panels().unregisterPanel('a_panel'), 'unregistered'],
+  const CHANGES: Array<[string, (c: any) => unknown, string, unknown]> = [
+    ['registerPanel', () => panels().registerPanel(own('late')), 'registered', 'the module was unloaded or reloaded, or its load failed'],
+    ['unregisterPanel', () => panels().unregisterPanel('a_panel'), 'unregistered', false],
   ];
   const line = (done: string) => `[Modules] Panel a_panel was not ${done}: since the code of module a that asked for it began, the module was unloaded or reloaded, or its load failed`;
 
-  it.each(CHANGES)('%s after a reload: the panel of the new copy stands with its handlers', async (_what, change, done) => {
+  it.each(CHANGES)('%s after a reload: the panel of the new copy stands with its handlers, and the call answers that it did nothing', async (_what, change, done, refusal) => {
     const wait = gate();
-    await hotLoad('a', { onLoad: c => { void wait.passed.then(() => change(c)); }, panel: {} });
+    const answered: unknown[] = [];
+    await hotLoad('a', { onLoad: c => { void wait.passed.then(() => answered.push(change(c))); }, panel: {} });
     await hotLoad('a', { onLoad: () => { panels().registerPanel(own('new')); } });
     const standing = panels().getPanel('a_panel');
     expect(standing?.name).toBe('new');
@@ -1131,6 +1132,7 @@ describe('NB133: code of a copy that is gone', () => {
     expect(panels().getPanel('a_panel')).toBe(standing);
     expect([client.buttonHandlers.has('new'), client.buttonHandlers.has('late')]).toEqual([true, false]);
     expect(logs).toContain(line(done));
+    expect(answered).toEqual([refusal]);
     panels().unregisterPanel('a_panel');
   });
 

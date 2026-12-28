@@ -50,6 +50,7 @@ function plugin(panel: object = {}, triggers: object[] = []) {
       button('waitreply', [{ type: 'cooldown', name: 'daily', duration: '1h', per: 'member', else: [{ type: 'reply', ephemeral: true, content: 'Later' }] }]),
       button('waitstop', [{ type: 'cooldown', name: 'daily', duration: '1h', per: 'member', else: [{ type: 'log', text: 'early' }, { type: 'stop' }] }]),
       button('staff', [{ type: 'showPage', content: 'Staff only' }], { access: { roles: [ROLE], deny: 'For staff.' } }),
+      button('bye', [{ type: 'notify', kind: 'success', text: 'All done' }, { type: 'closePanel' }]),
       button('broken', [{ type: 'showForm', formId: 'gone' }]),
       { id: 'send', type: 'form', formId: 'send', title: 'Send', fields: [{ id: 'a', label: 'A', required: false }], actions: [{ type: 'returnForm', problem: 'Too short.' }] },
       ...triggers,
@@ -120,6 +121,10 @@ describe('NB144: a press in the web panel', () => {
 
   it('that gives only a notice sends the notice to the presser and changes no view', async () => {
     expect(await web().press('notice')).toEqual(alone('success', 'Thanks', 'Sent'));
+  });
+
+  it('that closes the panel sends the presser back to the list with its notice', async () => {
+    expect(await web().press('bye')).toEqual({ success: true, data: { returnToPanelList: true, notification: { type: 'success', message: 'All done' } } });
   });
 
   it('that must wait tells the presser how long, whatever the plugin shows meanwhile', async () => {
@@ -202,9 +207,10 @@ function discord(flags: number, memberRoles: string[] = []) {
   registerPanelButtonHandler(client, (c, id) => manager.handleButtonInteraction(c, id), panels);
   registerPanelDropdownHandler(client, (c, values, id) => manager.handleDropdownInteraction(c, values, id), panels);
   registerPanelModalHandler(client, (c, id) => manager.handleModalInteraction(c, id), panels);
-  const send = async (type: InteractionType, data: object, event: unknown): Promise<WireCall[]> => {
+  const send = async (type: InteractionType, data: object, event: unknown, fromMessage = true): Promise<WireCall[]> => {
     const from = wire.length;
-    const { error } = await emit({ ...rawButton(`op-${++ids}`, V2 | flags), guild_id: GUILD, member: { user, roles: memberRoles, permissions: '0' }, type, data }, i => (event as any)(client, i));
+    const { message, ...raw } = rawButton(`op-${++ids}`, V2 | flags);
+    const { error } = await emit({ ...raw, ...(fromMessage ? { message } : {}), guild_id: GUILD, member: { user, roles: memberRoles, permissions: '0' }, type, data }, i => (event as any)(client, i));
     expect(error).toBeUndefined();
     return wire.slice(from);
   };
@@ -222,7 +228,7 @@ function discord(flags: number, memberRoles: string[] = []) {
     open,
     press: (id: string) => send(InteractionType.MessageComponent, { custom_id: panelButtonCustomId(KEY, id), component_type: ComponentType.Button }, buttonEvent),
     pick: () => send(InteractionType.MessageComponent, { custom_id: listDropdownCustomId(KEY, 0), component_type: ComponentType.StringSelect, values: ['0'] }, dropdownEvent),
-    submit: (form = 'send') => send(InteractionType.ModalSubmit, { custom_id: formModalCustomId(KEY, form), components: [{ type: ComponentType.ActionRow, components: [{ type: ComponentType.TextInput, custom_id: 'a', value: 'x' }] }] }, modalEvent),
+    submit: (form = 'send', fromMessage = true) => send(InteractionType.ModalSubmit, { custom_id: formModalCustomId(KEY, form), components: [{ type: ComponentType.ActionRow, components: [{ type: ComponentType.TextInput, custom_id: 'a', value: 'x' }] }] }, modalEvent, fromMessage),
   };
 }
 
@@ -250,7 +256,16 @@ describe('NB144: a press in Discord', () => {
   it.each([['of the member\'s own', false], ['posted for everyone', true]])('on a panel %s with fixed roles: the panel system\'s refusal is told, and the message stays', async (_label, persistent) => {
     state.plugins = [plugin({ persistent, access: { permission: 'none', roles: [ROLE] } })];
     const at = discord(persistent ? 0 : EPHEMERAL);
-    for (const calls of [await at.press('page'), await at.pick(), await at.submit()]) expectOnlyTold(calls, 'You do not have permission to use this panel.');
+    for (const calls of [await at.press('page'), await at.pick(), await at.submit()]) expectOnlyTold(calls, '\u274C **Access Denied**\nYou do not have permission to use this panel.');
+  });
+
+  it("whose pop-up came from a command, with no message to keep, gets the panel system's refusal as the reply", async () => {
+    state.plugins = [plugin({ access: { permission: 'none', roles: [ROLE] } })];
+    const calls = await discord(EPHEMERAL).submit('send', false);
+    expect(calls.map(callbackType)).toEqual([InteractionResponseType.ChannelMessageWithSource]);
+    const reply = JSON.stringify(calls[0].body);
+    expect(reply).toContain('\u274C Access Denied');
+    expect(reply).toContain('You do not have permission to use this panel.');
   });
 
   it('whose text is longer than a plain message holds reaches the presser whole', async () => {
@@ -302,6 +317,32 @@ describe('NB144: opening a panel that is posted for everyone', () => {
     roles = [ROLE];
     expect(JSON.stringify(await at.open(send))).toContain('Welcome');
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  /** A shared panel whose opening runs these actions. */
+  const opening = (actions: object[]) => validatePlugin({ ...plugin({ persistent: true }), triggers: [{ id: 'open', type: 'panelOpened', panelId: 'desk', actions }] }).plugin as any;
+
+  it('whose opening gives only a notice posts the panel with that text', async () => {
+    state.plugins = [opening([{ type: 'notify', kind: 'info', text: 'Closed today' }])];
+    const send = vi.fn(async (_message: any) => null);
+    await discord(0).open(send);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(send.mock.calls[0][0].components)).toContain('Closed today');
+  });
+
+  it('whose opening must wait for one member posts nothing and tells that member how long', async () => {
+    state.plugins = [opening([{ type: 'cooldown', name: 'open', duration: '1h', per: 'member' }, { type: 'showPage', content: 'Welcome' }])];
+    const send = vi.fn(async () => null);
+    const at = discord(0);
+    expect(JSON.stringify(await at.open(send))).toContain('Welcome');
+    expect(JSON.stringify(await at.open(send))).toContain('You can use this again in');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('is what posts it: a panel of the member\'s own is shown to the member and posted to no channel', async () => {
+    const send = vi.fn(async () => null);
+    expect(JSON.stringify(await discord(EPHEMERAL).open(send))).toContain('Welcome');
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('by a member it refuses posts nothing: the member alone gets the refusal', async () => {

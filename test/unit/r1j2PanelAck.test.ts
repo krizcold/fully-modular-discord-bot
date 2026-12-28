@@ -70,6 +70,7 @@ describe('NB137: the log lines of a press', () => {
     ['button', async () => ({ content: 'View' }), 'Button handled successfully: '], ['button', async () => null, 'No response from button handler: '],
     ['button', async () => { throw new Error('broken'); }, 'Error handling button '], ['button', async () => ({ modal: form() }), 'Modal shown for button: '],
     ['dropdown', async () => ({ content: 'View' }), 'Dropdown handled successfully: '], ['dropdown', async () => { throw new Error('broken'); }, 'Error handling dropdown '],
+    ['dropdown', async () => null, 'No response from dropdown handler: '], ['modal', async () => null, 'No response from modal handler: '],
     ['modal', async () => ({ content: 'View' }), 'Modal handled successfully: '], ['modal', async () => { throw new Error('broken'); }, 'Error handling modal '],
   ] as Array<[keyof typeof HANDLERS, () => Promise<any>, string]>)('a %s: panel, handler and module are named, and no id is (%#)', async (kind, handler, end) => {
     const { client, emit } = panelClient();
@@ -87,8 +88,46 @@ describe('NB137: the log lines of a press', () => {
       expect(parse(`view_${ID}`)).toBeNull();
       expect(parse(`panel_p_x_${ID}`)).toBeNull();
     }
-    expect(said()).toContain('[PanelButtonHandler] Invalid panel button format: view');
-    expect(said().join('\n')).not.toContain(ID);
+    expect(said()).toEqual([
+      '[PanelButtonHandler] Invalid panel button format: view', "[PanelButtonHandler] No 'btn' found or no button ID after 'btn'",
+      '[PanelDropdownHandler] Invalid panel dropdown format: view', "[PanelDropdownHandler] No 'dropdown' found or no dropdown ID after 'dropdown'",
+      '[PanelModalHandler] Invalid panel modal format: view', "[PanelModalHandler] No 'modal' found or no modal ID after 'modal'",
+    ]);
+  });
+
+  it.each([
+    ['persistent_warning_cancel', 'cancel', ['post', 'delete'], undefined],
+    [`persistent_warning_x_${ID}`, 'the id is malformed', ['post'], 'The interaction id is malformed.'],
+    ['persistent_warning_dn_gone', 'gone', ['post'], 'No panel registered for id `gone`.'],
+  ] as const)('a press of %s on the warning before a shared panel is logged as %s and answered', async (id, name, methods, text) => {
+    const { client, wire, emit } = panelClient();
+    registerPanelButtonHandler(client, async () => null, panels);
+    expect((await emit({ ...button(), data: { custom_id: id, component_type: ComponentType.Button } }, i => buttonEvent(client, i))).error).toBeUndefined();
+    expect(said().filter(line => line.includes('Handling persistent warning button'))).toEqual([`[PanelButtonHandler] Handling persistent warning button: ${name}`]);
+    expect(wire.map(c => c.method)).toEqual(methods);
+    if (text) expect(JSON.stringify(wire[0].body)).toContain(text);
+  });
+
+  it.each([
+    ['button that closes its panel', 'button', { closePanel: true }, 'callback'], ['button', 'button', { content: 'View' }, 'patch'],
+    ['dropdown', 'dropdown', { content: 'View' }, 'callback'], ['modal', 'modal', { content: 'View' }, 'patch'],
+  ] as const)('a %s whose message to the member is refused by Discord says so in the log', async (_what, kind, answer, last) => {
+    const { client, control, emit } = panelClient();
+    const [tag, register, event] = HANDLERS[kind];
+    (register as any)(client, async () => ({ ...answer, notification: { type: 'info', message: 'Told' } }), panels);
+    const refused = new DiscordAPIError({ code: 50035, message: 'Invalid Form Body' }, 50035, 400, 'POST', '/webhooks', {});
+    control.onSend = call => { if (last === 'patch' ? call.method === 'patch' : call.route.includes('/callback')) control.failNext = refused; };
+    await emit(raws[kind](), i => (event as any)(client, i));
+    expect(error.mock.calls).toEqual([[`[${tag}] Failed to send notification:`, refused]]);
+  });
+
+  it('a message of exactly the 2000 characters a plain message holds is sent as one', async () => {
+    const { client, wire, emit } = panelClient();
+    const text = `\u2139\uFE0F ${'x'.repeat(1997)}`;
+    expect(text).toHaveLength(2000);
+    registerPanelButtonHandler(client, async () => ({ content: 'View', notification: { type: 'info', message: 'x'.repeat(1997) } }) as never, panels);
+    await emit(button(), i => buttonEvent(client, i));
+    expect(wire[wire.length - 1].body.content).toBe(text);
   });
 
   it.each([['view_1', 'view'], ['editX3QZ_n_mod_cat', 'edit'], [ID, 'unnamed'], ['_x', 'unnamed'], ['addRole_1', 'addRole'], ['resetABCDEF012345_mod_cat', 'reset']])('%s is logged as %s', (id, name) => {
@@ -309,6 +348,17 @@ describe('the panel dropdown', () => {
     await done;
     expect(wire.map(callbackType)).toEqual([InteractionResponseType.Modal]);
     expect((console.log as unknown as MockInstance).mock.calls.map(c => String(c[0]))).toContain('[PanelDropdownHandler] Modal shown for dropdown: p/d');
+  });
+
+  it('a handler that acknowledged the press itself and answers its member alone gets no second acknowledgement', async () => {
+    const { client, wire, emit } = panelClient();
+    registerPanelDropdownHandler(client, async context => {
+      await (context.interaction as any).deferUpdate();
+      return { content: 'View', onlyPresser: { type: 'info', message: 'For you' } } as never;
+    }, new Map());
+    await emit(select(), i => dropdownEvent(client, i));
+    expect(wire.map(c => [callbackType(c), textOf(c)])).toEqual([[InteractionResponseType.DeferredMessageUpdate, undefined], [undefined, '\u2139\uFE0F For you']]);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('a modal returned after the deadline gets the follow-up, not a second response', async () => {

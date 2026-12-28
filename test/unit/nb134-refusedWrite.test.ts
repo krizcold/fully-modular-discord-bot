@@ -165,6 +165,16 @@ it('NB134: a refused press of a persistent panel is told once and is not logged 
   expect(lines).toEqual([expect.stringContaining('Button ran, but its writes are not confirmed: ')]);
 });
 
+it.each([
+  ['menu', 'PanelDropdownHandler] Dropdown', 'p/d', (at: Seat) => at.pick('d')], ['pop-up', 'PanelModalHandler] Modal', 'p/m', (at: Seat) => at.submit('panel_p_modal_m', {})],
+] as const)('NB134: a %s whose write was refused is logged as not confirmed and not as handled', async (_kind, head, site, act) => {
+  const refusing = async () => { saveDataOutcome('x.json', notReadyGuild(), { v: 1 }); return { content: 'Done', notification: { type: 'success', message: 'Saved' } }; };
+  const calls = await act(seat(0, '1', { id: 'p', handleDropdown: refusing, handleModal: refusing }));
+  expect(calls.map(textOf).filter(Boolean)).toEqual([truthText('not-ready', false)]);
+  const lines = vi.mocked(console.log).mock.calls.map(c => String(c[0])).filter(l => /ran, but|handled successfully/.test(l));
+  expect(lines).toEqual([`[${head} ran, but its writes are not confirmed: ${site}`]);
+});
+
 it("NB134: a menu's answer shows its view, then its message to the one who picked", async () => {
   const at = seat(0, '1', { id: 'p', handleDropdown: async () => ({ content: 'View', notification: { type: 'info', message: 'That record is gone' } }) });
   const calls = await at.pick('d');

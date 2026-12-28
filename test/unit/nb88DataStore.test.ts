@@ -51,7 +51,7 @@ import { LIMITS, storedBytes } from '../../src/bot/modules/plugin-runtime/engine
 import { PluginDef, VariableDef } from '../../src/bot/modules/plugin-runtime/engine/types';
 import { setDraft } from '../../src/bot/modules/plugin-runtime/runtime/drafts';
 import {
-  addRecord, changeVar, getPlugin, invalidateCache, listRecords, pluginEnabledAt, putPlugin, removePlugin,
+  addRecord, changeVar, getPlugin, invalidateCache, listRecords, pluginEnabledAt, pluginListRead, putPlugin, removePlugin,
 } from '../../src/bot/modules/plugin-runtime/runtime/store';
 
 const G = '900000000000000001';
@@ -74,6 +74,15 @@ describe('data-1: a save the bot has not confirmed', () => {
     expect(await removePlugin('a')).toEqual({ ok: true, pending: true });
     state.confirm = 'ok';
     expect(await putPlugin(plugin('a'))).toEqual({ ok: true });
+  });
+});
+
+describe('whether the plugin list was read', () => {
+  it('reads the stored list when nothing has read it yet, and answers false while there is none', () => {
+    expect(pluginListRead()).toBe(false);
+    invalidateCache();
+    state.files.set('global/plugins.json', { plugins: {} });
+    expect(pluginListRead()).toBe(true);
   });
 });
 
