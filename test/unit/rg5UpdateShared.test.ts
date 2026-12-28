@@ -237,4 +237,27 @@ describe('answers when the update cannot run or is refused', () => {
     const result = await m.updateModule('m');
     expect(result).toMatchObject({ success: false, changedElsewhere: true, elsewhere: { kind: 'module', by: 'BRAVO' } });
   });
+
+  it('only another module changed elsewhere, and this machine\'s store record cannot be read: another module changed', async () => {
+    const { m } = await installed();
+    clone({ m: V2 });
+    const { modules } = JSON.parse(fs.readFileSync(INSTALLED_FILE, 'utf8'));
+    expect(modules.m.filesSha).toEqual(expect.any(String));
+    fs.writeFileSync(storeRecordPath(), '{ not json');
+    rig.state.rows.put(INSTALLED, JSON.stringify({ modules: { ...modules, z: { name: 'z', version: '1.0.0', installedFrom: REPO } } }));
+    const result = await m.updateModule('m');
+    expect(result).toMatchObject({ success: false, changedElsewhere: true, elsewhere: { kind: 'other', by: 'BRAVO' } });
+  });
+});
+
+it('a version kept from before an update made while the bot had its data in files is not put back', async () => {
+  const { m } = await installed();
+  const { modules } = JSON.parse(fs.readFileSync(INSTALLED_FILE, 'utf8'));
+  const backups = path.join(STORE, 'cache', 'backups');
+  const dir = path.join(backups, 'm-1');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [rel, text] of Object.entries(OLD('m'))) fs.writeFileSync(path.join(dir, rel), text);
+  fs.writeFileSync(path.join(backups, 'm.previous.json'), JSON.stringify({ dir, entry: { ...modules.m, version: '0.1.0' }, replacedBy: modules.m.installedAt, at: Date.now() }));
+  expect(await m.putBackPreviousVersion('m', true)).toBeNull();
+  expect(rig.live('m')).toEqual(V1);
 });
