@@ -1165,6 +1165,28 @@ describe('NB133: code of a copy that is gone', () => {
     expect(panels().getPanel('a_panel')).toBe(panel);
   });
 
+  it('the panel object of an unloaded module that the running code of another module registers: it stands', async () => {
+    await hotLoad('a', { panel: {} });
+    const panel = panels().getPanel('a_panel')!;
+    let change: () => unknown = () => undefined;
+    await hotLoad('b', { callback: () => change() });
+    await unload('a');
+    expect(panels().getPanel('a_panel')).toBeUndefined();
+    change = () => panels().registerPanel(panel);
+    await command('b');
+    expect(panels().getPanel('a_panel')).toBe(panel);
+    panels().unregisterPanel('a_panel');
+  });
+
+  it('a module whose list of panels has an empty entry: its other panel stands with its handlers, and goes with the module', async () => {
+    const panel = own('listed');
+    getModuleRegistry().register({ manifest: { name: 'c' }, path: path.join(root, 'c'), commands: [], events: new Map(), panels: [undefined, panel], exports: new Map(), importedFiles: [] } as any);
+    panels().registerPanel(panel);
+    expect([panels().getPanel('a_panel'), client.buttonHandlers.has('listed')]).toEqual([panel, true]);
+    expect(await unload('c')).toBe(true);
+    expect([panels().getPanel('a_panel'), client.buttonHandlers.has('listed')]).toEqual([undefined, false]);
+  });
+
   it('registerPanel after an unload registers nothing', async () => {
     const wait = gate();
     await hotLoad('a', { onLoad: () => { void wait.passed.then(() => panels().registerPanel(own('late'))); } });

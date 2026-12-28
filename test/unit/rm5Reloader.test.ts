@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   onDiscord: [] as Array<{ id: string; name: string; type: number }>,
   deleted: [] as string[],
   registrations: 0,
+  /** How often Discord was asked for its command list. */
+  asked: 0,
   slashThrow: null as null | Error,
   notLoaded: [] as Array<{ file: string; error: string }>,
   oldMains: [] as string[],
@@ -85,7 +87,7 @@ vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () =>
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsDiscovery', () => ({ clearSchemaCache: () => undefined, getModulesWithSettings: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsPanelFactory', () => ({ createAllSettingsPanels: () => [] }));
 vi.mock('../../src/bot/internalSetup/utils/clientApplication', () => ({
-  resolveClientApplication: async () => ({ commands: { fetch: async () => h.onDiscord, delete: async (id: string, guild?: string) => { h.deleted.push(guild ? `${id} in ${guild}` : id); } } }),
+  resolveClientApplication: async () => ({ commands: { fetch: async () => { h.asked += 1; return h.onDiscord; }, delete: async (id: string, guild?: string) => { h.deleted.push(guild ? `${id} in ${guild}` : id); } } }),
 }));
 vi.mock('../../src/bot/internalSetup/utils/metrics/metricsCollector', () => ({ getMetricsCollector: () => ({ dropModule: (name: string) => { h.drops.push(name); } }) }));
 vi.mock('../../src/bot/internalSetup/utils/pathHelpers', async orig => ({
@@ -102,6 +104,7 @@ import { clearLoadFailures, getLoadFailures } from '../../src/bot/internalSetup/
 import {
   _resetModuleCrashes, lateStarts, openStarts, startFailureOf, starting, startModule,
 } from '../../src/bot/internalSetup/utils/moduleCrashes';
+import { intentLeftOut, noteIntentLeftOut } from '../../src/bot/internalSetup/utils/privilegedIntents';
 import {
   isReloading, loadModuleUnmarked, markReloading, reloadModule, reloadModules, reloadRefusedText, removeDeadCommands, removeUnservedCommands, unloadModuleFromMemory, unmarkReloading,
 } from '../../src/bot/internalSetup/utils/moduleReloader';
@@ -164,6 +167,7 @@ beforeEach(() => {
   h.onDiscord.length = 0;
   h.deleted.length = 0;
   h.registrations = 0;
+  h.asked = 0;
   h.slashThrow = null;
   h.notLoaded = [];
   h.oldMains = [];
@@ -485,7 +489,18 @@ describe("a module whose own file a compile could not copy to dist (NB127)", () 
 
 describe('unloadModuleFromMemory', () => {
   it('a module not being reloaded and not loaded: success', async () => {
-    expect(await unloadModuleFromMemory(client, 'm')).toEqual({ success: true, moduleName: 'm', duration: expect.any(Number) });
+    const result = await unloadModuleFromMemory(client, 'm');
+    expect(result).toEqual({ success: true, moduleName: 'm', duration: expect.any(Number) });
+    expect(result.duration).toBeGreaterThanOrEqual(0);
+    expect(result.duration).toBeLessThan(SMALL);
+  });
+
+  it('NB164: a module with no commands, while two others share a command name: the warning about the name is logged once', async () => {
+    h.modules.set('m', fakeModule('m'));
+    for (const name of ['a', 'b']) h.modules.set(name, { ...fakeModule(name), commands: [{ name: 'same' }] });
+    expect(await unloadModuleFromMemory(client, 'm')).toMatchObject({ success: true });
+    expect([...h.modules.keys()]).toEqual(['a', 'b']);
+    expect(vi.mocked(console.warn).mock.calls).toEqual([['[getLocalCommands] WARNING: Duplicate command names detected! Check module command definitions.']]);
   });
 
   it('a module being reloaded is refused and kept loaded', async () => {
@@ -623,6 +638,13 @@ describe('NB133: a reload that drops a command', () => {
     expect(h.deleted).toEqual(['dropped', 'before']);
   });
 
+  it('a reload that drops none asks Discord for nothing', async () => {
+    h.load = async () => having('m', 'kept', 'dropped', 'before', 'shared');
+    await reload('reload');
+    expect(h.asked).toBe(0);
+    expect(h.deleted).toEqual([]);
+  });
+
   it('a command whose type changed: the entry of the old type is deleted', async () => {
     h.load = async () => having('m', 'kept', 'before', 'shared', { name: 'dropped', type: 2 });
     await reload('reload');
@@ -689,6 +711,14 @@ describe('NB133: a reload answers what of the module does not run', () => {
     expect((await reloadModule(client, 'm')).note).toBe('The main file in the package.json of m/lib and m changed, but Node keeps the one it read first until the bot process ends, so this change needs a restart of the bot.');
   });
 
+  it('a file that did not load and a changed main file: two sentences, in the answer and in the log', async () => {
+    h.notLoaded = [{ file: 'commands/ask.js', error: 'ask.js is broken' }, { file: 'hooks.js', error: 'no such file' }];
+    h.oldMains = ['lib'];
+    const both = `${FILES} The main file in the package.json of m/lib changed, but Node keeps the one it read first until the bot process ends, so this change needs a restart of the bot.`;
+    expect((await reloadModule(client, 'm')).note).toBe(both);
+    expect(vi.mocked(console.warn).mock.calls).toEqual([[`[Reloader] ${both}`]]);
+  });
+
   it('a module that loaded whole has no note', async () => {
     expect('note' in await reloadModule(client, 'm')).toBe(false);
     expect('notes' in await reloadModules(client, ['m', 'n'])).toBe(false);
@@ -707,6 +737,62 @@ describe('NB133: a process that stopped serving while it compiled', () => {
     expect(result.error).toBe(STOPPED_SERVING_TEXT);
     expect(h.order).toEqual([]);
     expect(h.modules.get('m')).toBe(old);
+  });
+});
+
+describe('NB164: a process that stopped serving', () => {
+  afterEach(() => setStoppedServingHook(null));
+  const stop = () => setStoppedServingHook(() => true);
+
+  it('before the load: the answer says so, also for a module that is not there, and records no load failure', async () => {
+    stop();
+    const result = await loadModuleUnmarked(client, 'm');
+    expect(result).toEqual({ success: false, moduleName: 'm', error: STOPPED_SERVING_TEXT, duration: expect.any(Number) });
+    expect(result.duration).toBeLessThan(SMALL);
+    expect(getLoadFailures()).toEqual([]);
+  });
+
+  it.each(['load', 'bulk reload'])('while the files of the module are read, %s: the running copy stays, and the answer says why', async how => {
+    manifestOf('m');
+    const old = fakeModule('m');
+    h.modules.set('m', old);
+    const real = fs.promises.readdir as (...args: any[]) => any;
+    vi.spyOn(fs.promises, 'readdir').mockImplementation(((...args: any[]) => { stop(); return real(...args); }) as any);
+    if (how === 'load') {
+      const result = await loadModuleUnmarked(client, 'm');
+      expect(result).toEqual({ success: false, moduleName: 'm', error: STOPPED_SERVING_TEXT, duration: expect.any(Number) });
+      expect(result.duration).toBeLessThan(SMALL);
+    } else {
+      expect(await reloadModules(client, ['m'])).toMatchObject({ success: false, reloaded: [], failed: [{ moduleName: 'm', error: STOPPED_SERVING_TEXT }] });
+    }
+    expect(h.order).toEqual([]);
+    expect(h.modules.get('m')).toBe(old);
+  });
+
+  it('during a compile that failed, a bulk reload: the answer is that the bot stopped, and no load failure is recorded', async () => {
+    manifestOf('m');
+    h.compile = cb => { stop(); cb(Object.assign(new Error('Command failed: tsc'), { stdout: '', stderr: 'tsc was ended' })); };
+    expect((await reloadModules(client, ['m'])).failed).toEqual([{ moduleName: 'm', error: STOPPED_SERVING_TEXT }]);
+    expect(getLoadFailures()).toEqual([]);
+  });
+});
+
+describe('NB164: a module left out for an intent whose files no longer compile', () => {
+  const failsIn = (...modules: string[]) => {
+    h.compile = cb => cb(Object.assign(new Error('Command failed: tsc'), { stdout: modules.map(name => `src/bot/modules/${name}/a.ts(1,1): error TS2322: ${name} is wrong.`).join('\n'), stderr: '' }));
+  };
+  beforeEach(() => { manifestOf('m'); noteIntentLeftOut('m', 'Needs the GuildVoiceStates gateway intent.', null); });
+
+  it('its own files among others: the intent is no longer the reason', async () => {
+    failsIn('n', 'm');
+    expect(await reloadModule(client, 'm')).toMatchObject({ success: false });
+    expect(intentLeftOut().has('m')).toBe(false);
+  });
+
+  it('only files of another module: the intent stays the reason', async () => {
+    failsIn('n');
+    expect(await reloadModule(client, 'm')).toMatchObject({ success: false });
+    expect(intentLeftOut().get('m')?.reason).toBe('Needs the GuildVoiceStates gateway intent.');
   });
 });
 

@@ -15,6 +15,8 @@ const h = vi.hoisted(() => {
     deleted: [] as string[],
     beforeDelete: null as null | ((id: string) => Promise<void>),
     notLoaded: [] as Array<{ file: string; error: string }>,
+    /** The registration that follows a removal; null for none. */
+    register: null as null | ((client: any, options: any) => Promise<unknown>),
   };
 });
 
@@ -25,7 +27,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleReloader', async orig => {
 });
 vi.mock('../../src/bot/internalSetup/utils/moduleLoader', async orig => ({ ...(await orig<any>()), filesThatDidNotLoad: () => h.notLoaded }));
 vi.mock('../../src/bot/internalSetup/utils/getLocalCommands', () => ({ default: () => [...h.framework, ...h.ofModules()] }));
-vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => null }));
+vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async (client: any, options: any) => h.register?.(client, options) ?? null }));
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => ({
   ...(await orig<any>()),
   loadGlobalData: () => ({ guildId: 'g-test' }),
@@ -111,6 +113,7 @@ beforeEach(async () => {
   h.framework = [];
   h.notLoaded = [];
   h.beforeDelete = null;
+  h.register = null;
   onDiscord();
   await removeUnservedCommands(client);
   h.deleted = [];
@@ -205,6 +208,18 @@ describe.each<[string, boolean | null]>([['off', false], ['never set', null], ['
 });
 
 describe('the full sweep', () => {
+  it('NB164: is no part of the registration after a removal: a command that no module has stays until the next full registration', async () => {
+    autoCleanup(true);
+    onDiscord('dropped', 'left', 'shared');
+    let registered: unknown;
+    h.register = async (c, options) => { registered = await registerCommands(c, options); };
+    await removeDeadCommands(client, 'm', commandsOf(module('dropped')));
+    expect(registered).toMatchObject({ sweep: 'off', deleted: 0 });
+    expect([...h.onDiscord.keys()]).toEqual(['left', 'shared']);
+    expect(await registerCommands(client)).toMatchObject({ sweep: 'done' });
+    expect([...h.onDiscord.keys()]).toEqual(['shared']);
+  });
+
   it.each<[string, boolean | null]>([['off', false], ['never set', null]])('with Auto Cleanup %s a full registration deletes nothing', async (_what, on) => {
     autoCleanup(on);
     onDiscord('of another bot');

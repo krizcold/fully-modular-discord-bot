@@ -258,6 +258,21 @@ describe('one compile', () => {
       expect(error).not.toHaveBeenCalled();
     });
 
+    it('a type error whose text quotes such a line names no such file', async () => {
+      h.answer = failure({ stdout: `bot/m/index.ts(3,4): error TS2322: Type '"${unwritten('dist/a.js')}"' is not assignable to type 'number'.`, stderr: '' });
+      const result = await recompileTypeScript();
+      expect(result).toMatchObject({ success: false, diagnostics: [{ file: 'bot/m/index.ts', line: 3 }] });
+      expect(result).not.toHaveProperty('notWritten');
+      expect(fs.existsSync(record())).toBe(true);
+    });
+
+    it("blanks around the line are no part of it, and a compile that left no record of tsc's says nothing of one", async () => {
+      fs.rmSync(record());
+      h.answer = failure({ stdout: `  ${unwritten('dist/bot/core.js')}  `, stderr: '' });
+      expect((await recompileTypeScript()).notWritten).toEqual([{ file: 'bot/core.js', error: 'ENOSPC: no space left on device, write.' }]);
+      expect(error.mock.calls).toEqual([[expect.stringContaining('The compiler could not write these files to dist: bot/core.js (')]]);
+    });
+
     it("a record that cannot be deleted is said", async () => {
       h.answer = failure({ stdout: unwritten('dist/bot/core.js'), stderr: '' });
       const real = fs.rmSync;

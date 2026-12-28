@@ -329,6 +329,19 @@ describe('NB131: a boot compile whose compiler could not write a file of a modul
     expect(rig.entry('m')).toMatchObject({ built: { buildId: 'image-1' } });
   });
 
+  it('a module that needed no compile of its own keeps its compiled files when the compile wrote them all', async () => {
+    newBuild('image-1');
+    const sha = await rig.inPlace('n', N_FILES);
+    newBuild('image-0');
+    await rig.inPlace('m', S_FILES);
+    newBuild('image-1');
+    rig.writeTree(path.join(rig.state.dist, 'n'), { 'index.js': 'compiled' });
+    await bootCompileModules();
+    expect(shared()).toEqual([]);
+    expect(rig.dist('n')).toMatchObject({ 'index.js': 'compiled' });
+    expect(rig.entry('n')).toMatchObject({ built: { sha, buildId: 'image-1' } });
+  });
+
   it('a version this boot swapped in goes back to the previous one and is tried again later', async () => {
     const s = await rig.inPlace('m', S_FILES);
     const u = await rig.publish('m', U_FILES, '2.0.0');
@@ -390,6 +403,7 @@ describe('NB131: two versions this boot swapped in, the first put back, and its 
       expect(rig.dist(module)).toBeNull();
       expect(shared().some(l => l.includes(`this machine runs without ${module} and tries again after`))).toBe(true);
     }
+    expect(errors()).toEqual([]);
   });
 
   it('a second compile that wrote its files leaves it applied', async () => {

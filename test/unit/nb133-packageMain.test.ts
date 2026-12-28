@@ -60,6 +60,51 @@ it('a package.json Node had not read, or that changed in another field: nothing 
   expect(load('lib')).toEqual(['two', []]);
 });
 
+it('a package.json with no main, to which one is added, is named', () => {
+  write('bare/index.js', "module.exports = 'index';\n");
+  write('bare/two.js', "module.exports = 'two';\n");
+  write('bare/package.json', '{}');
+  expect(load('bare')).toEqual(['index', []]);
+  main('bare', 'two.js');
+  expect(load('bare')).toEqual(['index', ['bare']]);
+});
+
+it('an empty main is no main: a folder that gets one is not named, also beside a file with its name', () => {
+  write('bare/index.js', "module.exports = 'index';\n");
+  write('bare.js', "module.exports = 'the file';\n");
+  write('bare/package.json', '{}');
+  expect(load()).toEqual([undefined, []]);
+  main('bare', '');
+  expect(load()).toEqual([undefined, []]);
+});
+
+it('a main that changed to one Node resolves to the same file: nothing is named', () => {
+  write('bare/index.js', "module.exports = 'index';\n");
+  write('lib/sub/index.js', "module.exports = 'sub';\n");
+  main('lib', 'sub/index.js');
+  expect(load('bare')).toEqual(['index', []]);
+  expect(load('lib')).toEqual(['sub', []]);
+  main('bare', 'not-there.js');
+  main('lib', './sub');
+  expect(load('bare')).toEqual(['index', []]);
+  expect(load('lib')).toEqual(['sub', []]);
+});
+
+it('a folder in a folder is named by its path in the module', () => {
+  for (const name of ['one', 'two']) write(`lib/deep/${name}.js`, `module.exports = '${name}';\n`);
+  main('lib/deep', 'one.js');
+  expect(load('lib/deep')).toEqual(['one', []]);
+  main('lib/deep', 'two.js');
+  expect(load('lib/deep')).toEqual(['one', ['lib/deep']]);
+});
+
+it('a module folder that cannot be read is said, and nothing is named', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const gone = path.join(root, 'gone');
+  expect(foldersWithOldMain(gone)).toEqual([]);
+  expect(error.mock.calls).toEqual([[`[ModuleLoader] Could not check the package.json files in ${gone}:`, expect.objectContaining({ code: 'ENOENT' })]]);
+});
+
 it('to check a folder no code requires does not make Node keep its package.json', () => {
   write('bare/index.js', "module.exports = 'index';\n");
   write('bare/two.js', "module.exports = 'two';\n");

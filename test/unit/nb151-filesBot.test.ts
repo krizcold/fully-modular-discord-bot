@@ -13,6 +13,13 @@ const h = vi.hoisted(() => ({
   compiles: 0,
   /** What each next compile ends with, with no diagnostic; null for one that runs. */
   cut: [] as Array<Error | null>,
+  /** Files under dist that the next compile cannot write. */
+  unwritten: [] as string[],
+  onCompile: null as null | (() => void),
+  /** Why the loader refuses a version, or null. */
+  refuse: null as null | ((version: string) => string | null),
+  /** What each next registration of the commands at Discord fails with; null for one that works. */
+  registrations: [] as Array<Error | null>,
 }));
 
 vi.mock('child_process', async orig => {
@@ -27,13 +34,16 @@ vi.mock('child_process', async orig => {
   const exec = (command: string, _options: unknown, callback: (error: Error | null, stdout?: string, stderr?: string) => void) => {
     if (!command.includes('tsc')) return callback(null, '', '');
     h.compiles += 1;
+    h.onCompile?.();
     const cut = h.cut.shift();
     if (cut) return callback(cut);
     fsReal.cpSync(path.join(root, 'nb151-build'), path.join(root, 'nb151-dist'), { recursive: true });
     const modules = path.join(root, 'nb151-build', 'bot', 'modules');
     const wrong = fsReal.readdirSync(modules).filter((name: string) => fsReal.existsSync(path.join(modules, name, 'wrong.ts')));
-    if (wrong.length === 0) return callback(null, '', '');
+    const unwritten = h.unwritten.splice(0).map(file => `error TS5033: Could not write file 'dist/${file}': ENOSPC.`);
+    if (wrong.length + unwritten.length === 0) return callback(null, '', '');
     const lines = wrong.map((name: string) => `src/bot/modules/${name}/wrong.ts(3,1): error TS2322: ${name} is wrong.`);
+    lines.push(...unwritten);
     callback(Object.assign(new Error('Command failed: tsc'), { code: 2, stdout: lines.join('\n'), stderr: '' }));
   };
   const { asExecFile, asSpawn } = await import('../helpers/gitMock');
@@ -70,7 +80,7 @@ vi.mock('../../src/bot/internalSetup/utils/moduleLoader', async orig => {
   const { recordLoadFailure } = await import('../../src/bot/internalSetup/utils/loadFailures');
   return {
     ...real,
-    hotLoadRefusal: () => null,
+    hotLoadRefusal: (manifest: any) => h.refuse?.(manifest.version) ?? null,
     ModuleLoader: class extends real.ModuleLoader {
       validateManifest() {
         return { valid: true, errors: [], warnings: [] };
@@ -96,7 +106,12 @@ vi.mock('../../src/bot/internalSetup/utils/moduleLoader', async orig => {
 vi.mock('../../src/bot/internalSetup/utils/moduleEventManager', () => ({ getModuleEventManager: () => ({ registerListener: () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/panelManager', () => ({ getPanelManager: () => ({ registerPanel: () => undefined }) }));
 vi.mock('../../src/bot/internalSetup/utils/ipcToggleHandler', () => ({ applyComponentToggleState: async () => undefined }));
-vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({ reRegisterSlashCommands: async () => undefined }));
+vi.mock('../../src/bot/internalSetup/utils/commandUtils', () => ({
+  reRegisterSlashCommands: async () => {
+    const error = h.registrations.shift();
+    if (error) throw error;
+  },
+}));
 vi.mock('../../src/bot/internalSetup/utils/getLocalCommands', () => ({ default: () => [...h.modules.values()].flatMap(m => m.commands) }));
 vi.mock('../../src/bot/internalSetup/events/clientReady/registerCommands', () => ({ skipCommand: () => false }));
 vi.mock('../../src/bot/internalSetup/utils/settings/settingsDiscovery', () => ({ clearSchemaCache: () => undefined, getModulesWithSettings: () => [] }));
@@ -112,7 +127,9 @@ import { getAppStoreManager } from '../../src/bot/internalSetup/utils/appStoreMa
 import { reloadModule, reloadModules } from '../../src/bot/internalSetup/utils/moduleReloader';
 import { startModuleAutoUpdater, stopModuleAutoUpdater } from '../../src/bot/internalSetup/utils/moduleAutoUpdater';
 import { triggerAllModuleUpdates, triggerModuleUpdate } from '../../src/updater';
+import { WAIT_MS } from '../helpers/time.mjs';
 import { ModuleLoader } from '../../src/bot/internalSetup/utils/moduleLoader';
+import { setStoppedServingHook, STOPPED_SERVING_TEXT } from '../../src/bot/internalSetup/utils/servingGate';
 
 const STORE = dataPath('global', 'appstore');
 const INSTALLED = path.join(STORE, 'installed.json');
@@ -164,6 +181,10 @@ beforeEach(async () => {
   for (const dir of ['global', '123', 'appstore-modules', 'nb151-build', 'nb151-dist']) fs.rmSync(dataPath(dir), { recursive: true, force: true });
   h.modules.clear();
   h.cut = [];
+  h.unwritten = [];
+  h.onCompile = null;
+  h.refuse = null;
+  h.registrations = [];
   h.onDiscord = ['pat', 'unpat'].map(name => ({ id: name, name, type: 1 }));
   for (const [rel, text] of Object.entries(KEPT)) write(dataPath(...rel.split('/')), text);
   push(OLD, A);
@@ -172,6 +193,7 @@ beforeEach(async () => {
   expect(running()).toEqual(['pat old', 'unpat old']);
 });
 afterEach(() => {
+  setStoppedServingHook(null);
   vi.restoreAllMocks();
   for (const dir of ['123', 'appstore-modules', 'nb151-build', 'nb151-dist']) fs.rmSync(dataPath(dir), { recursive: true, force: true });
 });
@@ -357,6 +379,29 @@ describe.each(RELOADS)('new files that do not load, %s', (_way, reload) => {
     expect(running()).toEqual(['pat old', 'unpat old']);
   });
 
+  it('NB164: loaded in part by the start of the bot in the millisecond of the update, then reloaded: back as well', async () => {
+    push(FAILING, B);
+    await triggerModuleUpdate('pat');
+    const { at } = JSON.parse(fs.readFileSync(path.join(STORE, 'cache', 'backups', 'pat.previous.json'), 'utf8'));
+    fs.cpSync(dataPath('nb151-build'), dataPath('nb151-dist'), { recursive: true });
+    h.modules.clear();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(at);
+    await new ModuleLoader().loadAllModules();
+    now.mockRestore();
+    expect(running()).toEqual(['pat new']);
+    expect(await reload()).toEqual({ success: false, putBack: true, error: BACK });
+    expect(running()).toEqual(['pat old', 'unpat old']);
+  });
+
+  it('NB164: a folder of kept versions that was deleted by hand: nothing is put back, and the module runs without the file', async () => {
+    push(FAILING, B);
+    await triggerModuleUpdate('pat');
+    fs.rmSync(path.join(STORE, 'cache', 'backups'), { recursive: true });
+    expect(await reload()).toEqual({ success: true, putBack: undefined, error: undefined });
+    expect(running()).toEqual(['pat new']);
+    expect(treeOf(SOURCE)).toEqual(FAILING);
+  });
+
   it.each([
     ['in the same file', FAILING],
     ['in another file', { ...filesOf('1.0.0', 'newer', 'pat'), 'commands/zip.js': "throw new Error('bang');\n" }],
@@ -375,6 +420,102 @@ describe.each(RELOADS)('new files that do not load, %s', (_way, reload) => {
     expect(entry().commitHash).toBe(A);
     expect(running()).toEqual(['pat old', 'unpat old']);
     expect(fs.readdirSync(path.join(STORE, 'cache', 'backups'))).toEqual([]);
+  });
+
+  const didNotLoad = async () => (await getAppStoreManager().checkModuleForUpdate('pat'))?.didNotLoad;
+  const HIGHER = { ...filesOf('1.1.0', 'new', 'pat') };
+
+  it('NB164: a file that failed in the version from before as well, and one that fails only now: back, and the answer names the second', async () => {
+    push({ ...OLD, 'commands/zap.js': FAILING['commands/zap.js'] }, A);
+    await getAppStoreManager().uninstallModule('pat');
+    h.modules.clear();
+    await getAppStoreManager().installModule('pat', 'official-modules');
+    expect(await reload()).toMatchObject({ success: true });
+    push({ ...FAILING, 'commands/zip.js': "throw new Error('bang');\n" }, B);
+    await triggerModuleUpdate('pat');
+    expect(await reload()).toEqual({ success: false, putBack: true, error: `${BACK.replace('zap.js: boom', 'zip.js: bang')} pat runs without a part of it: commands/zap.js (boom) did not load.` });
+    expect(running()).toEqual(['pat old', 'unpat old']);
+  });
+
+  it('NB164: two files that fail are both named, and the commands that only the failed version had leave Discord', async () => {
+    push({ ...FAILING, 'commands/zip.js': "throw new Error('bang');\n", 'commands/extra.js': command('extra', 'new') }, B);
+    await triggerModuleUpdate('pat');
+    h.onDiscord.push({ id: 'extra', name: 'extra', type: 1 });
+    expect(await reload()).toEqual({ success: false, putBack: true, error: BACK.replace('zap.js: boom', 'zap.js: boom, commands/zip.js: bang') });
+    expect(h.onDiscord.map(c => c.name)).toEqual(['pat', 'unpat']);
+  });
+
+  it('NB164: a compiled file that could not be written, beside a type error of another module: back, runs, and the files are not marked as not loading', async () => {
+    write(path.join(dataPath('nb151-build'), 'bot', 'modules', 'bonk', 'wrong.ts'), 'x');
+    push(filesOf('1.0.0', 'new', 'pat'), B);
+    await triggerModuleUpdate('pat');
+    h.unwritten = ['bot/modules/pat/commands/pat.js'];
+    expect(await reload()).toEqual({ success: false, putBack: true, error: BACK.replace('commands/zap.js: boom', 'bot/modules/pat/commands/pat.js could not be written to dist: ENOSPC.') });
+    expect(running()).toEqual(['pat old', 'unpat old']);
+    expect(await didNotLoad()).toBeUndefined();
+  });
+
+  it('NB164: a load that throws: back, and the files are marked as not loading', async () => {
+    push({ ...filesOf('1.0.0', 'new', 'pat'), panels: 'not a folder' }, B);
+    await triggerModuleUpdate('pat');
+    const answer = await reload();
+    expect(answer).toMatchObject({ success: false, putBack: true });
+    expect(answer.error).toMatch(/^pat was not updated: its new files did not load \(ENOTDIR.*The version from before is back and runs\.$/);
+    expect(running()).toEqual(['pat old', 'unpat old']);
+    expect(await didNotLoad()).toBe(true);
+  });
+
+  it('NB164: a version that this bot refuses: back, and the files are marked as not loading', async () => {
+    const why = 'Module is disabled in its manifest (enabled: false)';
+    push(HIGHER, B);
+    await triggerModuleUpdate('pat');
+    h.refuse = version => (version === '1.1.0' ? why : null);
+    expect(await reload()).toEqual({ success: false, putBack: true, error: BACK.replace('commands/zap.js: boom', why) });
+    expect(treeOf(SOURCE)).toEqual(OLD);
+    expect(running()).toEqual(['pat old', 'unpat old']);
+    expect(await didNotLoad()).toBe(true);
+  });
+
+  it('NB164: a refused version, and the compile of the version put back fails: the copy that was never stopped runs on', async () => {
+    push(HIGHER, B);
+    await triggerModuleUpdate('pat');
+    h.refuse = version => (version === '1.1.0' ? 'Module is disabled in its manifest (enabled: false)' : null);
+    h.cut = [null, new Error('the disk is full')];
+    expect(await reload()).toMatchObject({ success: false, putBack: true, error: expect.stringContaining('is back, but it did not load either (Compilation failed: the disk is full)') });
+    expect(running()).toEqual(['pat old', 'unpat old']);
+  });
+
+  it('NB164: a version that waits for a restart of the bot, for an intent: the new files stay and the old copy runs on', async () => {
+    const why = 'Needs the GuildVoiceStates gateway intent this session did not request; restart the bot to load it.';
+    push(HIGHER, B);
+    await triggerModuleUpdate('pat');
+    h.refuse = version => (version === '1.1.0' ? why : null);
+    expect(await reload()).toEqual({ success: false, putBack: undefined, error: why });
+    expect(treeOf(SOURCE)).toEqual(HIGHER);
+    expect(entry().commitHash).toBe(B);
+    expect(running()).toEqual(['pat old', 'unpat old']);
+  });
+
+  it('NB164: the bot stopped serving during the compile: the new files stay for its next start', async () => {
+    push(FAILING, B);
+    await triggerModuleUpdate('pat');
+    h.onCompile = () => setStoppedServingHook(() => true);
+    expect(await reload()).toEqual({ success: false, putBack: undefined, error: STOPPED_SERVING_TEXT });
+    expect(treeOf(SOURCE)).toEqual(FAILING);
+    expect(entry().commitHash).toBe(B);
+  });
+
+  it.each([
+    ['a reason with no full stop at its end', FAILING, 'commands/zap.js (boom) did not load.'],
+    ['a reason that ends in one', WRONG, 'src/bot/modules/pat/wrong.ts:3 pat is wrong.'],
+  ])('NB164: a put-back that throws, after %s: the new files stay, and the answer and the log say why', async (_what, files, reason) => {
+    push(files, B);
+    await triggerModuleUpdate('pat');
+    vi.spyOn(getAppStoreManager(), 'putBackPreviousVersion').mockRejectedValue(new Error('the App Store is busy'));
+    const error = `${reason} The version of pat from before the update could not be put back (the App Store is busy), so the new files stay in place.`;
+    expect(await reload()).toEqual({ success: false, putBack: undefined, error });
+    expect(lines).toContain(`[Reloader] ${error}`);
+    expect(treeOf(SOURCE)).toEqual(files);
   });
 
   it('loaded first by a bot process that started after the update: back as well', async () => {
@@ -412,6 +553,34 @@ describe.each(RELOADS)('new files that do not load, %s', (_way, reload) => {
     expect(answer).toMatchObject({ success: false, putBack: undefined });
     expect(entry().commitHash).toBe(B);
   });
+});
+
+describe('NB164: an update whose commands Discord does not take', () => {
+  const BUSY = new Error('Discord answered 429');
+
+  it('back, and the files are not marked as not loading', async () => {
+    push(filesOf('1.0.0', 'new', 'pat'), B);
+    await triggerModuleUpdate('pat');
+    h.registrations = [BUSY];
+    expect(await reloadModule({} as any, 'pat')).toMatchObject({ success: false, putBack: true, error: BACK.replace('commands/zap.js: boom', 'Discord answered 429') });
+    expect(running()).toEqual(['pat old', 'unpat old']);
+    expect((await getAppStoreManager().checkModuleForUpdate('pat'))?.didNotLoad).toBeUndefined();
+  });
+
+  it('for the version put back: that version runs on', async () => {
+    push(FAILING, B);
+    await triggerModuleUpdate('pat');
+    h.registrations = [null, BUSY];
+    expect(await reloadModule({} as any, 'pat')).toMatchObject({ success: false, putBack: true, error: BACK.replace('is back and runs', 'is back, but it did not load either (Discord answered 429)') });
+    expect(running()).toEqual(['pat old', 'unpat old']);
+  });
+});
+
+it('NB164: a bulk reload of an update that runs in part with nothing to put back answers it as reloaded', async () => {
+  push(FAILING, B);
+  await triggerModuleUpdate('pat');
+  write(INSTALLED, JSON.stringify({ modules: { pat: { ...entry(), installedAt: '2026-01-01T00:00:00.000Z' } } }));
+  expect(await reloadModules({} as any, ['pat'])).toMatchObject({ success: true, reloaded: ['pat'], failed: [], notes: [{ moduleName: 'pat', note: 'pat runs without a part of it: commands/zap.js (boom) did not load.' }] });
 });
 
 describe('the start of the bot, after the build compiled the new files', () => {
@@ -486,6 +655,31 @@ it('the timer: new files that did not load are not tried again until the reposit
     stopModuleAutoUpdater();
     vi.useRealTimers();
   }
+});
+
+it('NB164: the timer updates another module and leaves the files that did not load alone', async () => {
+  const bonk = (says: string) => ({ 'module.json': JSON.stringify({ name: 'bonk', displayName: 'Bonk', version: '1.0.0' }), 'commands/bonk.js': command('bonk', says) });
+  push(bonk('old'), A, 'bonk');
+  await getAppStoreManager().installModule('bonk', 'official-modules');
+  await reloadModules({} as any, ['bonk']);
+  push(FAILING, B);
+  await triggerModuleUpdate('pat');
+  await reloadModules({} as any, ['pat']);
+  push(bonk('new'), B, 'bonk');
+  write(path.join(STORE, 'config.json'), '{"autoUpdate":true}');
+  lines.length = 0;
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    startModuleAutoUpdater({} as any);
+    vi.advanceTimersByTime(30 * 60 * 1000);
+    await vi.waitFor(() => expect(lines.some(line => line.startsWith('[ModuleAutoUpdater] Hot-reloaded') || line.startsWith('[ModuleAutoUpdater] Reload partial'))).toBe(true), { timeout: WAIT_MS });
+  } finally {
+    stopModuleAutoUpdater();
+    vi.useRealTimers();
+  }
+  expect(running('bonk')).toEqual(['bonk new']);
+  expect(lines).toContain('[ModuleAutoUpdater] Downloaded: bonk. Hot-reloading...');
+  expect(entry().commitHash).toBe(A);
 });
 
 it('older files put in place by a rollback, which takes the sha out of the list: offered, and the update applies the newer ones', async () => {

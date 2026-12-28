@@ -15,6 +15,8 @@ import { readStoreRecord, storeRecordPath, writeStoreRecord } from '../../src/bo
 import { _setModuleDirs, beginBootApplies, bootCompileModules, bootLoadCheck } from '../../src/bot/internalSetup/utils/moduleApply';
 import { onModuleCode } from '../../src/bot/internalSetup/utils/moduleCrashes';
 import { clearLoadFailures } from '../../src/bot/internalSetup/utils/loadFailures';
+import { notWritten } from '../helpers/nb6FakeLoader';
+import { resetModuleRegistry } from '../../src/bot/internalSetup/utils/moduleRegistry';
 import type { CompileResult } from '../../src/bot/internalSetup/utils/moduleReloader';
 
 const rig = applyRig();
@@ -130,6 +132,23 @@ describe('the modules the boot judges', () => {
     expect(onModuleCode({ name: 'm', path: path.join(rig.state.dist, 'm'), version: '1.0.0' })).toBe('skip');
   });
 
+  it('NB164: a module that needed no compile, whose compiled file was lost and whose write throws, is left out and said', async () => {
+    newBuild('image-1');
+    await rig.inPlace('n', N1);
+    newBuild('image-0');
+    await rig.inPlace('m', M1);
+    newBuild('image-1');
+    rig.writeTree(path.join(rig.state.dist, 'n'), { 'index.js': 'old' });
+    compiles(() => {
+      breakRecord();
+      return notWritten('n');
+    });
+    await bootCompileModules();
+    expect(lines().filter(l => l.startsWith('[Error] n: finishing its start failed ('))).toHaveLength(1);
+    expect(rig.dist('n')).toBeNull();
+    expect(onModuleCode({ name: 'n', path: path.join(rig.state.dist, 'n'), version: '1.0.0' })).toBe('skip');
+  });
+
   it('rm1 step throws in development: the live folder, which is also the dist folder, is kept', async () => {
     const dir = rig.state.dist;
     _setModuleDirs({ source: dir, build: dir, dist: dir, backups: rig.state.backups, buildFile: path.join(rig.state.root, 'dist', '.build-complete') });
@@ -195,6 +214,41 @@ describe('the modules this boot swapped', () => {
     expect(rig.entry('m')).toMatchObject({ sha: 'absent', built: null, failedSha: uM });
     expect(linesOf('m').some(l => l.includes('this machine keeps no copy of it'))).toBe(true);
     expect(linesOf('m').some(l => l.includes('the previous version'))).toBe(false);
+  });
+});
+
+describe('NB164: a version whose put-back fails after the second compile', () => {
+  it('waits for the next start of the bot: the load check does not put it back again', async () => {
+    await rig.inPlace('m', M1);
+    await rig.inPlace('n', N1);
+    const uM = await rig.publish('m', M2, '2.0.0');
+    const uN = await rig.publish('n', N2, '2.0.0');
+    beginBootApplies();
+    for (const [module, to] of [['m', uM], ['n', uN]] as const) expect((await rig.apply(module, to)).outcome).toBe('loaded');
+    lines().length = 0;
+    const live = path.join(rig.state.source, 'n');
+    const spies: Array<{ mockRestore: () => void }> = [];
+    compiles(() => ownError('m'), () => {
+      for (const fn of ['renameSync', 'cpSync'] as const) {
+        const real = fs[fn] as (...args: any[]) => any;
+        spies.push(vi.spyOn(fs, fn).mockImplementation(((from: string, ...rest: any[]) => {
+          if (path.resolve(String(from)) === live) throw new Error('EBUSY');
+          return real(from, ...rest);
+        }) as any));
+      }
+      return notWritten('n');
+    });
+    await bootCompileModules();
+    for (const spy of spies) spy.mockRestore();
+    const failed = () => lines().filter(l => l.startsWith('[Error] n: finishing its start failed (EBUSY'));
+    expect(failed()).toHaveLength(1);
+    resetModuleRegistry(); // a bot that starts has no copy of a module registered
+    const calls = fakeLoader.compileCalls;
+    await bootLoadCheck([]);
+    expect(rig.entry('n')?.applying).toMatchObject({ to: uN });
+    expect(rig.live('n')).toEqual(N2);
+    expect(fakeLoader.compileCalls).toBe(calls);
+    expect(linesOf('n')).toEqual([]);
   });
 });
 
