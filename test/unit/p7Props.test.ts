@@ -16,7 +16,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 //
 // P1 is checked at each `round` step's checkpoint: once reads are older than `staleReads` after Patreon's last change,
 // a round, then W and 31 seconds for the re-reads and the armed rounds, then two rounds 31 seconds apart that Patreon
-// answered (none of PT3, PT4, PT6, PT7, PT8 and PT20 logged); and at the end, after two rounds 61 minutes apart. Expected
+// answered (none of PT3, PT4, PT6, PT7, PT8 and PT20 logged); and at the end, after two rounds 61 minutes apart, the
+// first once reads are older than `staleReads` after Patreon's last change. Expected
 // per Patreon user u with a link to holder h: u's followed records are exactly (h, t) for each tier t of its member that
 // THE FIELD RULE reads as paid (none after a refund or fraud), wired for h's kind, not in a trial, where a tier no record
 // held installs only with the install allowance; of tiers sharing a priority exactly one is held. Whether a tier is
@@ -379,11 +380,15 @@ async function answeredRound(w: P7World): Promise<boolean> {
   return !w.logs.slice(from).some(l => NOT_ANSWERED.some(p => l.startsWith(p)));
 }
 
+/** The clock moves until reads show Patreon's last change (R7), and by `least` at least. */
+async function pastTheLag(w: P7World, s: RunState, least: number): Promise<void> {
+  const wait = Math.max(least, w.fake.lastChange() + (s.settings.staleReads ?? 0) * SEC + SEC - Date.now());
+  if (wait > 0) await w.advance(wait);
+}
+
 /** The checkpoint: reads past the lag, a round, W and 31 s for re-reads and armed rounds, then two answered rounds 31 s apart. */
 async function checkpoint(w: P7World, s: RunState): Promise<boolean> {
-  const stale = (s.settings.staleReads ?? 0) * SEC;
-  const wait = w.fake.lastChange() + stale + SEC - Date.now();
-  if (wait > 0) await w.advance(wait);
+  await pastTheLag(w, s, 0);
   await w.round();
   await w.advance(W_MS + 31 * SEC);
   const first = await answeredRound(w);
@@ -539,7 +544,7 @@ async function broken(w: P7World, settings: Partial<PatreonSettings>, sequence: 
     }
     const before = heldNow(w);
     const endStart = Date.now();
-    await w.advance(2 * MIN);
+    await pastTheLag(w, s, 2 * MIN);
     await w.round();
     await w.advance(61 * MIN);
     await w.round();
@@ -599,9 +604,12 @@ describe('P7 claim 12 on the JSON files: Patreon pledges of linked users, with d
       deliveryTimeout: 3, freeTierListed: false, pauseKeeps: false, refundLowersLifetime: false, partialAsRefunded: true, returningTrial: false, giftCharge: 'never',
       nullField: new Set<FieldName>(['campaign_lifetime_support_cents', 'last_charge_status']),
     };
+    // Seed 1030591892: reads lag 300 s, so a member deleted by the last step is still shown for the first minutes of the end.
+    const deletedLast: Step[] = [{ t: 'gift', p: 0, tier: 'A', trial: false }, { t: 'clock', ms: 5 * MIN }, { t: 'link', p: 0, to: 'me' }, { t: 'deleteMember', p: 0 }];
+    const deletedLastSettings: Partial<PatreonSettings> = { staleReads: 300, maskUser: 'none', giftedEntitled: true, giftCharge: 'never' };
     await fc.assert(fc.asyncProperty(settingsArb, fc.array(fc.oneof(...steps), { minLength: 8, maxLength: 40 }), async (settings, sequence) => {
       expect(await broken(w, settings, sequence), `seed ${seed}`).toEqual([]);
-    }), { numRuns: 200, seed, endOnFailure: true, examples: [[lifecycleSettings, lifecycle], [trialAndGiftSettings, trialAndGift], [picksSettings, picks], [maskedTrialSettings, maskedTrial], [giftBeforeLinkSettings, giftBeforeLink]] });
+    }), { numRuns: 200, seed, endOnFailure: true, examples: [[lifecycleSettings, lifecycle], [trialAndGiftSettings, trialAndGift], [picksSettings, picks], [maskedTrialSettings, maskedTrial], [giftBeforeLinkSettings, giftBeforeLink], [deletedLastSettings, deletedLast]] });
     process.stdout.write(`[p7Props] json seed ${seed}: ${JSON.stringify(tally)}\n`);
     expect({ ...tally, seed, enough: tally.links > 0 && tally.pledges > 0 && tally.delivered > 0 && tally.checkpoints > 0 && tally.required > 0 && tally.heldChecked > 0 && tally.left > 0 && tally.queued > 0 && tally.failedRounds > 0 && tally.picks > 0 && tally.unlinks > 0 }).toMatchObject({ enough: true });
   }, 3_600_000);
