@@ -21,7 +21,7 @@ import { createConfigRoutes } from '../../src/webui/routes/config';
 import { createPluginRoutes, PLUGIN_CONTENT_TYPE } from '../../src/webui/routes/plugins';
 import type { BotManager } from '../../src/webui/botManager';
 import { gateProof, readDevSite, SIGN_IN_MS, type DevSite } from '../../src/webui/auth/devSite';
-import { DEV_TEXTS } from '../../src/webui/middleware/devGate';
+import { DEV_TEXTS, refuseBare, signInCheck } from '../../src/webui/middleware/devGate';
 import { SIGN_IN_REFUSALS } from '../../src/webui/auth/devSignIn';
 import { setAccessLogDispatcher, type DevSignInInfo } from '../../src/webui/utils/accessLog';
 import { ACCESS_TEXTS, ROUTE_ROWS, accessTableFor } from '../../src/webui/middleware/accessTable';
@@ -92,6 +92,8 @@ afterAll(async () => {
 beforeEach(() => {
   process.env.DEVS = VALUES.DEVS;
   discord.failToken = null;
+  discord.failProfile = null;
+  discord.profileBody = null;
   answer = 'record';
   reached.length = 0;
   logs.length = 0;
@@ -129,6 +131,28 @@ describe('the values the site needs', () => {
     }
   });
 
+  it('without two of them the reason names both', () => {
+    delete process.env.DEV_SITE_URL;
+    delete process.env.CLIENT_ID;
+    try {
+      expect(readDevSite()).toEqual({ off: 'no value for DEV_SITE_URL, CLIENT_ID' });
+    } finally {
+      Object.assign(process.env, VALUES);
+    }
+  });
+
+  it('are read without a line in the log', () => {
+    const env = dataPath('.env');
+    fs.writeFileSync(env, 'NB164F=1\n');
+    try {
+      siteOf();
+    } finally {
+      fs.rmSync(env);
+      siteOf();
+    }
+    expect(logs).toEqual([]);
+  });
+
   it.each(['http://bot1.dev.example.test', 'bot1.dev.example.test'])('an address that is not https keeps it off: %s', url => {
     process.env.DEV_SITE_URL = url;
     try {
@@ -136,6 +160,53 @@ describe('the values the site needs', () => {
     } finally {
       process.env.DEV_SITE_URL = VALUES.DEV_SITE_URL;
     }
+  });
+});
+
+describe('the texts a visitor reads', () => {
+  it('of a refused sign-in', async () => {
+    const shown = (out: { text: string }) => /<h1>Not signed in<\/h1><p>(.*?)<\/p>/.exec(out.text)?.[1];
+    const signInAs = async (account: Record<string, unknown>) => {
+      discord.account = account;
+      return shown(await finishSignIn(port, await startSignIn()));
+    };
+    expect(await signInAs(STRANGER)).toBe("This Discord account is not in this bot's dev list, so you were not signed in.");
+    expect(await signInAs({ ...DEV, mfa_enabled: false }))
+      .toBe('Discord does not report two-factor authentication as on for this account, so you were not signed in. Turn it on in Discord, then sign in again.');
+    expect(shown(await send({ url: '/auth/discord/callback?code=c1&state=x' })))
+      .toBe('This answer does not belong to the last sign-in started in this browser, so you were not signed in.');
+    expect(shown(await send({ url: '/auth/discord/callback?error=access_denied' }))).toBe('The sign-in was cancelled in Discord, so you were not signed in.');
+    discord.failToken = { statusCode: 400, data: '{}' };
+    expect(await signInAs(DEV)).toBe('Discord did not confirm the sign-in, so you were not signed in.');
+    discord.failToken = null;
+    const started = await startSignIn();
+    const full = vi.spyOn(FileSessionStore.prototype, 'set').mockImplementation((_sid, _session, callback) => callback?.(new Error('the disk is full')));
+    try {
+      expect(shown(await finishSignIn(port, started))).toBe('The sign-in could not be saved, so you were not signed in.');
+    } finally {
+      full.mockRestore();
+    }
+  });
+
+  it('of a refused request', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T06:00:00Z') });
+    const start = Date.now();
+    const signed = await signIn();
+    const error = async (sent: Sent) => (await send(sent)).json?.error;
+    const change = { method: 'POST', url: '/api/bot/restart' };
+    expect(await error({ url: '/', headers: { 'x-dev-gate': undefined } })).toBe('This address answers only behind its login page, so nothing was done.');
+    expect(await error({ url: '/api/bot/status' })).toBe('Sign in with Discord to use this site.');
+    expect(await error({ ...change, headers: { ...signed.headers, origin: undefined } }))
+      .toBe("This request did not come from the site's own address, so nothing was done.");
+    expect(await error({ ...change, headers: { ...signed.headers, 'x-csrf-token': undefined } }))
+      .toBe('This request does not carry the token of your current sign-in, so nothing was done.');
+    process.env.DEVS = DEV2.id;
+    expect(await error({ ...change, headers: signed.headers })).toBe("This account is no longer in the bot's dev list, so nothing was done.");
+    process.env.DEVS = VALUES.DEVS;
+    vi.setSystemTime(start + SIGN_IN_MS / 2);
+    expect((await send({ url: '/api/bot/status', headers: signed.headers })).status).toBe(202);
+    vi.setSystemTime(start + SIGN_IN_MS);
+    expect(await error({ ...change, headers: signed.headers })).toBe('Your sign-in ended, so nothing was done. Sign in again.');
   });
 });
 
@@ -163,6 +234,40 @@ describe('test 4: the gate comes before everything', () => {
     const from = { 'x-forwarded-for': '198.51.100.7' };
     for (let i = 0; i < 120; i++) await send({ url: '/', headers: { ...from, 'x-dev-gate': undefined } });
     expect((await send({ url: '/', headers: from })).status).toBe(200);
+  });
+});
+
+describe('the gate\'s refusal of an upgrade that Express never saw', () => {
+  async function answered(handle: (res: http.ServerResponse) => void) {
+    const plain = http.createServer((_req, res) => handle(res));
+    await new Promise<void>(done => plain.listen(0, '127.0.0.1', () => done()));
+    try {
+      return await sendTo((plain.address() as AddressInfo).port, { url: '/' });
+    } finally {
+      plain.closeAllConnections();
+      await new Promise<void>(done => plain.close(() => done()));
+    }
+  }
+
+  it('is the gate\'s JSON, which no cache keeps', async () => {
+    const out = await answered(refuseBare);
+    expect([out.status, out.json]).toEqual([403, { success: false, error: DEV_TEXTS.gate, code: 'gate' }]);
+    expect([out.headers['content-type'], out.headers['cache-control']]).toEqual(['application/json; charset=utf-8', 'no-store']);
+  });
+
+  it('ends an answer that has begun, and adds nothing to it', async () => {
+    let thrown: unknown = null;
+    const out = await answered(res => {
+      res.writeHead(200);
+      res.write('begun');
+      try {
+        refuseBare(res);
+      } catch (error) {
+        thrown = error;
+        res.end();
+      }
+    });
+    expect([thrown, out.status, out.text]).toEqual([null, 200, 'begun']);
   });
 });
 
@@ -211,7 +316,7 @@ describe('the page and what a visitor past the gate gets', () => {
   });
 
   it('no path under /api, /auth, /assets, /guild or /webhook gets the page', async () => {
-    for (const url of ['/api', '/api/x', '/auth', '/auth/me', '/auth/status', '/assets/no.js', '/guild', '/guild/1', '/webhook/stripe', '/ws', '/API/x', '/no-such.js']) {
+    for (const url of ['/api', '/api/x', '/auth', '/auth/me', '/auth/status', '/assets', '/assets/x', '/assets/no.js', '/a~b/config', '/guild', '/guild/1', '/webhook/stripe', '/ws', '/API/x', '/no-such.js']) {
       const out = await send({ url });
       expect(out.status, url).toBe(404);
       expect(out.json.error, url).toBe(ACCESS_TEXTS.noRow);
@@ -234,6 +339,8 @@ describe('the page and what a visitor past the gate gets', () => {
     for (let i = 0; i < 25; i++) signIns.push((await at('/auth/discord', '198.51.100.9')).status);
     expect(signIns.slice(0, 20)).toEqual(Array(20).fill(302));
     expect(signIns).toContain(429);
+    expect(logs.filter(line => line.startsWith('[RateLimit]'))).toEqual(['dev site blocked 198.51.100.8', 'dev site sign-in blocked 198.51.100.9']
+      .map(start => `[RateLimit] ${start}; further requests from it are not logged until it recovers`));
   });
 });
 
@@ -357,7 +464,7 @@ describe('test 6: the sign-in with Discord', () => {
     expect(discord.tokenCalls[0].url).toBe('https://discord.com/api/oauth2/token');
     expect(discord.tokenCalls[0].params.redirect_uri).toBe(`${ORIGIN}/auth/discord/callback`);
     expect(crypto.createHash('sha256').update(discord.tokenCalls[0].params.code_verifier).digest('base64url')).toBe(query.code_challenge);
-    expect(discord.profileCalls).toEqual([{ url: 'https://discord.com/api/users/@me', token: 'discord-access-token' }]);
+    expect(discord.profileCalls).toEqual([{ url: 'https://discord.com/api/users/@me', authorization: 'Bearer discord-access-token' }]);
     expect(logs).toContain(`[DevSite] alice (${DEV.id}) signed in`);
   });
 
@@ -410,6 +517,7 @@ describe('test 6: the sign-in with Discord', () => {
     const refused = [
       await send({ url: `/auth/discord?code=c1&state=${state}`, headers: { cookie: started.cookie } }),
       await send({ url: '/auth/discord', headers: { cookie: started.cookie }, body }),
+      await send({ url: '/auth/discord?code=c1', headers: { cookie: started.cookie } }),
       await send({ url: `/auth/discord?state=${state}`, headers: { cookie: started.cookie } }),
       await send({ url: '/auth/discord?error=access_denied', headers: { cookie: signed.cookie } }),
     ];
@@ -424,10 +532,35 @@ describe('test 6: the sign-in with Discord', () => {
     expect((await finishSignIn(port, started)).status).toBe(302);
   });
 
-  it('a callback with neither a code nor an error starts no new sign-in', async () => {
+  it('a callback with neither a code nor an error starts no new sign-in and gets the page that says so, which no cache keeps', async () => {
     const out = await send({ url: '/auth/discord/callback' });
     expect(out.status).toBe(403);
     expect(out.headers.location).toBeUndefined();
+    expect(out.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(out.headers['cache-control']).toBe('no-store');
+    expect(out.text).toBe('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Not signed in</title></head><body>' +
+      `<h1>Not signed in</h1><p>${SIGN_IN_REFUSALS.state}</p><p><a href="/auth/discord">Sign in with Discord</a></p></body></html>`);
+  });
+
+  it.each<[string, Partial<Discord>, string]>([
+    ['an error', { failProfile: { statusCode: 503 } }, 'Discord did not give the account (HTTP 503)'],
+    ['no answer', { failProfile: {} }, 'Discord did not give the account (HTTP no answer)'],
+    ['a text that is no JSON', { profileBody: '<html>' }, 'Discord answered with no account'],
+    ['null', { profileBody: 'null' }, 'Discord answered with no account'],
+    ['an account without an id', { profileBody: '{"username":"alice"}' }, 'Discord answered with no account'],
+    ['an account without a name', { profileBody: `{"id":"${DEV.id}"}` }, 'Discord answered with no account'],
+  ])('%s in place of the account: Discord did not confirm the sign-in, and one line says why', async (_name, fault, line) => {
+    Object.assign(discord, fault);
+    const out = await finishSignIn(port, await startSignIn());
+    expect(out.status).toBe(502);
+    expect(out.text).toContain(SIGN_IN_REFUSALS.discord);
+    expect(errors).toEqual([`[DevSite] Discord did not confirm a sign-in: ${line}`]);
+  });
+
+  it('a long error text of Discord is cut to 100 characters in the log', async () => {
+    discord.failToken = { statusCode: 400, data: JSON.stringify({ error: 'invalid_grant', error_description: 'x'.repeat(150) }) };
+    expect((await finishSignIn(port, await startSignIn())).status).toBe(502);
+    expect(errors).toEqual([`[DevSite] Discord did not confirm a sign-in: ${'x'.repeat(100)}`]);
   });
 
   it('a state works once', async () => {
@@ -591,6 +724,7 @@ describe('a session the disk does not take', () => {
     expect(out.text).toContain(SIGN_IN_REFUSALS.unsaved);
     expect(cookieOf(out)).toBeUndefined();
     expect(logs).toContain(`[DevSite] Sign-in refused for alice (${DEV.id}): unsaved`);
+    expect(errors).toEqual([`[DevSite] The sign-in of alice (${DEV.id}) could not be saved: the disk is full`]);
     expect(logs).not.toContain(`[DevSite] alice (${DEV.id}) signed in`);
   });
 
@@ -598,7 +732,40 @@ describe('a session the disk does not take', () => {
     const signed = await signIn();
     const out = await refusing(session => !session.passport, () => send({ method: 'POST', url: '/auth/logout', headers: signed.headers }));
     expect([out.status, out.json]).toEqual([500, { success: false, error: 'The sign-out could not be saved, so you may still be signed in.' }]);
+    expect(errors).toEqual([`[DevSite] The sign-out of alice (${DEV.id}) could not be saved`]);
     expect((await send({ url: '/api/site', headers: { cookie: signed.cookie } })).status).toBe(200);
+  });
+
+  it('a sign-out the disk has not taken yet answers that it cannot be confirmed', async () => {
+    const signed = await signIn();
+    await flushAll();
+    let release!: () => void;
+    const held = new Promise<void>(done => { release = done; });
+    const realOpen = fs.promises.open.bind(fs.promises);
+    const opens = vi.spyOn(fs.promises, 'open').mockImplementation((async (file: fs.PathLike, flags?: string | number, mode?: fs.Mode) => {
+      if (flags === 'w' && path.dirname(String(file)) === dataPath('_sessions', 'dev')) await held;
+      return realOpen(file, flags, mode);
+    }) as typeof fs.promises.open);
+    const realSet = FileSessionStore.prototype.set;
+    const saves = vi.spyOn(FileSessionStore.prototype, 'set').mockImplementation(function (this: FileSessionStore, sid, session, callback) {
+      const own = this as unknown as { confirmMs: number };
+      const bound = own.confirmMs;
+      own.confirmMs = 50;
+      try {
+        realSet.call(this, sid, session, callback);
+      } finally {
+        own.confirmMs = bound;
+      }
+    });
+    try {
+      const out = await send({ method: 'POST', url: '/auth/logout', headers: signed.headers });
+      expect([out.status, out.json]).toEqual([202, { success: false, error: "Can't confirm yet that you are signed out: the disk has not taken it." }]);
+    } finally {
+      release();
+      await flushAll();
+      opens.mockRestore();
+      saves.mockRestore();
+    }
   });
 });
 
@@ -614,8 +781,10 @@ describe('tests 8 and 9: the end of a sign-in', () => {
     for (let at = 90 * 60_000; at < SIGN_IN_MS; at += 90 * 60_000) expect((await ask(at)).status, String(at)).toBe(202);
     expect((await ask(SIGN_IN_MS - 1000)).status).toBe(202);
     reached.length = 0;
-    const out = await ask(SIGN_IN_MS + 1000);
-    expect([out.status, out.json]).toEqual([401, { success: false, error: DEV_TEXTS.ended, code: 'signin' }]);
+    for (const at of [SIGN_IN_MS, SIGN_IN_MS + 1000]) {
+      const out = await ask(at);
+      expect([out.status, out.json], String(at)).toEqual([401, { success: false, error: DEV_TEXTS.ended, code: 'signin' }]);
+    }
     expect(reached).toEqual([]);
   });
 
@@ -646,6 +815,37 @@ describe('tests 8 and 9: the end of a sign-in', () => {
       expect(readDevSite()).toEqual({ off: 'no value for DEVS' });
       fs.rmSync(env);
     }
+  });
+
+  it.each(['id', 'name', 'signedInAt', 'csrfToken'])('a session that holds no %s signs nobody in', async field => {
+    const user: Record<string, unknown> = { id: DEV.id, name: 'alice', signedInAt: Date.now(), csrfToken: 'c'.repeat(64) };
+    const store = new FileSessionStore({ dir: dataPath('_sessions', 'dev') });
+    store.stop();
+    const ask = async () => {
+      const sid = crypto.randomBytes(12).toString('hex');
+      const cookie = { originalMaxAge: 3_600_000, expires: new Date(Date.now() + 3_600_000), httpOnly: true, path: '/' };
+      await new Promise<void>((done, fail) => store.set(sid, { cookie, passport: { user } } as any, e => (e ? fail(e) : done())));
+      const signature = crypto.createHmac('sha256', 'test-only-s5-secret').update(sid).digest('base64').replace(/=+$/, '');
+      return send({ url: '/api/bot/status', headers: { cookie: `__Host-smdb-dev=${encodeURIComponent(`s:${sid}.${signature}`)}` } });
+    };
+    expect((await ask()).status).toBe(202);
+    delete user[field];
+    const out = await ask();
+    expect([out.status, out.json]).toEqual([401, { success: false, error: DEV_TEXTS.signIn, code: 'signin' }]);
+  });
+
+  it('the check an open websocket repeats: only a session read without an error whose dev is still listed holds', async () => {
+    const of = (id: string) => ({ passport: { user: { id, name: 'alice', signedInAt: Date.now(), csrfToken: 'c' } } });
+    const check = (error: Error | null, session: unknown) => Promise.race([
+      signInCheck({
+        sessionID: 's1', sessionStore: { get: (_sid: string, done: (error: Error | null, session: unknown) => void) => done(error, session) },
+      } as any)(),
+      new Promise(done => setImmediate(done, 'the check gave no answer')),
+    ]);
+    expect(await check(null, of(DEV.id))).toBe(true);
+    expect(await check(null, of(STRANGER.id))).toBe(false);
+    expect(await check(null, null)).toBe(false);
+    expect(await check(new Error('the disk is gone'), of(DEV.id))).toBe(false);
   });
 
   it('without a sign-in every dev row answers 401 with the code signin and nothing runs', async () => {
@@ -687,6 +887,20 @@ describe('test 11: a request that changes something', () => {
     const out = await send({ method: 'POST', url: '/api/bot/shutdown', headers: signed.headers, body: '{"emergency":false}' });
     expect(out.json).toEqual({ reached: true, body: { emergency: false } });
     expect((await send({ url: '/api/bot/status', headers: { cookie: signed.cookie } })).status).toBe(202);
+  });
+
+  it('a HEAD request is a read: it needs neither and leaves no line', async () => {
+    const out = await send({ method: 'HEAD', url: '/api/bot/status', headers: { cookie: signed.cookie } });
+    expect(out.status).toBe(202);
+    await send({ method: 'POST', url: '/api/bot/restart', headers: signed.headers });
+    await vi.waitFor(() => expect(logs).toContain(`[DevSite] alice (${DEV.id}) POST /api/bot/restart: 202`));
+    expect(logs).toHaveLength(1);
+  });
+
+  it('a long address is cut to 200 characters in its line', async () => {
+    const start = '/api/update/backup/';
+    await send({ method: 'DELETE', url: start + 'x'.repeat(300), headers: signed.headers });
+    await vi.waitFor(() => expect(logs).toEqual([`[DevSite] alice (${DEV.id}) DELETE ${start}${'x'.repeat(200 - start.length)}: 202`]));
   });
 
   it('test 17: writes one line with the name, the id and the answer, and never the body or the query', async () => {

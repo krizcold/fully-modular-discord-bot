@@ -8,6 +8,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { dropPendingForGuild, flushAll } from '../../src/bot/internalSetup/utils/dataBackends/fileBackend';
 import { resetFolderSyncFailureForTests } from '../../src/bot/internalSetup/utils/folderChain';
 import { FileSessionStore, sessionSaveOutcome } from '../../src/webui/auth/fileSessionStore';
+import { getDevSessionOptions } from '../../src/webui/auth/sessionManager';
 import { setBackendKind } from '../helpers/backendKind';
 
 let n = 0;
@@ -55,5 +56,20 @@ describe('a session save whose queued write is dropped before it lands', () => {
     expect((error as Error).message).toBe('[FileSessionStore] Session file op not kept (unavailable)');
     expect(sessionSaveOutcome(s)).toBe('refused');
     expect(fs.existsSync(file)).toBe(false);
+  });
+});
+
+describe('a session folder that cannot be written', () => {
+  it('leaves the sessions of the devs\' site in memory, and one line says that they end with a restart', () => {
+    const folder = dataPath('_sessions');
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(folder), { recursive: true });
+    fs.writeFileSync(folder, 'a file in the place of the folder');
+    try {
+      expect(getDevSessionOptions().store).toBeUndefined();
+      expect(vi.mocked(console.warn).mock.calls).toEqual([['[SessionManager] Session directory not writable - using in-memory session store; sessions will not survive a restart.']]);
+    } finally {
+      fs.rmSync(folder);
+    }
   });
 });

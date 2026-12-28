@@ -69,22 +69,26 @@ export const cookieOf = (answer: Answer): string | undefined => answer.headers['
 export interface Discord {
   account: Record<string, unknown>;
   failToken: { statusCode: number; data: string } | null;
+  failProfile: { statusCode?: number } | null;
+  /** What the profile call answers in place of `account`. */
+  profileBody: string | null;
   tokenCalls: Array<{ url: string; code: string; params: Record<string, string> }>;
-  profileCalls: Array<{ url: string; token: string }>;
+  profileCalls: Array<{ url: string; authorization: string | undefined }>;
 }
 
 export function fakeDiscord(): Discord {
   const root = createRequire(new URL('../../package.json', import.meta.url));
   const { OAuth2 } = createRequire(root.resolve('passport-oauth2'))('oauth');
-  const state: Discord = { account: DEV, failToken: null, tokenCalls: [], profileCalls: [] };
+  const state: Discord = { account: DEV, failToken: null, failProfile: null, profileBody: null, tokenCalls: [], profileCalls: [] };
   vi.spyOn(OAuth2.prototype, 'getOAuthAccessToken').mockImplementation(function (this: any, code: any, params: any, done: any) {
     state.tokenCalls.push({ url: this._accessTokenUrl, code, params: { ...params } });
     if (state.failToken) done(state.failToken);
     else done(null, 'discord-access-token', 'discord-refresh-token', {});
   });
-  vi.spyOn(OAuth2.prototype, 'get').mockImplementation(((url: string, token: string, done: any) => {
-    state.profileCalls.push({ url, token });
-    done(null, JSON.stringify(state.account));
+  vi.spyOn(OAuth2.prototype, '_request').mockImplementation(((_method: string, url: string, headers: Record<string, string>, _body: string, _token: string | null, done: any) => {
+    state.profileCalls.push({ url, authorization: headers.Authorization });
+    if (state.failProfile) done(state.failProfile);
+    else done(null, state.profileBody ?? JSON.stringify(state.account));
   }) as any);
   return state;
 }

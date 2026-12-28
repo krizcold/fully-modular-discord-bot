@@ -226,6 +226,58 @@ describe('a refused sign-in', () => {
     await refuse(BRAZIL, { id: '800000000000000010', name: 'x' });
     await dm.flushAll();
     expect(stored()).toEqual({ [MAYA.id]: ['BR'] });
+    expect(errors).toEqual([]);
+  });
+
+  it('of an account that has no list writes no file', async () => {
+    const { refuse, dm } = await boot();
+    await refuse(BRAZIL);
+    await dm.flushAll();
+    expect(sent).toHaveLength(1);
+    expect(fs.existsSync(FILE)).toBe(false);
+  });
+
+  it('of an account whose list the bot may not write now: one line says that it was not deleted, and the message is posted', async () => {
+    store({ [EVE.id]: ['US'] });
+    const manager = '../../src/bot/internalSetup/utils/dataManager';
+    vi.doMock(manager, async orig => ({ ...await orig<any>(), updateGlobalData: () => ({ outcome: 'frozen' }) }));
+    try {
+      const { refuse } = await boot();
+      await refuse(BRAZIL);
+    } finally {
+      vi.doUnmock(manager);
+    }
+    expect(errors).toEqual(['[AccessLog] The countries of an account that left the dev list were not deleted: frozen']);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('for a reason the bot does not know is still told', async () => {
+    const { refuse } = await boot();
+    await refuse(PRIVATE, EVE, 'something-new');
+    expect(sent.map(m => m.content)).toEqual([`An account was refused at the devs' site: \`eve\` (${EVE.id}), from an unknown country.`]);
+  });
+
+  it('is quiet until 10 minutes have passed, and has a message again at that moment', async () => {
+    let now = 1_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { refuse } = await boot();
+    await refuse(PRIVATE);
+    now += 10 * 60_000 - 1;
+    await refuse(PRIVATE);
+    expect(sent).toHaveLength(1);
+    now += 1;
+    await refuse(PRIVATE);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('stays quiet when a later sign-in of the same dev is accepted and its message is not posted', async () => {
+    const { signIn, refuse } = await boot();
+    await refuse(PRIVATE, MAYA, 'no-two-factor');
+    sendFails = refusal();
+    await signIn(PRIVATE);
+    sendFails = null;
+    await refuse(PRIVATE, MAYA, 'no-two-factor');
+    expect(sent).toHaveLength(1);
   });
 
   it('gets one message in 10 minutes for each account, and the next says how many had none', async () => {
@@ -283,6 +335,21 @@ describe('a refused sign-in', () => {
     await refuse(PRIVATE, { id: '90', name: 'x' });
     expect(sent).toHaveLength(1002);
   });
+
+  it('of an account that had a second message: it is the newest of the thousand the bot keeps', async () => {
+    let now = 1_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { refuse } = await boot();
+    const from = (i: number) => refuse(PRIVATE, { id: `9${i}`, name: 'x' });
+    await from(0);
+    await from(1);
+    now += 11 * 60_000;
+    await from(0);
+    for (let i = 2; i < 1001; i += 1) await from(i);
+    expect(sent).toHaveLength(1002);
+    await from(0);
+    expect(sent).toHaveLength(1002);
+  });
 });
 
 describe("a name is somebody else's text", () => {
@@ -312,6 +379,22 @@ describe('the country table', () => {
     [PRIVATE, null], ['192.168.1.1', null], ['127.0.0.1', null], ['::1', null], ['fc00::1', null], ['::ffff:10.0.0.1', null], ['not an address', null], ['8.8.8.8 or so', null],
   ])('%s is in %s', async (address, code) => {
     expect((await (await lookup())(address))?.code ?? null).toBe(code);
+  });
+
+  it('a country without an English name is unknown, spaces around a name are cut, and the table stays in use', async () => {
+    const countries: Record<string, unknown> = {
+      '1.0.0.1': { iso_code: 'AA' }, '1.0.0.2': { iso_code: 'BB', names: { de: 'Land' } }, '1.0.0.3': { iso_code: 'CC', names: { en: '  ' } }, '1.0.0.4': { iso_code: 'DD', names: { en: ' Dland ' } },
+    };
+    vi.resetModules();
+    vi.doMock('mmdb-lib', () => ({ Reader: class { get(address: string) { return { country: countries[address] }; } } }));
+    try {
+      const ask = await lookup();
+      expect([await ask('1.0.0.1'), await ask('1.0.0.2'), await ask('1.0.0.3'), await ask('1.0.0.4')]).toEqual([null, null, null, { code: 'DD', name: 'Dland' }]);
+    } finally {
+      vi.doUnmock('mmdb-lib');
+      vi.resetModules();
+    }
+    expect(errors).toEqual([]);
   });
 
   const whole = fs.readFileSync(TABLE);
