@@ -10,7 +10,7 @@ vi.mock('../../src/bot/internalSetup/utils/folderChain', async orig => {
 
 import { dataPath } from '../../src/utils/dataRoot';
 import type { AnsweredProbe, Probe, ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
-import { SeenKeeper, tieAfter, TieKeeper, tieKeeper, type TieRecord, type TieSide } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
+import { memoryTieFile, SeenKeeper, tieAfter, TieKeeper, tieKeeper, type TieRecord, type TieSide } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
 import { DAMAGED, expectNodeQuotesToken, saidBy, tokenPieces } from '../helpers/damagedJson';
 import { fakeTieFile, type FakeTieFile } from '../helpers/nb103TieFile';
 
@@ -289,6 +289,112 @@ describe('NB103 the keeper when the file fails', () => {
     const file = fakeTieFile(text);
     await pass(new TieKeeper(file.file), up(A, { storeId: null }), up(W, { storeId: null }));
     expect([file.text(), file.writes]).toEqual([text, 0]);
+  });
+
+  const NOT_RECORDED = '[Database] The tie could not be recorded in /data/.main-tie.json (ENOSPC: no space left on device); this process keeps it in memory and tries again at every check, but a restart before that forgets the tie';
+
+  it('a file deleted by hand, and the tie that another process records during the next pass: it stands, with no write and no line', async () => {
+    const file = fakeTieFile('{');
+    const keeper = new TieKeeper(file.file);
+    await pass(keeper, up(A), silent(W));
+    file.set(null);
+    file.failWrite = 'ENOSPC: no space left on device';
+    const { after } = await keeper.pass(async () => { file.set(JSON.stringify({ ties: [TIE] })); return [up(A), silent(W)]; });
+    expect(after).toEqual({ kind: 'read', records: [TIE] });
+    expect(errors()).toEqual([]);
+  });
+
+  it('a delete that failed, then another tie that another process recorded: that tie counts', async () => {
+    const file = fakeTieFile();
+    const keeper = new TieKeeper(file.file);
+    await pass(keeper, up(A), up(W));
+    file.failRemove = 'EPERM: operation not permitted';
+    expect((await pass(keeper, up(A), copy(W))).after).toEqual({ kind: 'read', records: [] });
+    const other = record([side(A), side(C)]);
+    file.set(JSON.stringify({ ties: [other] }));
+    const kept = { kind: 'read', records: [other] };
+    expect(await pass(keeper, up(A), silent(C))).toMatchObject({ before: kept, after: kept });
+  });
+
+  it('a tie found while the file cannot be parsed, then read from the repaired file, does not come back once another process settles it', async () => {
+    const file = fakeTieFile('{');
+    const keeper = new TieKeeper(file.file);
+    await pass(keeper, up(A), up(W));
+    file.set(JSON.stringify({ ties: [TIE] }));
+    await keeper.pass(async () => { file.failRead = 'EMFILE: too many open files'; return [up(A), silent(W)]; });
+    file.failRead = null;
+    file.set('{"ties": []}');
+    expect((await pass(keeper, up(A), silent(W))).after).toEqual({ kind: 'read', records: [] });
+    expect([file.text(), file.writes]).toEqual(['{"ties": []}', 0]);
+  });
+
+  it('a tie that was never recorded and is then settled: nothing is removed, and no line says that a removal failed', async () => {
+    const file = fakeTieFile();
+    const keeper = new TieKeeper(file.file);
+    file.failWrite = 'ENOSPC: no space left on device';
+    await pass(keeper, up(A), up(W));
+    file.failRemove = 'EPERM: operation not permitted';
+    expect((await pass(keeper, up(A), copy(W))).after).toEqual({ kind: 'read', records: [] });
+    expect(errors()).toEqual([NOT_RECORDED]);
+  });
+
+  it('a write that fails is logged once, and again when it fails after one that went through', async () => {
+    const file = fakeTieFile();
+    const keeper = new TieKeeper(file.file);
+    file.failWrite = 'ENOSPC: no space left on device';
+    await pass(keeper, up(A), up(W));
+    await pass(keeper, up(A), silent(W));
+    expect(errors()).toEqual([NOT_RECORDED]);
+    file.failWrite = null;
+    await pass(keeper, up(A), silent(W));
+    file.failWrite = 'ENOSPC: no space left on device';
+    await pass(keeper, up(A), up(C));
+    expect(errors()).toEqual([NOT_RECORDED, NOT_RECORDED]);
+  });
+
+  it('a write that put the tie in place and then failed is made again at every check until it goes through', async () => {
+    const file = fakeTieFile();
+    let tries = 0;
+    let fails = true;
+    const write = (text: string) => {
+      tries += 1;
+      file.set(text);
+      if (fails) throw new Error('ENOSPC: no space left on device');
+    };
+    const keeper = new TieKeeper({ ...file.file, write });
+    await pass(keeper, up(A), up(W));
+    await pass(keeper, up(A), silent(W));
+    expect(tries).toBe(2);
+    expect(errors()).toEqual([NOT_RECORDED]);
+    fails = false;
+    await pass(keeper, up(A), silent(W));
+    await pass(keeper, up(A), silent(W));
+    expect(tries).toBe(3);
+  });
+
+  it('one of two recorded ties is settled and the write without it fails: the line says that the settled tie could not be removed', async () => {
+    const other = { ...record([side(C), side(A2)]), storeId: 'T' };
+    const file = fakeTieFile(JSON.stringify({ ties: [TIE, other] }));
+    file.failWrite = 'ENOSPC: no space left on device';
+    expect((await pass(new TieKeeper(file.file), up(A), copy(W))).after).toEqual({ kind: 'read', records: [other] });
+    expect(errors()).toEqual(['[Database] A tie that a check settled could not be removed from /data/.main-tie.json (ENOSPC: no space left on device); this process ignores it and tries again at every check, but after a restart it counts again until a check settles it']);
+  });
+
+  it('a tie that could not be written over an empty list and is then settled is not said again to be kept in memory', async () => {
+    const file = fakeTieFile('{"ties": []}');
+    const keeper = new TieKeeper(file.file);
+    file.failWrite = 'ENOSPC: no space left on device';
+    await pass(keeper, up(A), up(W));
+    file.failRemove = 'EPERM: operation not permitted';
+    expect((await pass(keeper, up(A), copy(W))).after).toEqual({ kind: 'read', records: [] });
+    expect(errors().filter(line => line.includes('could not be recorded'))).toEqual([NOT_RECORDED]);
+  });
+
+  it('a tie that is kept in memory only and is settled does not come back', async () => {
+    const keeper = new TieKeeper(memoryTieFile());
+    expect((await pass(keeper, up(A), up(W))).after).toEqual({ kind: 'read', records: [TIE] });
+    expect((await pass(keeper, up(A), copy(W))).after).toEqual({ kind: 'read', records: [] });
+    expect((await pass(keeper, up(A), silent(W))).after).toEqual({ kind: 'read', records: [] });
   });
 
   it('a probe that throws changes nothing', async () => {
