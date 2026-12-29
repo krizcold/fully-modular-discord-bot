@@ -11,6 +11,7 @@ vi.mock('../../src/bot/internalSetup/utils/folderChain', async orig => {
 import { dataPath } from '../../src/utils/dataRoot';
 import type { AnsweredProbe, Probe, ProbeAnswer } from '../../src/bot/internalSetup/utils/dataBackends/mainDatabase';
 import { SeenKeeper, tieAfter, TieKeeper, tieKeeper, type TieRecord, type TieSide } from '../../src/bot/internalSetup/utils/dataBackends/tieRecord';
+import { DAMAGED, expectNodeQuotesToken, saidBy, tokenPieces } from '../helpers/damagedJson';
 import { fakeTieFile, type FakeTieFile } from '../helpers/nb103TieFile';
 
 // NB103 section 3, "When the file fails" and "How a pass changes it": what nb103TieWatch.test.ts leaves to the keeper;
@@ -250,6 +251,17 @@ describe('NB103 the keeper when the file fails', () => {
       const { after } = await pass(new TieKeeper(fakeTieFile(text).file));
       expect(after).toMatchObject({ kind: 'unreadable', cause: 'it does not hold the records of ties in the form the bot writes' });
     });
+
+  it('NB172: a file of the ties or of the newest main damaged right after a token: the cause is that it is not valid JSON, and holds no piece of the token', async () => {
+    expectNodeQuotesToken();
+    const ties = fakeTieFile(DAMAGED);
+    const newest = fakeTieFile(DAMAGED);
+    const { before, after, seen } = await pass(new TieKeeper(ties.file, new SeenKeeper(newest.file)), up(A), copy(W));
+    const cause = 'it is not valid JSON';
+    expect({ before, after, seen }).toMatchObject({ before: { kind: 'unreadable', cause }, after: { kind: 'unreadable', cause }, seen: { kind: 'unreadable', cause } });
+    expect(tokenPieces(`${JSON.stringify({ before, after, seen })}\n${saidBy(vi.mocked(console.error))}`)).toEqual([]);
+    expect([ties.text(), newest.text()]).toEqual([DAMAGED, DAMAGED]);
+  });
 
   it('a probe that throws changes nothing', async () => {
     const file = fakeTieFile();

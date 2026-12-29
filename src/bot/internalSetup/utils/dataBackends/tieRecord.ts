@@ -3,6 +3,7 @@ import * as path from 'path';
 import { CONTAINER_DATA_ROOT, dataPath } from '../../../../utils/dataRoot';
 import { atomicWriteFileSync } from '../atomicWrite';
 import { FolderSyncError, syncFolderSync, syncWords } from '../folderChain';
+import { jsonProblem } from '../jsonProblem';
 import type { AnsweredProbe, Probe, ProbeAnswer } from './mainDatabase';
 
 /**
@@ -279,6 +280,7 @@ function parseTies(text: string): TieRecord[] {
 /** A file system error's code and words without its step and path: the path of a temporary file differs at every try. */
 const causeOf = (error: unknown): string => {
   if (error instanceof FolderSyncError) return syncWords(error.kind, error.dir, error.code).why;
+  if (error instanceof SyntaxError) return jsonProblem(error);
   if (!(error instanceof Error)) return String(error);
   const { syscall } = error as NodeJS.ErrnoException;
   return syscall === undefined ? error.message : error.message.split(`, ${syscall}`)[0];

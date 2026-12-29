@@ -23,6 +23,7 @@ import { ProcessLock, processStart } from './processLock';
 import { deleteRawAtomicTracked, updateRawTracked, writeRawAtomicTracked } from './dataManager';
 import { truthText, type TruthAnswer } from './dataBackends/replyGate';
 import { getNodeName } from '../fleet/nodeName';
+import { jsonProblem } from './jsonProblem';
 import {
   awaitStoreTicket, landStoreDoc, latestRowTicket, rowMainTag, rowOutcome, rowsOnDataPool, sharedKeyOf, shaOf, STORE_MUTEX_MS, updatedBy,
   rowBackend, useStoreLanding, type RowRefusal, type RowTicket,
@@ -547,7 +548,13 @@ async function elsewhereChange(moduleName: string, started: { version: string; f
     if (!backend?.sharedSelect) return { kind: 'unread', error: 'no database', by };
     const doc = (await backend.sharedSelect(STORED_DOC_SQL, [INSTALLED_KEY], 10_000)).rows[0];
     const body = doc ? (Buffer.isBuffer(doc.body) ? doc.body.toString('utf8') : String(doc.body ?? '')) : '{"modules":{}}';
-    const entry = JSON.parse(body)?.modules?.[moduleName];
+    let stored: any;
+    try {
+      stored = JSON.parse(body);
+    } catch (error) {
+      return { kind: 'unread', error: jsonProblem(error), by };
+    }
+    const entry = stored?.modules?.[moduleName];
     if (!entry) return { kind: 'removed', by };
     if (entry.version !== started.version) return { kind: 'module', by };
     if (started.sha !== null) {
@@ -982,13 +989,6 @@ export type CredentialsRead =
 export type CredentialsPatched =
   | { ok: true; keys: string[] }
   | { ok: false; status: 400 | 409; error: string };
-
-/** What a JSON.parse error says of the text, never quoting it (it may hold keys). */
-function jsonProblem(error: unknown): string {
-  const where = /at position (\d+)(?: \(line (\d+) column (\d+)\))?/.exec(error instanceof Error ? error.message : '');
-  if (!where) return 'it is not valid JSON';
-  return where[2] ? `it is not valid JSON (line ${where[2]}, column ${where[3]})` : `it is not valid JSON (at character ${where[1]})`;
-}
 
 /** The cause of a JSON file that is not usable, never quoting its text (it may hold keys). */
 export function jsonTextProblem(bytes: Buffer): { value: unknown } | { error: string } {

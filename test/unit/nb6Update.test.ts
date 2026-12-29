@@ -5,6 +5,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import * as dm from '../../src/bot/internalSetup/utils/dataManager';
 import { _resetRowQueue, rowQueue, rowTicketState, type RowTicket } from '../../src/bot/internalSetup/utils/sharedStore';
 import { setBackendKind } from '../helpers/backendKind';
+import { DAMAGED, expectNodeQuotesToken, saidBy, tokenPieces } from '../helpers/damagedJson';
 import { scriptedBackend } from '../helpers/scriptedPg';
 import { sharedRows } from '../helpers/sharedRows';
 
@@ -128,7 +129,24 @@ describe('the flush re-runs an update on the stored value', () => {
     expect(ticket.op.refusal?.reason).toMatch(new RegExp(`^${keyOf('r11b.json')}: the update could not be applied to the newer version another machine saved \\(.+\\)$`));
   });
 
-  const RERUNS: Array<[string, (v: any) => unknown, string]> = [
+  it.each([
+    ['the stored text is damaged right after a token', DAMAGED, 'it is not valid JSON'],
+    ['fn parses a stored value damaged right after a token', text({ raw: DAMAGED }), 'the update function threw a SyntaxError'],
+  ])('NB172: %s: refused, and neither the reason nor a log line holds a piece of the token', async (_what, stored, cause) => {
+    expectNodeQuotesToken();
+    const name = `nb172-${cause.length}.json`;
+    await storedFirst(name, { raw: '{}' });
+    rows.put(keyOf(name), stored);
+    const ticket = update(name, (v: any) => ({ raw: JSON.stringify(JSON.parse(v.raw)) }));
+    await dm.flushAll();
+    expect(rowTicketState(ticket)).toBe('refused');
+    const reason = `${keyOf(name)}: the update could not be applied to the newer version another machine saved (${cause})`;
+    expect(ticket.op.refusal).toEqual({ cause: 'changed-elsewhere', reason, by: 'BRAVO', at: rows.clock.now });
+    expect(rows.docs.get(keyOf(name))?.body.toString('utf8')).toBe(stored);
+    expect(tokenPieces(`${JSON.stringify(ticket.op.refusal)}\n${saidBy(vi.mocked(console.error), vi.mocked(console.warn))}`)).toEqual([]);
+  });
+
+  const RERUNS:Array<[string, (v: any) => unknown, string]> = [
     ['writes data of its own', v => {
       try {
         dm.saveGlobalData('other.json', { x: 1 }, CATEGORY);

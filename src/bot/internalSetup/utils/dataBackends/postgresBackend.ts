@@ -7,6 +7,7 @@
 import { randomUUID } from 'crypto';
 import { Client, Pool } from 'pg';
 import { guardPoolClients, shortLivedClient } from '../pgClient';
+import { jsonProblem } from '../jsonProblem';
 import { FLUSH_STATEMENT_BYTES, FLUSH_WIRE_MAX, flushBoundMs, utf8Pieces } from '../storableData';
 import { normalizeAddress, pgConfig, pgConfigCause, showAddress, showEntry } from '../../../../utils/databaseAddress';
 import { processId } from '../../fleet/processId';
@@ -3187,7 +3188,12 @@ export async function readStoreId(config: ClientConfig): Promise<string | null> 
       throw new PostgresUnreachableError('store_id read failed', error);
     }
     if (res.rows.length === 0) return null;
-    const parsed: unknown = JSON.parse(res.rows[0].value);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.rows[0].value);
+    } catch (error) {
+      throw new Error(`its store_id row cannot be read (${jsonProblem(error)})`);
+    }
     return typeof parsed === 'string' ? parsed : null;
   } finally {
     await client.end().catch(() => { /* best effort */ });

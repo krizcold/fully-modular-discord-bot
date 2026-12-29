@@ -16,6 +16,7 @@ import { pendingFor, saveMark, stampOf } from '../../src/bot/internalSetup/utils
 import { getMetricsCollector } from '../../src/bot/internalSetup/utils/metrics/metricsCollector';
 import * as dm from '../../src/bot/internalSetup/utils/dataManager';
 import { setBackendKind } from '../helpers/backendKind';
+import { DAMAGED, expectNodeQuotesToken, saidBy, tokenPieces } from '../helpers/damagedJson';
 import { FakeStore, tokenFor } from '../helpers/fakeStore';
 import { freshGuild } from '../helpers/gateRig';
 
@@ -100,6 +101,39 @@ describe('what an update tells the operator and the caller', () => {
     const r = fileGuild('{"n":');
     expect(dm.updateData('doc.json', r.options, {}, d => d)).toEqual({ outcome: 'refused', cause: 'io' });
     expect(messages(error).some(m => m.includes('doc.json') && m.includes('could not be read whole'))).toBe(true);
+  });
+
+  describe('NB172: a stored text damaged right after a token is named as not valid JSON, and no line holds a piece of it', () => {
+    const watch = () => {
+      expectNodeQuotesToken();
+      const spies = [vi.spyOn(console, 'error').mockImplementation(() => {}), vi.spyOn(console, 'warn').mockImplementation(() => {})];
+      return () => saidBy(...spies);
+    };
+
+    it.each(['a file', 'a working-set document'])('%s: an update is refused io, a load answers the default', async where => {
+      const said = watch();
+      const options: dm.DataOptions = where === 'a file'
+        ? fileGuild(DAMAGED).options
+        : { guildId: (await wsGuild({ 'm/doc.json': DAMAGED })).guildId, category: 'm' };
+      const fn = vi.fn(d => d);
+      expect(dm.updateData('doc.json', options, {}, fn)).toEqual({ outcome: 'refused', cause: 'io' });
+      expect(fn).not.toHaveBeenCalled();
+      expect(dm.loadData('doc.json', options, 'fallback')).toBe('fallback');
+      expect(said().split('\n')).toEqual([
+        '[DataManager] Update of doc.json refused: the stored document could not be read whole: it is not valid JSON',
+        '[DataManager] Error loading doc.json: it is not valid JSON',
+      ]);
+      expect(tokenPieces(said())).toEqual([]);
+    });
+
+    it('an async fn that parses a stored value: the line says it threw a SyntaxError', async () => {
+      const said = watch();
+      const r = fileGuild(JSON.stringify({ raw: DAMAGED }));
+      expect(() => dm.updateData('doc.json', r.options, { raw: '' }, (async (d: { raw: string }) => JSON.parse(d.raw)) as any)).toThrow(/returned a promise/);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(said()).toBe('[Data] An async update function for doc.json failed after it was refused: the update function threw a SyntaxError');
+      expect(tokenPieces(said())).toEqual([]);
+    });
   });
 });
 

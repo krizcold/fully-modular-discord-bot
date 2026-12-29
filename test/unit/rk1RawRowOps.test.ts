@@ -15,6 +15,7 @@ import {
 import { openLedger, runInLedger } from '../../src/bot/internalSetup/utils/dataBackends/writeLedger';
 import { _resetRowQueue, rowQueue, shaOf } from '../../src/bot/internalSetup/utils/sharedStore';
 import { setBackendKind } from '../helpers/backendKind';
+import { DAMAGED, expectNodeQuotesToken, saidBy, TOKEN, tokenPieces } from '../helpers/damagedJson';
 
 // L5 run A, chunk rk1: raw writes, updates and deletes of a shared key on a Postgres bot answer and record each refusal
 // under the file they touched, queue the op on the base the facade holds, and a delete answers 'absent' for nothing held.
@@ -114,14 +115,40 @@ describe('a raw update of a shared key', () => {
     expect(rowQueue.entryOf(key)!.base).toBe(shaOf(Buffer.from('{"count":4}')));
   });
 
-  it('a mirror that is not whole JSON: refused io with the read error in the reason, logged, nothing queued', () => {
+  it.each([
+    ['which the parse error quotes', DAMAGED, 'it is not valid JSON'],
+    ['which the parse error places', `{"githubToken": "${TOKEN}" x}`, 'it is not valid JSON (line 1, column 40)'],
+  ])('NB172: a mirror damaged right after a token, %s: refused io, and neither the reason nor a line holds a piece of it', (_what, text, cause) => {
+    expectNodeQuotesToken();
+    const { abs, key } = sharedFile();
+    onDisk(abs, text);
+    const ledger = openLedger('panel');
+    const reason = `the stored text could not be read whole (${cause})`;
+    expect(runInLedger(ledger, 'mod', () => updateRawTracked(abs, {}, v => v))).toEqual({ accepted: false, cause: 'io', reason });
+    expect(ledger.refusedDocs()).toEqual([expect.objectContaining({ cause: 'io', doc: `file:${abs}` })]);
+    expect(errors).toEqual([`[Data] Refused a write of file:${abs}: ${reason}; nothing was saved`]);
+    expect(tokenPieces([JSON.stringify(ledger.refusedDocs()), saidBy(vi.mocked(console.error), vi.mocked(console.warn))].join('\n'))).toEqual([]);
+    expect(rowQueue.ops(key)).toHaveLength(0);
+    expect(fs.readFileSync(abs, 'utf8')).toBe(text);
+  });
+
+  it('a mirror that cannot be read at all: refused io with the read error in the reason', () => {
+    const { abs, key } = sharedFile();
+    fs.mkdirSync(abs, { recursive: true });
+    const answer = updateRawTracked(abs, {}, v => v) as { accepted: false; cause: string; reason: string };
+    expect(answer).toMatchObject({ accepted: false, cause: 'io' });
+    expect(answer.reason).toMatch(/^the stored text could not be read whole \(EISDIR.*\)$/);
+    expect(rowQueue.ops(key)).toHaveLength(0);
+  });
+
+  it('a mirror that is not whole JSON: refused io with its place in the reason, logged, nothing queued', () => {
     const { abs, key } = sharedFile();
     onDisk(abs, '{"count":');
     const ledger = openLedger('panel');
     const answer = runInLedger(ledger, 'mod', () => updateRawTracked(abs, {}, v => v)) as { accepted: false; cause: string; reason: string };
     expect(answer.accepted).toBe(false);
     expect(answer.cause).toBe('io');
-    expect(answer.reason).toMatch(/^the stored text could not be read whole \(.+\)$/);
+    expect(answer.reason).toMatch(/^the stored text could not be read whole \(it is not valid JSON.*\)$/);
     expect(errors).toEqual([`[Data] Refused a write of file:${abs}: ${answer.reason}; nothing was saved`]);
     expect(rowQueue.ops(key)).toHaveLength(0);
   });

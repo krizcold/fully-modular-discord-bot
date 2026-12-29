@@ -72,6 +72,7 @@ import {
   webuiSessionsOpen,
 } from './sharedStore';
 import { appendLine } from './sharedLines';
+import { jsonProblem } from './jsonProblem';
 
 import {
   flushAll as flushAllFiles,
@@ -1253,7 +1254,7 @@ export function updateRawTracked(absPath: string, defaultValue: unknown, fn: (cu
     current = bytes === null ? structuredClone(defaultValue) : JSON.parse(bytes.toString('utf8'));
     base = bytes === null ? 'absent' : shaOf(bytes);
   } catch (error) {
-    return refuseRaw(absPath, 'io', `the stored text could not be read whole (${error instanceof Error ? error.message : String(error)})`);
+    return refuseRaw(absPath, 'io', `the stored text could not be read whole (${errorMessage(readFailure(error))})`);
   }
   let next: unknown;
   try {
@@ -1416,7 +1417,7 @@ export function loadData<T = any>(
     const rawData = readFileUtf8(filePath);
     return JSON.parse(rawData || JSON.stringify(defaultValue));
   } catch (error) {
-    console.error(`[DataManager] Error loading ${filename}:`, error);
+    console.error(`[DataManager] Error loading ${filename}:`, readFailure(error));
     return defaultValue;
   }
 }
@@ -1700,7 +1701,7 @@ function readForUpdate(filename: string, options: DataOptions): UpdateRead {
     if (stored === null) return { status: 'absent' };
     return { status: 'present', value: JSON.parse(stored) };
   } catch (error) {
-    console.error(`[DataManager] Update of ${filename} refused: the stored document could not be read whole:`, error);
+    console.error(`[DataManager] Update of ${filename} refused: the stored document could not be read whole:`, readFailure(error));
     return { status: 'refused', cause: 'io' };
   }
 }
@@ -1748,7 +1749,7 @@ function runUpdateFn(what: string, fn: (current: any) => unknown, current: unkno
   if (thenable) {
     try {
       (next as PromiseLike<unknown>).then(undefined, error => {
-        console.error(`[Data] An async update function for ${what} failed after it was refused:`, error);
+        console.error(`[Data] An async update function for ${what} failed after it was refused:`, fnFailure(error));
       });
     } catch { /* a then that throws leaves nothing pending */ }
   }
@@ -1778,7 +1779,7 @@ export function rerunUpdate(what: string, fn: (current: any) => unknown, stored:
     next = runUpdateFn(what, fn, stored);
   } catch (error) {
     const thrown = error instanceof UpdateFnError ? error.error : error;
-    return refused(thrown instanceof Error ? thrown.message : String(thrown));
+    return refused(errorMessage(fnFailure(thrown)));
   }
   const value = valueText(next);
   if (!value.ok) return refused(value.reason);
@@ -2249,6 +2250,16 @@ export type GraveyardReply =
 export type DeleteReply = { ok: true; moveUnconfirmed?: string } | { ok: false; code: 'invalid' | 'backend-unavailable' | 'not-owner' | 'io-error'; error: string };
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** A failed read of a stored document as it is reported: a parse error's own message quotes the text, which may hold keys. */
+function readFailure(error: unknown): unknown {
+  return error instanceof SyntaxError ? jsonProblem(error) : error;
+}
+
+/** An update function's error as it is reported: one that parsed a stored value would quote it. */
+function fnFailure(error: unknown): unknown {
+  return error instanceof SyntaxError ? 'the update function threw a SyntaxError' : error;
+}
 
 const unconfirmedReplies = new WeakSet<object>();
 

@@ -40,6 +40,7 @@ import { dataPath } from '../../src/utils/dataRoot';
 import { AppStoreManager, StoreWriteError, awaitStoreDoc, type StoreQueued } from '../../src/bot/internalSetup/utils/appStoreManager';
 import { readStoreRecord, writeStoreRecord } from '../../src/bot/internalSetup/utils/sharedRecords';
 import type { RowRefusal } from '../../src/bot/internalSetup/utils/sharedStore';
+import { DAMAGED, expectNodeQuotesToken, saidBy, tokenPieces } from '../helpers/damagedJson';
 import { applyRig, moduleShaOfFiles } from '../helpers/nb6ApplyRig';
 
 const rig = applyRig();
@@ -166,13 +167,28 @@ describe("an update refused because installed.json changed elsewhere names what 
     expect(result.elsewhere).toEqual({ kind: 'other', by: 'BRAVO' });
   });
 
-  it("a row with a null body is read as empty text, whose parse error is the answer's", async () => {
+  it('a stored installed.json damaged after a token: the answer gives the cause and no piece of the token', async () => {
+    expectNodeQuotesToken();
+    const spies = (['log', 'warn', 'error'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => undefined));
+    const result = await refusedUpdate(() => { rig.state.rows.put(INSTALLED, DAMAGED); });
+    expect(result.elsewhere).toEqual({ kind: 'unread', error: 'it is not valid JSON', by: 'BRAVO' });
+    expect(tokenPieces(JSON.stringify(result))).toEqual([]);
+    expect(tokenPieces(saidBy(...spies))).toEqual([]);
+  });
+
+  it('a failed read of the stored installed.json keeps its own message', async () => {
+    selectAnswers(async () => { throw new Error('the connection was cut'); });
+    const result = await refusedUpdate(() => undefined);
+    expect(result.elsewhere).toEqual({ kind: 'unread', error: 'the connection was cut', by: 'BRAVO' });
+  });
+
+  it('a row with a null body is read as empty text, which is not valid JSON', async () => {
     selectAnswers(async real => {
       const res = await real();
       return { rows: res.rows.map(r => ({ ...r, body: null })) };
     });
     const result = await refusedUpdate(() => undefined);
-    expect(result.elsewhere).toEqual({ kind: 'unread', error: 'Unexpected end of JSON input', by: 'BRAVO' });
+    expect(result.elsewhere).toEqual({ kind: 'unread', error: 'it is not valid JSON', by: 'BRAVO' });
   });
 
   it("with no sha of m in the record at the start, the module rows are not compared", async () => {

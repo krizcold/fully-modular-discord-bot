@@ -222,17 +222,15 @@ describe('decision 102: the locks and checks of an op built on other keys', () =
 describe('decision 5: an update re-run on a newer stored version', () => {
   const update = (fn: (c: any) => any, defaultValue: unknown) => ({ update: { fn, defaultValue } });
 
-  it('a stored body that is no JSON refuses the op with the parse error, and nothing is stored', async () => {
+  it('a stored body that is no JSON refuses the op as not valid JSON, and nothing is stored', async () => {
     const key = newKey();
     docs.set(key, storedRow(Buffer.from('not json'), sha('not json')));
-    let parseError = '';
-    try { JSON.parse('not json'); } catch (error) { parseError = (error as Error).message; }
     const ticket = write(key, Buffer.from('{"n":1}'), sha('{"n":0}'), update(() => ({ n: 1 }), { n: 0 }));
     const outcome = await rowOutcome(ticket);
     expect(outcome).toEqual({
       refused: {
         cause: 'changed-elsewhere',
-        reason: `${key}: the update could not be applied to the newer version another machine saved (${parseError})`,
+        reason: `${key}: the update could not be applied to the newer version another machine saved (it is not valid JSON)`,
         by: 'node-b',
         at: NOW,
       },

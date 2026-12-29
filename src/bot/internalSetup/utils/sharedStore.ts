@@ -22,6 +22,7 @@ import { shortLivedClient } from './pgClient';
 import { outsideLedgers } from './dataBackends/writeLedger';
 import { readDocRecord, readStoreRecord, writeDocRecord, writeStoreRecord } from './sharedRecords';
 import { atomicWriteFileSync } from './atomicWrite';
+import { jsonProblem } from './jsonProblem';
 import { FLUSH_STATEMENT_BYTES, flushBoundMs, KeyTree, type Collision } from './storableData';
 
 export const ROOT_CONFIG_KEY = 'config.json';
@@ -618,9 +619,10 @@ function rerunAll(op: RowOp, stored: StoredRow | null): { ok: true; body: Buffer
     try {
       current = JSON.parse(stored.body.toString('utf8'));
     } catch (error) {
-      // The stored body is no JSON: the re-run fails as a throwing fn does, with the parse error.
-      const failed = deps.rerun(op.key, () => { throw error; }, null);
-      return failed.ok ? { ok: false, reason: String(error) } : failed;
+      // The stored body is no JSON: the re-run fails as a throwing fn does, with the parse error's place.
+      const cause = jsonProblem(error);
+      const failed = deps.rerun(op.key, () => { throw new Error(cause); }, null);
+      return failed.ok ? { ok: false, reason: cause } : failed;
     }
   }
   let text = '';
