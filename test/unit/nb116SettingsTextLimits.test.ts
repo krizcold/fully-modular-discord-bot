@@ -190,6 +190,19 @@ describe('a setting key too long for its custom ids', () => {
     expect(p.header).toContain(`\nSetting \`${longest}x\` of module \`mod\` is not shown: its key is too long for Discord. Shorten the key to at most ${100 - base} characters in the module's settingsSchema.json.`);
   });
 
+  it('an on/off row stays while the id that turns it off fits and is left out one character later, on or off', () => {
+    const longest = run(100 - 'panel_settings_mod_btn_off__mod_cat'.length);
+    const shown = (key: string, value: boolean) =>
+      panel(schemaOf({ [key]: def('boolean') }), { settings: { values: { [key]: value }, sources: {} } });
+    expect(shown(longest, true).buttons).toEqual([`panel_settings_mod_btn_off_${longest}_mod_cat`]);
+    expect(shown(longest, false).buttons).toEqual([`panel_settings_mod_btn_on_${longest}_mod_cat`]);
+    for (const value of [true, false]) {
+      const p = shown(`${longest}x`, value);
+      expect(p.buttons).toEqual([]);
+      expect(p.header).toContain(`\nSetting \`${longest}x\` of module \`mod\` is not shown: its key is too long for Discord. Shorten the key to at most ${longest.length} characters in the module's settingsSchema.json.`);
+    }
+  });
+
   it('counts the System pop-up id on the System panel', () => {
     const popup = (key: string) => buildSystemStringEditModal('settings_mod', key, 'mod', 'cat', def('string'), '', {}, undefined);
     const longest = run(100 - MARK - modalJson(popup('')).id.length);

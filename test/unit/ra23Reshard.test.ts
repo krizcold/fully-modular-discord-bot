@@ -16,10 +16,11 @@ interface FactSpec {
   rows?: RowSpec[]; nodes?: NodeSpec[];
 }
 
-function fakeClient(f: FactSpec, queries: string[]): WorkClient {
+function fakeClient(f: FactSpec, queries: string[], failuresAdded: unknown[]): WorkClient {
   return {
-    async query(text: string) {
+    async query(text: string, params?: unknown[]) {
       queries.push(text);
+      if (text.includes('failures = failures + $4')) failuresAdded.push(params?.[3]);
       if (text.includes('LEFT JOIN smdb_data.reshard')) {
         return { rows: [{
           attempt: f.attempt, state: f.state, method: f.state === null ? null : 'overlap', from_count: f.from, to_count: f.to,
@@ -61,6 +62,7 @@ function rig(o: RigOptions = {}) {
   const h = {
     whats: [] as string[], queries: [] as string[], sent: [] as any[], logs: [] as string[], warns: [] as string[], errors: [] as string[],
     leaves: [] as { reason: string; handOver?: { attempt: string | null } }[], stops: 0, notes: [] as [number, number][],
+    failuresAdded: [] as unknown[],
   };
   const own = o.own === undefined ? 2 : o.own;
   const facts = o.facts ?? { attempt: null, state: null, from: null, to: null, meta: 2 };
@@ -71,7 +73,7 @@ function rig(o: RigOptions = {}) {
       stopServingForReshard: () => { h.stops += 1; return true; },
       noteHandOver: (from, to) => { h.notes.push([from, to]); },
     },
-    withWorkClient: async (what, fn) => { h.whats.push(what); return fn(fakeClient(facts, h.queries)); },
+    withWorkClient: async (what, fn) => { h.whats.push(what); return fn(fakeClient(facts, h.queries, h.failuresAdded)); },
     me: { nodeId: 'n1', nodeName: 'alpha' },
     fitness: () => (o.fitness === undefined ? null : o.fitness),
     recordHeld: o.recordHeld,
@@ -257,22 +259,24 @@ describe('NB130: while the newest main this process has seen is not on file', ()
     expect(h.whats).toEqual([]);
   });
 
-  it('a hand-over whose new shards are all connected is called off with the reason, also when the heartbeat says unfit, and nothing flips or stops', async () => {
+  it('a hand-over whose new shards are all connected is called off with the reason and counts as no failed try, also when the heartbeat says unfit, and nothing flips or stops', async () => {
     for (const fit of [true, false]) {
       const { h, reshard } = rig({ facts: waiting({ rows: allReady, nodes: [{ ...nodes[0], fit }] }), recordHeld: () => HELD });
       await reshard.onPage(page(2, standbyA));
       expect(h.whats).toEqual(['the call-off']);
       expect(h.queries.some(q => q.includes('UPDATE smdb_data.meta SET value'))).toBe(false);
       expect(h.warns).toEqual([l11Line(4, HELD, 2, NOW + 900_000)]);
+      expect(h.failuresAdded).toEqual([0]);
       expect([h.stops, h.leaves, h.sent]).toEqual([0, [], []]);
     }
   });
 
-  it('a stop-start is called off with the reason before this process stops serving', async () => {
+  it('a stop-start is called off with the reason and counts as no failed try, before this process stops serving', async () => {
     const { h, reshard } = rig({ facts: waiting({ state: 'stopping' }), recordHeld: () => HELD });
     await reshard.onPage(page(2, stopping));
     expect(h.whats).toEqual(['the call-off']);
     expect(h.warns).toEqual([l11Line(4, HELD, 2, NOW + 900_000)]);
+    expect(h.failuresAdded).toEqual([0]);
     expect([h.stops, h.leaves, reshard.handedOver()]).toEqual([0, [], false]);
   });
 

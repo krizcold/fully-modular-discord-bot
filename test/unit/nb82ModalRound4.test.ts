@@ -165,6 +165,14 @@ describe('1: an untyped console submit with no pop-up opened reads as at e80e7fb
     }
   });
 
+  it('a null reads as a field left out', async () => {
+    const { adapter, fields } = settingsWorld();
+    await adapter.handleWebUIModal('p', 'role_role_m_c', { value: null }, 'web-ui-owner', GUILD);
+    expect(fields().getField('value')).toBeNull();
+    expect(fields().getTextInputValue('value')).toBe('');
+    expect(fields().getStringSelectValues('value')).toEqual([]);
+  });
+
   it('an untyped file reads as at e80e7fb, and a typed field beside it as from Discord', async () => {
     const { adapter, fields } = settingsWorld();
     const record = { _file_doc: '{"a":1}', _filename_doc: 'a.json', note: 'hi', _type_note: 4 };

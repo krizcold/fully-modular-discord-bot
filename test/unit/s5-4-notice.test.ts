@@ -142,6 +142,22 @@ describe('a sign-in', () => {
     expect(errors).toEqual([LOST]);
   });
 
+  it('whose dev leaves the dev list while Discord refuses the message: the list is gone, and no line speaks of taking a country out', async () => {
+    const { signIn, refuse, dm } = await boot();
+    fetchChannel.mockImplementationOnce(async () => ({
+      isTextBased: () => true,
+      send: async () => {
+        await refuse(PRIVATE, MAYA);
+        throw refusal();
+      },
+    }));
+    await signIn(BRAZIL);
+    await dm.flushAll();
+    expect(stored()).toEqual({});
+    expect(sent.map(m => m.content)).toEqual([expect.stringContaining('was refused')]);
+    expect(errors).toEqual(['[AccessLog] Access-log message not posted in channel ch1: Missing Permissions']);
+  });
+
   it('whose channel cannot be fetched: the message is not posted, whatever the error', async () => {
     const { signIn, dm } = await boot();
     fetchChannel.mockImplementationOnce(async () => { throw new Error('other side closed'); });
@@ -189,6 +205,7 @@ describe('with the setting off or no channel', () => {
   it.each([
     ['off', { 'security.accessLog.enabled': false }],
     ['no channel', { 'security.accessLog.channelId': '  ' }],
+    ['an empty channel', { 'security.accessLog.channelId': '' }],
   ])('%s: nothing is posted, looked up or stored', async (_name, config) => {
     store({ [EVE.id]: ['BR'] });
     Object.assign(h.config, config);
