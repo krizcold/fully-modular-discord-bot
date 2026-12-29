@@ -208,6 +208,32 @@ describe('the panel opens', () => {
     const view = await open(schemaOf({ a: def('string', { section: 'general' }) }, { sections: undefined })).show();
     expect(view.row('edit')).toHaveLength(1);
     expect(view.all).not.toContain('no settings to show');
+    expect(view.texts.slice(0, 2)).toEqual(['## Mod Settings\n-# Configure module settings', '**string**\n_Not set_']);
+  });
+
+  it('with a section that holds no settings beside one that does: opens the empty one without calling the module empty', async () => {
+    const sections = [{ id: 'main', name: 'Main', order: 0 }, { id: 'empty', name: 'Empty', order: 1 }];
+    const rig = open(schemaOf({ a: def('string') }, { sections }));
+    const view = look(await rig.pick((await rig.show()).sectionList.custom_id, ['empty']));
+    expect(view.texts).toContain('**Empty**');
+    expect(view.row('edit')).toHaveLength(0);
+    expect(view.all).not.toContain('no settings to show');
+  });
+
+  it('writes a space for a backtick or a line end in a name it quotes', async () => {
+    const view = await open(schemaOf({ a: def('string') }, { sections: [{ id: 'main', name: 'Main', order: 0 }, { name: 'Two`marks\nhere', order: 1 }] })).show();
+    expect(view.all).toContain(`Section \`Two marks here\` of module \`${MODULE}\` is not in the section list`);
+  });
+
+  it.each([
+    ['no color saved', undefined, CUSTOM_COLOR, ''],
+    ['a saved preset', '0x3498DB', '0x3498DB', ''],
+    ['a saved color of its own', '#aabbcc', CUSTOM_COLOR, '#AABBCC'],
+  ])('with %s: its color pop-up has the one matching choice picked and the hex field to go with it', async (_name, color, picked, hex) => {
+    if (color) saved({ c: color });
+    const [presets, custom] = (await open(schemaOf({ c: def('color') })).popUp('edit')).components;
+    expect(presets.component.options.filter((o: any) => o.default).map((o: any) => o.value)).toEqual([picked]);
+    expect(custom.components[0].value).toBe(hex);
   });
 
   it('with a section and a setting that are null: names the section, logs the setting, shows the rest', async () => {
@@ -241,7 +267,7 @@ describe('the panel opens', () => {
 
   it('with conditions that are not conditions: shows the setting and leaves it enabled', async () => {
     const rule = { field: 'on', operator: 'equals', value: true };
-    for (const bad of ['on', 5, true, [], [rule], {}, { field: 'on' }, { field: 5, operator: 'isEmpty' }, { field: 'on', operator: 'is' }, { all: 'on' }, { any: 5 }, { all: ['on', 5] }]) {
+    for (const bad of ['on', 5, true, [], [rule], {}, { field: 'on' }, { field: 5, operator: 'isEmpty' }, { field: 'on', operator: 'is' }, { all: 'on' }, { any: 5 }, { all: ['on', 5] }, { all: [], any: 'on' }]) {
       const view = await open(schemaOf({ on: def('boolean', { order: 1 }), a: def('string', { conditions: { show: bad, disable: bad } }) })).show();
       expect(view.row('edit').map((button: any) => button.disabled)).toEqual([false]);
     }
@@ -254,13 +280,13 @@ describe('the panel opens', () => {
       expect(disabled).toBe(visible);
       return visible;
     };
-    for (const condition of [yes, { all: [yes, 'x'] }, { any: [no, yes] }, { all: 'x', any: [yes] }, { all: [] }, { all: [{ any: [yes] }] }]) expect(met(condition)).toBe(true);
+    for (const condition of [yes, { all: [yes, 'x'] }, { any: [no, yes] }, { all: 'x', any: [yes] }, { all: [] }, { all: null, any: [] }, { all: [{ any: [yes] }] }]) expect(met(condition)).toBe(true);
     for (const condition of [no, { all: [yes, no] }, { any: [no, 'x'] }, { all: [no], any: [yes] }]) expect(met(condition)).toBe(false);
   });
 
   it.each([
     [[ChannelType.GuildVoice, 99, 'GuildText', null, ChannelType.GuildText], [ChannelType.GuildVoice, ChannelType.GuildText]],
-    [[99, 'GuildText'], []], ['GuildText', []], [5, []], [[], []], [undefined, [ChannelType.GuildText]],
+    [[99, 'GuildText'], []], ['GuildText', []], [5, []], [[], []], [undefined, [ChannelType.GuildText]], [null, [ChannelType.GuildText]],
   ])('with channelTypes %j: its pop-up offers %j', async (channelTypes, offered) => {
     for (const type of ['channel', 'multiChannel']) {
       const menu = (await open(schemaOf({ a: def(type, { channelTypes }) })).popUp('edit')).components[0].component;

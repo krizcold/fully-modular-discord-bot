@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { createManagedRoutes, _setManagedTiming } from '../../src/webui/routes/managed';
 import type { BotManager } from '../../src/webui/botManager';
-import { hashNonce, NOTICE_TITLE, noticeEmbed, pinMessage } from '../../src/utils/ownerMessages';
+import { hashNonce, NOTICE_TITLE, noticeEmbed, pinMessage, readNewestNotice } from '../../src/utils/ownerMessages';
 import { _resetWebuiChoice, _setWebuiChoiceDeps } from '../../src/webui/utils/webuiDataReader';
 import { _resetOwnerChannel, ownerChannelState } from '../../src/webui/utils/ownerChannel';
 import { parseAddressList } from '../../src/utils/databaseAddress';
@@ -775,5 +775,18 @@ describe('NB24 test 7: the repeat', () => {
     const res = await post(call);
     expect(res.status).toBe(200);
     expect(res.body.posted).toBe(true);
+  });
+});
+
+describe('GET /api/managed/switch-notice', () => {
+  it('reads the notices itself while an earlier read of them still waits for Discord', async () => {
+    let reads = 0;
+    rest.on('get', dmRead, () => (++reads === 1 ? 'hang' : undefined));
+    rest.seed(DM, noticeMessage(2, 'M'));
+    const earlier = readNewestNotice();
+    await vi.waitFor(() => expect(reads).toBe(1));
+    const res = await fetch(`${app.url}/api/managed/switch-notice`, { headers: { 'x-bot-token': TOKEN } });
+    expect([res.status, await res.json()]).toEqual([200, { success: true, notice: { generation: 2, machines: ['M'], date: DATE } }]);
+    expect(await earlier).toMatchObject({ kind: 'failed' });
   });
 });
