@@ -6,7 +6,7 @@ import { PanelContext, PanelResponse } from '../../../types/panelTypes';
 import { DISCORD_EPHEMERAL_FLAG } from '../../../constants';
 import { getNavigationContext, storeNavigationContext, detectAccessMethodFromMessage } from './panelButtonHandler';
 import { panelSite, parseModalCustomId } from './panelCustomIds';
-import { tellPresser, withAutoDefer } from './panelAutoDefer';
+import { acknowledgeSilently, closePanelMessage, tellPresser, withAutoDefer } from './panelAutoDefer';
 import { answerWrites } from '../dataBackends/replyGate';
 import { refusedOnSharedPanel } from './panelUserGate';
 import { findReturnTargetInMessage } from './adminPanelReturn';
@@ -86,7 +86,7 @@ async function handleModalFromModalHandler(
   if (await refusedOnSharedPanel(panels.get(panelId), context, interaction)) return;
 
   try {
-    const { response, expired } = await withAutoDefer(interaction, handleModalInteraction(context, modalId));
+    const { response, expired, deferred } = await withAutoDefer(interaction, handleModalInteraction(context, modalId));
     if (expired) {
       console.warn(`[PanelModalHandler] ${site} acknowledged too late; the action ran`);
       return;
@@ -100,12 +100,19 @@ async function handleModalFromModalHandler(
         }
         // For a write that did not land the reply gate tells the presser, and the panel stays with its buttons.
         const landed = await answerWrites(interaction);
+        if (landed && response.closePanel) {
+          await closePanelMessage(interaction, 'PanelModalHandler', response.notification);
+          return;
+        }
         if (landed && !response.onlyPresser) await interaction.editReply(response);
         storeNavigationContext(interaction.message.id, context.navigationStack || [], context.accessMethod, context.returnTo);
         if (!landed) {
           console.log(`[PanelModalHandler] Modal ran, but its writes are not confirmed: ${site}`);
           return;
         }
+      } else if (response.closePanel) {
+        if (await answerWrites(interaction)) await closePanelMessage(interaction, 'PanelModalHandler', response.notification);
+        return;
       } else {
         // Modal came from slash command - use regular reply
         if (interaction.replied || interaction.deferred) {
@@ -131,6 +138,10 @@ async function handleModalFromModalHandler(
 
       console.log(`[PanelModalHandler] Modal handled successfully: ${site}`);
     } else {
+      if (!(await acknowledgeSilently(interaction, 'PanelModalHandler', deferred))) {
+        console.log(`[PanelModalHandler] Modal ran, but its writes are not confirmed: ${site}`);
+        return;
+      }
       console.log(`[PanelModalHandler] No response from modal handler: ${site}`);
     }
   } catch (error) {

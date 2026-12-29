@@ -2,8 +2,8 @@ import { ActionRowBuilder, ComponentType, DiscordAPIError, InteractionResponseTy
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async orig => (await import('../helpers/longConfirm')).longConfirm(await orig<any>()));
 
-import { answerWrites } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
-import { saveData } from '../../src/bot/internalSetup/utils/dataManager';
+import { answerWrites, truthText } from '../../src/bot/internalSetup/utils/dataBackends/replyGate';
+import { saveData, saveDataOutcome } from '../../src/bot/internalSetup/utils/dataManager';
 import buttonEvent from '../../src/bot/internalSetup/events/interactionCreate/buttonHandler';
 import dropdownEvent from '../../src/bot/internalSetup/events/interactionCreate/dropdownHandler';
 import modalEvent from '../../src/bot/internalSetup/events/interactionCreate/modalSubmitHandler';
@@ -11,7 +11,9 @@ import { registerPanelButtonHandler } from '../../src/bot/internalSetup/utils/pa
 import { registerPanelDropdownHandler } from '../../src/bot/internalSetup/utils/panel/panelDropdownHandler';
 import { registerPanelModalHandler } from '../../src/bot/internalSetup/utils/panel/panelModalHandler';
 import { handlerName, parseButtonCustomId, parseDropdownCustomId, parseModalCustomId } from '../../src/bot/internalSetup/utils/panel/panelCustomIds';
-import { callbackType, EPHEMERAL, rawButton, rawModal, rig, storeGuild, textOf } from '../helpers/gateRig';
+import { PanelManager } from '../../src/bot/internalSetup/utils/panelManager';
+import type { PanelContext, PanelOptions, PanelResponse } from '../../src/bot/types/panelTypes';
+import { callbackType, EPHEMERAL, notReadyGuild, rawButton, rawModal, rig, storeGuild, textOf } from '../helpers/gateRig';
 import { fakeClock } from '../helpers/readinessRig';
 
 // R13-J9 (notes/BT.md, "R1-J2 design sheet (L0): final, after the re-read", and review round 1's D8): the panel
@@ -147,6 +149,173 @@ describe('NB137: the log lines of a press', () => {
     await emit(button(), i => buttonEvent(client, i));
     expect(wire.map(textOf).filter(Boolean)).toEqual(['View', '\u274C Save not applied']);
     expect(wire[wire.length - 1].body.flags & EPHEMERAL).toBe(EPHEMERAL);
+  });
+});
+
+describe('NB167: null and closePanel from each handler', () => {
+  const NOTICE = { type: 'success', message: 'All done' } as const;
+  const TOLD = '\u2705 All done';
+  const { DeferredMessageUpdate: UPDATE, DeferredChannelMessageWithSource: THINKING, ChannelMessageWithSource: REPLY } = InteractionResponseType;
+  const KINDS = {
+    button: [registerPanelButtonHandler, buttonEvent, button, 'PanelButtonHandler'], menu: [registerPanelDropdownHandler, dropdownEvent, select, 'PanelDropdownHandler'],
+    'pop-up': [registerPanelModalHandler, modalEvent, () => modal(true), 'PanelModalHandler'],
+    'pop-up with no message': [registerPanelModalHandler, modalEvent, () => modal(false), 'PanelModalHandler'],
+  } as const;
+  type Kind = keyof typeof KINDS;
+  const PRESSES = ['button', 'menu', 'pop-up'] as const;
+  const COMMAND = 'pop-up with no message';
+  const ORIGINAL = '/messages/%40original';
+
+  /** One press whose handler answers so: every call as [method, callback type, text], a delete with what it deletes. */
+  function press(kind: Kind, answer: (interaction: any) => Promise<any>) {
+    const r = panelClient();
+    const [register, event, raw] = KINDS[kind];
+    (register as any)(r.client, (context: any) => answer(context.interaction), new Map());
+    const done = r.emit(raw(), i => (event as any)(r.client, i));
+    const calls = () => r.wire.map(c => (c.method === 'delete' ? ['delete', c.route.endsWith(ORIGINAL)] : [c.method, callbackType(c), textOf(c)]));
+    return { ...r, done, calls };
+  }
+
+  it.each(PRESSES.flatMap(kind => [[kind, null], [kind, undefined]] as const))('a %s whose handler answers %s is acknowledged, and nothing is sent', async (kind, answer) => {
+    const at = press(kind, async () => answer);
+    expect((await at.done).error).toBeUndefined();
+    expect(at.calls()).toEqual([['post', UPDATE, undefined]]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it.each([...PRESSES, COMMAND] as const)('a %s whose handler replied itself and answers null gets nothing more', async kind => {
+    const at = press(kind, async i => { await i.reply({ content: 'Mine', flags: EPHEMERAL }); return null; });
+    await at.done;
+    expect(at.calls()).toEqual([['post', REPLY, 'Mine']]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('null from a pop-up with no message leaves no reply behind', async () => {
+    const at = press(COMMAND, async () => null);
+    await at.done;
+    expect(at.calls()).toEqual([['post', THINKING, undefined], ['delete', true]]);
+    expect(at.wire[0].body.data.flags & EPHEMERAL).toBe(EPHEMERAL);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('null from a slow pop-up with no message removes the reply the acknowledgement left, unless the handler filled it', async () => {
+    fakeClock();
+    for (const fills of [false, true]) {
+      const at = press(COMMAND, async i => {
+        await sleep(2800);
+        if (fills) await i.editReply('Mine');
+        return null;
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      await at.done;
+      expect(at.calls()).toEqual([['post', THINKING, undefined], fills ? ['patch', undefined, 'Mine'] : ['delete', true]]);
+    }
+  });
+
+  it('null from a pop-up with no message keeps a reply the handler deferred itself', async () => {
+    const at = press(COMMAND, async i => { await i.deferReply(); return null; });
+    await at.done;
+    expect(at.calls()).toEqual([['post', THINKING, undefined]]);
+  });
+
+  it('an empty reply that cannot be removed is logged, and the member is told no failure', async () => {
+    const at = press(COMMAND, async () => null);
+    const refused = new Error('no');
+    at.control.onSend = () => { at.control.failNext = refused; };
+    await at.done;
+    expect(at.calls()).toEqual([['post', THINKING, undefined]]);
+    expect(error.mock.calls).toEqual([['[PanelModalHandler] Failed to remove the empty reply:', refused]]);
+  });
+
+  it.each([...PRESSES, COMMAND] as const)('a %s whose handler answers null after a write that was not saved tells the member that once, and it stays', async kind => {
+    for (const replies of [false, true]) {
+      const at = press(kind, async i => {
+        saveDataOutcome('x.json', notReadyGuild(), { v: 1 });
+        if (replies) await i.reply({ content: 'Saved', flags: EPHEMERAL });
+        return null;
+      });
+      expect((await at.done).error).toBeUndefined();
+      expect(at.calls().map(call => call[2]).filter(Boolean)).toEqual([truthText('not-ready', false)]);
+      const told = at.wire[at.wire.length - 1].body;
+      expect((told.data ?? told).flags & EPHEMERAL).toBe(EPHEMERAL);
+      expect(at.wire.some(c => c.method === 'delete')).toBe(false);
+    }
+    const lines = (console.log as unknown as MockInstance).mock.calls.map(call => String(call[0]));
+    expect(lines.filter(line => line.startsWith(`[${KINDS[kind][3]}]`) && line.includes('ran, but its writes are not confirmed: '))).toHaveLength(2);
+    expect(error.mock.calls.filter(call => String(call[0]).startsWith('[Panel'))).toEqual([]);
+  });
+
+  it.each([...PRESSES, COMMAND] as const)('a %s whose handler answers null waits for its write, and once it is saved nothing is shown', async kind => {
+    fakeClock();
+    const { store, options } = await storeGuild();
+    store.holding = true;
+    const at = press(kind, async () => { saveData('x.json', options, { v: 1 }); return null; });
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(at.calls()).toEqual([['post', kind === COMMAND ? THINKING : UPDATE, undefined]]);
+    store.release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await at.done).error).toBeUndefined();
+    expect(at.calls()).toEqual(kind === COMMAND ? [['post', THINKING, undefined], ['delete', true]] : [['post', UPDATE, undefined]]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it.each(PRESSES)('a %s that closes the panel tells its notice, then deletes the panel; a silent one only deletes it', async kind => {
+    for (const silent of [false, true]) {
+      const at = press(kind, async () => ({ closePanel: true, notification: { ...NOTICE, silent } }));
+      await at.done;
+      expect(at.calls()).toEqual([['post', UPDATE, undefined], ...(silent ? [] : [['post', undefined, TOLD]]), ['delete', true]]);
+      if (!silent) expect(at.wire[1].body.flags & EPHEMERAL).toBe(EPHEMERAL);
+    }
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a pop-up with no message that closes has no panel to delete: its notice is the reply, and a silent one leaves none', async () => {
+    for (const silent of [false, true]) {
+      const at = press(COMMAND, async () => ({ closePanel: true, notification: { ...NOTICE, silent } }));
+      await at.done;
+      expect(at.calls()).toEqual([['post', THINKING, undefined], silent ? ['delete', true] : ['post', undefined, TOLD]]);
+      expect(at.wire[0].body.data.flags & EPHEMERAL).toBe(EPHEMERAL);
+    }
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it.each(PRESSES)('a %s whose panel Discord does not delete says so in the log alone', async kind => {
+    const at = press(kind, async () => ({ closePanel: true }));
+    const refused = new Error('no');
+    at.control.onSend = () => { at.control.failNext = refused; };
+    await at.done;
+    expect(at.calls()).toEqual([['post', UPDATE, undefined]]);
+    expect(error.mock.calls).toEqual([[`[${KINDS[kind][3]}] Failed to delete panel:`, refused]]);
+  });
+
+  it.each(['menu', 'pop-up', COMMAND] as const)('a %s that closes with a write that was not saved tells that, and the panel stays', async kind => {
+    for (const silent of [false, true]) {
+      const at = press(kind, async () => {
+        saveDataOutcome('x.json', notReadyGuild(), { v: 1 });
+        return { closePanel: true, notification: { ...NOTICE, silent } };
+      });
+      await at.done;
+      expect(at.calls().map(call => call[2]).filter(Boolean)).toEqual([truthText('not-ready', false)]);
+      expect(at.wire.some(c => c.method === 'delete')).toBe(false);
+    }
+  });
+
+  // The types on the left are part of the case: module code uses a menu's and a pop-up's result without a null check.
+  it('the panel manager passes null on from each handler without an error', async () => {
+    const nothing = null as unknown as PanelResponse;
+    const own: PanelOptions = {
+      id: 'own', name: 'Own', description: '', callback: async () => ({ content: 'View' }),
+      handleButton: async () => null, handleDropdown: async () => nothing, handleModal: async () => nothing,
+    };
+    const manager = new PanelManager({} as Client);
+    manager.registerPanel(own);
+    const context: PanelContext = { client: {} as Client, interaction: null, panelId: 'own', userId: 'web-ui-owner', accessMethod: 'web_ui' };
+    const fromMenu: PanelResponse = await own.handleDropdown!(context, ['a']);
+    const fromPopUp: PanelResponse = await own.handleModal!(context, 'm');
+    const menu: PanelResponse = await manager.handleDropdownInteraction(context, ['a']);
+    const others = [await manager.handleButtonInteraction(context, 'go'), await manager.handleModalInteraction(context, 'm')];
+    expect([fromMenu, fromPopUp, menu, ...others]).toEqual([null, null, null, null, null]);
+    expect(error).not.toHaveBeenCalled();
   });
 });
 

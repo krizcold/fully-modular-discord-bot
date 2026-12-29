@@ -10,7 +10,7 @@ import { getPersistentPanel, updatePersistentPanelState, isActiveInstance } from
 import { createTitledContainer, createText, V2Colors } from './v2';
 import { panelSite, parseButtonCustomId } from './panelCustomIds';
 import { logLostAnswer } from '../lostAnswer';
-import { tellLateForm, tellPresser, withAutoDefer } from './panelAutoDefer';
+import { acknowledgeSilently, closePanelMessage, tellLateForm, tellPresser, withAutoDefer } from './panelAutoDefer';
 import { answerWrites } from '../dataBackends/replyGate';
 import { refusedOnSharedPanel } from './panelUserGate';
 import { PanelReturnTarget, findReturnTargetInMessage, parsePersistentWarningId } from './adminPanelReturn';
@@ -263,7 +263,7 @@ async function handleButtonFromButtonHandler(
 
   try {
     // A modal must be the first response, so the handler races the auto-defer instead of deferring at once.
-    const { response, expired } = await withAutoDefer<PanelResponse | null>(interaction, handleButtonInteraction(context, buttonId));
+    const { response, expired, deferred } = await withAutoDefer<PanelResponse | null>(interaction, handleButtonInteraction(context, buttonId));
     if (expired) {
       console.warn(`[PanelButtonHandler] ${site} acknowledged too late; the action ran`);
       return;
@@ -288,14 +288,7 @@ async function handleButtonFromButtonHandler(
 
     // Check if panel should be closed (delete the ephemeral message)
     if (response && 'closePanel' in response && response.closePanel) {
-      // Send notification as followUp BEFORE deleting (if present and not silent)
-      // Silent notifications skip the Discord ephemeral message (Web-UI still shows popup)
-      await tellPresser(interaction, 'PanelButtonHandler', response.notification);
-      try {
-        await interaction.deleteReply();
-      } catch (deleteError) {
-        console.error(`[PanelButtonHandler] Failed to delete panel:`, deleteError);
-      }
+      await closePanelMessage(interaction, 'PanelButtonHandler', response.notification);
       return;
     }
 
@@ -312,6 +305,10 @@ async function handleButtonFromButtonHandler(
 
       console.log(`[PanelButtonHandler] Button handled successfully: ${site}`);
     } else {
+      if (!(await acknowledgeSilently(interaction, 'PanelButtonHandler', deferred))) {
+        console.log(`[PanelButtonHandler] Button ran, but its writes are not confirmed: ${site}`);
+        return;
+      }
       console.log(`[PanelButtonHandler] No response from button handler: ${site}`);
     }
   } catch (error) {

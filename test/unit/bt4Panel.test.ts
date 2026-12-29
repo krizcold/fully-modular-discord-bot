@@ -137,6 +137,30 @@ describe('a panel run with no write', () => {
     expect(broadcasts).toEqual([]);
   });
 
+  it.each(ACTIONS.slice(1))('NB167: %s whose handler answers null shows the presser the panel as it is now, and no other viewer gets it', async (type, name) => {
+    let drawnFor: unknown;
+    const callback = async (context: any) => { drawnFor = context.channelId; return VIEW; };
+    const pm = panels(panel('nul', { [name]: async () => null, callback }));
+    expect(await runPanelAction(type, { ...request(type, 'nul'), channelId: '600' }, pm)).toEqual({ success: true, data: { content: 'View' } });
+    expect(drawnFor).toBe('600');
+    expect(broadcasts).toEqual([]);
+  });
+
+  it('NB167: a pop-up that a menu handler opens itself before it answers null is shown, and its submit is checked against it', async () => {
+    const modal = new ModalBuilder().setCustomId('panel_own_modal_f').setTitle('Form').addComponents(
+      new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('t').setLabel('T').setStyle(TextInputStyle.Short)),
+    );
+    const pm = panels(panel('own', {
+      handleDropdown: async context => { await context.interaction.showModal(modal); return null; },
+      handleModal: async () => VIEW,
+    }));
+    const answer: any = await runPanelAction('panel:dropdown', request('panel:dropdown', 'own'), pm);
+    expect(answer.data.modal.title).toBe('Form');
+    const submit = (field: string) => runPanelAction('panel:modal', { panelId: 'own', userId: OWNER, modalId: 'f', fields: { [field]: 'x', [`_type_${field}`]: 4 } }, pm);
+    expect(await submit('other')).toMatchObject({ success: false, error: expect.stringContaining('Open the pop-up again') });
+    expect(await submit('t')).toEqual({ success: true, data: { content: 'View' } });
+  });
+
   it('NB134: a pop-up opens only for the one who pressed: its answer carries no live update', async () => {
     for (const type of ['panel:dropdown', 'panel:modal', 'panel:button'] as const) {
       const modal = new ModalBuilder().setCustomId('panel_p_modal_f').setTitle('Form').addComponents(

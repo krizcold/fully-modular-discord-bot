@@ -335,6 +335,8 @@ export class PanelManager {
 
   /**
    * Handle dropdown interaction within a panel
+   * The types let only a button handler return null, so that module code which calls a menu or pop-up handler can use
+   * its result as it is; at run time a null from any of the three passes through without an error.
    */
   public async handleDropdownInteraction(context: PanelContext, values: string[], dropdownId?: string): Promise<PanelResponse> {
     const panel = this.getPanel(context.panelId);

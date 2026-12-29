@@ -347,8 +347,7 @@ export async function handlePersistentPanelButton(
 
   let response = await panel.handleButton(context, buttonId);
 
-  // If handler returned null, it handled the interaction directly (e.g., file download)
-  if (response === null) {
+  if (!response) {
     return null;
   }
 
@@ -390,6 +389,10 @@ export async function handlePersistentPanelModal(
   }
 
   let response = await panel.handleModal(context, modalId);
+
+  if (!response) {
+    return null;
+  }
 
   response = injectReturnButtonIfNeeded(response, context);
 

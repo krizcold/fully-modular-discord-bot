@@ -7,7 +7,7 @@ import { DISCORD_EPHEMERAL_FLAG } from '../../../constants';
 import { getNavigationContext, storeNavigationContext, detectAccessMethodFromMessage } from './panelButtonHandler';
 import { isActiveInstance } from './persistentPanelStorage';
 import { panelSite, parseDropdownCustomId } from './panelCustomIds';
-import { tellLateForm, tellPresser, withAutoDefer } from './panelAutoDefer';
+import { acknowledgeSilently, closePanelMessage, tellLateForm, tellPresser, withAutoDefer } from './panelAutoDefer';
 import { answerWrites } from '../dataBackends/replyGate';
 import { refusedOnSharedPanel } from './panelUserGate';
 import { findReturnTargetInMessage } from './adminPanelReturn';
@@ -17,7 +17,7 @@ import { findReturnTargetInMessage } from './adminPanelReturn';
  */
 export function registerPanelDropdownHandler(
   client: Client,
-  handleDropdownInteraction: (context: PanelContext, values: string[], dropdownId?: string) => Promise<PanelResponse>,
+  handleDropdownInteraction: (context: PanelContext, values: string[], dropdownId?: string) => Promise<PanelResponse | null>,
   panels: Map<string, any>
 ): void {
   console.log('[PanelDropdownHandler] Registering panel dropdown handler for prefix: panel');
@@ -51,7 +51,7 @@ function extractSelectValues(interaction: AnySelectMenuInteraction): string[] {
  */
 async function handleDropdownFromDropdownHandler(
   interaction: AnySelectMenuInteraction,
-  handleDropdownInteraction: (context: PanelContext, values: string[], dropdownId?: string) => Promise<PanelResponse>,
+  handleDropdownInteraction: (context: PanelContext, values: string[], dropdownId?: string) => Promise<PanelResponse | null>,
   panels: Map<string, any>
 ): Promise<void> {
   const customId = interaction.customId;
@@ -128,7 +128,7 @@ async function handleDropdownFromDropdownHandler(
   const values = extractSelectValues(interaction);
 
   try {
-    const { response, expired } = await withAutoDefer(interaction, handleDropdownInteraction(context, values, dropdownId));
+    const { response, expired, deferred } = await withAutoDefer(interaction, handleDropdownInteraction(context, values, dropdownId));
     if (expired) {
       console.warn(`[PanelDropdownHandler] ${site} acknowledged too late; the action ran`);
       return;
@@ -149,6 +149,10 @@ async function handleDropdownFromDropdownHandler(
     if (response) {
       // For a write that did not land the reply gate tells the presser, and the panel stays with its menus.
       const landed = await answerWrites(interaction);
+      if (landed && response.closePanel) {
+        await closePanelMessage(interaction, 'PanelDropdownHandler', response.notification);
+        return;
+      }
       if (landed && response.onlyPresser) {
         if (!interaction.replied && !interaction.deferred) await interaction.deferUpdate();
       } else if (landed) {
@@ -165,6 +169,10 @@ async function handleDropdownFromDropdownHandler(
 
       console.log(`[PanelDropdownHandler] Dropdown handled successfully: ${site}`);
     } else {
+      if (!(await acknowledgeSilently(interaction, 'PanelDropdownHandler', deferred))) {
+        console.log(`[PanelDropdownHandler] Dropdown ran, but its writes are not confirmed: ${site}`);
+        return;
+      }
       console.log(`[PanelDropdownHandler] No response from dropdown handler: ${site}`);
     }
   } catch (error) {

@@ -288,6 +288,16 @@ describe('NB144: a press in Discord', () => {
     }
   });
 
+  it('NB167: that sends a form holding the Close the panel block tells its notice and deletes the panel', async () => {
+    state.plugins = [plugin({}, [{
+      id: 'last', type: 'form', formId: 'last', title: 'Last', fields: [{ id: 'a', label: 'A', required: false }],
+      actions: [{ type: 'notify', kind: 'success', text: 'All done' }, { type: 'closePanel' }],
+    }])];
+    const calls = await discord(EPHEMERAL).submit('last');
+    expect(calls.map(c => [c.method, callbackType(c)])).toEqual([['post', InteractionResponseType.DeferredMessageUpdate], ['post', undefined], ['delete', undefined]]);
+    expect(textOf(calls[1])).toContain('All done');
+  });
+
   it('that puts a page on the member\'s own panel still edits it', async () => {
     const calls = await discord(EPHEMERAL).press('page');
     expect(calls.map(c => c.method)).toEqual(['post', 'patch', 'post']);

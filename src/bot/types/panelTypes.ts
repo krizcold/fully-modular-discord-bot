@@ -89,7 +89,7 @@ export interface PanelResponse {
   modal?: ModalBuilder;
 
   // Close panel - when true, the panel system will close/delete the panel
-  // For Discord: calls interaction.deleteReply() to remove the ephemeral message
+  // For Discord: calls interaction.deleteReply() to remove the panel's message, after a button, a menu or a pop-up
   // For Web-UI: returns to panel list
   closePanel?: boolean;
 
@@ -187,8 +187,12 @@ export interface PanelOptions {
   // A log line names a declared one whole, or else the id's first word, and never what follows it
   handlerNames?: string[];
 
+  // A button handler may return null: it answered the interaction itself (e.g., a file download) or wants no change.
+  // Discord gets only the acknowledgement, and the presser is told of a write that did not land; the web UI, where a
+  // handler's own replies are not sent, shows the panel as its callback draws it, or the pop-up the handler opened.
+  // A null from a menu or pop-up handler is taken the same way at run time, though their types do not offer it
+
   // Button interaction handlers
-  // Return null if the interaction was handled directly (e.g., file downloads)
   handleButton?: (context: PanelContext, buttonId: string) => Promise<PanelResponse | null>;
   
   // Dropdown interaction handlers

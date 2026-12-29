@@ -162,18 +162,21 @@ function createWebUIContext(
 /**
  * Execute a panel callback and serialize the response for Web-UI
  * @param broadcast - If true, the response carries the live update for all WebSocket clients
+ * @param onNull - The answer to a handler that returned null
  */
 async function executeWebUIPanel(
   panel: PanelOptions,
   context: PanelContext,
   callback: (context: PanelContext) => Promise<any>,
   broadcast: boolean = false,
-  onModal?: (modal: ModalBuilder) => void
+  onModal?: (modal: ModalBuilder) => void,
+  onNull?: () => Promise<WebUIResponse<SerializedPanelResponse>>
 ): Promise<WebUIResponse<SerializedPanelResponse>> {
   try {
     const response = await callback(context);
+    if (!response && onNull) return await onNull();
     if (response?.modal instanceof ModalBuilder) onModal?.(response.modal);
-    if (broadcast && response?.onlyPresser) return unchangedPanel(response.onlyPresser);
+    if (broadcast && response.onlyPresser) return unchangedPanel(response.onlyPresser);
 
     // Check if panel should be closed (return to panel list in Web-UI)
     if (response && response.closePanel) {
@@ -395,7 +398,7 @@ export class PanelWebUIAdapter {
 
         // No registered handler found or handler didn't produce result
         // Re-execute the panel to get current state
-        return await this.executePanelForWebUI(panelId, userId, guildId, navigationStack);
+        return await this.executePanelForWebUI(panelId, userId, guildId, navigationStack, channelId);
       }
 
       if (response.onlyPresser) return unchangedPanel(response.onlyPresser);
@@ -464,8 +467,10 @@ export class PanelWebUIAdapter {
       };
     }
 
-    // Create context for permission checking with navigation stack and channelId
-    const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, undefined, channelId);
+    const modalCapture: ModalCapture = { modal: null };
+
+    // Create context for permission checking with navigation stack, modal capture and channelId
+    const context = createWebUIContext(this.client, panelId, userId, guildId, undefined, navigationStack, modalCapture, channelId);
 
     // Check permissions
     const refusal = await webMemberRefusal(panel, context);
@@ -490,7 +495,11 @@ export class PanelWebUIAdapter {
 
     // Pass both values and parsed dropdownId to the panel handler
     // Broadcast=true: dropdown changes should be visible to other users viewing this panel
-    return await executeWebUIPanel(panel, context, (ctx) => panel.handleDropdown!(ctx, values, parsedDropdownId), true, m => this.rememberModal(panelId, guildId, userId, m));
+    return await executeWebUIPanel(panel, context, (ctx) => panel.handleDropdown!(ctx, values, parsedDropdownId), true, m => this.rememberModal(panelId, guildId, userId, m), async () => {
+      if (!modalCapture.modal) return this.executePanelForWebUI(panelId, userId, guildId, navigationStack, channelId);
+      this.rememberModal(panelId, guildId, userId, modalCapture.modal);
+      return { success: true, data: { modal: serializeModal(modalCapture.modal) } as SerializedPanelResponse };
+    });
   }
 
   /**
@@ -548,7 +557,8 @@ export class PanelWebUIAdapter {
     }
 
     // Broadcast=true: modal submissions may change panel state visible to other users
-    return await executeWebUIPanel(panel, context, (ctx) => panel.handleModal!(ctx, modalId), true, m => this.rememberModal(panelId, guildId, userId, m));
+    return await executeWebUIPanel(panel, context, (ctx) => panel.handleModal!(ctx, modalId), true, m => this.rememberModal(panelId, guildId, userId, m),
+      () => this.executePanelForWebUI(panelId, userId, guildId, navigationStack, channelId));
   }
 
   /**

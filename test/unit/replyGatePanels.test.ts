@@ -391,6 +391,21 @@ describe('a persistent panel button', () => {
     expect(wire.map(textOf)).toEqual([truthText('not-ready', false)]);
   });
 
+  it('NB167: a button or pop-up handler that answers null or nothing sends nothing and edits no message', async () => {
+    const { client, wire, emit } = rig();
+    const panel = (answer: unknown) => ({ id: 'nul', name: 'p', persistent: true, handleButton: async () => answer, handleModal: async () => answer });
+    for (const answer of [null, undefined]) {
+      for (const handle of [handlePersistentPanelButton, handlePersistentPanelModal]) {
+        const { error } = await emit(rawButton(`pn-${answer}-${handle.name}`), async i => {
+          const context = { client, interaction: i, panelId: 'nul', userId: '13', guildId: null, accessMethod: 'direct_command', navigationStack: [] };
+          expect(await handle(context as never, panel(answer) as never, 'go')).toBeNull();
+        });
+        expect(error).toBeUndefined();
+      }
+    }
+    expect(wire).toEqual([]);
+  });
+
   it('a handler that saves and returns a modal can still show it, and the shared message is left as it was', async () => {
     const { wire, emit } = rig();
     const { guildId, store, options } = await storeGuild();
