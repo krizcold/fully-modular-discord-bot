@@ -315,7 +315,7 @@ export class WebSocketManager {
    */
   private cleanupClient(ws: WebSocket): void {
     // Remove from clients set
-    this.clients.delete(ws);
+    const counted = this.clients.delete(ws);
     this.devClients.delete(ws);
     if (this.devClients.size === 0 && this.devCheck) {
       clearInterval(this.devCheck);
@@ -329,7 +329,8 @@ export class WebSocketManager {
       this.clientHeartbeats.delete(ws);
     }
 
-    console.log(`[WebSocket] Client cleaned up. Total clients: ${this.clients.size}`);
+    // A client the bot closes itself comes here again on its close event.
+    if (counted) console.log(`[WebSocket] Client cleaned up. Total clients: ${this.clients.size}`);
   }
 
   /**

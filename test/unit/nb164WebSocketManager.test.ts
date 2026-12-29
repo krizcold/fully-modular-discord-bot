@@ -192,6 +192,8 @@ describe('a signed-in dev', () => {
     vi.advanceTimersByTime(5_000);
     await until(() => client.ended !== null, 'the client was closed');
     expect(client.ended).toEqual({ code: 1008, reason: 'Sign-in ended' });
+    await until(() => connected === 0, 'its close was logged');
+    expect(lines.slice(3)).toEqual(['[WebSocket] Client cleaned up. Total clients: 0', '[WebSocket] Client disconnected']);
   });
 
   it('who left is not asked about again, and one who came later is asked about once per check', async () => {
@@ -219,5 +221,7 @@ describe('a signed-in dev', () => {
     expect(manager.getClientCount()).toBe(1);
     await until(() => dev.ended !== null, 'the dev was cut');
     expect([dev.ended!.code, other.ws.readyState]).toEqual([1006, WebSocket.OPEN]);
+    await until(() => connected === 1, 'its close was logged');
+    expect(lines.filter(line => line.startsWith('[WebSocket] Client cleaned up.'))).toEqual(['[WebSocket] Client cleaned up. Total clients: 1']);
   });
 });

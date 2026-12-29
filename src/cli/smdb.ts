@@ -52,7 +52,8 @@ Global flags:
   --wait            block on the terminal WebSocket event for async verbs (install/uninstall)
   --timeout S       seconds before --wait / wait / SSE gives up
   --stdin           read the request body (one JSON value, at most 64 KiB) from stdin in place of --body,
-                    so a key or token never shows in the process list
+                    so a key or token never shows in the process list; a pop-up's submit, sent with
+                    api POST /api/panels/modal, takes at most 16 KiB
 
 The appstore repo-*, credentials* and keyfiles verbs, backups restore --no-wait and backups restore-file print one
 line {"status":<HTTP status or null>,"body":<the answer>}; status null means no whole answer came, so the outcome

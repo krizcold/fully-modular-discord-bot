@@ -9,7 +9,7 @@ import express, { Router, Request, Response } from 'express';
 import { BotManager } from '../botManager';
 import { IPC_TIMEOUT_MODULE_OP_MS } from '../constants';
 
-/** Plugin bodies pass the server's 10kb JSON limit under their own content type. */
+/** Plugin bodies pass the server's JSON limit under their own content type. */
 export const PLUGIN_CONTENT_TYPE = 'application/x-plugin+json';
 const PLUGIN_BODY_LIMIT = '256kb';
 const PLUGIN_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

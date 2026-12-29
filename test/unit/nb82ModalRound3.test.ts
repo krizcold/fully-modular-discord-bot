@@ -295,14 +295,13 @@ describe('4: the size a web submit carries', () => {
       req.end(body);
     });
 
-    it('a 14 KB pop-up submit is read, the same body to another route is refused, and one over 16 KiB is refused', async () => {
+    it('a 14 KB pop-up submit is read, and one over 16 KiB is refused', async () => {
       const modal = await post('/api/panels/modal', 14 * 1024);
       expect(modal.status).toBe(400);
       expect(modal.text).toContain('Invalid panel ID format');
-      for (const refused of [await post('/api/panels/button', 14 * 1024), await post('/api/panels/modal', MAX_BODY_BYTES)]) {
-        expect(refused.status).toBeGreaterThanOrEqual(400);
-        expect(refused.text).not.toContain('Invalid panel ID format');
-      }
+      const refused = await post('/api/panels/modal', MAX_BODY_BYTES);
+      expect(refused.status).toBe(413);
+      expect(refused.text).not.toContain('Invalid panel ID format');
     });
   });
 });

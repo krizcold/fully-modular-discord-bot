@@ -356,7 +356,7 @@ describe('2 and 3: the pop-up submit routes take 16 KiB and answer 413 over it',
 
   it("another member route keeps its 10 KB limit", async () => {
     const out = await call(await signIn(), '/guild/api/panels/execute', bodyOf(12 * 1024));
-    expect(out.status).toBeGreaterThanOrEqual(400);
+    expect([out.status, out.json]).toEqual([413, { success: false, error: 'This request is larger than the 10 KB the bot takes, so nothing was changed.' }]);
     expect(sent).toEqual([]);
   });
 

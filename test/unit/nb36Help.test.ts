@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-// The smdb help lists `data provision`. smdb.ts runs its main() when imported, so argv, stdout, stderr and exit are
-// replaced before the import (vi.hoisted runs first) and put back after it.
+// The smdb help lists `data provision` and says how large a body --stdin takes. smdb.ts runs its main() when imported,
+// so argv, stdout, stderr and exit are replaced before the import (vi.hoisted runs first) and put back after it.
 
 const cap = vi.hoisted(() => {
   const state = {
@@ -23,6 +23,8 @@ const cap = vi.hoisted(() => {
 });
 
 import '../../src/cli/smdb';
+import { STDIN_BODY_MAX } from '../../src/cli/commands';
+import { MAX_BODY_BYTES } from '../../src/bot/internalSetup/utils/panelRequestShape';
 
 afterAll(() => {
   process.argv = cap.argv;
@@ -38,5 +40,13 @@ describe('smdb --help', () => {
     const data = lines.findIndex(l => l.startsWith('Data:'));
     const backups = lines.findIndex(l => l.startsWith('Backups:'));
     expect(lines.slice(data, backups).join('\n')).toContain('data provision   (creates an empty store in the database DATA_BACKEND_URL names, without serving it)');
+  });
+
+  it('names the sizes of a body sent with --stdin', () => {
+    const lines = cap.out.split('\n');
+    const at = lines.findIndex(l => l.startsWith('  --stdin '));
+    const text = lines.slice(at, at + 3).join(' ').replace(/ +/g, ' ');
+    expect(text).toContain(`at most ${STDIN_BODY_MAX / 1024} KiB) from stdin`);
+    expect(text).toContain(`api POST /api/panels/modal, takes at most ${MAX_BODY_BYTES / 1024} KiB`);
   });
 });

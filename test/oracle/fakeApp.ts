@@ -45,10 +45,9 @@ export interface FakeAppOptions {
   sharedCompare?: boolean;
 }
 
-// express.json({ limit: '10kb' }) in webui/server.ts; the app's own error
-// handler there answers it 500, never 413.
-const BODY_LIMIT = 10 * 1024;
-export const TOO_LARGE = { error: 'An error occurred', message: 'request entity too large' };
+// The socket app's express.json({ limit: '64kb' }) in webui/server.ts, and what its error handler answers.
+const BODY_LIMIT = 64 * 1024;
+export const TOO_LARGE = { success: false, error: 'This request is larger than the 64 KB the bot takes, so nothing was changed.' };
 
 export const FAKE_SCHEMA = [
   'CREATE SCHEMA IF NOT EXISTS smdb_data',
@@ -244,7 +243,7 @@ export async function startFakeApp(options: FakeAppOptions): Promise<{ url: stri
       }
       send(404, { success: false, error: 'no route' });
     } catch (error) {
-      if (error instanceof TooLarge) return send(500, TOO_LARGE);
+      if (error instanceof TooLarge) return send(413, TOO_LARGE);
       send(500, { success: false, error: error instanceof Error ? error.message : String(error) });
     }
   });

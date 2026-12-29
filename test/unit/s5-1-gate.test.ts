@@ -971,13 +971,10 @@ describe('test 18: the size of a body', () => {
     expect([modal.status, modal.json.error]).toEqual([413, expect.stringContaining('16 KB')]);
   });
 
-  it('a body that is no JSON is not answered as one that is too large', async () => {
+  it('a body that is no JSON is answered 400 with a text that says so', async () => {
     const signed = await signIn();
     const out = await send({ method: 'POST', url: '/api/bot/start', headers: signed.headers, body: '{not json' });
-    expect(out.status).toBeGreaterThanOrEqual(400);
-    expect(out.status).not.toBe(413);
-    expect(out.json.error).toEqual(expect.stringMatching(/\S/));
-    expect(out.json.error).not.toMatch(/larger|too large/i);
+    expect([out.status, out.json]).toEqual([400, { success: false, error: "This request's body is not a valid JSON object or list, so nothing was changed." }]);
     expect(reached).toEqual([]);
   });
 

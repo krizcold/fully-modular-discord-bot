@@ -27,8 +27,9 @@ describe('answers, content and logs', () => {
     expect(classifyAnswer(503, { success: false, error: 'guild temporarily unavailable' }).definite).toBe(false);
     expect(classifyAnswer(503, { success: false, error: 'this node switched databases while saving; whether the write was carried over is unknown, so reload the data to check' }).definite).toBe(false);
     expect(classifyAnswer(500, { success: false, error: 'IPC timeout' }).definite).toBe(false);
-    // The app's error handler, oversize bodies included, is judged as possibly applied.
-    expect(classifyAnswer(500, { error: 'An error occurred', message: 'request entity too large' }).definite).toBe(false);
+    // The app's error handler is judged as possibly applied; a body it refuses for its size never reached a route.
+    expect(classifyAnswer(500, { error: 'An error occurred' }).definite).toBe(false);
+    expect(classifyAnswer(413, { success: false, error: 'This request is larger than the 64 KB the bot takes, so nothing was changed.' })).toEqual({ cls: 'REFUSED', definite: true });
     // A committed answer whose body was lost is not claimed as committed.
     expect(classifyAnswer(200, null)).toEqual({ cls: 'REFUSED', definite: false });
   });

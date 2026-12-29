@@ -89,10 +89,16 @@ function pageHeaders(app: Express): void {
   });
 }
 
-const panelTooLarge = (urlPath: string): string | null => (isPanelSubmitPath(urlPath) ? PANEL_SUBMIT_TOO_LARGE : null);
+/** `limitBytes` is the limit of the parser that refused the body: some routes have one of their own. */
+function requestTooLarge(urlPath: string, limitBytes: number, taker: 'bot' | 'site' = 'bot'): string {
+  if (isPanelSubmitPath(urlPath)) return PANEL_SUBMIT_TOO_LARGE;
+  return `This request is larger than the ${limitBytes / 1024} KB the ${taker} takes, so nothing was changed.`;
+}
+
+const NOT_JSON = "This request's body is not a valid JSON object or list, so nothing was changed.";
 
 // Sanitized so a client learns nothing of the failure; the log has the context.
-function answerErrors(app: Express, tooLarge: (urlPath: string, limitBytes: number) => string | null = panelTooLarge): void {
+function answerErrors(app: Express, tooLarge: (urlPath: string, limitBytes: number) => string = requestTooLarge): void {
   app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
     console.error('[WebUI] Error:', {
       message: err.message,
@@ -102,9 +108,12 @@ function answerErrors(app: Express, tooLarge: (urlPath: string, limitBytes: numb
       ip: req.ip
     });
     const { type, limit } = err as { type?: string; limit?: number };
-    const text = type === 'entity.too.large' ? tooLarge(req.originalUrl.split('?')[0], Number(limit)) : null;
-    if (text) {
-      res.status(413).json({ success: false, error: text });
+    if (type === 'entity.too.large') {
+      res.status(413).json({ success: false, error: tooLarge(req.originalUrl.split('?')[0], Number(limit)) });
+      return;
+    }
+    if (type === 'entity.parse.failed') {
+      res.status(400).json({ success: false, error: NOT_JSON });
       return;
     }
     const isProduction = process.env.NODE_ENV === 'production';
@@ -314,10 +323,9 @@ export function createOwnerApi(botManager: BotManager, migration: MigrationServi
 export function createSocketApp(botManager: BotManager, migration: MigrationService, ownerApi: Router = createOwnerApi(botManager, migration)): Express {
   const app = express();
 
-  // A file that holds keys and a module's keys take the 64 KiB a body sent through smdb on stdin may have.
-  app.use(['/api/keyfiles', '/api/appstore/credentials'], express.json({ limit: '64kb' }));
   app.use('/api/panels/modal', panelSubmitJson());
-  app.use(express.json({ limit: '10kb' }));
+  // The most smdb sends of a body read with --stdin (STDIN_BODY_MAX), which any route may be given.
+  app.use(express.json({ limit: '64kb' }));
 
   noStoreForApi(app);
   logRequests(app);
@@ -337,12 +345,11 @@ const CONFIG_SAVE_PATHS = ['/api/config/update', '/api/config/data/update'];
 /** A config or data file as large as one write may be, and 64 KiB for the other fields of the request. */
 const CONFIG_SAVE_BYTES = STORE_MAX_BYTES + 64 * 1024;
 
-/** `limitBytes` is the limit of the parser that refused the body: a plugin has a larger one than other requests. */
 function devTooLarge(urlPath: string, limitBytes: number): string {
   if (CONFIG_SAVE_PATHS.includes(urlPath.toLowerCase().replace(/\/+$/, ''))) {
     return `This file is larger than the ${STORE_MAX_BYTES / (1024 * 1024)} MB the site can save, so nothing was changed.`;
   }
-  return panelTooLarge(urlPath) ?? `This request is larger than the ${limitBytes / 1024} KB the site takes, so nothing was changed.`;
+  return requestTooLarge(urlPath, limitBytes, 'site');
 }
 
 /** What every request to the dev port passes before its access table: the manager's gate first, then as on the network port. */

@@ -63,15 +63,4 @@ export class ComponentToggleDebouncer {
     this.pending.set(key, { timer, replaced: () => answer(undefined), finalEnabled: enabled });
     return answered;
   }
-
-  /**
-   * Cancel all pending toggles (for shutdown).
-   */
-  cancelAll(): void {
-    for (const { timer, replaced } of this.pending.values()) {
-      clearTimeout(timer);
-      replaced();
-    }
-    this.pending.clear();
-  }
 }

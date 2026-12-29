@@ -96,14 +96,14 @@ its action:
 
 ## The web UI's limits
 
-webui/server.ts admits 10 requests at once, then 2 a second, per client address. It also refuses bodies over 10 kb,
-answering 500 "An error occurred" from its error handler.
+webui/server.ts admits 10 requests at once, then 2 a second, per client address. On the bot's socket it also refuses
+bodies over 64 KB, answering 413 with the limit from its error handler.
 - **Every request waits for a token.** The writer, `read`, `cleanup` and `fleet` all take a token from a bucket that
   mirrors the limiter (9 at once, one per 520 ms; `--limiter`). So outside a window the writer stays at `--rate`, 1.5 a
   second.
 - **Inside a window the writer spends the reserve.** It goes up to 9 requests faster, then holds at about 2 a second.
 - **Lanes on one node share one bucket.**
-- **Bodies are cut to fit:** `--max-body` defaults to 10000 bytes, which stays under the 10 kb limit.
+- **Bodies are cut to fit:** `--max-body` defaults to 10000 bytes, which stays under the 64 KB limit.
 - **A 429 still counts.** A 429 that comes anyway (another client sharing the address) is a definite refusal, and
   `read`, `cleanup` and `fleet` retry it.
 - **Reading and cleaning up a run takes about as long as writing it:** about 2 docs a second. `read --limit N` (N of 1

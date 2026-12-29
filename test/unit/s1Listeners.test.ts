@@ -30,6 +30,7 @@ vi.mock('../../src/utils/envLoader', async orig => ({ ...(await orig<any>()), en
 // the network port with the member page, the webhooks, the manager's hooks and a notice at /.
 import { startWebUI, openSocket, type WebUiListeners } from '../../src/webui';
 import { NO_PAGE_NOTICE } from '../../src/webui/server';
+import { STDIN_BODY_MAX } from '../../src/cli/commands';
 import { ACCESS_TEXTS, LISTENER_OF, accessTableFor } from '../../src/webui/middleware/accessTable';
 import { BUILT_DIR } from '../../src/webui/frontendBuild';
 import { PACKAGE_ROOT, socketPath } from '../../src/webui/socketPath';
@@ -68,7 +69,7 @@ const portOf = (l: WebUiListeners) => (l.network.address() as AddressInfo).port;
 
 function overSocket(at: string, method: string, url: string, body?: unknown): Promise<{ status: number; json: any; text: string }> {
   return new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const payload = body === undefined || typeof body === 'string' ? body : JSON.stringify(body);
     const req = http.request({ socketPath: at, method, path: url, headers: payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {} }, res => {
       let text = '';
       res.setEncoding('utf8');
@@ -188,6 +189,24 @@ describe('test 2: the notice at /', () => {
   });
 });
 
+const NOT_JSON = "This request's body is not a valid JSON object or list, so nothing was changed.";
+
+describe('a body the network port refuses', () => {
+  const post = async (url: string, body: string) => {
+    const res = await fetch(`http://127.0.0.1:${portOf(listeners)}${url}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.7' }, body,
+    });
+    return [res.status, await res.json()];
+  };
+  const tooLarge = (kb: number) => [413, { success: false, error: `This request is larger than the ${kb} KB the bot takes, so nothing was changed.` }];
+
+  it('is answered 413 with the limit of its route, or 400 when it is no JSON', async () => {
+    expect(await post('/api/managed/memory', JSON.stringify({ filler: 'x'.repeat(11_000) }))).toEqual(tooLarge(10));
+    expect(await post('/webhook/x1', JSON.stringify({ filler: 'x'.repeat(1024 * 1024) }))).toEqual(tooLarge(1024));
+    expect(await post('/api/managed/memory', '{"key": s1-secret')).toEqual([400, { success: false, error: NOT_JSON }]);
+  });
+});
+
 describe('test 3: the owner API answers on the socket', () => {
   it('GET /api/bot/status reaches its handler', async () => {
     const out = await overSocket(file, 'GET', '/api/bot/status');
@@ -212,10 +231,22 @@ describe('test 3: the owner API answers on the socket', () => {
     expect(out.json).toHaveProperty('success');
   });
 
-  it('a body past the limit of a route that has no text for it is refused with an error text', async () => {
-    const out = await overSocket(file, 'POST', '/api/bot/start', { filler: 'x'.repeat(11_000) });
-    expect(out.status).toBeGreaterThanOrEqual(400);
-    expect(out.json.error).toEqual(expect.stringMatching(/\S/));
+  it('a config update as large as smdb --stdin sends reaches its handler; one byte more is answered 413 with the limit', async () => {
+    const sized = (bytes: number) => {
+      const shell = JSON.stringify({ file: 'config.json', filler: '' });
+      return JSON.stringify({ file: 'config.json', filler: 'x'.repeat(bytes - shell.length) });
+    };
+    const fits = await overSocket(file, 'POST', '/api/config/update', sized(STDIN_BODY_MAX));
+    expect([fits.status, fits.json]).toEqual([400, { success: false, error: 'Invalid config data' }]);
+    const over = await overSocket(file, 'POST', '/api/config/update', sized(STDIN_BODY_MAX + 1));
+    expect([over.status, over.json]).toEqual([413, { success: false, error: 'This request is larger than the 64 KB the bot takes, so nothing was changed.' }]);
+  });
+
+  it('a body that is no JSON object or list is answered 400 without its text', async () => {
+    for (const body of ['{"key": s1-secret', '5']) {
+      const out = await overSocket(file, 'POST', '/api/config/update', body);
+      expect([out.status, out.json], body).toEqual([400, { success: false, error: NOT_JSON }]);
+    }
   });
 
   it('a path with no row is refused on the socket too', async () => {

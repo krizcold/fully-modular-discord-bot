@@ -462,7 +462,8 @@ Small edits to shared files (the places a merge can conflict):
 | `src/bot/types/settingsTypes.ts` and `settings/settingsBuilder.ts` | A text setting can say `multiline: true`, and its edit form then uses a paragraph box. |
 
 Plugin bodies are sent as `application/x-plugin+json` and parsed by the router with a
-256 kb limit, because the server's global JSON parser stops at 10 kb. That type is not one
+256 kb limit, because the server's JSON parser stops at 10 kb on the network port and the
+devs' site (64 kb on the local socket). That type is not one
 a cross-site form can send, so it keeps the same CSRF protection as JSON.
 
 `docker-discord-bot-manager` is unchanged. It is a bot-agnostic container manager, and

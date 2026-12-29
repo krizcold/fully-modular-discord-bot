@@ -310,7 +310,7 @@ describe('the data-loss oracle end to end', () => {
     fs.writeFileSync(marks, '');
     let log = '';
     try {
-      // Payloads up to ten times the body limit, each cut to fit before it is
+      // Payloads past the body limit, each cut to fit before it is
       // sent, and a window that bursts until the limiter's reserve is spent.
       log = await write('limits', [`a=${app.url}`], ['--duration', BACKSTOP_S, '--max-size', '100000', '--seed', '5', '--marks', marks], async log => {
         await until([log], ([e]) => started(e));
@@ -325,7 +325,7 @@ describe('the data-loss oracle end to end', () => {
     }
     const events = parseLog(fs.readFileSync(log, 'utf8'));
     expect(events.filter(e => e.t === 'mark')).toHaveLength(2);
-    expect(events.filter(e => e.t === 'ans' && (e.status === 429 || e.status === 500))).toEqual([]);
+    expect(events.filter(e => e.t === 'ans' && (e.status === 413 || e.status === 429 || e.status === 500))).toEqual([]);
     expect(Math.max(...events.filter(e => e.t === 'send').map(e => e.size))).toBeGreaterThan(5000);
     const db = await dump('test', 'limits', 'limits-db.jsonl');
     const c = await check(['--log', log, '--db', `db=${db}`, '--no-fleet', '--k', '3']);

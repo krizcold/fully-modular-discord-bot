@@ -140,7 +140,7 @@ describe('C13-1 one key\'s toggles run in order', () => {
     expect(log).toEqual(['off:start', 'off:end', 'on']);
   });
 
-  it('a switch whose action throws, and one called off at shutdown, answer undefined', async () => {
+  it('a switch whose action throws answers undefined', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const d = new ComponentToggleDebouncer(10);
@@ -148,11 +148,6 @@ describe('C13-1 one key\'s toggles run in order', () => {
     void d.debounce('k', false, async () => { throw new Error('boom'); }).then(answer => answers.push(['threw', answer]));
     await vi.advanceTimersByTimeAsync(10);
     expect(answers).toEqual([['threw', undefined]]);
-    let ran = false;
-    void d.debounce('k', true, async () => { ran = true; }).then(answer => answers.push(['called off', answer]));
-    d.cancelAll();
-    await vi.advanceTimersByTimeAsync(10);
-    expect([answers.slice(1), ran]).toEqual([[['called off', undefined]], false]);
   });
 
   it('the page is told that its switch failed when asking the bot throws', async () => {
