@@ -9,6 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const files = vi.hoisted(() => new Map<string, any>());
 /** The data layer refuses every write and delete while this is on. */
 const refusing = vi.hoisted(() => ({ on: false }));
+/** The next numbers a pop-up's mark is made of; a random one when this is empty. */
+const marks = vi.hoisted(() => [] as number[]);
+vi.mock('crypto', async importOriginal => {
+  const real = await importOriginal<typeof import('crypto')>();
+  return { ...real, randomInt: (max: number) => marks.shift() ?? real.randomInt(max) };
+});
 vi.mock('../../src/bot/internalSetup/utils/dataManager', async importOriginal => {
   const key = (o: any) => `${o.scope === 'global' ? 'global' : o.guildId}/${o.category}`;
   const copy = (value: any) => JSON.parse(JSON.stringify(value));
@@ -74,6 +80,7 @@ let dir: string;
 beforeEach(() => {
   files.clear();
   refusing.on = false;
+  marks.length = 0;
   user += 1;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb117-'));
 });
@@ -948,6 +955,207 @@ describe('a pop-up saves only what the operator changed', () => {
       expect(files.get(`global/${MODULE}`)).toEqual({ v: value, _hardLimits: { v: { [cap as string]: 200 } } });
       expect((await rig.edit('sysedit', { value: type === 'number' ? '30' : 'new' })).v).toBe(type === 'number' ? 30 : 'new');
     });
+
+  it('two openings that draw the same mark still get ids of their own', async () => {
+    saved({ n: 5 });
+    marks.push(7, 7, 8);
+    const rig = open(schemaOf({ n: def('number') }));
+    const early = await rig.popUp('edit');
+    saved({ n: 6 });
+    const late = await rig.popUp('edit');
+    expect(late.custom_id).not.toBe(early.custom_id);
+    await rig.submit(early, { value: '7' });
+    expect(rig.notices).toEqual([`${changed('number')}\nYou sent:\nValue: 7`]);
+  });
+
+  it.each<[string, unknown, string[], unknown, string]>([
+    ['channel', ID1, [ID2], ID3, `<#${ID2}>`], ['multiChannel', [ID1], [ID1, ID2], [ID3], `<#${ID1}>, <#${ID2}>`],
+    ['role', ID1, [ID2], ID3, `<@&${ID2}>`], ['channel', ID1, [], ID3, '(empty)'],
+  ])('a dropped change of a %s from %j to %j is named as Discord shows it', async (type, before, picked, newer, text) => {
+    saved({ v: before });
+    const rig = open(schemaOf({ v: def(type) }));
+    await rig.submit(await rig.popUp('edit'), { value: picked });
+    saved({ v: newer });
+    await rig.save();
+    expect(rig.notices).toEqual([dropped(type, text)]);
+  });
+
+  it('a dropped change that turned a setting off is named as Disabled', async () => {
+    saved({ b: true });
+    const rig = open(schemaOf({ b: def('boolean') }));
+    await rig.press((await rig.show()).row('off')[0].custom_id);
+    saved({ b: false });
+    await rig.save();
+    expect(rig.notices).toEqual([dropped('boolean', 'Disabled')]);
+  });
+
+  it('two dropped texts share the room: one of 350 characters is repeated and one of 351 is counted', async () => {
+    saved({ a: 'x', b: 'x' });
+    const rig = open(schemaOf({ a: def('string', { label: 'One' }), b: def('string', { label: 'Two', order: 1 }) }));
+    const buttons = (await rig.show()).row('edit').map((button: any) => button.custom_id);
+    for (const [i, length] of [351, 350].entries()) await rig.submit((await rig.press(buttons[i])).modal.toJSON(), { value: 'y'.repeat(length) });
+    saved({ a: 'z', b: 'z' });
+    await rig.save();
+    expect(rig.notices).toHaveLength(1);
+    expect(rig.notices[0].split('\n').slice(1)).toEqual(['The dropped changes:', '"One": 351 characters, too long to repeat here', `"Two": ${'y'.repeat(350)}`]);
+  });
+
+  it('an unsaved change of a setting that a module update removed is dropped by its key', async () => {
+    saved({ n: 5 });
+    const before = open(schemaOf({ n: def('number'), t: def('string', { order: 1 }) }));
+    await before.submit(await before.popUp('edit'), { value: '7' });
+    const updated = open(schemaOf({ t: def('string') }));
+    await updated.save();
+    expect(updated.notices).toEqual([dropped('n', '7')]);
+    expect(guildFile()).toEqual({ n: 5 });
+  });
+
+  it('a saved text with bare carriage returns stays as saved when the field gives back line feeds', async () => {
+    saved({ t: 'one\rtwo' });
+    expect(await open(schemaOf({ t: def('string', { multiline: true }) })).edit('edit', { value: 'one\ntwo' })).toEqual({ t: 'one\rtwo' });
+  });
+
+  it('a text that reads as the same number is still a changed text', async () => {
+    saved({ t: '5' });
+    expect(await open(schemaOf({ t: def('string') })).edit('edit', { value: '5.0' })).toEqual({ t: '5.0' });
+  });
+
+  it('a refused submit repeats an emptied text as empty', async () => {
+    saved({ t: 'one' });
+    const rig = open(schemaOf({ t: def('string') }));
+    const modal = await rig.popUp('edit');
+    saved({ t: 'two' });
+    await rig.submit(modal, { value: '' });
+    expect(rig.notices).toEqual([`${changed('string')}\nYou sent:\nValue: (empty)`]);
+  });
+
+  it('a refused System submit repeats the changed limit alone, without the spaces around it', async () => {
+    const limits = { _hardLimits: { n: { max: 10 } } };
+    global({ n: 5, ...limits });
+    const rig = open(schemaOf({ n: def('number') }), 'system');
+    const modal = await rig.popUp('sysedit');
+    global({ n: 6, ...limits });
+    await rig.submit(modal, { value: '', hard_max: ' 30 ' });
+    expect(rig.notices).toEqual([`${changed('number')}\nYou sent:\nHard Limit Max: 30`]);
+  });
+
+  it('a refused color submit repeats a changed hex without the spaces around it, and not the hex it showed', async () => {
+    saved({ c: '#aabbcc' });
+    const rig = open(schemaOf({ c: def('color') }));
+    const modal = await rig.popUp('edit');
+    saved({ c: '#445566' });
+    await rig.submit(modal);
+    await rig.submit(modal, { custom_hex: ' #abc ' });
+    expect(rig.notices).toEqual([changed('color'), `${changed('color')}\nYou sent:\nCustom hex: #abc`]);
+  });
+
+  it.each(['multiSelect', 'multiChannel', 'multiRole'])("the console's System submit for a %s with no field names its two limits", async type => {
+    const smdb = consoleOf(open(schemaOf({ v: def(type, { options: OPTIONS }) }), 'system').panel);
+    expect(await smdb.modal(`sysedit_v_${MODULE}_cat`, {})).toBe('Nothing was recorded: the submit holds no field of this pop-up. Its fields: hard_min_items, hard_max_items.');
+  });
+
+  it('more roles than the hard limit allows are refused at Save', async () => {
+    global({ _hardLimits: { r: { maxItems: 1 } } });
+    saved({ r: [ID1] });
+    const rig = open(schemaOf({ r: def('multiRole') }));
+    expect(await rig.edit('edit', { value: [ID2, ID3] })).toEqual({ r: [ID1] });
+    expect(rig.notices).toEqual(['**multiRole**: Select at most 1 item(s)']);
+  });
+
+  it('two saved values the pop-up cannot list are both named in the refusal', async () => {
+    saved({ m: ['old', 'old2', 'a'] });
+    const rig = open(schemaOf({ m: def('multiSelect', { options: OPTIONS, validation: { maxItems: 3 } }) }));
+    expect(await rig.edit('edit', { value: ['a', 'b'] })).toEqual({ m: ['old', 'old2', 'a'] });
+    expect(rig.notices).toEqual(['**multiSelect**: Select at most 3 item(s), counting 2 saved values the pop-up cannot list: `old, old2`. Change the list with Upload to remove them.']);
+  });
+
+  it('an entry the limit hid is saved once when it is picked again', async () => {
+    global({ _hardLimits: { m: { maxItems: 2 } } });
+    saved({ m: ['a', 'b', 'c'] });
+    expect(await open(schemaOf({ m: def('multiSelect', { options: OPTIONS }) })).edit('edit', { value: ['a', 'c'] })).toEqual({ m: ['a', 'c'] });
+  });
+
+  it('a number over its limit is repeated without the spaces around it', async () => {
+    global({ _hardLimits: { n: { max: 10 } } });
+    const rig = open(schemaOf({ n: def('number') }));
+    await rig.submit(await rig.popUp('edit'), { value: ' 11 ' });
+    expect(rig.notices).toEqual(['**number**: "11" refused: Value must be at most 10 (allowed up to 10); the value was not changed.']);
+  });
+
+  it("the console's System submit takes a JSON number for a number setting", async () => {
+    global({ n: 5 });
+    const smdb = consoleOf(open(schemaOf({ n: def('number') }), 'system').panel);
+    expect(await smdb.modal(`sysedit_n_${MODULE}_cat`, { value: 7 })).toBeUndefined();
+    await smdb.save();
+    expect(globalFile()).toEqual({ n: 7 });
+  });
+
+  it.each([['number', 5], ['string', 'one']])('a System submit whose value of a %s holds only spaces leaves the value', async (type, value) => {
+    global({ v: value });
+    const rig = open(schemaOf({ v: def(type as string) }), 'system');
+    expect(await rig.edit('sysedit', { value: '  ' })).toEqual({ v: value });
+    expect(rig.notices).toEqual([]);
+  });
+
+  it('a saved limit that is no whole number does not refuse a System submit that leaves it alone', async () => {
+    const limits = { _hardLimits: { n: { max: 10.5 } } };
+    global({ n: 5, ...limits });
+    const rig = open(schemaOf({ n: def('number', { validation: { integer: true } }) }), 'system');
+    expect(await rig.edit('sysedit', { value: '7' })).toEqual({ n: 7, ...limits });
+    expect(rig.notices).toEqual([]);
+  });
+
+  it('a hard limit that could not be written is told and leaves the saved one', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const before = { n: 5, _hardLimits: { n: { max: 10 } } };
+    global(before);
+    const rig = open(schemaOf({ n: def('number') }), 'system');
+    const modal = await rig.popUp('sysedit');
+    refusing.on = true;
+    await rig.submit(modal, { hard_max: '20' });
+    expect(rig.notices).toEqual(['Hard limits not saved: the settings could not be written now; try again shortly.']);
+    expect(globalFile()).toEqual(before);
+  });
+
+  it("a list the console sends for a one-choice setting counts by its first entry, so the choice in effect is not copied into the server", async () => {
+    global({ s: 'a' });
+    const smdb = consoleOf(open(schemaOf({ s: def('select', { options: OPTIONS }) })).panel);
+    expect(await smdb.modal(`select_s_${MODULE}_cat`, { value: ['a', 'b'] })).toBeUndefined();
+    await smdb.save();
+    expect(guildFile()).toBeUndefined();
+  });
+
+  it('an older pop-up submitted unchanged does not take back a change made after it opened', async () => {
+    saved({ r: [ID1] });
+    const rig = open(schemaOf({ r: def('multiRole') }));
+    const early = await rig.popUp('edit');
+    await rig.submit(await rig.popUp('edit'), { value: [ID2] });
+    await rig.submit(early);
+    await rig.save();
+    expect(guildFile()).toEqual({ r: [ID2] });
+  });
+
+  it('a saved lower case hex keeps its form when its pop-up is submitted unchanged or with spaces around it', async () => {
+    for (const changes of [{}, { custom_hex: ' #AABBCC ' }]) {
+      saved({ c: '#aabbcc' });
+      expect(await open(schemaOf({ c: def('color') })).edit('edit', changes)).toEqual({ c: '#aabbcc' });
+    }
+  });
+
+  it('a color submit with neither a preset nor a hex asks for a hex', async () => {
+    saved({ c: '#112233' });
+    const rig = open(schemaOf({ c: def('color') }));
+    await rig.submit(await rig.popUp('edit'), { color_preset: [], custom_hex: '' });
+    expect(rig.notices).toEqual(['Please enter a custom hex value']);
+  });
+
+  it.each([['select', 'b'], ['role', ID2]])("a %s the console sets as this person's first action on the panel is there for Save", async (type, value) => {
+    const { panel } = open(schemaOf({ v: def(type, { options: OPTIONS }) }));
+    const adapter = new PanelWebUIAdapter(client, new Map([[panel.id, panel]]) as never, {} as never);
+    await adapter.handleWebUIModal(panel.id, `${type}_v_${MODULE}_cat`, { value }, `u${user}`, GUILD);
+    await adapter.handleWebUIButton(panel.id, `save_${MODULE}_cat`, `u${user}`, GUILD);
+    expect(guildFile()).toEqual({ v: value });
+  });
 });
 
 describe('a setting key with underscores', () => {
