@@ -180,9 +180,9 @@ export interface SeenMain { storeId: string | null; generation: number; machine:
 
 /**
  * The newest main of each store, or why the file cannot be read; `own` holds what this process knows while it cannot, and
- * `unwritten` says why the file does not hold these mains.
+ * `unwritten` says why the file does not hold these mains, and which it holds.
  */
-export type Seen = { kind: 'read'; mains: SeenMain[]; unwritten?: string } | { kind: 'unreadable'; cause: string; own: SeenMain[] };
+export type Seen = { kind: 'read'; mains: SeenMain[]; unwritten?: { why: string; onFile: SeenMain[] } } | { kind: 'unreadable'; cause: string; own: SeenMain[] };
 
 export const SEEN_FILE_SHOWN = `${CONTAINER_DATA_ROOT}/.main-seen.json`;
 
@@ -202,6 +202,14 @@ export function replacedBy(mains: SeenMain[], chosen: AnsweredProbe, markerStore
     // The recorded main itself, restored to an older generation or made anew; after a tie no address tells which one it is.
     return m.machine === null || !((sameMachine || chosen.machine === null) && sharesAddress(m, addressesAt(answers, chosen)));
   }) ?? null;
+}
+
+/** Why a restart would forget the main that keeps this database back; undefined when the file has that main, or the tie it came from, and that does so too. */
+export function forgottenWhy(seen: Seen, newer: SeenMain, chosen: AnsweredProbe, markerStoreId: string | null, answers: Probe[]): string | undefined {
+  if (seen.kind !== 'read' || !seen.unwritten) return undefined;
+  const itself = seen.unwritten.onFile.filter(f => (f.storeId === null || f.storeId === newer.storeId) && f.generation === newer.generation
+    && (f.machine === newer.machine || (f.machine === null && sharesAddress(f, newer.addresses))));
+  return replacedBy(itself, chosen, markerStoreId, answers) ? undefined : seen.unwritten.why;
 }
 
 /** A tie keeps the address of every server that held its generation, so one that joins or falls silent later still counts. */
@@ -297,6 +305,10 @@ const notKeptText = (cause: string) =>
 const notOnFile = (held: SeenMain[], onFile: SeenMain[]) =>
   held.filter(m => !onFile.some(f => f.storeId === m.storeId && f.generation >= m.generation));
 
+/** A pass moves the main it updates to the end, so the order says nothing. */
+const sameMains = (mains: SeenMain[], onFile: SeenMain[]) =>
+  mains.length === onFile.length && mains.every(m => onFile.some(f => same(f, m)));
+
 /** The newest mains on file, with what this process knows while the file does not hold it. */
 export class SeenKeeper {
   /** What the last pass made of the records. */
@@ -328,7 +340,7 @@ export class SeenKeeper {
       return { ...seen, own: mains };
     }
     this.owed = null;
-    if (same(mains, onFile)) return { kind: 'read', mains };
+    if (sameMains(mains, onFile)) return { kind: 'read', mains };
     try {
       this.file.write(`${JSON.stringify({ mains }, null, 2)}\n`);
       this.told.clear();
@@ -339,7 +351,7 @@ export class SeenKeeper {
       const line = notKeptText(cause);
       if (!this.told.has(line)) console.error(line);
       this.told.add(line);
-      return { kind: 'read', mains, unwritten: why };
+      return { kind: 'read', mains, unwritten: { why, onFile } };
     }
     return { kind: 'read', mains };
   }

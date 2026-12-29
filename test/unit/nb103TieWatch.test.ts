@@ -844,6 +844,51 @@ describe('NB130: a newer main that falls silent', () => {
     expect(w.dms[0].length).toBeLessThan(2_000);
   });
 
+  it.each([
+    ['holds B and the main of another store: the wait does not call B forgotten, and nothing is logged about the file', SEEN_B, '', 0],
+    ['holds A and the main of another store: the wait says that a restart forgets B, and the log says it once', SEEN_A, UNWRITTEN, 1],
+  ])('the file cannot be written and %s', async (_what, onFile, ending, logged) => {
+    const text = seenText(onFile, { ...SEEN_B, storeId: 'T', addresses: ['c:5432/bot'] });
+    const seen = fakeTieFile(text);
+    seen.failWrite = 'ENOSPC: no space left on device';
+    const keeper = await keeperOver(fakeTieFile().file, seen.file);
+    await keeper.pass(async () => [up(A), up(B, AT_2)]);
+    const w = await boot({ keeper, answers: [up(A), timeout(B)] });
+    await tick(30 * SECOND);
+    expect(waiting(w)).toEqual({ chosen: undefined, state: 'replaced', reason: HELD(B_TIMEOUT) + ending });
+    expect(lines('error').filter(l => l.includes('could not be recorded in /data/.main-seen.json'))).toHaveLength(logged);
+    expect(seen.text()).toBe(text);
+  });
+
+  const OF_T = { ...SEEN_B, storeId: 'T', generation: 5, addresses: ['c:5432/bot'] };
+  const SEEN_C = { ...SEEN_B, machine: 'O', addresses: ['c:5432/bot'] };
+  const TIE_AT_2 = { ...SEEN_B, machine: null, addresses: ['b:5432/bot', 'c:5432/bot'] };
+  const OF_T_NOW = up(C, { storeId: 'T', generation: 6 });
+  // What a process that starts over the same file chooses stands beside what the text says of a restart.
+  it.each<[string, object[], ProbeAnswer, Partial<Answered>, string, string | undefined, (string | null)?]>([
+    ['B is on file and the main of another store changed: B is not called forgotten', [SEEN_B, OF_T], OF_T_NOW, {}, '', undefined],
+    ['B is not on file and the main of another store is: a restart forgets B', [SEEN_A, OF_T], OF_T_NOW, {}, UNWRITTEN, A],
+    ['B is not on file and the main of another store is, which holds A back too: a restart forgets B', [SEEN_A, { ...OF_T, generation: 2 }], OF_T_NOW, { storeId: null }, UNWRITTEN, undefined, null],
+    ['B is on file at an older generation, which holds A back too: a restart forgets B at 2', [{ ...SEEN_B, generation: 1 }], timeout(C), { generation: 0, machine: null }, UNWRITTEN, undefined],
+    ['B is on file without its store id: B is not called forgotten', [{ ...SEEN_B, storeId: null }], timeout(C), {}, '', undefined],
+    ['a tie at 2 that a check settled for B is on file, and A is at 1: nothing is called forgotten', [TIE_AT_2], copy(C, AT_2), {}, '', undefined],
+    ['a tie at 2 that a check settled for B is on file, and A is at 2: a restart forgets B', [TIE_AT_2], copy(C, AT_2), AT_2, UNWRITTEN, A],
+    ['C at 3 is on file, which became a copy of B at 2 and holds A back too: a restart forgets B', [{ ...SEEN_C, generation: 3 }], copy(C, AT_2), {}, UNWRITTEN, undefined],
+    ['C at 2 is on file, which became a copy of B at 2 and holds A back too: a restart forgets B', [SEEN_C], copy(C, AT_2), {}, UNWRITTEN, undefined],
+    ['C at 2 is on file without its machine, and became a copy of B at 2: a restart forgets B', [{ ...SEEN_C, machine: null }], copy(C, AT_2), {}, UNWRITTEN, undefined],
+  ])('the file cannot be written: %s', async (_what, onFile, third, mine, ending, restarted, marker = 'S') => {
+    const seen = fakeTieFile(seenText(...onFile));
+    seen.failWrite = 'ENOSPC: no space left on device';
+    const keeper = await keeperOver(fakeTieFile().file, seen.file);
+    await keeper.pass(async () => [up(A), up(B, AT_2), third]);
+    const rest = { list: [A, B, C], marker, answers: [up(A, mine), timeout(B), timeout(C)] };
+    const w = await boot({ ...rest, keeper });
+    const held = HELD(B_TIMEOUT, { held: mine.generation ?? 1, machine: mine.machine === null ? '' : ' (M)' });
+    expect(waiting(w)).toEqual({ chosen: undefined, state: 'replaced', reason: held + ending });
+    const next = await boot({ ...rest, keeper: await keeperOver(fakeTieFile().file, seen.file) });
+    expect(next.chosen).toBe(restarted);
+  });
+
   it('the file cannot be written: a process that serves B and never stopped names it as held until a check writes it, also with B silent', async () => {
     const seen = fakeTieFile();
     seen.failWrite = 'ENOSPC: no space left on device';

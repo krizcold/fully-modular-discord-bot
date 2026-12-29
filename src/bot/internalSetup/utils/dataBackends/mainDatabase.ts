@@ -8,7 +8,7 @@ import { SAVE_ORDER_READ_SQL, saveOrderOf, type SaveOrderRow } from '../../fleet
 import { lineageOf } from './storeLineage';
 import { namesSchemaVersion } from './storeShape';
 import {
-  heldBack, memoryTieFile, recordsOf, replacedBy, sameServer, SEEN_FILE_SHOWN, seenOf, servers, TIE_FILE_SHOWN, TieKeeper, unaccounted, writable,
+  forgottenWhy, heldBack, memoryTieFile, recordsOf, replacedBy, sameServer, SEEN_FILE_SHOWN, seenOf, servers, TIE_FILE_SHOWN, TieKeeper, unaccounted, writable,
   type KeptPass, type Seen, type SeenMain, type StandingSide, type TieRecord, type Ties,
 } from './tieRecord';
 
@@ -263,7 +263,7 @@ function recordHolds(records: Pick<DecideOptions, 'ties' | 'seen'>, chosen: Answ
   if (records.seen === undefined) return null;
   if (records.seen.kind === 'unreadable') return { outcome: 'no-main', reason: seenUnreadableText(records.seen.cause) };
   const newer = replacedBy(records.seen.mains, chosen, markerStoreId, answers);
-  return newer && { outcome: 'replaced', reason: newerSeenText(newer, chosen, answers, records.seen.unwritten) };
+  return newer && { outcome: 'replaced', reason: newerSeenText(newer, chosen, answers, forgottenWhy(records.seen, newer, chosen, markerStoreId, answers)) };
 }
 
 /** What the recorded main's address shows in this pass. */
@@ -281,7 +281,7 @@ function copyEnd(others: string[], missing: string[]): string {
   return `once ${missing[0] ?? others.join(' or ')} answers as its live copy`;
 }
 
-/** NB130: a database is held back because the bot has seen a newer main; `unwritten` says why no file holds that main. */
+/** NB130: a database is held back because the bot has seen a newer main; `unwritten` says why a restart would forget that main. */
 export function newerSeenText(seen: SeenMain, chosen: AnsweredProbe, answers: Probe[], unwritten?: string): string {
   const { generation, addresses } = seen;
   const mine = addressesOf(answers, chosen);

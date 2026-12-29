@@ -364,7 +364,7 @@ describe('NB130 the newest main when its file fails', () => {
     const file = fakeTieFile(textOf(seen(W, 3)));
     const keeper = keeperOver(file.file);
     file.failWrite = 'EACCES: permission denied';
-    const settled = { ...read(seen(A, 2)), unwritten: 'could not be written (EACCES: permission denied)' };
+    const settled = { ...read(seen(A, 2)), unwritten: { why: 'could not be written (EACCES: permission denied)', onFile: [seen(W, 3)] } };
     expect(await mains(keeper, at(A, 2), up(W, { inRecovery: true, generation: 2 }))).toEqual(settled);
     expect(await mains(keeper, at(A, 2), silent(W))).toEqual(settled);
   });
@@ -394,12 +394,40 @@ describe('NB130 the newest main when its file fails', () => {
       expect(keeper.unwritten()).toBe('could not be written (EACCES: permission denied)');
     });
 
-    it('a write that fails holds nothing back when the file already has both', async () => {
-      const file = fakeTieFile(textOf(seen(W, 3), other));
+    it.each([['takes writes', null], ['refuses them', 'EACCES: permission denied']])(
+      'a pass that finds both mains as the file has them, in another order, writes nothing and says nothing, with a /data that %s', async (_what, failWrite) => {
+        const text = textOf(seen(W, 3), other);
+        const file = fakeTieFile(text);
+        const keeper = keeperOver(file.file);
+        file.failWrite = failWrite;
+        expect(await mains(keeper, at(A, 2), at(W, 3))).toEqual(read(other, seen(W, 3)));
+        expect(await mains(keeper, at(A, 2), silent(W))).toEqual(read(other, seen(W, 3)));
+        expect([file.text(), file.writes]).toEqual([text, 0]);
+        expect(keeper.unwritten()).toBeNull();
+        expect(errors()).toEqual([]);
+      });
+
+    const line = '[Database] The newest main the bot has seen could not be recorded in /data/.main-seen.json (EACCES: permission denied); this process keeps it in memory and tries again at every check, but a restart before that forgets it';
+    const nameless = { ...seen(W, 2), storeId: null };
+    it.each<[string, object[], ProbeAnswer[], object[], boolean]>([
+      ['a newer main of one of the two stores', [seen(A, 2), other], [at(A, 2), at(W, 3)], [other, seen(W, 3)], true],
+      ['a new address of one of the two mains', [seen(W, 3), other], [at(W, 3), up(A2, { generation: 3, machine: 'N', started: `start-${W}` })], [other, { ...seen(W, 3), addresses: [W, A2] }], true],
+      ['a main of a new store', [other], [at(A, 2), at(W, 3)], [other, seen(W, 3)], true],
+      ['a main without a store id that joins one of the same address', [nameless, seen(W, 3)], [at(A, 2), at(W, 3)], [seen(W, 3)], false],
+    ])('%s is written, and a write of it that fails is said', async (_what, before, answers, after, forgets) => {
+      const text = textOf(...before);
+      const file = fakeTieFile(text);
       const keeper = keeperOver(file.file);
       file.failWrite = 'EACCES: permission denied';
-      await mains(keeper, at(A, 2), at(W, 3));
-      expect(keeper.unwritten()).toBeNull();
+      const why = 'could not be written (EACCES: permission denied)';
+      expect(await mains(keeper, ...answers)).toEqual({ ...read(...after), unwritten: { why, onFile: before } });
+      expect(errors()).toEqual([line]);
+      expect(keeper.unwritten()).toBe(forgets ? why : null);
+      expect(file.text()).toBe(text);
+      file.failWrite = null;
+      expect(await mains(keeper, ...answers)).toEqual(read(...after));
+      expect(JSON.parse(file.text()!)).toEqual({ mains: after });
+      expect([file.writes, keeper.unwritten()]).toEqual([1, null]);
     });
 
     it('a main that answers as a copy is released', async () => {
