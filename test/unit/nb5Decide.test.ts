@@ -77,8 +77,8 @@ describe('decideMain', () => {
     expect(d.outcome).toBe('chosen');
   });
 
-  it('takes one started with a null sysid on one side as one database', () => {
-    const d = decideMain([db('a:5432/bot', { sysid: null, started: 't' }), db('10.0.0.5:5432/bot', { sysid: 's', started: 't' })], { kind: 'none' }, opts);
+  it.each<[string, string | null, string | null]>([['first', null, 's'], ['second', 's', null]])('takes one started with a null sysid on the %s side as one database', (_which, first, second) => {
+    const d = decideMain([db('a:5432/bot', { sysid: first, started: 't' }), db('10.0.0.5:5432/bot', { sysid: second, started: 't' })], { kind: 'none' }, opts);
     expect(d.outcome).toBe('chosen');
   });
 

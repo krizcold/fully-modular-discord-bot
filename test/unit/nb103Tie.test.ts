@@ -717,6 +717,10 @@ describe('NB103 tieAfter: a tie is recorded', () => {
     expect(await after([AT_1], [db(A, 0), db(W, 0)])).toEqual([AT_1]);
   });
 
+  it('U19: a server that ties at 0 with one of the sides does not join the record at 1', async () => {
+    expect(await after([AT_1], [db(A, 0), db(C, 0), silent(W)])).toEqual([AT_1]);
+  });
+
   it('U53: servers of two stores make no tie, and each tie is of its own store', async () => {
     const c = db(C, 1, { storeId: T });
     expect(await after([], [db(A), c])).toEqual([]);
@@ -789,6 +793,11 @@ describe('NB103 tieAfter: a record is cleared or kept', () => {
     expect(await after(both, [silent(A), silent(W), db(D, 2, ofS2), copy(E, 2, ofS2)])).toEqual([AT_1]);
   });
 
+  it('U56: a server that joins the record of S leaves the record of S2 as it is', async () => {
+    const tieOfS2 = record(S2, 2, [side(D), side(E)]);
+    expect(await after([AT_1, tieOfS2], [silent(A), db(W), db(C)])).toEqual([record(S, 1, [side(A), side(W), side(C)]), tieOfS2]);
+  });
+
   it('U57 row 29: an answer as a copy counts only in the pass that also finds the main', async () => {
     const first = await after([AT_1], [silent(A), copy(W)]);
     expect(first).toEqual([AT_1]);
@@ -807,5 +816,22 @@ describe('NB103 tieAfter: a record is cleared or kept', () => {
 
   it('U62: a record of no store becomes the record of S once both sides name S', async () => {
     expect(await after([NAMELESS], [db(A), db(W)])).toEqual([AT_1]);
+  });
+
+  it('U62: a record of no store becomes the record of S beside the record of S2, which stays', async () => {
+    const tieOfS2 = record(S2, 2, [side(D), side(E)]);
+    expect(await after([tieOfS2, NAMELESS], [db(A), db(W)])).toEqual([AT_1, tieOfS2]);
+  });
+
+  it('U62: a record of no store becomes the record of S when a side also answers at a new address', async () => {
+    const second = db(A2, 1, { started: `start-${A}` });
+    expect(await after([NAMELESS], [db(A), second, db(W)])).toEqual(sorted([record(S, 1, [{ addresses: [A, A2], machine: 'M' }, side(W)])]));
+  });
+
+  it.each<[string, Probe[], TieRecord]>([
+    ['is silent while the other one ties with a third server of S', [db(A), silent(W), db(C)], record(S, 1, [side(A), side(C)])],
+    ['accepts writes and names no store', [db(A), db(W, 1, { storeId: null })], AT_1],
+  ])('U62: a record of no store stays beside the record of S when one of its sides %s', async (_name, answers, ofS) => {
+    expect(await after([NAMELESS], answers)).toEqual([NAMELESS, ofS]);
   });
 });

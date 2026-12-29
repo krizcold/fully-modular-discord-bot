@@ -263,6 +263,34 @@ describe('NB103 the keeper when the file fails', () => {
     expect([ties.text(), newest.text()]).toEqual([DAMAGED, DAMAGED]);
   });
 
+  const good = { addresses: ['a'], machine: null };
+  const tie = (over: object) => ({ storeId: 'S', generation: 1, sides: [good, { addresses: ['b'], machine: 'N' }], ...over });
+  it.each<[string, unknown]>([
+    ['a record that is null', null],
+    ['a store id that is a number', tie({ storeId: 5 })],
+    ['an empty store id', tie({ storeId: '' })],
+    ['no store id', tie({ storeId: undefined })],
+    ['a generation that is not whole', tie({ generation: 1.5 })],
+    ['a side that is null', tie({ sides: [good, null] })],
+    ['a side without addresses', tie({ sides: [good, { machine: 'N' }] })],
+    ['a side with an empty list of addresses', tie({ sides: [good, { addresses: [], machine: 'N' }] })],
+    ['a side whose addresses are one text', tie({ sides: [good, { addresses: 'b', machine: 'N' }] })],
+    ['a side with an address that is a number', tie({ sides: [good, { addresses: ['b', 5], machine: 'N' }] })],
+    ['a side with an empty address', tie({ sides: [good, { addresses: ['b', ''], machine: 'N' }] })],
+    ['a side whose machine is a number', tie({ sides: [good, { addresses: ['b'], machine: 5 }] })],
+  ])('a file of ties with %s cannot be read, and the whole file counts as unreadable', async (_what, bad) => {
+    const file = fakeTieFile(JSON.stringify({ ties: [tie({}), bad] }));
+    const { after } = await pass(new TieKeeper(file.file));
+    expect(after).toEqual({ kind: 'unreadable', cause: 'it does not hold the records of ties in the form the bot writes', own: [] });
+  });
+
+  it('a tie of no store seen again as the file has it, before the tie of another store, writes nothing', async () => {
+    const text = JSON.stringify({ ties: [{ ...TIE, storeId: null }, { ...record([side(C), side(A2)]), storeId: 'T' }] });
+    const file = fakeTieFile(text);
+    await pass(new TieKeeper(file.file), up(A, { storeId: null }), up(W, { storeId: null }));
+    expect([file.text(), file.writes]).toEqual([text, 0]);
+  });
+
   it('a probe that throws changes nothing', async () => {
     const file = fakeTieFile();
     const keeper = new TieKeeper(file.file);
@@ -484,6 +512,16 @@ describe('NB130 the newest main when its file fails', () => {
 describe('NB103 sides whose addresses now reach other servers', () => {
   it('two servers at 1 behind the addresses of one side become two sides', () => {
     expect(tieAfter([record([side(A, A2), side(W)])], [up(A), up(A2), silent(W)])).toEqual([record([side(A), side(W), side(A2)])]);
+  });
+
+  it('a side keeps its machine when its server answers without one', () => {
+    expect(tieAfter([TIE], [up(A, { machine: null }), up(W)])).toEqual([TIE]);
+  });
+
+  it('an address listed twice that reaches two new servers in one pass gives each of them a side', () => {
+    const first = { started: 'one', machine: 'K' };
+    const answers = [up(A, first), up(A2, first), up(A, { started: 'two', machine: 'M' })];
+    expect(tieAfter([record([side(W), side(C)])], answers)).toEqual([record([side(W), side(C), { addresses: [A2], machine: 'K' }, { addresses: [A], machine: 'M' }])]);
   });
 
   it('one server that answers at both sides keeps them apart, so an earlier pass settles neither', () => {
