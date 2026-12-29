@@ -646,7 +646,7 @@ describe('a clone that is damaged on disk', () => {
 
       it('a lock that stays is met by the fetch too, and nothing is installed', async () => {
         const { m, was } = await locked(0);
-        await expect(m.installModule('gamma', REPO_ID)).rejects.toThrow('Module gamma not found in repository Store');
+        await expect(m.installModule('gamma', REPO_ID)).rejects.toThrow(/^Repository Store could not be read, so nothing is known about module gamma and it was not installed: git remote failed: .*config/);
         expect(git.calls('fetch')).toHaveLength(0);
         expect(git.calls('clone')).toHaveLength(0);
         expect(fs.readdirSync(SOURCE)).toEqual(['alpha']);

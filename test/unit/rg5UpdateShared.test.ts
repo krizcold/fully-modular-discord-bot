@@ -130,6 +130,15 @@ describe('the checks at the start of an update read the files as they are now', 
     expect(rig.state.rows.modules.get('m')?.sha).toBe(sha);
   });
 
+  it('repos.json cannot be read: refused with the cause, nothing published', async () => {
+    const { m, sha } = await installed();
+    fs.writeFileSync(REPOS_FILE, '[]');
+    clone({ m: V2 });
+    const result = await m.updateModule('m');
+    expect(result).toEqual({ success: false, error: `The repository list (repos.json) could not be read: its JSON does not have the expected shape. Nothing is known about repository ${REPO} or its modules.` });
+    expect(rig.state.rows.modules.get('m')?.sha).toBe(sha);
+  });
+
   it('the repository was removed from repos.json: not found, nothing published', async () => {
     const { m, sha } = await installed();
     fs.writeFileSync(REPOS_FILE, JSON.stringify({ repositories: [] }, null, 2));

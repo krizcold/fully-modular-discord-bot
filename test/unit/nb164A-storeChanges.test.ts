@@ -264,7 +264,7 @@ describe('the copy of a module in the cache', () => {
   });
 
   it('that cannot be compared with the clone is not put in place, by an install or an update', async () => {
-    const CHANGED = 'The files of alpha in the local copy of its repository changed while they were being copied, so nothing was changed. Try again.';
+    const UNREAD = 'The files of alpha could not be read while they were being copied (EMFILE: made up), so nothing was changed. Try again.';
     const m = new AppStoreManager();
     const read = fs.readFileSync;
     const unreadable = () => vi.spyOn(fs, 'readFileSync').mockImplementation(((file: any, ...rest: any[]) => {
@@ -272,13 +272,13 @@ describe('the copy of a module in the cache', () => {
       return (read as any)(file, ...rest);
     }) as typeof fs.readFileSync);
     unreadable();
-    expect(await errorOf(install(m))).toBe(CHANGED);
+    expect(await errorOf(install(m))).toBe(UNREAD);
     expect(fs.readdirSync(SOURCE)).toEqual([]);
     vi.mocked(fs.readFileSync).mockRestore();
     await install(m);
     publish('2.0.0');
     unreadable();
-    expect(await m.updateModule('alpha')).toEqual({ success: false, error: CHANGED });
+    expect(await m.updateModule('alpha')).toEqual({ success: false, error: UNREAD });
     vi.mocked(fs.readFileSync).mockRestore();
     expect(treeOf(path.join(SOURCE, 'alpha'))).toEqual(filesOf('alpha', '1.0.0'));
   });
@@ -607,7 +607,7 @@ describe('a refresh', () => {
     const m = new AppStoreManager();
     h.onFetch = () => write(REPOS, '{');
     for (const fetches of [1, 1]) {
-      expect(await errorOf(m.refreshRepository(REPO))).not.toBeNull();
+      expect(await errorOf(m.refreshRepository(REPO))).toBe(`The repository list (repos.json) could not be read: it is not valid JSON (line 1, column 2). Nothing is known about repository ${REPO} or its modules.`);
       expect(h.git.filter(cmd => cmd.startsWith('git fetch'))).toHaveLength(fetches);
       expect(fs.existsSync(CLONE)).toBe(true);
     }

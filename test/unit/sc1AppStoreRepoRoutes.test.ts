@@ -17,6 +17,10 @@ vi.mock('../../src/bot/internalSetup/utils/appStoreManager', async orig => {
   return { ...real, getAppStoreManager: () => { h.calls.push('getAppStoreManager'); return h.store; } };
 });
 
+import fs from 'fs';
+import path from 'path';
+import { dataPath } from '../../src/utils/dataRoot';
+import { AppStoreManager } from '../../src/bot/internalSetup/utils/appStoreManager';
 import { createAppStoreRoutes } from '../../src/webui/routes/appstore';
 import { SharedOpAnswered } from '../../src/webui/routes/hopFailure';
 import { setBackendKind } from '../helpers/backendKind';
@@ -156,6 +160,37 @@ describe('sc1 DELETE /repos/:id', () => {
     h.store = { getRepository: () => REPO, removeRepositoryAwaited: async () => { throw 'boom'; } };
     const sent = await run(botWith(null), 'delete', '/repos/:id', { id: 'r1' });
     expect(sent).toEqual([{ status: 500, body: { success: false, error: 'Unknown error' } }]);
+  });
+});
+
+describe('sc1 a repository list that cannot be read', () => {
+  const REPOS = dataPath('global', 'appstore', 'repos.json');
+  const UNREAD = 'The repository list (repos.json) could not be read: it is not valid JSON. Nothing is known about repository r1 or its modules.';
+  afterEach(() => { fs.rmSync(dataPath('global'), { recursive: true, force: true }); });
+
+  it.each([
+    ['put', '/repos/:id', { name: 'Renamed' }],
+    ['delete', '/repos/:id', {}],
+    ['post', '/repos/:id/refresh', {}],
+  ])('sc1 %s %s answers 500 with the cause and leaves the file as it is', async (method, route, body) => {
+    setBackendKind('file');
+    const text = '{"githubToken": ghp_secret1}';
+    fs.mkdirSync(path.dirname(REPOS), { recursive: true });
+    fs.writeFileSync(REPOS, text);
+    h.store = new AppStoreManager();
+    expect(await run(botWith(null), method, route, { id: 'r1' }, body)).toEqual([{ status: 500, body: { success: false, error: UNREAD } }]);
+    expect(fs.readFileSync(REPOS, 'utf8')).toBe(text);
+  });
+
+  it('sc1 PUT answers the saved change when the list cannot be read after the save', async () => {
+    setBackendKind('file');
+    let saved = false;
+    h.store = {
+      getRepository: () => { if (saved) throw new Error(UNREAD); return REPO; },
+      updateRepositoryAwaited: async () => { saved = true; return true; },
+    };
+    const sent = await run(botWith(null), 'put', '/repos/:id', { id: 'r1' }, { name: 'Renamed' });
+    expect(sent).toEqual([{ status: 200, body: { success: true, repository: { ...REPO, name: 'Renamed', githubToken: '***' } } }]);
   });
 });
 

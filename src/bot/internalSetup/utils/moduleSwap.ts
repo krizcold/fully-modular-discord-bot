@@ -40,8 +40,8 @@ function versionIn(dir: string): string | null {
   }
 }
 
-/** The sha of a folder's file paths and bytes, as the list of installed modules keeps it; null when one cannot be read. */
-export function hashFolder(dir: string): string | null {
+/** The sha of a folder's file paths and bytes, as the list of installed modules keeps it; throws when one cannot be read. */
+export function readFolderHash(dir: string): string {
   const hash = createHash('sha256');
   const walk = (current: string, rel: string): void => {
     const entries = fs.readdirSync(current, { withFileTypes: true })
@@ -58,9 +58,14 @@ export function hashFolder(dir: string): string | null {
       }
     }
   };
+  walk(dir, '');
+  return hash.digest('hex');
+}
+
+/** readFolderHash, or null when a file cannot be read. */
+export function hashFolder(dir: string): string | null {
   try {
-    walk(dir, '');
-    return hash.digest('hex');
+    return readFolderHash(dir);
   } catch {
     return null;
   }

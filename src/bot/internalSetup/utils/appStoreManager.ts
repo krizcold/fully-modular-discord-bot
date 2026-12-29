@@ -32,7 +32,7 @@ import { credentialsKeyOf, INSTALLED_KEY, moduleRelRefusal, publishModule, unpub
 import type { ApplyLater, ModuleChange, PublisherAnswer } from './moduleApply';
 import { distDropped } from './compileRecord';
 import { dropChangeNote, endChangeNote, openChangeNote, type ChangeNote } from './moduleChangeNote';
-import { changeLeft, changeToFinish, dropFolder, finishModuleSwaps, hashFolder, newFolderOf, oldFolderOf, partFolderOf } from './moduleSwap';
+import { changeLeft, changeToFinish, dropFolder, finishModuleSwaps, hashFolder, newFolderOf, oldFolderOf, partFolderOf, readFolderHash } from './moduleSwap';
 import { dropPreviousVersion, keepPreviousVersion, previousVersionOf } from './previousVersion';
 import { repoGit, repoGitAwaited, RepoGitError } from './repoGit';
 import { canPlace, dropLeftGitLocks, fetchRepo, folderId, forgetFolder, holdFolder, leftFolders, placeClone, type CloneFailure, type RepoFetch, type RepoSource } from './repoFetch';
@@ -239,8 +239,10 @@ class FetchFirst extends Error {
 
 /** Ends a section under the store lock that needs a copy of a clone's module folder; withAwaited makes it and runs the section again. */
 class CopyFirst extends Error {
-  constructor(readonly module: string, readonly from: string) {
-    super(`The files of ${module} in the local copy of its repository changed while they were being copied, so nothing was changed. Try again.`);
+  constructor(readonly module: string, readonly from: string, unread?: string) {
+    super(unread === undefined
+      ? `The files of ${module} in the local copy of its repository changed while they were being copied, so nothing was changed. Try again.`
+      : `The files of ${module} could not be read while they were being copied (${unread}), so nothing was changed. Try again.`);
   }
 }
 
@@ -830,22 +832,25 @@ function isInstalledConfig(value: any): value is InstalledConfig {
     && typeof value.modules === 'object' && !Array.isArray(value.modules);
 }
 
-/** sha: the sha of the bytes read (decision 28's base), 'absent' for a missing file, 'unreadable' when none were read. */
-function readJsonStrict<T>(file: string, valid: (value: any) => value is T): { state: FileState; sha: string; value?: T; error?: string } {
+/**
+ * sha: the sha of the bytes read (decision 28's base), 'absent' for a missing file, 'unreadable' when none were read.
+ * cause: why it is unreadable, never quoting the file's text, which may hold a token.
+ */
+function readJsonStrict<T>(file: string, valid: (value: any) => value is T): { state: FileState; sha: string; value?: T; cause?: string } {
   let bytes: Buffer;
   try {
     bytes = fs.readFileSync(file);
   } catch (error: any) {
     if (error?.code === 'ENOENT') return { state: 'missing', sha: 'absent' };
-    return { state: 'unreadable', sha: 'unreadable', error: error?.message ?? String(error) };
+    return { state: 'unreadable', sha: 'unreadable', cause: error?.message ?? String(error) };
   }
   const sha = shaOf(bytes);
   try {
     const parsed = JSON.parse(bytes.toString('utf-8'));
-    if (!valid(parsed)) return { state: 'unreadable', sha, error: 'unexpected shape' };
+    if (!valid(parsed)) return { state: 'unreadable', sha, cause: 'its JSON does not have the expected shape' };
     return { state: 'read', sha, value: parsed };
-  } catch (error: any) {
-    return { state: 'unreadable', sha, error: error?.message ?? String(error) };
+  } catch (error) {
+    return { state: 'unreadable', sha, cause: jsonProblem(error) };
   }
 }
 
@@ -978,14 +983,19 @@ export type CredentialsPatched =
   | { ok: true; keys: string[] }
   | { ok: false; status: 400 | 409; error: string };
 
+/** What a JSON.parse error says of the text, never quoting it (it may hold keys). */
+function jsonProblem(error: unknown): string {
+  const where = /at position (\d+)(?: \(line (\d+) column (\d+)\))?/.exec(error instanceof Error ? error.message : '');
+  if (!where) return 'it is not valid JSON';
+  return where[2] ? `it is not valid JSON (line ${where[2]}, column ${where[3]})` : `it is not valid JSON (at character ${where[1]})`;
+}
+
 /** The cause of a JSON file that is not usable, never quoting its text (it may hold keys). */
 export function jsonTextProblem(bytes: Buffer): { value: unknown } | { error: string } {
   try {
     return { value: JSON.parse(bytes.toString('utf-8')) };
   } catch (error) {
-    const where = /at position (\d+)(?: \(line (\d+) column (\d+)\))?/.exec(error instanceof Error ? error.message : '');
-    if (!where) return { error: 'it is not valid JSON' };
-    return { error: where[2] ? `it is not valid JSON (line ${where[2]}, column ${where[3]})` : `it is not valid JSON (at character ${where[1]})` };
+    return { error: jsonProblem(error) };
   }
 }
 
@@ -1027,6 +1037,8 @@ export class AppStoreManager {
   private didNotLoad: Map<string, string> = new Map();
 
   private reposState: FileState = 'missing';
+  /** Why repos.json could not be read, while reposState is 'unreadable'. */
+  private reposCause = '';
   private installedState: FileState = 'missing';
   private reposStamp = '';
   private installedStamp = '';
@@ -1155,11 +1167,11 @@ export class AppStoreManager {
     }
   }
 
-  private setAside(file: string, stamp: string, error: string | undefined): void {
+  private setAside(file: string, stamp: string, cause: string | undefined): void {
     const key = `${file}|${stamp}`;
     if (this.asideStamps.has(key)) return;
     this.asideStamps.add(key);
-    console.error(`[AppStoreManager] ${path.basename(file)} could not be read (${error}); App Store changes are blocked until it reads again`);
+    console.error(`[AppStoreManager] ${path.basename(file)} could not be read (${cause}); App Store changes are blocked until it reads again`);
     try {
       ensureDir(UNREADABLE_DIR);
       const copy = path.join(UNREADABLE_DIR, `${path.basename(file)}.${Date.now()}`);
@@ -1174,6 +1186,7 @@ export class AppStoreManager {
     const stamp = fileStamp(REPOS_CONFIG_PATH);
     const result = readJsonStrict(REPOS_CONFIG_PATH, isReposConfig);
     this.reposState = result.state;
+    this.reposCause = result.cause ?? '';
     this.reposStamp = stamp;
     this.reposSha = result.sha;
     if (result.state === 'read') {
@@ -1182,7 +1195,7 @@ export class AppStoreManager {
       this.reposConfig = structuredClone(DEFAULT_REPOS_CONFIG);
     } else {
       this.reposConfig = { repositories: [] };
-      this.setAside(REPOS_CONFIG_PATH, stamp, result.error);
+      this.setAside(REPOS_CONFIG_PATH, stamp, result.cause);
     }
     this.reposFresh = storeLock.depth > 0 && result.state !== 'unreadable';
   }
@@ -1199,7 +1212,7 @@ export class AppStoreManager {
       this.installedConfig = structuredClone(DEFAULT_INSTALLED_CONFIG);
     } else {
       this.installedConfig = { modules: {} };
-      this.setAside(INSTALLED_CONFIG_PATH, stamp, result.error);
+      this.setAside(INSTALLED_CONFIG_PATH, stamp, result.cause);
     }
     this.installedFresh = storeLock.depth > 0 && result.state !== 'unreadable';
   }
@@ -1407,10 +1420,15 @@ export class AppStoreManager {
   }
 
   /**
-   * Get a repository by ID
+   * Get a repository by ID: null when the list does not name it. Throws when the list could not be read.
    */
   getRepository(id: string): AppStoreRepository | null {
     this.refreshFromDisk();
+    // A failed read can pass without a change to the file's stamp.
+    if (this.reposState === 'unreadable' && storeLock.depth === 0) this.readRepos();
+    if (this.reposState === 'unreadable') {
+      throw new Error(`The repository list (repos.json) could not be read: ${this.reposCause}. Nothing is known about repository ${id} or its modules.`);
+    }
     return this.reposConfig.repositories.find(r => r.id === id) || null;
   }
 
@@ -1683,8 +1701,13 @@ export class AppStoreManager {
   private takeCopy(module: string, from: string, copy: ModuleCopy | null): ModuleCopy {
     if (copy?.module === module && copy.from === from) {
       if ('error' in copy.got) return copy;
-      const held = hashFolder(from);
-      if (held !== null && held === hashFolder(copy.got.dir)) return copy;
+      let same: boolean;
+      try {
+        same = readFolderHash(from) === readFolderHash(copy.got.dir);
+      } catch (error) {
+        throw new CopyFirst(module, from, error instanceof Error ? error.message : String(error));
+      }
+      if (same) return copy;
     }
     throw new CopyFirst(module, from);
   }
@@ -2145,15 +2168,18 @@ export class AppStoreManager {
     }
 
     if (!moduleInfo) {
+      let modules: StoreModuleInfo[];
       try {
-        moduleInfo = awaited.modules(repoId).find(m => m.manifest.name === moduleName);
+        modules = awaited.modules(repoId);
       } catch (refreshError) {
         if (refreshError instanceof FetchFirst) {
           console.log(`[AppStoreManager] Module ${moduleName} not in cache, refreshing repository...`);
           throw refreshError;
         }
         console.error(`[AppStoreManager] Failed to refresh repository:`, refreshError);
+        throw new Error(`Repository ${repo.name} could not be read, so nothing is known about module ${moduleName} and it was not installed: ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`);
       }
+      moduleInfo = modules.find(m => m.manifest.name === moduleName);
     }
 
     if (!moduleInfo) {
@@ -2709,13 +2735,13 @@ export class AppStoreManager {
       return null;
     }
 
-    const repo = this.getRepository(installed.installedFrom);
-    if (!repo) {
-      console.error(`[AppStoreManager] Repository ${installed.installedFrom} not found for module ${moduleName}`);
-      return null;
-    }
-
     try {
+      const repo = this.getRepository(installed.installedFrom);
+      if (!repo) {
+        console.error(`[AppStoreManager] Repository ${installed.installedFrom} not found for module ${moduleName}`);
+        return null;
+      }
+
       // Refresh the source repository
       await this.refreshRepository(repo.id);
 
@@ -2764,12 +2790,18 @@ export class AppStoreManager {
 
     // Process each repository
     for (const [repoId, modules] of modulesByRepo) {
-      const repo = this.getRepository(repoId);
+      let repo: AppStoreRepository | null = null;
+      let problem = `Repository ${repoId} not found`;
+      try {
+        repo = this.getRepository(repoId);
+      } catch (error) {
+        problem = error instanceof Error ? error.message : String(error);
+      }
       if (!repo) {
         for (const module of modules) {
           result.errors.push({
             moduleName: module.name,
-            error: `Repository ${repoId} not found`
+            error: problem
           });
         }
         continue;

@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   clone: null as null | ((dir: string) => void),
   cloneFails: false,
+  /** What git says on stderr when a clone fails; null for a git that could not be run. */
+  cloneSays: null as null | string,
   commands: [] as string[],
 }));
 
@@ -19,6 +21,7 @@ vi.mock('child_process', async orig => {
     if (cmd.startsWith('git rev-parse HEAD')) return Buffer.from('a'.repeat(40));
     if (cmd.startsWith('git remote set-url') || cmd.startsWith('git fetch')) return Buffer.from('');
     if (cmd.startsWith('git clone')) {
+      if (h.cloneFails && h.cloneSays !== null) throw Object.assign(new Error('git ended'), { status: 128, stderr: h.cloneSays });
       if (h.cloneFails) throw new Error('fatal: could not read from remote repository');
       const target = cmd.match(/"([^"]+)"$/)![1];
       fsReal.mkdirSync(pathReal.join(target, '.git'), { recursive: true });
@@ -81,6 +84,7 @@ function reset(): void {
   for (const dir of [STORE, SOURCE, BUILD, RUNTIME, dataPath('modulesDev')]) fs.rmSync(dir, { recursive: true, force: true });
   h.clone = null;
   h.cloneFails = false;
+  h.cloneSays = null;
   h.commands = [];
   logs = [];
   errorCalls = [];
@@ -174,16 +178,30 @@ describe('a module the clone does not hold yet', () => {
     expect(copiedManifest('alpha').version).toBe('2.0.0');
   });
 
-  it('a failed refresh is logged with its error, and the reply names the module and the repository', async () => {
+  it('a failed refresh is logged with its error, and the reply says that the repository could not be read and why', async () => {
     h.cloneFails = true;
     const m = new AppStoreManager();
     const error = await m.installModule('alpha', 'official-modules').catch(e => e);
     expect(error).toBeInstanceOf(Error);
-    expect(error.message).toBe('Module alpha not found in repository Official Module Store');
+    expect(error.message).toBe('Repository Official Module Store could not be read, so nothing is known about module alpha and it was not installed: git clone failed: fatal: could not read from remote repository');
     const logged = errorCalls.find(args => args[0] === '[AppStoreManager] Failed to refresh repository:');
     expect(logged).toBeDefined();
     expect(String((logged![1] as Error).message)).toMatch(/could not read from remote repository/);
     expect(fs.existsSync(path.join(SOURCE, 'alpha'))).toBe(false);
+  });
+
+  it('a refused token is no part of the reply, alone or in an address', async () => {
+    h.cloneFails = true;
+    h.cloneSays = "fatal: Authentication failed for 'https://user:ghp_secret1@github.com/krizcold/discord-bot-modules/' with ghp_secret1\n";
+    const m = new AppStoreManager();
+    m.updateRepository('official-modules', { githubToken: 'ghp_secret1' });
+    const error = await m.installModule('alpha', 'official-modules').catch(e => e);
+    expect(error.message).toBe("Repository Official Module Store could not be read, so nothing is known about module alpha and it was not installed: git clone failed: fatal: Authentication failed for 'https://***@github.com/krizcold/discord-bot-modules/' with ***");
+  });
+
+  it('a module that the refreshed repository lacks is still not found', async () => {
+    h.clone = dir => putModules(dir, { beta: '3.0.0' });
+    await expect(new AppStoreManager().installModule('alpha', 'official-modules')).rejects.toThrow(/^Module alpha not found in repository Official Module Store$/);
   });
 });
 
@@ -191,6 +209,15 @@ describe('the repository', () => {
   it('an unknown repository id is named in the reply', async () => {
     const m = new AppStoreManager();
     await expect(m.installModule('alpha', 'no-such-repo')).rejects.toThrow(/^Repository no-such-repo not found$/);
+  });
+
+  it('a list that cannot be read is named in the reply with its cause, and nothing is installed', async () => {
+    putModules(CLONE, { alpha: '1.0.0' });
+    fs.mkdirSync(path.join(CLONE, '.git'), { recursive: true });
+    const m = new AppStoreManager();
+    write(REPOS, '{');
+    await expect(m.installModule('alpha', 'official-modules')).rejects.toThrow(/^The repository list \(repos\.json\) could not be read: it is not valid JSON \(line 1, column 2\)\. Nothing is known about repository official-modules or its modules\.$/);
+    expect(fs.existsSync(path.join(SOURCE, 'alpha'))).toBe(false);
   });
 
   it('a repository another process added since this one read the list is found', async () => {

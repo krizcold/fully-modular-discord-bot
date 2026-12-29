@@ -601,12 +601,13 @@ export function createAppStoreRoutes(botManager: BotManager): Router {
         });
       }
 
-      const repo = manager.getRepository(id);
+      // Not read again: the list is saved, and a failed read now would answer the edit as failed.
+      const repo = { ...stored, ...updates };
       res.json({
         success: true,
         repository: {
           ...repo,
-          githubToken: repo?.githubToken ? '***' : null
+          githubToken: repo.githubToken ? '***' : null
         }
       });
     } catch (error) {
