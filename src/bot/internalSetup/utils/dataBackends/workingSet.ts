@@ -1083,7 +1083,7 @@ export class WorkingSetManager {
   }
 
   /** The set answers for its writes here no more: it was evicted or replaced. */
-  private leftHere(ws: GuildWorkingSet): boolean {
+  leftHere(ws: GuildWorkingSet): boolean {
     return this.sets.get(ws.guildId) !== ws;
   }
 

@@ -111,9 +111,8 @@ function gate() {
 
 let users = 0;
 /** One member at the panel of a server, or of the settings every server shares. */
-function seat(guildId: string, scope: 'guild' | 'system' = 'guild') {
-  const panel = createSettingsPanel({ moduleInfo: { name: MODULE, displayName: 'Mod', category: 'cat', path: '', schema } as never, panelScope: scope });
-  const userId = `nb164-${++users}`;
+function seat(guildId: string, scope: 'guild' | 'system' = 'guild', shape = schema, userId = `nb164-${++users}`) {
+  const panel = createSettingsPanel({ moduleInfo: { name: MODULE, displayName: 'Mod', category: 'cat', path: '', schema: shape } as never, panelScope: scope });
   const context = (extra: object = {}): any => ({ client: { emojis: { cache: new Map() } }, guildId, userId, interaction: {}, ...extra });
   const press = (id: string): Promise<any> => recorded(() => panel.handleButton!(context(), `${id}_${MODULE}_cat`));
   const submit = (modalId: string, fields: Record<string, unknown>): Promise<any> => recorded(async () =>
@@ -129,7 +128,7 @@ function seat(guildId: string, scope: 'guild' | 'system' = 'guild') {
   };
   const change = async (key: string, value: string) => (await popUp(key))(value);
   const open = (accessMethod?: string): Promise<any> => recorded(async () => panel.callback(context({ accessMethod })));
-  return { press, console, popUp, change, open, save: () => press('save') };
+  return { userId, press, console, popUp, change, open, save: () => press('save') };
 }
 
 /** A server whose stored settings are `values`, and a member at its panel. */
@@ -282,8 +281,7 @@ describe('NB164: a write that ended after its answer', () => {
     await vi.waitFor(() => expect(stored()).toEqual({ n: 7 }));
   });
 
-  // Fails on purpose: the Save writes over the other member's 7 and says nothing. Make it a plain case with the fix.
-  it.fails('a change is dropped and named when another member saved the value of an earlier refused Save', async () => {
+  it('a change is dropped and named when another member saved the value of an earlier refused Save', async () => {
     const { guildId, store, at } = await server({ n: 1 });
     const others = (value: number) => dm.saveData('settings.json', optionsOf(guildId), { n: value });
     const submitOld = await at.popUp('n');
@@ -301,6 +299,232 @@ describe('NB164: a write that ended after its answer', () => {
     expect(holdsChanges(await submitOld('8'))).toBe(true);
     others(7);
     expect(told(await at.save())).toContain('Not saved: "Count".');
+  });
+
+  /** The member saves each value before the store answered any; it then refuses them, or takes the first and refuses the rest. */
+  async function refusedSaves(values: number[], firstLands = false) {
+    const made = await server({ n: 1 });
+    const { guildId, store, at } = made;
+    for (const value of values) {
+      await at.change('n', String(value));
+      await unconfirmed(store, () => at.save());
+    }
+    if (firstLands) {
+      store.release();
+      await vi.waitFor(() => expect(made.stored()).toEqual({ n: values[0] }));
+    }
+    await release(store, 'deposed');
+    store.mode = 'commit';
+    const undo = async () => expect(await getWorkingSet()!.hydrate(guildId, tokenFor())).toBe('ready');
+    const others = async (value: number) => {
+      dm.saveData('settings.json', optionsOf(guildId), { n: value });
+      await dm.flushGuild(guildId);
+    };
+    return { ...made, undo, others };
+  }
+
+  it.each([['one refused Save', [7], 7], ['two refused Saves, the first one\'s value', [7, 8], 7], ['two refused Saves, the second one\'s value', [7, 8], 8]] as const)(
+    'after %s, a value another member saves before the next press is not written over', async (_name, values, theirs) => {
+      const { guildId, stored, at, undo, others } = await refusedSaves([...values]);
+      await undo();
+      await others(theirs);
+      const answer = await at.save();
+      await dm.flushGuild(guildId);
+      expect(stored()).toEqual({ n: theirs });
+      expect(told(answer)).toContain('Not saved: "Count".');
+      expect(told(answer)).toContain(`"Count": ${values[values.length - 1]}`);
+    });
+
+  it.each([[[7]], [[7, 8]]])('after the refused Saves of %j, the same member alone saves the last value with no word of a change', async values => {
+    const { stored, at, undo } = await refusedSaves(values);
+    await undo();
+    expect(told(await at.save())).toBeUndefined();
+    await vi.waitFor(() => expect(stored()).toEqual({ n: values[values.length - 1] }));
+  });
+
+  it('after a refused Save, another value saved by the same member is the one that ends in the store', async () => {
+    const { stored, at, undo } = await refusedSaves([7]);
+    expect((await at.press('edit_n')).modal).toBeDefined();
+    await undo();
+    await at.change('n', '9');
+    expect(told(await at.save())).toBeUndefined();
+    await vi.waitFor(() => expect(stored()).toEqual({ n: 9 }));
+    expect(holdsChanges(await at.press('nav'))).toBe(false);
+  });
+
+  it('a press before the refused value is undone does not hide what another member saves after it', async () => {
+    const { stored, at, undo, others } = await refusedSaves([7]);
+    await at.change('n', '8');
+    await undo();
+    await others(7);
+    expect(told(await at.save())).toContain('Not saved: "Count".');
+    expect(stored()).toEqual({ n: 7 });
+  });
+
+  it('a Save that landed before the refused one is what its change goes back to', async () => {
+    const { stored, at, undo } = await refusedSaves([7, 8], true);
+    await undo();
+    expect(stored()).toEqual({ n: 7 });
+    expect(told(await at.save())).toBeUndefined();
+    await vi.waitFor(() => expect(stored()).toEqual({ n: 8 }));
+  });
+
+  it('a Save that landed before the refused one does not hide that another member saved the refused value', async () => {
+    const { stored, at, undo, others } = await refusedSaves([7, 8], true);
+    await undo();
+    await others(8);
+    expect(told(await at.save())).toContain('Not saved: "Count".');
+    expect(stored()).toEqual({ n: 8 });
+  });
+
+  it.each([['only typed', false], ['saved too', true]] as const)(
+    'a change made on another member\'s value that is refused along with it, %s, is dropped and named', async (_name, savedToo) => {
+      const { guildId, store, stored, at } = await server({ n: 1 });
+      await at.change('n', '7');
+      await unconfirmed(store, () => at.save());
+      dm.saveData('settings.json', optionsOf(guildId), { n: 5 });
+      expect(told(await at.press('edit_n'))).toContain('Not saved: "Count".');
+      await at.change('n', '8');
+      if (savedToo) await unconfirmed(store, () => at.save());
+      await release(store, 'deposed');
+      store.mode = 'commit';
+      expect(await getWorkingSet()!.hydrate(guildId, tokenFor())).toBe('ready');
+      expect(told(await at.save())).toContain('Not saved: "Count".');
+      expect(stored()).toEqual({ n: 1 });
+    });
+
+  const CHANGED = 'The saved value or the limit of "Count" changed after this pop-up was opened. Nothing was recorded; open it again.\nYou sent:\nValue: 9';
+
+  it.each([['with nothing between', false], ['with another member\'s value and a second Save between', true]] as const)(
+    'a pop-up opened on a value that is refused does not write over the same value of another member, %s', async (_name, between) => {
+      const { guildId, store, stored, at } = await server({ n: 1 });
+      const others = (value: number) => dm.saveData('settings.json', optionsOf(guildId), { n: value });
+      await at.change('n', '7');
+      await unconfirmed(store, () => at.save());
+      const submit = await at.popUp('n');
+      if (between) {
+        others(5);
+        expect(told(await at.press('edit_n'))).toContain('Not saved: "Count".');
+        await at.change('n', '8');
+        await unconfirmed(store, () => at.save());
+      }
+      await release(store, 'deposed');
+      store.mode = 'commit';
+      expect(await getWorkingSet()!.hydrate(guildId, tokenFor())).toBe('ready');
+      others(7);
+      expect(told(await submit('9'))).toContain(CHANGED);
+      await at.save();
+      await dm.flushGuild(guildId);
+      expect(stored()).toEqual({ n: 7 });
+    });
+
+  it.each([['confirmed', false], ['not confirmed yet', true]] as const)(
+    'a pop-up opened on a value that is refused is taken once the same member saved that value again, %s', async (_name, waits) => {
+      const { store, stored, at, undo } = await refusedSaves([7]);
+      const submit = await at.popUp('n');
+      await undo();
+      if (waits) await unconfirmed(store, () => at.save());
+      else {
+        expect(told(await at.save())).toBeUndefined();
+        await judged();
+        expect(stored()).toEqual({ n: 7 });
+      }
+      const answer = await submit('9');
+      expect(told(answer)).toBeUndefined();
+      expect(holdsChanges(answer)).toBe(true);
+      if (waits) await release(store);
+      expect(told(await at.save()) ?? '').not.toContain('Not saved');
+      await vi.waitFor(() => expect(stored()).toEqual({ n: 9 }));
+    });
+
+  it('a pop-up opened on a value that is refused twice does not write over the same value of another member', async () => {
+    const { store, stored, at, undo, others } = await refusedSaves([7]);
+    const submit = await at.popUp('n');
+    await undo();
+    await unconfirmed(store, () => at.save());
+    await release(store, 'deposed');
+    store.mode = 'commit';
+    await undo();
+    await others(7);
+    expect(told(await submit('9'))).toContain(CHANGED);
+    expect(stored()).toEqual({ n: 7 });
+  });
+
+  it('a pop-up opened after a second Save, of another setting, is still known to show the first one\'s refused value', async () => {
+    const { guildId, store, stored, at } = await server({ n: 1 });
+    await at.change('n', '7');
+    await unconfirmed(store, () => at.save());
+    await at.change('t', 'mine');
+    await unconfirmed(store, () => at.save());
+    expect(dm.loadData('settings.json', optionsOf(guildId), null)).toEqual({ n: 7, t: 'mine' });
+    const submit = await at.popUp('n');
+    await release(store, 'deposed');
+    store.mode = 'commit';
+    expect(await getWorkingSet()!.hydrate(guildId, tokenFor())).toBe('ready');
+    dm.saveData('settings.json', optionsOf(guildId), { n: 7 });
+    await dm.flushGuild(guildId);
+    expect(told(await submit('9'))).toContain(CHANGED);
+    expect(stored()).toEqual({ n: 7 });
+  });
+
+  it('a pop-up opened on another member\'s value is taken when that value is saved again after a refused Save of it', async () => {
+    const { guildId, store, at } = await server({ n: 7 });
+    const others = (value: number) => dm.saveData('settings.json', optionsOf(guildId), { n: value });
+    const submit = await at.popUp('n');
+    others(1);
+    await at.change('n', '7');
+    await unconfirmed(store, () => at.save());
+    await release(store, 'deposed');
+    store.mode = 'commit';
+    expect(await getWorkingSet()!.hydrate(guildId, tokenFor())).toBe('ready');
+    others(7);
+    const answer = await submit('9');
+    expect(told(answer) ?? '').not.toContain('Nothing was recorded');
+    expect(holdsChanges(answer)).toBe(true);
+  });
+
+  it('a pop-up opened on the value the refusal left is taken', async () => {
+    const { stored, at, undo } = await refusedSaves([7, 1]);
+    const submit = await at.popUp('n');
+    await undo();
+    expect(told(await submit('9')) ?? '').not.toContain('Nothing was recorded');
+    expect(told(await at.save())).toBeUndefined();
+    await vi.waitFor(() => expect(stored()).toEqual({ n: 9 }));
+  });
+
+  it('a module that gained a setting between two refused Saves leaves the panel working', async () => {
+    const { guildId, store, stored, at } = await server({ n: 1 });
+    await at.change('n', '7');
+    await unconfirmed(store, () => at.save());
+    const updated = { ...schema, settings: { ...schema.settings, m: { type: 'number', label: 'More', section: 'main', order: 2, default: null } } };
+    registerSettingsSchema(MODULE, updated);
+    const after = seat(guildId, 'guild', updated, at.userId);
+    await after.change('m', '3');
+    await unconfirmed(store, () => after.save());
+    await release(store, 'deposed');
+    store.mode = 'commit';
+    expect(await getWorkingSet()!.hydrate(guildId, tokenFor())).toBe('ready');
+    expect(holdsChanges(await after.press('nav'))).toBe(true);
+    expect(told(await after.save())).toBeUndefined();
+    await vi.waitFor(() => expect(stored()).toEqual({ n: 7, m: 3 }));
+  });
+
+  it('a Save of unknown fate that did land does not make the member\'s own value someone else\'s', async () => {
+    const { guildId, store, stored, at } = await server({ n: 1 });
+    await at.change('n', '7');
+    store.checkMode = 'unknown';
+    store.mode = 'landed-unanswered';
+    _setConfirmWindowForTests(PENDING_MS);
+    await at.save();
+    await judged();
+    _setConfirmWindowForTests(null);
+    getWorkingSet()!.evict(guildId);
+    store.mode = 'commit';
+    expect(await getWorkingSet()!.hydrate(guildId, tokenFor())).toBe('ready');
+    expect(stored()).toEqual({ n: 7 });
+    expect(told(await at.press('nav'))).toBe(`The save of "Count", which was not confirmed earlier: ${truthText('unavailable', false)} The unsaved changes are still in this panel.`);
+    expect(told(await at.save())).toBeUndefined();
+    expect(stored()).toEqual({ n: 7 });
   });
 
   it('is told by the web panel as it opens, and by the next press in Discord', async () => {
@@ -453,14 +677,14 @@ describe('NB164: a Save waits for its own write alone', () => {
       expect(told(await at.press('nav'))).toBe(`The reset, which was not confirmed earlier: ${truthText('changed-elsewhere', true, { machine: 'BRAVO', at: rows.clock.now })}`);
     });
 
-    it('a reset refused for the settings, its tier still unconfirmed: a change does not replace what someone else saves next', async () => {
+    it.each([['after an Edit', true], ['with no press between', false]] as const)('a reset refused for the settings, its tier still unconfirmed: a change does not replace what someone else saves next, %s', async (_name, pressed) => {
       const at = seat('1', 'system');
       await at.change('n', '7');
       rows.put(SETTINGS, text({ n: 1, t: 'theirs' }));
       await reset(at);
       expect(shared()).toEqual({ n: 1 });
       mirror(SETTINGS);
-      expect((await at.press('edit_n')).modal).toBeDefined();
+      if (pressed) expect((await at.press('edit_n')).modal).toBeDefined();
       dm.saveData('settings.json', { scope: 'global', category: MODULE }, { t: 'theirs' });
       expect(told(await at.save())).toContain('Not saved: "Count".');
       expect(shared()).toEqual({ t: 'theirs' });

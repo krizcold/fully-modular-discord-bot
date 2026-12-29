@@ -45,6 +45,7 @@ import {
   saveHardLimit,
   getMergedHardLimits,
   loadGlobalModuleConfig,
+  globalSettingsRel,
   clampValueByHardLimit,
 } from './settingsStorage';
 import { OPENING_MARK_LENGTH, PICKER_TYPES, listedOptions } from './settingComponents';
@@ -52,7 +53,7 @@ import { DISCORD_LIMITS, cutText } from './settingsText';
 import { getPremiumManager } from '../premiumManager';
 import { confirmWrite } from '../dataManager';
 import { truthText, verdictOf } from '../dataBackends/replyGate';
-import { currentLedger, landed, ledgerKeyOf, openLedger, type WriteLedger } from '../dataBackends/writeLedger';
+import { currentLedger, landed, ledgerKeyOf, openLedger, type LedgerTicket, type WriteLedger } from '../dataBackends/writeLedger';
 import { parseSettingValue, parseWholeNumber, validateSettingValue, validateValueWithEffectiveLimits, validateHardLimits, getEffectiveLimits } from './settingsValidation';
 
 // Types duplicated here to avoid circular dependency with settingsPanelFactory
@@ -83,9 +84,20 @@ export interface OpenWrite {
   leftOut: string[];
   /** What was saved for each setting before and after this write and the unconfirmed ones before it; a refusal can bring an older one back */
   around: Map<string, SettingBasis[]>;
+  /** This write and the unconfirmed ones before it, oldest first; none once their refusal is undone */
+  steps: SettingsStep[];
   /** The operator was told that the write is not confirmed */
   doubted: boolean;
   refused: boolean;
+}
+
+/** One accepted write of the settings document, and what was saved for each setting before and after it. */
+interface SettingsStep {
+  ticket: LedgerTicket;
+  was: Map<string, SettingBasis>;
+  wrote: Map<string, SettingBasis>;
+  /** The pop-ups that opened on a value this write put in place */
+  openings: PopUpOpening[];
 }
 
 /** What was saved when a Reset All or Upload pop-up opened, and the unsaved changes the pop-up named. */
@@ -105,6 +117,8 @@ export interface PopUpOpening {
   key: string;
   value: SettingValue | undefined;
   basis: SettingBasis;
+  /** The operator's own write of that value was refused and undone, so the same value in force is someone else's */
+  undone?: boolean;
 }
 
 const MAX_OPENINGS = 25;
@@ -186,9 +200,18 @@ function keepOpening<T>(ctx: HandlerContext, modal: ModalBuilder, openings: Map<
   if (openings.size > MAX_OPENINGS) openings.delete(openings.keys().next().value!);
 }
 
+/** Whether this write is the one that gave the setting this value. */
+function putInPlace(step: Pick<SettingsStep, 'was' | 'wrote'>, key: string, value: SettingBasis): boolean {
+  const was = step.was.get(key);
+  const wrote = step.wrote.get(key);
+  return !!was && !!wrote && sameBasis(wrote, value) && !sameBasis(was, value);
+}
+
 /** Remembers what a pop-up of one setting shows. */
 function rememberOpening(ctx: HandlerContext, state: SettingsPanelState, modal: ModalBuilder, key: string, value: SettingValue | undefined): void {
-  keepOpening(ctx, modal, (state.openings ??= new Map()), { key, value: structuredClone(value), basis: basisOf(ctx, key) });
+  const opening: PopUpOpening = { key, value: structuredClone(value), basis: basisOf(ctx, key) };
+  keepOpening(ctx, modal, (state.openings ??= new Map()), opening);
+  [...(state.open?.steps ?? [])].reverse().find(step => putInPlace(step, key, opening.basis))?.openings.push(opening);
   ctx.setState(state);
 }
 
@@ -238,6 +261,9 @@ function writeChanges(ctx: HandlerContext, state: SettingsPanelState, what: stri
   if (!write()) return null;
 
   state.late = undefined;
+  const wrote = basesOf(ctx, keys);
+  const openings = [...(state.openings?.values() ?? [])].filter(opening => opening.undone && putInPlace({ was, wrote }, opening.key, opening.basis));
+  for (const opening of openings) opening.undone = false;
   const tickets = (currentLedger()?.tickets() ?? []).map(entry => entry.ticket)
     .filter(ticket => !landed(ticket) && !before.some(old => ledgerKeyOf(old.ticket) === ledgerKeyOf(ticket) && old.ticket.seq === ticket.seq));
   if (tickets.length === 0) {
@@ -248,11 +274,13 @@ function writeChanges(ctx: HandlerContext, state: SettingsPanelState, what: stri
 
   const ledger = openLedger('panel');
   for (const ticket of tickets) ledger.noteTicket(ticket, ctx.moduleName);
-  const wrote = basesOf(ctx, keys);
   const earlier = state.open?.around;
+  const steps = [...(state.open?.steps ?? [])];
+  const ticket = tickets.find(t => t.kind === 'ws' || (t.kind === 'row' && t.key === `global/${globalSettingsRel(ctx.moduleName)}`));
+  if (ticket) steps.push({ ticket, was, wrote, openings });
   const open: OpenWrite = {
     what, ledger, sent: structuredClone(state.pendingChanges), leftOut,
-    around: new Map(keys.map(key => [key, ownValues(earlier?.get(key), was.get(key)!, wrote.get(key)!)])), doubted: false, refused: false,
+    around: new Map(keys.map(key => [key, ownValues(earlier?.get(key), was.get(key)!, wrote.get(key)!)])), steps, doubted: false, refused: false,
   };
   state.open = open;
   ctx.setState(state);
@@ -268,6 +296,39 @@ function writeChanges(ctx: HandlerContext, state: SettingsPanelState, what: stri
 
 /** Reads how the last accepted write ended, before a press uses the unsaved changes that wait for it. */
 export async function settleOpenWrite(state: SettingsPanelState): Promise<void> {
+  await readOpenWrite(state);
+  await undoRefused(state);
+}
+
+/**
+ * Once the values of refused writes are no longer read back, the unsaved changes made on them go back to the value the
+ * refusal left. From then on, one of those values in force is someone else's, also for a pop-up that opened on it.
+ */
+async function undoRefused(state: SettingsPanelState): Promise<void> {
+  const open = state.open;
+  if (!open?.refused) return;
+  const undone = open.steps.slice(open.steps.map(step => landed(step.ticket)).lastIndexOf(true) + 1);
+  // A refused set of a server's data still answers reads until it is replaced.
+  if (undone.length === 0 || undone.some(({ ticket }) => ticket.kind === 'ws' && !ticket.manager.leftHere(ticket.set))) return;
+  const answers = await Promise.all(undone.map(({ ticket }) => confirmWrite(ticket, 0).catch(() => 'unavailable' as const)));
+  if (state.open !== open || answers.some(answer => answer !== 'deposed' && answer !== 'refused')) return;
+  // A module updated between two writes can have a setting that the earlier write does not know.
+  const wasBefore = (key: string) => undone.find(step => step.was.has(key))?.was.get(key);
+  for (const opening of undone.flatMap(step => step.openings)) {
+    const was = wasBefore(opening.key);
+    opening.undone = !was || !sameBasis(was, opening.basis);
+  }
+  for (const [key, own] of open.around) {
+    const was = wasBefore(key);
+    const left = own.find(value => was && sameBasis(value, was)) ?? own[0];
+    const basis = state.bases?.get(key);
+    if (basis && own.some(value => sameBasis(value, basis))) state.bases!.set(key, left);
+    open.around.set(key, [left]);
+  }
+  open.steps = [];
+}
+
+async function readOpenWrite(state: SettingsPanelState): Promise<void> {
   const open = state.open;
   if (!open || open.refused) return;
   const answers = await Promise.all(open.ledger.tickets().map(({ ticket }) => confirmWrite(ticket, 0).catch(() => 'unavailable' as const)));
@@ -1136,7 +1197,7 @@ export async function handleSettingsModal(
     }
 
     const opening = state.openings?.get(modalId);
-    if (!opening || !sameBasis(opening.basis, basis)) {
+    if (!opening || opening.undone || !sameBasis(opening.basis, basis)) {
       const name = quotedName(settingKey, definition);
       const why = opening
         ? `The saved value or the limit of ${name} changed after this pop-up was opened.`
